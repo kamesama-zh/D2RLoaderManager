@@ -48,14 +48,22 @@ def find_free_port(start=17260, end=17300):
 
 
 def main():
+    # PyInstaller --noconsole 打包后 sys.stdout/stderr 为 None，
+    # uvicorn 日志 formatter 访问 .isatty() 会崩溃。重定向到空设备兜底。
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
     settings = load_settings()
     port = find_free_port()
     url = f"http://127.0.0.1:{port}"
 
-    # 启动 uvicorn 后台线程
+    # 启动 uvicorn 后台线程（log_config=None 跳过日志 dictConfig，双保险）
     server = uvicorn.Server(uvicorn.Config(
         api_app, host="127.0.0.1", port=port,
         log_level="warning", access_log=False,
+        log_config=None,
     ))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -95,4 +103,14 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        # --noconsole 下无控制台，崩溃信息写入日志文件便于排查
+        import traceback
+        try:
+            with open(os.path.join(_PARENT, "crash.log"), "a", encoding="utf-8") as f:
+                f.write("=" * 60 + "\n" + traceback.format_exc() + "\n")
+        except Exception:
+            pass
+        raise
