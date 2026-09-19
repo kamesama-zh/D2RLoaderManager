@@ -1,0 +1,5 @@
+# 本仓库不做换行符自动转换，保证配置文件逐字节无损
+* -text
+*.toml -text
+*.config -text
+*.md text

@@ -1,0 +1,22 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ---- 虚拟环境 / 打包中间产物 ----
+.venv/
+build/
+dist/
+
+# ---- 本地数据、密钥、缓存（切勿入库）----
+settings.json
+translate_cache.json
+*.bak
+*.dll
+*.mpq
+
+# ---- 编辑器 / 系统文件 ----
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

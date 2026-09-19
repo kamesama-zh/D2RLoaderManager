@@ -1,0 +1,11 @@
+{
+  "engine": "baidu",
+  "target_lang": "zh",
+  "baidu_appid": "",
+  "baidu_secret": "",
+  "ai_base_url": "",
+  "ai_api_key": "",
+  "ai_model": "",
+  "d2r_root": "",
+  "plugin_config_map": {}
+}
