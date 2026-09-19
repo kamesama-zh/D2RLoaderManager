@@ -268,3 +268,34 @@ def extract_range(comment):
 
 def make_comment_line(text, fmt):
     return Line("comment", f"# {text.strip()}", fmt)
+
+
+_COMMENT_PREFIX_RE = re.compile(r"^(\s*[#;]+\s*)")
+
+
+def set_key(lines, idx, key):
+    """改写选项名。返回旧选项名。"""
+    old = lines[idx].key
+    lines[idx].key = key
+    return old
+
+
+def set_entry_comment(lines, idx, text):
+    """整块改写选项上方的注释：删除原注释块后插入新注释行（多行按行拆）。
+    text 为空则只删除不插入。返回 (起始行, 删除行数, 插入行数)。
+
+    注意：翻译写回产生的注释行也在同一块里，会被一并替换——这是「编辑注释」
+    的预期语义（用户看到的就是这个块）。"""
+    start, end = comment_block_range(lines, idx)
+    removed = end - start
+    prefix = "# "
+    if removed > 0:
+        m = _COMMENT_PREFIX_RE.match(lines[start].raw)
+        if m:
+            prefix = m.group(1)
+    fmt = lines[idx].fmt
+    del lines[start:end]
+    parts = [p.strip() for p in (text or "").splitlines() if p.strip()]
+    for k, part in enumerate(parts):
+        lines.insert(start + k, Line("comment", prefix + part, fmt))
+    return start, removed, len(parts)

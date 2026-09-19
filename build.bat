@@ -8,7 +8,7 @@ if not exist "%VENV%\Scripts\python.exe" (
   C:\Python314\python.exe -m venv "%VENV%"
 )
 echo [2/4] 安装依赖...
-"%VENV%\Scripts\python.exe" -m pip install --quiet fastapi uvicorn pywebview python-multipart pyinstaller
+"%VENV%\Scripts\python.exe" -m pip install --quiet fastapi uvicorn websockets pywebview python-multipart pyinstaller
 echo [3/4] 打包...
 cd /d "%~dp0"
 "%VENV%\Scripts\python.exe" -m PyInstaller --onefile --noconsole --clean ^
@@ -17,7 +17,9 @@ cd /d "%~dp0"
   --hidden-import uvicorn.protocols ^
   --hidden-import uvicorn.protocols.http ^
   --hidden-import uvicorn.protocols.websockets ^
+  --hidden-import uvicorn.protocols.websockets.websockets_impl ^
   --hidden-import uvicorn.lifespan.online ^
+  --hidden-import websockets ^
   --name ConfigView run.py
 echo [4/4] 完成: dist\ConfigView.exe
 echo.

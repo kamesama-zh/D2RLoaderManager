@@ -6,7 +6,11 @@ __pycache__/
 # ---- 虚拟环境 / 打包中间产物 ----
 .venv/
 build/
+build_fresh/
+build_onedir/
 dist/
+dist_onedir/
+.tmp_old/
 
 # ---- 本地数据、密钥、缓存（切勿入库）----
 settings.json
@@ -15,6 +19,11 @@ translate_cache.json
 *.bak
 *.dll
 *.mpq
+
+# ---- 运行时日志 / 测试临时产物 ----
+client.log
+crash.log
+_e2e.out
 
 # ---- 编辑器 / 系统文件 ----
 .vscode/

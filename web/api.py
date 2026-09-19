@@ -2,6 +2,7 @@
 """FastAPI 后端：封装 config_model / translator / plugin_manager 三层逻辑。
 REST 处理配置编辑与插件管理，WebSocket 推送翻译进度。
 纯逻辑层零 UI 依赖，本模块只做 HTTP 薄封装。"""
+import asyncio
 import json
 import os
 import shutil
@@ -21,14 +22,18 @@ if _PARENT not in __import__("sys").path:
     __import__("sys").path.insert(0, _PARENT)
 
 from configview import config_model as cm  # noqa: E402
+from configview import paths as app_paths  # noqa: E402
 from configview.translator import Translator, EngineError  # noqa: E402
 from configview.plugin_manager import (  # noqa: E402
     PluginManager, PluginLockedError, RESOURCE_EXTS,
 )
 
 # ---- 路径与默认设置 ----
-SETTINGS_PATH = os.path.join(_PARENT, "settings.json")
-CACHE_PATH = os.path.join(_PARENT, "translate_cache.json")
+# 数据文件必须放持久目录（打包态 %APPDATA%\ConfigView），不能放 _MEIPASS 临时目录
+app_paths.migrate_legacy()
+SETTINGS_PATH = app_paths.data_path("settings.json")
+CACHE_PATH = app_paths.data_path("translate_cache.json")
+CLIENT_LOG = app_paths.data_path("client.log")
 STATIC_DIR = os.path.join(_HERE, "static")
 
 DEFAULT_SETTINGS = {
@@ -123,6 +128,30 @@ def _serialize_for_frontend(lines, meta, translations=None):
     }
 
 
+def _fingerprint(lines):
+    """给一组行做内容指纹，用于判断「状态是否真的变了」。"""
+    return tuple(
+        (ln.kind, ln.indent, ln.key, ln.value, tuple(ln.items), ln.raw)
+        for ln in lines
+    )
+
+
+def push_undo(tab):
+    """把当前状态压入撤销栈；若栈顶与当前内容一致（无实际变更）则跳过。
+
+    旧实现 `if not tab.undo_stack or tab.undo_stack[-1] is not tab.lines` 恒为真：
+    snapshot() 每次都返回新 list，`is not` 永远成立 → 每个改动都压栈，
+    50 上限被无意义的重复快照占满，撤销粒度退化。改为按内容指纹判重。
+    """
+    fp = _fingerprint(tab.lines)
+    if tab.undo_stack and _fingerprint(tab.undo_stack[-1]) == fp:
+        return False
+    tab.undo_stack.append(tab.snapshot())
+    if len(tab.undo_stack) > 50:
+        tab.undo_stack.pop(0)
+    return True
+
+
 class AppState:
     def __init__(self):
         loaded = _load_json(SETTINGS_PATH, {})
@@ -196,6 +225,12 @@ class WritebackAllReq(BaseModel):
     items: list  # [{idx, text}]
 
 
+class EditEntryReq(BaseModel):
+    idx: int
+    key: str
+    comment: str = ""
+
+
 class ToggleReq(BaseModel):
     name: str
     enable: bool
@@ -203,6 +238,10 @@ class ToggleReq(BaseModel):
 
 class SettingsReq(BaseModel):
     settings: dict
+
+
+class SaveAsReq(BaseModel):
+    path: str
 
 
 class ConflictResolveReq(BaseModel):
@@ -245,10 +284,7 @@ async def update_entry(tab_id: str, req: UpdateReq):
     ln = tab.lines[req.idx]
     if ln.kind != "entry":
         raise HTTPException(400, "非选项行")
-    if not tab.undo_stack or tab.undo_stack[-1] is not tab.lines:
-        tab.undo_stack.append(tab.snapshot())
-        if len(tab.undo_stack) > 50:
-            tab.undo_stack.pop(0)
+    push_undo(tab)
     if req.value is not None:
         if ln.vtype == "string" and ln.quote:
             ln.value = req.value
@@ -265,9 +301,7 @@ async def add_entry(tab_id: str, req: AddEntryReq):
     tab = state.tabs.get(tab_id)
     if tab is None:
         raise HTTPException(404, "标签页不存在")
-    tab.undo_stack.append(tab.snapshot())
-    if len(tab.undo_stack) > 50:
-        tab.undo_stack.pop(0)
+    push_undo(tab)
     new_idx = cm.insert_entry(tab.lines, req.at_idx, req.key, req.value,
                               tab.fmt, req.comment or None)
     tab.modified = True
@@ -281,9 +315,7 @@ async def delete_entry(tab_id: str, req: DeleteReq):
         raise HTTPException(404, "标签页不存在")
     if req.idx < 0 or req.idx >= len(tab.lines):
         raise HTTPException(400, "行索引越界")
-    tab.undo_stack.append(tab.snapshot())
-    if len(tab.undo_stack) > 50:
-        tab.undo_stack.pop(0)
+    push_undo(tab)
     cm.delete_entry(tab.lines, req.idx)
     tab.modified = True
     return {"ok": True, "data": tab.data()}
@@ -322,6 +354,83 @@ async def save_tab(tab_id: str):
     return {"ok": True, "bak": bak if os.path.exists(bak) else None}
 
 
+@app.post("/api/tab/{tab_id}/save-as")
+async def save_tab_as(tab_id: str, req: SaveAsReq):
+    """另存为：把当前编辑内容写到新路径，并把标签页切换到新文件。
+
+    与「保存」不同：目标可以是任意路径，不生成 .bak（覆写已有文件除外）。
+    """
+    tab = state.tabs.get(tab_id)
+    if tab is None:
+        raise HTTPException(404, "标签页不存在")
+    dst = (req.path or "").strip().strip('"')
+    if not dst:
+        raise HTTPException(400, "目标路径不能为空")
+    parent = os.path.dirname(os.path.abspath(dst))
+    if not os.path.isdir(parent):
+        raise HTTPException(400, f"目标目录不存在：{parent}")
+
+    # 覆写已有文件时先备份，避免误覆盖不可逆
+    bak = None
+    if os.path.isfile(dst) and os.path.abspath(dst) != os.path.abspath(tab.path):
+        bak = dst + ".bak"
+        if not os.path.exists(bak):
+            try:
+                shutil.copy2(dst, bak)
+            except Exception:
+                bak = None
+
+    text = cm.serialize(tab.lines, tab.meta.get("newline", "\n"),
+                        tab.meta.get("trailing_newline", True))
+    try:
+        with open(dst, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    except OSError as e:
+        raise HTTPException(500, f"写入失败：{e}")
+
+    tab.path = dst
+    tab.modified = False
+    tab.undo_stack.clear()
+    return {"ok": True, "path": dst, "name": os.path.basename(dst),
+            "fmt": tab.fmt, "modified": False, "bak": bak, "data": tab.data()}
+
+
+@app.post("/api/cache/clear")
+async def clear_cache():
+    """工具菜单：清空翻译缓存（下轮翻译重新请求引擎）。"""
+    cleared = 0
+    try:
+        cache = _load_json(CACHE_PATH, {})
+        cleared = len(cache) if isinstance(cache, dict) else 0
+        state.translator.clear_cache()      # 同时清内存缓存并落盘
+    except Exception:
+        pass
+    return {"ok": True, "cleared": cleared}
+
+
+@app.post("/api/tab/{tab_id}/edit")
+async def edit_entry(tab_id: str, req: EditEntryReq):
+    """编辑选项名与注释（整块替换注释，可撤销）。"""
+    tab = state.tabs.get(tab_id)
+    if tab is None:
+        raise HTTPException(404, "标签页不存在")
+    if req.idx < 0 or req.idx >= len(tab.lines):
+        raise HTTPException(400, "行索引越界")
+    if tab.lines[req.idx].kind != "entry":
+        raise HTTPException(400, "非选项行")
+    new_key = req.key.strip()
+    if not new_key:
+        raise HTTPException(400, "选项名不能为空")
+
+    push_undo(tab)
+    cm.set_key(tab.lines, req.idx, new_key)
+    _, removed, inserted = cm.set_entry_comment(tab.lines, req.idx, req.comment)
+    # 注释块删除/插入会移动条目行，重新定位
+    new_idx = req.idx - removed + inserted
+    tab.modified = True
+    return {"ok": True, "new_idx": new_idx, "data": tab.data()}
+
+
 @app.post("/api/tab/{tab_id}/writeback")
 async def writeback_one(tab_id: str, req: WritebackReq):
     tab = state.tabs.get(tab_id)
@@ -332,9 +441,9 @@ async def writeback_one(tab_id: str, req: WritebackReq):
     if tab.lines[req.idx].kind != "entry":
         raise HTTPException(400, "非选项行")
     if not cm.has_key_comment(tab.lines, req.idx):
-        tab.undo_stack.append(tab.snapshot())
-        cm.insert_key_comment(tab.lines, req.idx, req.text)
-        tab.modified = True
+        if push_undo(tab):
+            cm.insert_key_comment(tab.lines, req.idx, req.text)
+            tab.modified = True
     return {"ok": True, "data": tab.data()}
 
 
@@ -343,7 +452,7 @@ async def writeback_all(tab_id: str, req: WritebackAllReq):
     tab = state.tabs.get(tab_id)
     if tab is None:
         raise HTTPException(404, "标签页不存在")
-    tab.undo_stack.append(tab.snapshot())
+    pushed = push_undo(tab)
     inserted = 0
     for item in req.items:
         idx = item["idx"]
@@ -354,8 +463,8 @@ async def writeback_all(tab_id: str, req: WritebackAllReq):
                 inserted += 1
     if inserted:
         tab.modified = True
-    else:
-        tab.undo_stack.pop()
+    elif pushed:
+        tab.undo_stack.pop()      # 什么都没插入 → 撤掉这次无意义的快照
     return {"ok": True, "inserted": inserted, "data": tab.data()}
 
 
@@ -424,66 +533,101 @@ async def enable_all_plugins():
     return {"ok": True, "moved": moved}
 
 
+def _add_with_mode(pm, paths, mode):
+    """按模式添加插件文件。mode: probe（只探测冲突，不改动）| skip | overwrite | rename。
+    返回 (result, conflicts, candidates)。"""
+    staged = pm.stage_files(paths)
+    conflicts = sorted(n for n in staged
+                       if os.path.exists(os.path.join(pm.plugins_dir, n)))
+    candidates = sorted(staged)
+    if mode == "probe":
+        return ({"added": [], "skipped": [], "renamed": {}, "errors": []},
+                conflicts, candidates)
+    result = pm.add_files(paths, conflict_resolver=lambda name: mode)
+    return result, conflicts, candidates
+
+
+async def _save_uploads(files):
+    """把上传文件落到临时目录，返回 (本地路径列表, 临时目录)。"""
+    tmp_dir = app_paths.data_path(".tmp_upload")
+    os.makedirs(tmp_dir, exist_ok=True)
+    saved = []
+    for uf in files:
+        name = os.path.basename(uf.filename or "upload.bin")   # 防路径穿越
+        dest = os.path.join(tmp_dir, name)
+        with open(dest, "wb") as f:
+            f.write(await uf.read())
+        saved.append(dest)
+    return saved, tmp_dir
+
+
+def _cleanup(paths):
+    for p in paths:
+        try:
+            os.remove(p)
+        except Exception:
+            pass
+
+
 @app.post("/api/plugins/add")
-async def add_plugins(files: list[UploadFile] = File(...)):
+async def add_plugins(mode: str = "probe", files: list[UploadFile] = File(...)):
+    """mode=probe 只返回冲突清单（不改动任何文件），避免"先加一遍再重传"导致重复副本。"""
     pm = state.get_pm()
     if pm is None:
         raise HTTPException(400, "未配置 D2RLoader 目录")
-    tmp_dir = os.path.join(_PARENT, ".tmp_upload")
-    os.makedirs(tmp_dir, exist_ok=True)
-    saved = []
-    for uf in files:
-        dest = os.path.join(tmp_dir, uf.filename)
-        with open(dest, "wb") as f:
-            f.write(await uf.read())
-        saved.append(dest)
-    # 冲突解决：默认 skip，前端可改为交互式（暂用 skip + 返回冲突列表）
-    conflicts = []
-    staged = pm.stage_files(saved)
-    plugins_dir = pm.plugins_dir
-    for dest_name in staged:
-        if os.path.exists(os.path.join(plugins_dir, dest_name)):
-            conflicts.append(dest_name)
-
-    def resolver(name):
-        return "skip"  # 前端将收到冲突列表，后续交互式添加
-
-    result = pm.add_files(saved, conflict_resolver=resolver)
-    # 清理临时文件
-    for p in saved:
-        try:
-            os.remove(p)
-        except Exception:
-            pass
-    return {"ok": True, "result": result, "conflicts": conflicts}
+    saved, _ = await _save_uploads(files)
+    try:
+        result, conflicts, candidates = _add_with_mode(pm, saved, mode)
+    finally:
+        _cleanup(saved)
+    return {"ok": True, "mode": mode, "result": result,
+            "conflicts": conflicts, "candidates": candidates}
 
 
-@app.post("/api/plugins/add-resolved")
-async def add_plugins_resolved(files: list[UploadFile] = File(...),
-                                mode: str = "skip"):
-    """带冲突解决模式的添加。mode: overwrite | skip | rename"""
+class AddPathsReq(BaseModel):
+    paths: list
+    mode: str = "probe"
+
+
+@app.post("/api/plugins/add-paths")
+async def add_plugins_paths(req: AddPathsReq):
+    """原生文件对话框拿到真实路径后直接添加（无需上传）。"""
     pm = state.get_pm()
     if pm is None:
         raise HTTPException(400, "未配置 D2RLoader 目录")
-    tmp_dir = os.path.join(_PARENT, ".tmp_upload")
-    os.makedirs(tmp_dir, exist_ok=True)
-    saved = []
-    for uf in files:
-        dest = os.path.join(tmp_dir, uf.filename)
-        with open(dest, "wb") as f:
-            f.write(await uf.read())
-        saved.append(dest)
+    valid = [p for p in req.paths if p and os.path.isfile(p)]
+    if not valid:
+        raise HTTPException(400, "没有有效的插件文件")
+    result, conflicts, candidates = _add_with_mode(pm, valid, req.mode)
+    return {"ok": True, "mode": req.mode, "result": result,
+            "conflicts": conflicts, "candidates": candidates}
 
-    def resolver(name):
-        return mode
 
-    result = pm.add_files(saved, conflict_resolver=resolver)
-    for p in saved:
-        try:
-            os.remove(p)
-        except Exception:
-            pass
-    return {"ok": True, "result": result}
+@app.get("/api/plugins/summaries")
+async def plugin_summaries():
+    """插件名的中文摘要（走当前翻译引擎，命中缓存即时返回）。"""
+    pm = state.get_pm()
+    if pm is None:
+        return {"summaries": {}}
+    names = []
+    for p in pm.scan():
+        stem = p.stem
+        for pre in ("d2rl-", "d2rl_"):
+            if stem.lower().startswith(pre):
+                stem = stem[len(pre):]
+                break
+        names.append((p.name, stem.replace("_", " ").replace("-", " ")))
+    texts = [t for _, t in names]
+    try:
+        results = state.translator.translate_batch(texts)
+    except EngineError as e:
+        return {"summaries": {}, "error": str(e)}
+    except Exception as e:
+        return {"summaries": {}, "error": f"{type(e).__name__}: {e}"}
+    out = {}
+    for name, src in names:
+        out[name] = results.get(src, "")
+    return {"summaries": out}
 
 
 @app.get("/api/plugins/configs")
@@ -543,6 +687,14 @@ async def validate_root(root: str):
 @app.websocket("/ws/translate")
 async def ws_translate(ws: WebSocket):
     await ws.accept()
+    loop = asyncio.get_running_loop()
+
+    async def send(payload):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            pass
+
     try:
         while True:
             msg = await ws.receive_json()
@@ -551,39 +703,66 @@ async def ws_translate(ws: WebSocket):
             engine = msg.get("engine")
             target = msg.get("target_lang")
             if not texts:
-                await ws.send_json({"type": "done", "results": {}})
+                await send({"type": "done", "results": {}})
                 continue
+
+            # 进度回调在翻译线程中触发，必须用主循环投递回 WebSocket
+            def on_progress(done, total):
+                asyncio.run_coroutine_threadsafe(
+                    send({"type": "progress", "done": done, "total": total}), loop)
+
             try:
-                def on_progress(done, total):
-                    asyncio.run_coroutine_threadsafe(
-                        ws.send_json({"type": "progress",
-                                      "done": done, "total": total}),
-                        asyncio.get_event_loop())
-                # 在线程中跑翻译（网络 IO 阻塞）
-                import concurrent.futures
-                loop = asyncio.get_event_loop()
-                with concurrent.futures.ThreadPoolExecutor() as pool:
-                    results = await loop.run_in_executor(
-                        pool,
-                        lambda: state.translator.translate_batch(
-                            texts, engine=engine, target=target,
-                            on_progress=on_progress))
-                # 把翻译结果存到 tab
-                if tab_id and tab_id in state.tabs:
-                    tab = state.tabs[tab_id]
-                    for item in msg.get("entries", []):
-                        kind = item.get("kind", "comment")
-                        idx = item.get("idx")
-                        src = item.get("text")
-                        if src and src in results:
-                            tab.translations[(kind, idx)] = results[src]
-                await ws.send_json({"type": "done", "results": results})
+                # 网络 IO 阻塞，放线程池执行，避免卡住事件循环
+                results = await asyncio.to_thread(
+                    lambda: state.translator.translate_batch(
+                        texts, engine=engine, target=target,
+                        on_progress=on_progress))
             except EngineError as e:
-                await ws.send_json({"type": "error", "msg": str(e)})
+                await send({"type": "error", "kind": "engine", "msg": str(e)})
+                continue
             except Exception as e:
-                await ws.send_json({"type": "error", "msg": str(e)})
+                await send({"type": "error", "kind": "unknown",
+                            "msg": f"{type(e).__name__}: {e}"})
+                continue
+
+            # 把翻译结果存到 tab，重新取页面数据时仍可命中
+            if tab_id and tab_id in state.tabs:
+                tab = state.tabs[tab_id]
+                for item in msg.get("entries", []):
+                    kind = item.get("kind", "comment")
+                    idx = item.get("idx")
+                    src = item.get("text")
+                    if src and src in results:
+                        tab.translations[(kind, idx)] = results[src]
+
+            await send({"type": "done", "results": results})
     except Exception:
         pass
+
+
+# ---- 客户端诊断日志 ----
+@app.post("/api/client-log")
+async def client_log(req: dict):
+    """接收前端上报的 JS 错误/加载状态。--noconsole 包体里没有控制台，
+    这是唯一能看到前端异常的通道。"""
+    try:
+        with open(CLIENT_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(req, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    return {"ok": True}
+
+
+@app.get("/api/meta")
+async def meta():
+    """运行环境元信息，供界面显示数据目录、排查配置丢失问题。"""
+    return {
+        "data_dir": app_paths.data_dir(),
+        "frozen": app_paths.is_frozen(),
+        "settings_path": SETTINGS_PATH,
+        "settings_exists": os.path.isfile(SETTINGS_PATH),
+        "cache_path": CACHE_PATH,
+    }
 
 
 # ---- 静态前端 ----

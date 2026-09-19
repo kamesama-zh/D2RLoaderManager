@@ -149,9 +149,13 @@ def test_validate_root():
 
 def test_static_index():
     r = client.get("/")
-    # 静态文件还没写，但 mount 应该在
-    assert r.status_code in (200, 404), r.status_code
-    ok("静态文件挂载（预期 404 因 index.html 尚未创建）")
+    assert r.status_code == 200, r.status_code
+    assert "<html" in r.text.lower(), "首页不是 HTML"
+    for path in ("/css/style.css", "/js/app.js", "/js/plugins.js", "/js/editor.js"):
+        rr = client.get(path)
+        assert rr.status_code == 200, f"{path} -> {rr.status_code}"
+        assert len(rr.text) > 500, f"{path} 内容过短（{len(rr.text)} 字节）"
+    ok("静态资源可访问（index.html + css + 3 个 js 均 200）")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>E2E</title></head>
+<body>
+<div id="out">running</div>
+<iframe id="f" src="/" style="width:1400px;height:900px;border:0"></iframe>
+<script>
+const log = [];
+const push = (k, v) => log.push(k + "=" + v);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const CFG = "H:\\gamess\\D2r3.29777\\d2rloader\\config\\ruffneckk-floating-damage.toml";
+
+document.getElementById("f").onload = () => setTimeout(run, 1800);
+
+async function run() {
+  try {
+    const f = document.getElementById("f");
+    const w = f.contentWindow, d = f.contentDocument;
+
+    push("meta_datadir", (await w.API.meta()).data_dir.slice(-20));
+    push("plugin_rows", d.querySelectorAll(".plugin-row").length);
+    push("plugin_switches", d.querySelectorAll(".plugin-row .switch").length);
+    push("stat_enabled", (d.querySelector(".plugin-stats") || {}).textContent ? 1 : 0);
+
+    // 设置入口：点侧栏设置按钮 → 弹窗应出现，含目录/引擎/密钥/运行模式字段
+    d.getElementById("btn-settings").click();
+    await sleep(400);
+    push("modal_open", d.getElementById("modal-overlay").style.display);
+    push("field_root", !!d.getElementById("set-root"));
+    push("field_engine", !!d.getElementById("set-engine"));
+    push("field_baidu", !!d.getElementById("set-baidu-appid"));
+    push("field_ai", !!d.getElementById("set-ai-model"));
+    push("field_browser", !!d.getElementById("set-browser"));
+    push("root_hint", (d.getElementById("set-root-hint").textContent || "").slice(0, 12));
+    push("datadir_shown", (d.getElementById("set-datadir").textContent || "").indexOf("数据目录") === 0);
+    d.getElementById("set-root").value = "Z:\\not\\exists\\d2rloader";
+    await w.Settings.validate("Z:\\not\\exists\\d2rloader");
+    push("invalid_hint", d.getElementById("set-root-hint").className);
+    w.closeModal();
+
+    // 顶部菜单栏（PRD §2）
+    const mb = d.getElementById("menubar");
+    push("menubar_present", !!mb);
+    push("menubar_top", !!mb && mb.getBoundingClientRect().top < 5);
+    const btns = Array.from(d.querySelectorAll("#menubar .menu-btn")).map(b => b.textContent.trim());
+    push("menu_items", ["文件", "工具", "设置"].every(t => btns.indexOf(t) >= 0) ? btns.join("/") : "MISSING:" + btns.join("/"));
+    d.querySelector("#menubar .menu-btn").click();
+    await sleep(250);
+    push("menu_dropdown_open", !!d.querySelector(".menu.open .menu-drop"));
+    push("menu_has_save_as", d.querySelector(".menu.open .menu-drop").textContent.indexOf("另存为") >= 0);
+    d.querySelector(".menu.open .menu-btn").click();
+    await sleep(200);
+    push("menu_dropdown_closed", !d.querySelector(".menu.open"));
+    // 状态栏应为底部通栏（此前 flex 方向错，被挤成右侧竖条）
+    push("statusbar_full_width", d.getElementById("statusbar").getBoundingClientRect().width > 800);
+
+    // 打开真实配置文件
+    await w.openFile(CFG);
+    await sleep(900);
+    push("cards", d.querySelectorAll(".entry-card").length);
+    push("entry_switches", d.querySelectorAll(".entry-card .switch").length);
+    push("bool_off_cards", d.querySelectorAll(".entry-card.bool-off").length);
+    push("color_swatches", d.querySelectorAll(".color-swatch").length);
+    push("array_inputs", d.querySelectorAll(".array-inputs input").length);
+    push("range_hints", d.querySelectorAll(".range-hint").length);
+    push("translate_buttons", d.querySelectorAll("#editor-scroll .btn.sm").length);
+    push("groups", d.querySelectorAll(".group-section").length);
+    push("toolbar_translate_all", !!d.getElementById("btn-translate-all"));
+    push("toolbar_writeback_all", !!d.getElementById("btn-writeback-all"));
+    push("status_engine", d.getElementById("status-engine").textContent);
+
+    // 写回保护：无翻译时应拒绝并提示，不能写入错误内容
+    const wb = d.querySelector(".entry-card .btn-icon");
+    wb.click();
+    await sleep(300);
+    const toasts = Array.from(d.querySelectorAll("#toast-box .toast")).map(t => t.textContent);
+    push("writeback_guard", toasts.some(t => t.indexOf("请先翻译") >= 0));
+
+    // 编辑器写操作的根依赖：currentData 必须带 tab_id
+    push("tab_id_present", !!(w.Editor.currentData && w.Editor.currentData.tab_id));
+
+    // 数组值改动必须落库（失焦提交）
+    const inp = d.querySelector(".array-inputs input");
+    inp.value = "0.50";
+    inp.dispatchEvent(new w.Event("input", {bubbles: true}));
+    inp.dispatchEvent(new w.Event("blur", {bubbles: true}));
+    await sleep(700);
+    let data = await w.API.getTab(w.App.currentTab);
+    let hit = false;
+    data.data.groups.forEach(g => g.entries.forEach(e => {
+      if (e.vtype === "array" && e.items[0] === "0.50") hit = true;
+    }));
+    push("array_committed", hit);
+
+    // 第二类写操作（bool 开关）也必须落库，证明整条写路径可用
+    const sw = d.querySelector(".entry-card .switch");
+    const beforeOn = sw.classList.contains("on");
+    const idx0 = parseInt(sw.closest(".entry-card").dataset.idx, 10);
+    sw.click();
+    await sleep(500);
+    data = await w.API.getTab(w.App.currentTab);
+    let boolFound = false;
+    data.data.groups.forEach(g => g.entries.forEach(e => {
+      if (e.idx === idx0) {
+        const on = ["true", "yes", "on"].includes(String(e.value).toLowerCase());
+        boolFound = (on !== beforeOn);
+      }
+    }));
+    push("bool_committed", boolFound);
+    push("edit_failed_toast", Array.from(d.querySelectorAll("#toast-box .toast"))
+      .some(t => t.textContent.indexOf("失败") >= 0));
+
+    // 搜索过滤
+    const s = d.getElementById("editor-search");
+    s.value = "text_size";
+    s.dispatchEvent(new w.Event("input", {bubbles: true}));
+    await sleep(300);
+    push("search_cards", d.querySelectorAll(".entry-card").length);
+
+    // 另存为：工具栏入口 + 真实落盘
+    const tb = d.querySelector("#page-editor .toolbar");
+    push("toolbar_save_as", !!tb && tb.textContent.indexOf("另存为") >= 0);
+    const saPath = "C:\\Users\\Administrator\\AppData\\Local\\Temp\\cv_e2e_saveas.toml";
+    const sa = await w.API.saveAs(w.App.currentTab, saPath);
+    push("save_as_ok", !!(sa && sa.ok));
+    push("save_as_name", sa && sa.name);
+    push("save_as_path_switched", !!(sa && sa.path === saPath));
+
+    // 调色盘：应用内弹窗，色值双向换算必须正确且能落库
+    push("hex_to_items", w.Editor.hexToItems("#ff0000").join(","));
+    push("items_to_hex", w.Editor.itemsToHex(["1.00", "0.50", "0.00"]));
+    const colorIdx = (() => {
+      for (const g of w.Editor.currentData.data.groups)
+        for (const e of g.entries)
+          if (e.vtype === "array" && e.items.length >= 3) return e.idx;
+      return null;
+    })();
+    push("color_entry_found", colorIdx !== null);
+    w.Editor.pickColor(colorIdx);
+    await sleep(250);
+    push("palette_modal", !!d.getElementById("palette"));
+    push("palette_swatches", d.querySelectorAll("#palette .swatch-btn").length);
+    const pick = d.querySelectorAll("#palette .swatch-btn")[3];   // #00ff00
+    pick.click();
+    await sleep(150);
+    push("palette_hex_synced", d.getElementById("pick-hex").value);
+    await w.Editor.applyColor(colorIdx);
+    await sleep(600);
+    push("palette_modal_closed", d.getElementById("modal-overlay").style.display === "none");
+    let colorHit = false;
+    const after = await w.API.getTab(w.App.currentTab);
+    after.data.groups.forEach(g => g.entries.forEach(e => {
+      if (e.idx === colorIdx && e.items[0] === "0.00" && e.items[1] === "1.00" && e.items[2] === "0.00")
+        colorHit = true;
+    }));
+    push("color_committed", colorHit);
+
+    // 非法色值必须被拒
+    w.Editor.pickColor(colorIdx);
+    await sleep(200);
+    d.getElementById("pick-hex").value = "not-a-color";
+    await w.Editor.applyColor(colorIdx);
+    await sleep(300);
+    const badToast = Array.from(d.querySelectorAll("#toast-box .toast"))
+      .some(t => t.textContent.indexOf("#RRGGBB") >= 0);
+    push("bad_color_rejected", badToast);
+    w.closeModal();
+
+    push("done", 1);
+  } catch (e) {
+    push("EXCEPTION", e && e.message ? e.message : String(e));
+  }
+  document.getElementById("out").textContent = "RESULT||" + log.join("||");
+}
+</script>
+</body>
+</html>

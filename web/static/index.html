@@ -5,9 +5,79 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ConfigView</title>
   <link rel="stylesheet" href="/css/style.css">
+  <script>
+  // 客户端诊断：--noconsole 包体无控制台，JS 异常只能回传服务端落盘
+  (function () {
+    function report(d) {
+      try {
+        var x = new XMLHttpRequest();
+        x.open("POST", "/api/client-log", true);
+        x.setRequestHeader("Content-Type", "application/json");
+        x.send(JSON.stringify(d));
+      } catch (e) {}
+    }
+    window.addEventListener("error", function (ev) {
+      report({kind: "error", msg: String(ev.message), src: String(ev.filename),
+              line: ev.lineno, col: ev.colno, ua: navigator.userAgent});
+    });
+    window.addEventListener("unhandledrejection", function (ev) {
+      var r = ev.reason;
+      report({kind: "reject", msg: String(r && r.message || r), ua: navigator.userAgent});
+    });
+    window.addEventListener("load", function () {
+      setTimeout(function () {
+        var p = document.getElementById("page-plugins");
+        var e = document.getElementById("page-editor");
+        report({kind: "ready", ua: navigator.userAgent,
+                inline: navigator.userAgent.indexOf("Trident") >= 0 || !!window.MSInputMethodContext,
+                hasApp: typeof window.App, hasPlugins: typeof window.Plugins,
+                hasEditor: typeof window.Editor, hasSettings: typeof window.Settings,
+                pluginsLen: p ? p.innerHTML.length : -1,
+                editorLen: e ? e.innerHTML.length : -1,
+                bodyH: document.body.clientHeight});
+      }, 1500);
+    });
+  })();
+  </script>
 </head>
 <body>
   <div id="app">
+    <!-- 顶部菜单栏 -->
+    <header id="menubar">
+      <span class="menu-brand">ConfigView</span>
+
+      <div class="menu" data-menu="file">
+        <button class="menu-btn" onclick="toggleMenu(event, 'file')">文件</button>
+        <div class="menu-drop" id="menu-file">
+          <button onclick="menuAction('open')">打开配置文件…<span class="kbd">Ctrl+O</span></button>
+          <button onclick="menuAction('save')">保存<span class="kbd">Ctrl+S</span></button>
+          <button onclick="menuAction('save-as')">另存为…<span class="kbd">Ctrl+Shift+S</span></button>
+          <button onclick="menuAction('close-tab')">关闭当前标签</button>
+          <div class="menu-sep"></div>
+          <button onclick="menuAction('quit')">退出</button>
+        </div>
+      </div>
+
+      <div class="menu" data-menu="tools">
+        <button class="menu-btn" onclick="toggleMenu(event, 'tools')">工具</button>
+        <div class="menu-drop" id="menu-tools">
+          <button onclick="menuAction('translate-all')">翻译当前文件<span class="kbd">F5</span></button>
+          <button onclick="menuAction('writeback-all')">写回全部选项名</button>
+          <div class="menu-sep"></div>
+          <button onclick="menuAction('clear-cache')">清空翻译缓存</button>
+          <button onclick="menuAction('reload-plugins')">重新扫描插件</button>
+        </div>
+      </div>
+
+      <div class="menu">
+        <button class="menu-btn" onclick="menuAction('settings')">设置</button>
+      </div>
+
+      <span class="menu-spacer"></span>
+      <span class="menu-hint" id="menu-hint"></span>
+    </header>
+
+    <div id="app-body">
     <!-- 左导航 -->
     <nav id="sidebar">
       <div class="sidebar-header">
@@ -29,10 +99,20 @@
         </button>
       </div>
       <div class="nav-divider"></div>
-      <div class="nav-section-label">已打开</div>
+      <div class="nav-section-label">
+        <span>已打开</span>
+        <button class="btn-mini" id="btn-open-file" title="打开配置文件 (Ctrl+O)">＋ 打开</button>
+      </div>
       <div id="tab-list" class="tab-list"></div>
       <div class="sidebar-footer">
         <div class="root-display" id="root-display">未配置 D2RLoader 目录</div>
+        <button class="btn settings-btn" id="btn-settings" title="设置 (Ctrl+,)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          设置
+        </button>
       </div>
     </nav>
 
@@ -43,6 +123,7 @@
       <!-- 配置编辑页 -->
       <div id="page-editor" class="page"></div>
     </main>
+    </div><!-- /#app-body -->
 
     <!-- 状态栏 -->
     <footer id="statusbar">
@@ -51,6 +132,8 @@
       <span id="status-fmt">—</span>
       <span class="status-sep">|</span>
       <span id="status-count">0 项</span>
+      <span class="status-sep">|</span>
+      <span id="status-engine">百度翻译</span>
       <span class="status-right">
         <span id="status-translate"></span>
         <span id="status-modified"></span>

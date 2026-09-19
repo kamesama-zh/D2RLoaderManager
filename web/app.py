@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """ConfigView WebUI 入口：pywebview 嵌入式 WebView2 或浏览器打开。
-启动 FastAPI 后端 → 创建桌面窗口 / 打开浏览器。"""
+启动 FastAPI 后端 → 创建桌面窗口 / 打开浏览器。
+
+原生能力（文件/目录选择）通过 pywebview js_api 暴露给前端：
+`window.pywebview.api.pick_config_file()` 等。浏览器模式下该 API 不存在，
+前端自动降级为"粘贴路径"输入。
+"""
 import json
 import os
 import sys
@@ -14,9 +19,12 @@ if _PARENT not in sys.path:
     sys.path.insert(0, _PARENT)
 
 import uvicorn  # noqa: E402
-from web.api import app as api_app  # noqa: E402
+from web.api import app as api_app, state as api_state  # noqa: E402
+from configview import paths as app_paths  # noqa: E402
 
-SETTINGS_PATH = os.path.join(_PARENT, "settings.json")
+SETTINGS_PATH = app_paths.data_path("settings.json")
+CRASH_LOG = app_paths.data_path("crash.log")
+
 DEFAULT_SETTINGS = {
     "engine": "baidu", "target_lang": "zh",
     "baidu_appid": "", "baidu_secret": "",
@@ -25,12 +33,13 @@ DEFAULT_SETTINGS = {
     "use_browser": False,
 }
 
+CONFIG_FILTERS = ("配置文件 (*.toml;*.cfg;*.config;*.ini;*.conf)", "所有文件 (*.*)")
+
 
 def load_settings():
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-            return {**DEFAULT_SETTINGS, **loaded}
+            return {**DEFAULT_SETTINGS, **json.load(f)}
     except Exception:
         return dict(DEFAULT_SETTINGS)
 
@@ -47,6 +56,97 @@ def find_free_port(start=17260, end=17300):
     return start
 
 
+class NativeApi:
+    """暴露给前端的原生对话框能力。方法名即 JS 端 `pywebview.api.<name>`。"""
+
+    def __init__(self):
+        self._window = None
+
+    def attach(self, window):
+        self._window = window
+
+    def _dialog(self, kind, **kw):
+        import webview
+        if self._window is None:
+            return None
+        return self._window.create_file_dialog(kind, **kw)
+
+    def pick_config_file(self):
+        """选择要编辑的配置文件，返回绝对路径字符串或 None。"""
+        import webview
+        res = self._dialog(webview.OPEN_DIALOG, allow_multiple=False,
+                           file_types=CONFIG_FILTERS)
+        if not res:
+            return None
+        return res[0] if isinstance(res, (list, tuple)) else res
+
+    def pick_folder(self):
+        """选择目录（D2RLoader 根目录），返回绝对路径字符串或 None。"""
+        import webview
+        res = self._dialog(webview.FOLDER_DIALOG)
+        if not res:
+            return None
+        return res[0] if isinstance(res, (list, tuple)) else res
+
+    def pick_plugin_files(self):
+        """选择要添加的插件文件（.dll/.mpq/.zip），返回路径列表。"""
+        import webview
+        res = self._dialog(
+            webview.OPEN_DIALOG, allow_multiple=True,
+            file_types=("插件文件 (*.dll;*.mpq;*.zip)", "所有文件 (*.*)"))
+        if not res:
+            return []
+        return list(res) if isinstance(res, (list, tuple)) else [res]
+
+    def pick_save_path(self, default_name=""):
+        """另存为：返回目标文件绝对路径或 None。"""
+        import webview
+        res = self._dialog(webview.SAVE_DIALOG, save_filename=default_name,
+                           file_types=CONFIG_FILTERS)
+        if not res:
+            return None
+        return res[0] if isinstance(res, (list, tuple)) else res
+
+    def quit(self):
+        """菜单「退出」：由前端确认未保存后调用，优雅关窗。"""
+        if self._window is not None:
+            self._window.destroy()
+        return True
+
+    def env(self):
+        """告知前端当前是否具备原生能力，以及数据目录位置。"""
+        return {
+            "native": True,
+            "data_dir": app_paths.data_dir(),
+            "frozen": app_paths.is_frozen(),
+            "frozen_executable": sys.executable if app_paths.is_frozen() else None,
+        }
+
+    def has_unsaved(self):
+        """供窗口关闭前询问用：是否存在未保存修改的标签页。"""
+        try:
+            return any(t.modified for t in api_state.tabs.values())
+        except Exception:
+            return False
+
+
+def _start_server(port):
+    server = uvicorn.Server(uvicorn.Config(
+        api_app, host="127.0.0.1", port=port,
+        log_level="warning", access_log=False,
+        log_config=None,
+    ))
+    threading.Thread(target=server.run, daemon=True).start()
+    import urllib.request
+    for _ in range(80):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=0.5)
+            return server
+        except Exception:
+            time.sleep(0.1)
+    return server
+
+
 def main():
     # PyInstaller --noconsole 打包后 sys.stdout/stderr 为 None，
     # uvicorn 日志 formatter 访问 .isatty() 会崩溃。重定向到空设备兜底。
@@ -58,58 +158,59 @@ def main():
     settings = load_settings()
     port = find_free_port()
     url = f"http://127.0.0.1:{port}"
+    server = _start_server(port)
 
-    # 启动 uvicorn 后台线程（log_config=None 跳过日志 dictConfig，双保险）
-    server = uvicorn.Server(uvicorn.Config(
-        api_app, host="127.0.0.1", port=port,
-        log_level="warning", access_log=False,
-        log_config=None,
-    ))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-
-    # 等待服务就绪
-    import urllib.request
-    for _ in range(50):
-        try:
-            urllib.request.urlopen(url, timeout=0.5)
-            break
-        except Exception:
-            time.sleep(0.1)
-
-    use_browser = settings.get("use_browser", False)
-    if use_browser:
+    if settings.get("use_browser", False):
         webbrowser.open(url)
-        # 保持进程运行
         print(f"ConfigView 已在浏览器打开: {url}")
         try:
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
             pass
-    else:
-        import webview
-        webview.create_window(
-            "ConfigView",
-            url,
-            width=1200,
-            height=800,
-            min_size=(800, 500),
-            text_select=True,
-        )
-        webview.start()
-        # 窗口关闭后退出
-        server.should_exit = True
+        return
+
+    import webview
+    native = NativeApi()
+    window = webview.create_window(
+        "ConfigView",
+        url,
+        width=1280,
+        height=860,
+        min_size=(900, 600),
+        text_select=True,
+        js_api=native,
+    )
+    native.attach(window)
+
+    def on_closing():
+        """有未保存修改时拦一次窗口关闭，由前端弹确认框。"""
+        try:
+            if not native.has_unsaved():
+                return True
+            keep = window.evaluate_js(
+                "confirm('有未保存的修改，确定退出吗？\\n选择“取消”返回程序保存。')")
+            return bool(keep)
+        except Exception:
+            return True
+
+    try:
+        window.events.closing += on_closing
+    except Exception:
+        pass
+
+    webview.start()
+    server.should_exit = True
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception:
-        # --noconsole 下无控制台，崩溃信息写入日志文件便于排查
+        # --noconsole 下无控制台，崩溃信息写入持久目录便于排查
         import traceback
         try:
-            with open(os.path.join(_PARENT, "crash.log"), "a", encoding="utf-8") as f:
+            with open(CRASH_LOG, "a", encoding="utf-8") as f:
                 f.write("=" * 60 + "\n" + traceback.format_exc() + "\n")
         except Exception:
             pass

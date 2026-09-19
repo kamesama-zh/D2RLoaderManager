@@ -1,15 +1,31 @@
 // ===== 配置编辑页 =====
+// 应用内调色板色值（避免依赖系统级 <input type=color> 对话框）
+const COLOR_PALETTE = [
+  "#ff0000", "#ff7f00", "#ffff00", "#00ff00", "#00ffff", "#0000ff",
+  "#7f00ff", "#ff00ff", "#ffffff", "#c0c0c0", "#808080", "#000000",
+];
+
 const Editor = {
   currentData: null,
   searchFilter: "",
+  ws: null,
+  translateFailed: false,   // 引擎故障时只提示一次，避免刷屏
+  dirtyArrays: new Set(),   // 已改动未落库的数组行索引
 
   render(tabData) {
     this.currentData = tabData;
+    this.dirtyArrays.clear();   // 重新渲染 = DOM 与后端一致，清空待提交标记
     const data = tabData.data;
     const page = document.getElementById("page-editor");
 
     if (!data || !data.groups) {
-      page.innerHTML = `<div class="empty-state"><div class="icon">📄</div><div class="title">未打开配置文件</div></div>`;
+      page.innerHTML = `
+        <div class="empty-state">
+          <div class="icon">📄</div>
+          <div class="title">未打开配置文件</div>
+          <div class="desc">从插件列表点「配置」，或直接打开一个配置文件</div>
+          <button class="btn primary" onclick="openFileViaPicker()">打开配置文件</button>
+        </div>`;
       return;
     }
 
@@ -17,10 +33,11 @@ const Editor = {
       <div class="toolbar">
         <div class="search-box">
           <span>🔍</span>
-          <input type="text" id="editor-search" placeholder="搜索选项/注释/值..." value="${this.searchFilter}">
+          <input type="text" id="editor-search" placeholder="搜索选项/注释/值..." value="${this.esc(this.searchFilter)}">
         </div>
         <button class="btn" onclick="undoCurrent()">↶ 撤销</button>
         <button class="btn primary" onclick="saveCurrent()">💾 保存</button>
+        <button class="btn" onclick="saveAsCurrent()" title="另存为 (Ctrl+Shift+S)">📄 另存为</button>
         <div class="spacer"></div>
         <button class="btn" id="btn-translate-all">🌐 翻译全部</button>
         <button class="btn" id="btn-writeback-all">📝 写回全部</button>
@@ -60,11 +77,11 @@ const Editor = {
       </div>`;
       html += `<div class="group-entries">`;
 
-      for (const e of entries) {
-        html += this.renderEntry(e);
-      }
+      for (const e of entries) html += this.renderEntry(e);
 
-      html += `<div class="add-entry-hint" onclick="Editor.addEntry(${group.entries.length > 0 ? group.entries[group.entries.length-1].idx + 1 : 0})">＋ 在此组新增选项</div>`;
+      const lastIdx = group.entries.length
+        ? group.entries[group.entries.length - 1].idx + 1 : 0;
+      html += `<div class="add-entry-hint" onclick="Editor.addEntry(${lastIdx})">＋ 在此组新增选项</div>`;
       html += `</div></div>`;
     }
     scroll.innerHTML = html;
@@ -75,53 +92,57 @@ const Editor = {
     let controls = "";
 
     if (e.vtype === "bool") {
-      const isOn = ["true", "yes", "on"].includes(e.value.toLowerCase());
+      const isOn = ["true", "yes", "on"].includes(String(e.value).toLowerCase());
       cardClass += isOn ? " bool-on" : " bool-off";
-      controls = `<div class="switch ${isOn ? "on" : ""}" onclick="Editor.toggleBool(${e.idx})">
-        <div class="knob"></div>
-      </div>`;
+      controls = `<div class="switch ${isOn ? "on" : ""}" title="点击切换"
+        onclick="Editor.toggleBool(${e.idx})"><div class="knob"></div></div>`;
     } else if (e.vtype === "number") {
       const range = e.range;
-      const rangeHint = range ? `<span class="range-hint">${range[0]}~${range[1]}</span>` : "";
-      controls = `<input type="text" class="input-num" value="${this.esc(e.value)}"
-        oninput="Editor.validateNum(this, ${e.idx}, ${range ? `[${range[0]},${range[1]}]` : "null"})"
-        onblur="Editor.commitNum(this, ${e.idx})">
-        ${rangeHint}`;
+      const rangeHint = range ? `<span class="range-hint">范围 ${range[0]}~${range[1]}</span>` : "";
+      const rangeArg = range ? `[${range[0]},${range[1]}]` : "null";
+      controls = `<div class="num-wrap">
+        <input type="text" class="input-num" value="${this.esc(e.value)}"
+          oninput="Editor.validateNum(this, ${rangeArg})"
+          onblur="Editor.commitNum(this, ${e.idx})"
+          onkeydown="if(event.key==='Enter')this.blur()">
+        <span class="num-hint">需为数字</span>
+      </div>${rangeHint}`;
     } else if (e.vtype === "array") {
       const isColor = e.items.length >= 3 && e.items.length <= 4 &&
         e.items.every(v => {
           const n = parseFloat(v);
           return !isNaN(n) && n >= 0 && n <= 1;
         });
-      if (isColor) {
-        const color = this.itemsToColor(e.items);
-        controls = `<div class="array-inputs">
-          ${e.items.map((v, i) => `<input type="text" class="input-num" value="${v}"
-            oninput="Editor.updateArrayItem(this, ${e.idx}, ${i})" style="width:48px">`).join("")}
-          <div class="color-swatch" style="background:${color}"
-            onclick="Editor.pickColor(${e.idx})" title="点击打开调色盘"></div>
-        </div>`;
-      } else {
-        controls = `<div class="array-inputs">
-          ${e.items.map((v, i) => `<input type="text" class="input-num" value="${v}"
-            oninput="Editor.updateArrayItem(this, ${e.idx}, ${i})" style="width:60px">`).join("")}
-        </div>`;
-      }
+      const color = isColor ? this.itemsToColor(e.items) : null;
+      controls = `<div class="array-inputs">
+        ${e.items.map((v, i) => `<input type="text" class="input-num" value="${this.esc(v)}"
+          oninput="Editor.arrayInput(this, ${e.idx}, ${i})"
+          onblur="Editor.commitArray(${e.idx})"
+          onkeydown="if(event.key==='Enter')this.blur()" style="width:${isColor ? 48 : 62}px">`).join("")}
+        ${isColor ? `<div class="color-swatch" style="background:${color}"
+          onclick="Editor.pickColor(${e.idx})" title="点击打开调色盘"></div>` : ""}
+      </div>`;
     } else {
-      // string
       controls = `<input type="text" class="input-str" value="${this.esc(e.value)}"
-        onblur="Editor.commitStr(this, ${e.idx})">`;
+        onblur="Editor.commitStr(this, ${e.idx})"
+        onkeydown="if(event.key==='Enter')this.blur()">`;
     }
 
     let commentHtml = "";
     if (e.comment) {
-      commentHtml += `<div class="entry-comment">${this.esc(e.comment)} <button class="btn sm" style="margin-left:4px" onclick="Editor.translateOne('comment', ${e.idx})">译</button></div>`;
+      commentHtml += `<div class="entry-comment">
+        <span>${this.esc(e.comment)}</span>
+        <button class="btn sm" onclick="Editor.translateOne('comment', ${e.idx})">译</button>
+      </div>`;
     }
     if (e.tr_comment) {
       commentHtml += `<div class="entry-translation">${this.esc(e.tr_comment)}</div>`;
     }
 
-    let keyHtml = `<div class="entry-key">${this.esc(e.key)}</div>`;
+    let keyHtml = `<div class="entry-key-row">
+      <span class="entry-key">${this.esc(e.key)}</span>
+      <button class="btn sm" title="翻译选项名" onclick="Editor.translateOne('key', ${e.idx})">译</button>
+    </div>`;
     if (e.tr_key) {
       keyHtml += `<div class="entry-key-translation">${this.esc(e.tr_key)}</div>`;
     }
@@ -132,7 +153,7 @@ const Editor = {
         ${keyHtml}
         <div class="entry-controls">${controls}</div>
         <div class="entry-actions">
-          <button class="btn-icon" onclick="Editor.writeback(${e.idx})" title="写回翻译">📝</button>
+          <button class="btn-icon" onclick="Editor.writeback(${e.idx})" title="写回选项名翻译">📝</button>
           <button class="btn-icon" onclick="Editor.editEntry(${e.idx})" title="编辑">✏</button>
           <button class="btn-icon" onclick="Editor.deleteEntry(${e.idx})" title="删除">🗑</button>
         </div>
@@ -155,8 +176,29 @@ const Editor = {
     return `rgba(${r},${g},${b},${a})`;
   },
 
+  // 0~1 浮点数组 → #RRGGBB（纯函数，便于确定化验证）
+  itemsToHex(items) {
+    if (!items || items.length < 3) return "#000000";
+    return "#" + [0, 1, 2].map(i => {
+      let n = Math.round(parseFloat(items[i]) * 255);
+      if (isNaN(n)) n = 0;
+      n = Math.max(0, Math.min(255, n));
+      return n.toString(16).padStart(2, "0");
+    }).join("");
+  },
+
+  // #RRGGBB → 0~1 浮点数组（保留两位小数，与配置文件里的写法一致）
+  hexToItems(hex) {
+    return [1, 3, 5].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(2));
+  },
+
   toggleGroup(header) {
     header.parentElement.classList.toggle("collapsed");
+  },
+
+  entry(idx) {
+    if (!this.currentData) return null;
+    return this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx) || null;
   },
 
   bindToolbar() {
@@ -171,94 +213,164 @@ const Editor = {
     document.getElementById("btn-writeback-all")?.addEventListener("click", () => this.writebackAll());
   },
 
-  // ---- 布尔切换 ----
-  async toggleBool(idx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
-    if (!e) return;
-    const newVal = ["true", "yes", "on"].includes(e.value.toLowerCase()) ? "false" : "true";
-    await API.updateEntry(this.currentData.tab_id, idx, newVal);
-    e.value = newVal;
-    this.rerender();
-  },
-
-  // ---- 数值校验 ----
-  validateNum(input, idx, range) {
-    const v = input.value.trim();
-    if (v === "" || isNaN(parseFloat(v))) {
-      input.classList.add("invalid");
-      input.classList.remove("warn");
-    } else {
-      input.classList.remove("invalid");
-      if (range) {
-        const n = parseFloat(v);
-        if (n < range[0] || n > range[1]) input.classList.add("warn");
-        else input.classList.remove("warn");
-      }
-    }
-  },
-
-  async commitNum(input, idx) {
-    if (input.classList.contains("invalid")) return;
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
-    if (e && e.value !== input.value) {
-      await API.updateEntry(this.currentData.tab_id, idx, input.value);
-      e.value = input.value;
-      App.tabs.get(this.currentData.tab_id).modified = true;
-      renderTabList();
-      updateStatus();
-    }
-  },
-
-  async commitStr(input, idx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
-    if (e && e.value !== input.value) {
-      await API.updateEntry(this.currentData.tab_id, idx, input.value);
-      e.value = input.value;
-      App.tabs.get(this.currentData.tab_id).modified = true;
-      renderTabList();
-      updateStatus();
-    }
-  },
-
-  async updateArrayItem(input, idx, itemIdx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
-    if (!e) return;
-    e.items[itemIdx] = input.value;
-    // 更新色块
-    if (e.items.length >= 3) {
-      const swatch = input.parentElement.querySelector(".color-swatch");
-      if (swatch) swatch.style.background = this.itemsToColor(e.items);
-    }
-  },
-
-  async commitArray(idx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
-    if (!e) return;
-    await API.updateEntry(this.currentData.tab_id, idx, null, e.items);
-    App.tabs.get(this.currentData.tab_id).modified = true;
+  markModified() {
+    App.tabs.get(App.currentTab).modified = true;
     renderTabList();
     updateStatus();
   },
 
-  // ---- 调色盘 ----
-  pickColor(idx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
-    if (!e || e.items.length < 3) return;
-    const r = Math.round(parseFloat(e.items[0]) * 255);
-    const g = Math.round(parseFloat(e.items[1]) * 255);
-    const b = Math.round(parseFloat(e.items[2]) * 255);
-    const input = document.createElement("input");
-    input.type = "color";
-    input.value = "#" + [r, g, b].map(x => x.toString(16).padStart(2, "0")).join("");
-    input.addEventListener("input", async () => {
-      const hex = input.value;
-      e.items[0] = (parseInt(hex.slice(1, 3), 16) / 255).toFixed(2);
-      e.items[1] = (parseInt(hex.slice(3, 5), 16) / 255).toFixed(2);
-      e.items[2] = (parseInt(hex.slice(5, 7), 16) / 255).toFixed(2);
-      await this.commitArray(idx);
+  // ---- 布尔切换 ----
+  async toggleBool(idx) {
+    const e = this.entry(idx);
+    if (!e) return;
+    const newVal = ["true", "yes", "on"].includes(String(e.value).toLowerCase()) ? "false" : "true";
+    try {
+      await API.updateEntry(this.currentData.tab_id, idx, newVal);
+      e.value = newVal;
+      this.markModified();
       this.rerender();
+    } catch (err) { toast("修改失败：" + errText(err), "error"); }
+  },
+
+  // ---- 数值校验 ----
+  validateNum(input, range) {
+    const v = input.value.trim();
+    const hint = input.parentElement.querySelector(".num-hint");
+    const bad = v === "" || isNaN(parseFloat(v));
+    input.classList.toggle("invalid", bad);
+    if (hint) hint.style.display = bad ? "inline" : "none";
+    input.classList.remove("warn");
+    if (!bad && range) {
+      const n = parseFloat(v);
+      if (n < range[0] || n > range[1]) input.classList.add("warn");
+    }
+    return !bad;
+  },
+
+  async commitNum(input, idx) {
+    if (input.classList.contains("invalid")) return;
+    const e = this.entry(idx);
+    if (e && e.value !== input.value) {
+      try {
+        await API.updateEntry(this.currentData.tab_id, idx, input.value);
+        e.value = input.value;
+        this.markModified();
+      } catch (err) {
+        input.value = e.value;
+        toast("保存数值失败：" + errText(err), "error");
+      }
+    }
+  },
+
+  async commitStr(input, idx) {
+    const e = this.entry(idx);
+    if (e && e.value !== input.value) {
+      try {
+        await API.updateEntry(this.currentData.tab_id, idx, input.value);
+        e.value = input.value;
+        this.markModified();
+      } catch (err) {
+        input.value = e.value;
+        toast("保存失败：" + errText(err), "error");
+      }
+    }
+  },
+
+  // 数组：oninput 只更新内存与色块，失焦/回车才落库
+  arrayInput(input, idx, itemIdx) {
+    const e = this.entry(idx);
+    if (!e) return;
+    const v = input.value.trim();
+    const bad = v === "" || isNaN(parseFloat(v));
+    input.classList.toggle("invalid", bad);
+    if (bad) return;
+    e.items[itemIdx] = v;
+    this.dirtyArrays.add(idx);      // 标记待提交
+    const swatch = input.parentElement.querySelector(".color-swatch");
+    if (swatch && e.items.length >= 3) swatch.style.background = this.itemsToColor(e.items);
+  },
+
+  async commitArray(idx) {
+    const e = this.entry(idx);
+    if (!e) return;
+    const card = document.querySelector(`.entry-card[data-idx="${idx}"]`);
+    const inputs = card ? Array.from(card.querySelectorAll(".array-inputs input")) : [];
+    if (inputs.some(i => i.classList.contains("invalid"))) {
+      toast("数组里还有非法数字，未保存", "error");
+      return;
+    }
+    if (!this.dirtyArrays.has(idx)) return;   // 没改过就不提交
+    const items = inputs.length ? inputs.map(i => i.value.trim()) : e.items;
+    try {
+      await API.updateEntry(this.currentData.tab_id, idx, null, items);
+      e.items = items;
+      this.dirtyArrays.delete(idx);
+      this.markModified();
+    } catch (err) { toast("保存数组失败：" + errText(err), "error"); }
+  },
+
+  // ---- 调色盘（应用内，不依赖系统对话框，浏览器模式同样可用）----
+  // 应用内调色板：色块 + 自定义取色 + #RRGGBB 输入，全部可确定化验证
+  pickColor(idx) {
+    const e = this.entry(idx);
+    if (!e || e.items.length < 3) return;
+    const cur = this.itemsToHex(e.items);
+    showModal(`
+      <div class="modal-title">选择颜色</div>
+      <div class="modal-body">
+        <div class="palette" id="palette">
+          ${COLOR_PALETTE.map(c => `<button type="button" class="swatch-btn"
+            data-color="${c}" style="background:${c}" title="${c}"></button>`).join("")}
+        </div>
+        <div class="field-row">
+          <label>自定义</label>
+          <input type="color" id="pick-custom" value="${cur}">
+          <input type="text" id="pick-hex" class="input-str" style="width:110px"
+                 value="${cur}" placeholder="#RRGGBB">
+        </div>
+        <div class="pick-preview" id="pick-preview" style="background:${cur}">预览</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn primary" onclick="Editor.applyColor(${idx})">应用</button>
+      </div>
+    `);
+    const sync = (hex) => {
+      document.getElementById("pick-hex").value = hex;
+      document.getElementById("pick-custom").value = hex;
+      document.getElementById("pick-preview").style.background = hex;
+    };
+    document.querySelectorAll("#palette .swatch-btn").forEach(b =>
+      b.addEventListener("click", () => sync(b.dataset.color)));
+    document.getElementById("pick-custom").addEventListener("input", ev => sync(ev.target.value));
+    document.getElementById("pick-hex").addEventListener("input", ev => {
+      const v = ev.target.value.trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+        document.getElementById("pick-preview").style.background = v;
+        document.getElementById("pick-custom").value = v;
+      }
     });
-    input.click();
+  },
+
+  async applyColor(idx) {
+    const e = this.entry(idx);
+    if (!e) return;
+    const hex = (document.getElementById("pick-hex").value || "").trim();
+    if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
+      toast("颜色格式需为 #RRGGBB", "error");
+      return;
+    }
+    const items = e.items.slice();
+    const rgb = this.hexToItems(hex);
+    items[0] = rgb[0]; items[1] = rgb[1]; items[2] = rgb[2];
+    closeModal();
+    try {
+      await API.updateEntry(this.currentData.tab_id, idx, null, items);
+      e.items = items;
+      this.markModified();
+      this.rerender();
+      toast("已应用颜色", "ok");
+    } catch (err) { toast("保存颜色失败：" + errText(err), "error"); }
   },
 
   // ---- 增删改弹窗 ----
@@ -290,20 +402,19 @@ const Editor = {
     const key = document.getElementById("new-key").value.trim();
     const value = document.getElementById("new-value").value.trim();
     const comment = document.getElementById("new-comment").value.trim();
-    if (!key) { alert("选项名不能为空"); return; }
+    if (!key) { toast("选项名不能为空", "error"); return; }
     closeModal();
     try {
       const r = await API.addEntry(this.currentData.tab_id, atIdx, key, value, comment);
       this.currentData.data = r.data;
-      App.tabs.get(this.currentTab).modified = true;
-      renderTabList();
-      updateStatus();
+      this.markModified();
       this.rerender();
-    } catch (e) { alert("添加失败: " + (e.detail || e)); }
+      toast("已新增选项", "ok");
+    } catch (e) { toast("添加失败：" + errText(e), "error"); }
   },
 
   editEntry(idx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
+    const e = this.entry(idx);
     if (!e) return;
     showModal(`
       <div class="modal-title">编辑选项</div>
@@ -322,37 +433,40 @@ const Editor = {
         <button class="btn primary" onclick="Editor.doEdit(${idx})">保存</button>
       </div>
     `);
-    window._editingIdx = idx;
   },
 
   async doEdit(idx) {
     const key = document.getElementById("edit-key").value.trim();
     const comment = document.getElementById("edit-comment").value.trim();
+    if (!key) { toast("选项名不能为空", "error"); return; }
     closeModal();
-    // 编辑选项名/注释目前后端没有直接 API，需要扩展。暂用 add+delete 模拟。
-    // TODO: 后端加 edit_entry API
-    alert("编辑功能待后端扩展");
+    try {
+      const r = await API.post(`/api/tab/${this.currentData.tab_id}/edit`,
+                               {idx, key, comment});
+      this.currentData.data = r.data;
+      this.markModified();
+      this.rerender();
+      toast("已保存修改", "ok");
+    } catch (e) { toast("编辑失败：" + errText(e), "error"); }
   },
 
   async deleteEntry(idx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
+    const e = this.entry(idx);
     if (!e) return;
     if (!await confirmDialog("删除选项", `确定删除「${e.key}」？此操作可撤销。`)) return;
     try {
       const r = await API.deleteEntry(this.currentData.tab_id, idx);
       this.currentData.data = r.data;
-      App.tabs.get(this.currentTab).modified = true;
-      renderTabList();
-      updateStatus();
+      this.markModified();
       this.rerender();
-    } catch (err) { alert("删除失败: " + (err.detail || err)); }
+      toast("已删除", "ok");
+    } catch (err) { toast("删除失败：" + errText(err), "error"); }
   },
 
   // ---- 翻译 ----
   autoTranslate(tabId) {
     const tab = App.tabs.get(tabId);
     if (!tab || !tab.data) return;
-    // 收集所有注释和 key
     const texts = [];
     const entries = [];
     for (const g of tab.data.groups) {
@@ -373,17 +487,13 @@ const Editor = {
 
   async translateBatch(tabId, texts, entries) {
     const status = document.getElementById("status-translate");
-    if (status) status.textContent = "翻译中...";
-
+    if (status) status.textContent = "翻译中…";
     try {
-      // 用 WebSocket
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-        await this.connectWS();
-      }
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) await this.connectWS();
       this.ws.send(JSON.stringify({tab_id: tabId, texts, entries}));
     } catch (e) {
       if (status) status.textContent = "";
-      console.error("翻译失败", e);
+      toast("翻译服务连接失败，界面显示原文", "error");
     }
   },
 
@@ -398,12 +508,12 @@ const Editor = {
           const status = document.getElementById("status-translate");
           if (status) {
             const pct = msg.total > 0 ? Math.round(msg.done / msg.total * 100) : 0;
-            status.innerHTML = `<span class="translate-progress">翻译 ${pct}% <span class="bar"><span class="bar-fill" style="width:${pct}%"></span></span></span>`;
+            status.innerHTML = `<span class="translate-progress">翻译 ${pct}%</span>`;
           }
         } else if (msg.type === "done") {
           const status = document.getElementById("status-translate");
           if (status) status.textContent = "";
-          // 更新翻译结果到当前数据
+          this.translateFailed = false;
           if (this.currentData) {
             for (const g of this.currentData.data.groups) {
               for (const e of g.entries) {
@@ -416,7 +526,10 @@ const Editor = {
         } else if (msg.type === "error") {
           const status = document.getElementById("status-translate");
           if (status) status.textContent = "";
-          console.error("翻译错误:", msg.msg);
+          if (!this.translateFailed) {
+            this.translateFailed = true;
+            toast("翻译未完成：" + (msg.msg || "引擎错误") + "（界面继续显示原文）", "error");
+          }
         }
       };
       this.ws.onerror = () => reject(new Error("WebSocket 连接失败"));
@@ -424,53 +537,61 @@ const Editor = {
   },
 
   async translateOne(kind, idx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
+    const e = this.entry(idx);
     if (!e) return;
     const text = kind === "comment" ? e.comment : e.key;
     if (!text) return;
-    const entries = [{kind, idx, text}];
-    await this.translateBatch(this.currentData.tab_id, [text], entries);
+    await this.translateBatch(this.currentData.tab_id, [text], [{kind, idx, text}]);
   },
 
   async translateAll() {
     if (!this.currentData) return;
+    this.translateFailed = false;
+    // 强制重译：清掉内存里的旧译，让 autoTranslate 重新收集
+    for (const g of this.currentData.data.groups) {
+      for (const e of g.entries) { e.tr_comment = ""; e.tr_key = ""; }
+    }
     this.autoTranslate(this.currentData.tab_id);
   },
 
-  // ---- 写回 ----
+  // ---- 写回（只写回选项名翻译，PRD 明确）----
   async writeback(idx) {
-    const e = this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx);
+    const e = this.entry(idx);
     if (!e) return;
-    const text = e.tr_key || e.tr_comment || "";
-    if (!text) { alert("暂无翻译可写回，请先翻译"); return; }
+    if (e.has_key_comment) { toast("该选项已写过翻译注释，跳过"); return; }
+    const text = e.tr_key;
+    if (!text) { toast("请先翻译该选项名，再写回", "error"); return; }
     try {
       const r = await API.writeback(this.currentData.tab_id, idx, text);
       this.currentData.data = r.data;
-      App.tabs.get(this.currentTab).modified = true;
-      renderTabList();
-      updateStatus();
+      this.markModified();
       this.rerender();
-    } catch (err) { alert("写回失败: " + (err.detail || err)); }
+      toast("已写入注释行", "ok");
+    } catch (err) { toast("写回失败：" + errText(err), "error"); }
   },
 
   async writebackAll() {
     if (!this.currentData) return;
     const items = [];
+    let missing = 0;
     for (const g of this.currentData.data.groups) {
       for (const e of g.entries) {
-        const text = e.tr_key || "";
-        if (text && !e.has_key_comment) items.push({idx: e.idx, text});
+        if (e.has_key_comment) continue;
+        if (e.tr_key) items.push({idx: e.idx, text: e.tr_key});
+        else missing++;
       }
     }
-    if (items.length === 0) { alert("无可写回的翻译"); return; }
+    if (items.length === 0) {
+      toast(missing > 0 ? "还没有选项名翻译，请先翻译" : "没有可写回的翻译", "error");
+      return;
+    }
     try {
       const r = await API.writebackAll(this.currentData.tab_id, items);
       this.currentData.data = r.data;
-      App.tabs.get(this.currentTab).modified = true;
-      renderTabList();
-      updateStatus();
+      this.markModified();
       this.rerender();
-    } catch (e) { alert("批量写回失败: " + (e.detail || e)); }
+      toast(`已写回 ${r.inserted} 条` + (missing ? `，${missing} 条因缺翻译跳过` : ""), "ok");
+    } catch (e) { toast("批量写回失败：" + errText(e), "error"); }
   },
 
   rerender() {
