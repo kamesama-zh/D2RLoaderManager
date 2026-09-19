@@ -11,6 +11,7 @@ dist/
 # ---- 本地数据、密钥、缓存（切勿入库）----
 settings.json
 translate_cache.json
+.tmp_upload/
 *.bak
 *.dll
 *.mpq
