@@ -11,21 +11,38 @@ const Editor = {
   ws: null,
   translateFailed: false,   // 引擎故障时只提示一次，避免刷屏
   dirtyArrays: new Set(),   // 已改动未落库的数组行索引
+  isJson: false,            // 当前标签是 JSON/JSONC（走 path 定点改写）
+
+  /** JSON 的条目按 path 定位，而 path 长度会重复（idx 不唯一）。
+   *  这里统一补一个**唯一序号**当 DOM/查找用的 idx，path 另存。
+   *  这样 TOML 与 JSON 共用同一套渲染与查找逻辑。 */
+  normalize(data) {
+    if (!data || !data.groups) return data;
+    this.isJson = data.kind === "json";
+    if (this.isJson) {
+      let n = 0;
+      data.groups.forEach(g => (g.entries || []).forEach(e => { e.idx = n++; }));
+    }
+    return data;
+  },
+
+  /** 基线对照（A5）：返回 true 表示这个选项相对基线被改过。 */
+  isChanged(e, data) {
+    const base = data && data.baseline;
+    if (!base) return false;
+    const key = e.path ? e.path.join(".") : e.key;
+    if (!(key in base)) return false;
+    return String(base[key]) !== String(e.value);
+  },
 
   render(tabData) {
     this.currentData = tabData;
     this.dirtyArrays.clear();   // 重新渲染 = DOM 与后端一致，清空待提交标记
-    const data = tabData.data;
+    const data = this.normalize(tabData && tabData.data);
     const page = document.getElementById("page-editor");
 
     if (!data || !data.groups) {
-      page.innerHTML = `
-        <div class="empty-state">
-          <div class="icon">📄</div>
-          <div class="title">未打开配置文件</div>
-          <div class="desc">从插件列表点「配置」，或直接打开一个配置文件</div>
-          <button class="btn primary" onclick="openFileViaPicker()">打开配置文件</button>
-        </div>`;
+      this.loadTree();
       return;
     }
 
@@ -39,14 +56,79 @@ const Editor = {
         <button class="btn primary" onclick="saveCurrent()">💾 保存</button>
         <button class="btn" onclick="saveAsCurrent()" title="另存为 (Ctrl+Shift+S)">📄 另存为</button>
         <div class="spacer"></div>
+        <button class="btn" id="btn-refresh-file" title="放弃界面上的改动，重新从磁盘读取">↻ 重新载入</button>
         <button class="btn" id="btn-translate-all">🌐 翻译全部</button>
         <button class="btn" id="btn-writeback-all">📝 写回全部</button>
       </div>
+      ${this.isJson ? `<div class="notice info">
+        <div class="notice-title">JSON 配置（${esc2(tabData.name || "")}）</div>
+        <div class="notice-body">保存时只替换被改动值的字符区间 —— 原文件里的注释、缩进、键序全部保持原样。</div>
+      </div>` : ""}
+      ${data.baseline ? `<div class="notice">
+        <div class="notice-title">已与出厂基线对照</div>
+        <div class="notice-body">标了 <span class="chip-changed">已改</span> 的选项是你改过的值（相对基线）。</div>
+      </div>` : ""}
       <div class="scroll-area" id="editor-scroll"></div>
     `;
 
     this.renderGroups(data);
     this.bindToolbar();
+  },
+
+  /** 配置编辑页的空态：直接列出当前范围内的可编辑文件（G3），
+   *  不再只提示「去插件列表点配置」。 */
+  async loadTree() {
+    const page = document.getElementById("page-editor");
+    if (!page || (App.currentTab && this.currentData && this.currentData.data)) return;
+    const tab = App.tabs.get(App.currentTab);
+    if (tab) return;
+    page.innerHTML = `
+      <div class="loading-state"><div class="spinner"></div>
+        <div class="title">正在读取配置文件列表…</div></div>`;
+    let d = null;
+    try { d = await API.files(scopeQuery()); } catch (e) {}
+    if (!d || !d.configured) {
+      page.innerHTML = `
+        <div class="empty-state">
+          <div class="icon">📄</div>
+          <div class="title">未配置游戏目录</div>
+          <div class="desc">在设置里填「游戏目录」后，这里会列出全局与各模组的配置文件</div>
+          <button class="btn primary" onclick="Settings.open()">打开设置</button>
+        </div>`;
+      return;
+    }
+    const sc = d.scope || {};
+    const list = d.files || [];
+    const row = f => `<div class="file-row" onclick="Editor.openFromTree('${esc2(f.path)}')">
+        <span class="kind ${f.kind === "patch" ? "patch" : "config"}">
+          ${f.kind === "patch" ? "补丁" : "配置"}</span>
+        <span class="fname">${esc2(f.name)}</span>
+        <span class="scope-tag" title="${esc2(f.scope_label || "")}">${esc2(f.scope_label || "")}</span>
+      </div>`;
+    page.innerHTML = `
+      <div class="toolbar">
+        <span class="scope-chip">范围：${esc2(sc.label || "-")}</span>
+        <div class="spacer"></div>
+        <button class="btn" onclick="Editor.loadTree()">刷新</button>
+        <button class="btn primary" onclick="openFileViaPicker()">打开其它文件…</button>
+      </div>
+      <div class="scroll-area">
+        <div class="file-list">
+          <div class="file-list-title">${esc2(sc.label || "")} 下共 ${list.length} 个可编辑文件</div>
+          ${list.map(row).join("") || '<div class="empty-state"><div class="title">该范围下没有可编辑配置</div></div>'}
+        </div>
+        <div class="notice">
+          <div class="notice-title">提示</div>
+          <div class="notice-body">切换左上角的「作用范围」可以查看其它模组的配置；
+            全局范围的 <code>d2rloader.toml</code> 是 loader 自身设置，
+            模组的同名文件在该模组激活时**覆盖**全局。</div>
+        </div>
+      </div>`;
+  },
+
+  async openFromTree(path) {
+    const s = (App.currentScope || "");
+    await window.openFile(path, s);
   },
 
   renderGroups(data) {
@@ -81,7 +163,9 @@ const Editor = {
 
       const lastIdx = group.entries.length
         ? group.entries[group.entries.length - 1].idx + 1 : 0;
-      html += `<div class="add-entry-hint" onclick="Editor.addEntry(${lastIdx})">＋ 在此组新增选项</div>`;
+      if (!this.isJson) {
+        html += `<div class="add-entry-hint" onclick="Editor.addEntry(${lastIdx})">＋ 在此组新增选项</div>`;
+      }
       html += `</div></div>`;
     }
     scroll.innerHTML = html;
@@ -90,13 +174,14 @@ const Editor = {
   renderEntry(e) {
     let cardClass = "entry-card";
     let controls = "";
+    const changed = this.isChanged(e, this.currentData && this.currentData.data);
 
     if (e.vtype === "bool") {
       const isOn = ["true", "yes", "on"].includes(String(e.value).toLowerCase());
       cardClass += isOn ? " bool-on" : " bool-off";
       controls = `<div class="switch ${isOn ? "on" : ""}" title="点击切换"
         onclick="Editor.toggleBool(${e.idx})"><div class="knob"></div></div>`;
-    } else if (e.vtype === "number") {
+    } else if (e.vtype === "number" && !this.isJson) {
       const range = e.range;
       const rangeHint = range ? `<span class="range-hint">范围 ${range[0]}~${range[1]}</span>` : "";
       const rangeArg = range ? `[${range[0]},${range[1]}]` : "null";
@@ -107,6 +192,14 @@ const Editor = {
           onkeydown="if(event.key==='Enter')this.blur()">
         <span class="num-hint">需为数字</span>
       </div>${rangeHint}`;
+    } else if (e.vtype === "number") {
+      controls = `<div class="num-wrap">
+        <input type="text" class="input-num" value="${this.esc(e.value)}"
+          oninput="Editor.validateNum(this, null)"
+          onblur="Editor.commitNum(this, ${e.idx})"
+          onkeydown="if(event.key==='Enter')this.blur()">
+        <span class="num-hint">需为数字</span>
+      </div>`;
     } else if (e.vtype === "array") {
       const isColor = e.items.length >= 3 && e.items.length <= 4 &&
         e.items.every(v => {
@@ -141,22 +234,30 @@ const Editor = {
 
     let keyHtml = `<div class="entry-key-row">
       <span class="entry-key">${this.esc(e.key)}</span>
+      ${changed ? '<span class="chip-changed" title="与出厂基线不同">已改</span>' : ""}
       <button class="btn sm" title="翻译选项名" onclick="Editor.translateOne('key', ${e.idx})">译</button>
     </div>`;
     if (e.tr_key) {
       keyHtml += `<div class="entry-key-translation">${this.esc(e.tr_key)}</div>`;
     }
 
-    return `<div class="${cardClass}" data-idx="${e.idx}">
+    // JSON 配置走「原文定点改写」：不支持改键名 / 增删键（会破坏原格式）
+    const actions = this.isJson
+      ? `<div class="entry-actions">
+           <span class="json-ro" title="JSON 只支持改值；增删键请直接编辑文件">只读键名</span>
+         </div>`
+      : `<div class="entry-actions">
+          <button class="btn-icon" onclick="Editor.writeback(${e.idx})" title="写回选项名翻译">📝</button>
+          <button class="btn-icon" onclick="Editor.editEntry(${e.idx})" title="编辑">✏</button>
+          <button class="btn-icon" onclick="Editor.deleteEntry(${e.idx})" title="删除">🗑</button>
+        </div>`;
+
+    return `<div class="${cardClass}${changed ? " changed" : ""}" data-idx="${e.idx}">
       ${commentHtml}
       <div class="entry-row">
         ${keyHtml}
         <div class="entry-controls">${controls}</div>
-        <div class="entry-actions">
-          <button class="btn-icon" onclick="Editor.writeback(${e.idx})" title="写回选项名翻译">📝</button>
-          <button class="btn-icon" onclick="Editor.editEntry(${e.idx})" title="编辑">✏</button>
-          <button class="btn-icon" onclick="Editor.deleteEntry(${e.idx})" title="删除">🗑</button>
-        </div>
+        ${actions}
       </div>
     </div>`;
   },
@@ -211,6 +312,14 @@ const Editor = {
     }
     document.getElementById("btn-translate-all")?.addEventListener("click", () => this.translateAll());
     document.getElementById("btn-writeback-all")?.addEventListener("click", () => this.writebackAll());
+    document.getElementById("btn-refresh-file")?.addEventListener("click", async () => {
+      if (!App.currentTab) return;
+      const tab = App.tabs.get(App.currentTab);
+      if (tab.modified && !await confirmDialog("重新载入",
+          "界面上的未保存改动会丢失，确定从磁盘重新读取？")) return;
+      await selectTab(App.currentTab);
+      toast("已重新载入", "ok");
+    });
   },
 
   markModified() {
@@ -219,13 +328,20 @@ const Editor = {
     updateStatus();
   },
 
+  /** 统一的写值入口：TOML 走行索引，JSON 走值路径（定点改写）。 */
+  async saveValue(e, value, items) {
+    const id = this.currentData.tab_id;
+    if (e.path) return API.updateJson(id, e.path, value);
+    return API.updateEntry(id, e.idx, value, items);
+  },
+
   // ---- 布尔切换 ----
   async toggleBool(idx) {
     const e = this.entry(idx);
     if (!e) return;
     const newVal = ["true", "yes", "on"].includes(String(e.value).toLowerCase()) ? "false" : "true";
     try {
-      await API.updateEntry(this.currentData.tab_id, idx, newVal);
+      await this.saveValue(e, newVal);
       e.value = newVal;
       this.markModified();
       this.rerender();
@@ -252,7 +368,7 @@ const Editor = {
     const e = this.entry(idx);
     if (e && e.value !== input.value) {
       try {
-        await API.updateEntry(this.currentData.tab_id, idx, input.value);
+        await this.saveValue(e, input.value);
         e.value = input.value;
         this.markModified();
       } catch (err) {
@@ -266,7 +382,7 @@ const Editor = {
     const e = this.entry(idx);
     if (e && e.value !== input.value) {
       try {
-        await API.updateEntry(this.currentData.tab_id, idx, input.value);
+        await this.saveValue(e, input.value);
         e.value = input.value;
         this.markModified();
       } catch (err) {
@@ -596,6 +712,14 @@ const Editor = {
 
   rerender() {
     if (this.currentData) this.renderGroups(this.currentData.data);
+  },
+
+  /** A7：直达当前范围的 d2rloader.toml（loader 自身设置）。 */
+  async openD2RLoaderToml() {
+    const cur = currentScopeObj();
+    if (!cur) { toast("请先在设置里配置游戏目录", "error"); return; }
+    const sep = cur.path.indexOf("\\") >= 0 ? "\\" : "/";
+    await window.openFile(cur.path + sep + "config" + sep + "d2rloader.toml", cur.key);
   },
 };
 

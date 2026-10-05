@@ -1,0 +1,194 @@
+# -*- coding: utf-8 -*-
+"""真实 DOM 的 UI E2E 驱动（无头 Chrome + --dump-dom）。
+
+为什么需要它：后端单测只能证明「接口返回对了」，证明不了「界面真的渲染出来了、
+CSS 真的生效了、点下去真的会调接口」。本项目已经出现过「文件写进去了但界面空白」
+这类只有真实 DOM 才能发现的问题。
+
+跑法：`.venv/Scripts/python.exe tests/e2e_ui.py`
+前置：真实的游戏目录与设置（脚本只读它，写操作仅限「另存到临时目录」）。
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+CHROME_CANDIDATES = [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+]
+
+# 与数据无关、任何情况下都必须成立的断言。带数据的断言只打印不判定。
+MUST = {
+    "has_App": "true", "has_Plugins": "true", "has_Editor": "true",
+    "has_Versions": "true", "has_Snapshots": "true", "has_Import": "true",
+    "has_Settings": "true",
+    "nav_buttons": "4",
+    "scope_has_global": "true",
+    "game_running_hidden": "true",
+    "sidebar_import_btn": "true",
+    "menu_version_actions": "1",
+    "settings_open": "flex",
+    "field_game": "true",
+    "legacy_root_field_gone": "true",
+    "settings_invalid_warn": "true",
+    "settings_cache_btn": "true",
+    "snap_toolbar": "true",
+    "snap_page_text_has_e4": "true",
+    "snap_dir_shown": "true",
+    "snap_api_keys": "1",
+    "snap_api_scope_plugins": "true",
+    "dropzone": "true",
+    "css_dropzone_dashed": "dashed",
+    "css_mini_table_collapse": "collapse",
+    "css_chip_radius": "20px",
+    "css_notice_border": "3px",
+    "tab_id_present": "true",
+    "done": "1",
+}
+
+# 只要求「不是空/不是异常」的断言
+NONEMPTY = [
+    "meta_datadir", "d2r_display", "versions_big", "settings_hint_text",
+    "status_engine", "mod_cfg_name",
+]
+
+# 数值下限断言（真实环境下的量化要求）。这些是真正抓到过缺陷的断言：
+# 只填过旧设置 d2r_root 的机器上，模组范围曾经完全不被发现。
+MIN = {
+    "settings_scope_rows": 3,       # 真实目录下应发现 全局 + 两个模组
+    "plugin_rows": 10,
+    "file_rows": 10,
+    "cards": 1,
+    "json_cards": 1,
+    "mod_cfg_cards": 1,
+    "versions_src_items": 4,        # A1 的四个来源都要显示
+    "versions_mod_table_rows": 2,   # A6 模组版本表（模组范围被发现才非空）
+    "snap_modal_scopes": 3,
+    "pack_modal_scopes": 3,
+}
+
+# 字符串集合断言：期望包含这些子串
+CONTAINS = {
+    "scope_options": ["global", "NewWang"],
+}
+
+
+def free_port(start=17400, end=17460):
+    for p in range(start, end):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", p))
+                return p
+            except OSError:
+                continue
+    raise RuntimeError("没有可用端口")
+
+
+def start_server(port):
+    import uvicorn
+    from web.api import app as api_app
+    cfg = uvicorn.Config(api_app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(cfg)
+    t = threading.Thread(target=server.run, daemon=True)
+    t.start()
+    for _ in range(60):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                return server
+        time.sleep(0.25)
+    raise RuntimeError("服务未在 15s 内就绪")
+
+
+def find_chrome():
+    for p in CHROME_CANDIDATES:
+        if os.path.isfile(p):
+            return p
+    raise RuntimeError("找不到 Chrome / Edge")
+
+
+def run_e2e(url):
+    chrome = find_chrome()
+    out = os.path.join(tempfile.gettempdir(), "cv_e2e_profile")
+    cmd = [chrome, "--headless=new", "--disable-gpu", "--no-first-run",
+           "--no-default-browser-check", "--user-data-dir=" + out,
+           "--virtual-time-budget=60000", "--dump-dom", url]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=300)
+    return r.stdout or ""
+
+
+def main():
+    port = free_port()
+    server = start_server(port)
+    try:
+        url = f"http://127.0.0.1:{port}/_e2e.html"
+        print(f"=== UI E2E（真实 DOM，无头浏览器）=== {url}")
+        dom = run_e2e(url)
+        m = re.search(r"RESULT\|\|(.*?)</div>", dom, re.S)
+        if not m:
+            print("  ✗ 页面没有产出 RESULT —— 界面多半根本没跑起来")
+            print("  DOM 片段：", dom[:600].replace("\n", " "))
+            return 1
+        raw = m.group(1).replace("<br>", "\n")
+        items = [x for x in raw.split("||") if "=" in x]
+        res = {}
+        for it in items:
+            k, _, v = it.partition("=")
+            res[k.strip()] = v.strip()
+        # 断言值里可能自带 "=" 或 "|"，只取第一段
+        bad = []
+        for k in sorted(res):
+            print(f"  {k} = {res[k][:170]}")
+        print("-" * 60)
+        if "EXCEPTION" in res:
+            bad.append(f"页面抛异常：{res['EXCEPTION'][:200]}")
+        for k, want in MUST.items():
+            got = res.get(k)
+            if got is None:
+                bad.append(f"[{k}] 没产出（断言未执行到）")
+            elif got != want and not got.startswith(want):
+                bad.append(f"[{k}] 期望 {want}，实际 {got[:80]}")
+        for k in NONEMPTY:
+            if not res.get(k):
+                bad.append(f"[{k}] 为空")
+        for k, lo in MIN.items():
+            got = res.get(k)
+            try:
+                n = int(got)
+            except (TypeError, ValueError):
+                bad.append(f"[{k}] 不是数字：{got!r}")
+                continue
+            if n < lo:
+                bad.append(f"[{k}] 期望 ≥ {lo}，实际 {n}")
+        for k, subs in CONTAINS.items():
+            got = res.get(k) or ""
+            for sub in subs:
+                if sub not in got:
+                    bad.append(f"[{k}] 缺少 {sub!r}：{got[:80]}")
+        print(f"共断言 {len(res)} 项；硬性断言失败 {len(bad)} 项")
+        for b in bad:
+            print("  ✗ " + b)
+        if bad:
+            print("\n================= UI E2E 失败 =================")
+            return 1
+        print("\n================= UI E2E 全部通过 =================")
+    finally:
+        server.should_exit = True
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

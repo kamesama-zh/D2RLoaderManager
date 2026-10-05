@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""打包 exe 实机验收（P0 批次）。
+"""打包 exe 实机验收。
 
-在同一个进程里启动 dist\\ConfigView.exe、发现它的端口、跑完整 P0 链路，
-最后关掉再重启一次，验证"设置重启保留"。
+在同一个进程里启动 dist\\D2RLoader管理器.exe、发现它的端口，跑完整链路
+（含本轮新增的作用范围 / 版本 / 快照 / 7z 导入），最后关掉再重启一次，
+验证「设置重启保留」。
 
 运行：.venv/Scripts/python.exe tests/e2e_exe.py
 """
@@ -22,7 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from portscan import open_ports, wait_ports_closed  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXE = os.path.join(ROOT, "dist", "ConfigView.exe")
+APP_NAME = "D2RLoader管理器"
+EXE = os.path.join(ROOT, "dist", APP_NAME + ".exe")
 EXPECTED_ROOT = r"H:\gamess\D2r3.29777\d2rloader"
 
 PASS, FAIL = [], []
@@ -61,22 +63,30 @@ def post_json(port, path, body, timeout=10):
             {"ok": False, "status": e.code, "detail": e.reason})
 
 
-def launch_and_find(timeout=60):
+def answers(port):
+    """该端口是不是我们自己的服务（能正常应答 /api/meta）。"""
+    try:
+        return "data_dir" in get(port, "/api/meta", timeout=1.5)
+    except Exception:
+        return False
+
+
+def launch_and_find(timeout=60, ignore=()):
     """启动 exe，返回 (proc, port, 冷启动耗时秒)。
 
     用并发端口扫描（见 portscan.py）：串行扫会把扫描自身耗时算进冷启动。
+    `ignore` 里的端口是**启动前就已经在服务**的端口，必须跳过 —— 否则会把
+    残留的旧进程当成"刚启动成功"，后面的重启验证就变成假阳性（实测踩到）。
     """
     proc = subprocess.Popen([EXE], cwd=os.path.dirname(EXE),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     t0 = time.time()
     while time.time() - t0 < timeout:
         for port in open_ports():
-            try:
-                body = get(port, "/api/meta", timeout=1.5)
-                if "data_dir" in body:
-                    return proc, port, time.time() - t0
-            except Exception:
+            if port in ignore:
                 continue
+            if answers(port):
+                return proc, port, time.time() - t0
         time.sleep(0.1)
     return proc, None, time.time() - t0
 
@@ -104,15 +114,32 @@ def stop(proc):
     return wait_ports_closed()
 
 
-def ws_translate(port, texts):
-    """走真实 WebSocket 翻译，返回收到的 done 消息。"""
+def ws_probe(port):
+    """只验证 **WebSocket 通道本身**：发空 texts，服务端应立刻回 done。
+
+    为什么单列这一步：真正翻译要依赖外部引擎（百度/AI），网络慢或不可达时
+    会把「WS 没打进包」和「外部服务慢」混成同一个失败。空 texts 不碰引擎，
+    因此它一旦不通就一定是打包问题（websockets 缺失）。
+    """
+    from websockets.sync.client import connect as ws_connect
+    with ws_connect(f"ws://127.0.0.1:{port}/ws/translate", open_timeout=10) as ws:
+        ws.send(json.dumps({"tab_id": None, "texts": []}))
+        msg = json.loads(ws.recv(timeout=15))
+        return msg
+
+
+def ws_translate(port, texts, timeout=60):
+    """走真实 WebSocket 翻译，返回收到的 done/error 消息（超时返回 {}）。"""
     from websockets.sync.client import connect as ws_connect
     with ws_connect(f"ws://127.0.0.1:{port}/ws/translate", open_timeout=10) as ws:
         ws.send(json.dumps({"tab_id": None, "texts": texts,
                             "entries": [{"kind": "key", "idx": 0, "text": texts[0]}]}))
-        deadline = time.time() + 30
+        deadline = time.time() + timeout
         while time.time() < deadline:
-            msg = json.loads(ws.recv(timeout=30))
+            try:
+                msg = json.loads(ws.recv(timeout=timeout))
+            except TimeoutError:
+                return {}
             if msg.get("type") in ("done", "error"):
                 return msg
     return {}
@@ -120,15 +147,27 @@ def ws_translate(port, texts):
 
 def main():
     if not os.path.isfile(EXE):
-        print("找不到 dist/ConfigView.exe，请先 build.bat")
+        print(f"找不到 dist/{APP_NAME}.exe，请先 build.bat")
         return 1
 
-    data_dir = os.path.join(os.environ.get("APPDATA", ""), "ConfigView")
+    data_dir = os.path.join(os.environ.get("APPDATA", ""), APP_NAME)
+
+    # ---------- 第 0 步：确认没有残留进程 ----------
+    # 有残留时「重启后设置仍在」会变成假阳性（读到的其实是旧进程），
+    # 所以这里直接拒绝开跑，并给出可执行的处置办法。
+    stale = [p for p in open_ports() if answers(p)]
+    if stale:
+        bad(f"[0] 端口 {stale} 上已有本程序的旧进程在服务 —— 请先结束残留的 "
+            f"'{APP_NAME}.exe'（任务管理器，或 taskkill /IM \"{APP_NAME}.exe\" /F）"
+            " 再重跑；否则重启验证不可信")
+        return 1
+    ok("[0] 无残留进程，端口干净")
 
     # ---------- 第 1 次启动 ----------
-    proc, port, cold = launch_and_find()
+    proc, port, cold = launch_and_find(ignore=set(stale))
     if port is None:
-        bad("[1] exe 启动后未监听到端口（可能启动即崩溃，检查 %APPDATA%\\ConfigView\\crash.log）")
+        bad(f"[1] exe 启动后未监听到端口（可能启动即崩溃，检查 "
+            f"{data_dir} 下的 crash.log）")
         stop(proc)
         return 1
     ok(f"[1] exe 启动成功，端口 {port}，冷启动 {cold:.1f}s")
@@ -137,6 +176,8 @@ def main():
     check(os.path.normcase(meta.get("data_dir", "")) == os.path.normcase(data_dir),
           f"[1] 数据目录为持久位置：{meta.get('data_dir')}")
     check(meta.get("frozen") is True, "[1] 运行时标记为 frozen（打包态）")
+    check(isinstance(meta.get("cache_count"), int),
+          f"[1] meta 带翻译缓存条数（C2）：{meta.get('cache_count')}")
 
     st = json.loads(get(port, "/api/settings"))
     check(st.get("d2r_root") == EXPECTED_ROOT,
@@ -144,8 +185,45 @@ def main():
 
     pl = json.loads(get(port, "/api/plugins"))
     check(pl.get("configured") is True, "[1] 插件目录识别为已配置")
-    check(len(pl.get("plugins", [])) == 12,
-          f"[1] 扫描到 12 个插件（实际 {len(pl.get('plugins', []))}）")
+    n_pl = len(pl.get("plugins", []))
+    stats = pl.get("stats", {})
+    check(n_pl >= 10, f"[1] 扫描到插件（{n_pl} 个）")
+    check(stats.get("total") == n_pl,
+          f"[1] stats.total 与列表一致（{stats.get('total')} / {n_pl}）")
+    check((stats.get("enabled", 0) + stats.get("disabled", 0)) == n_pl,
+          f"[1] 启用+禁用 == 总数（{stats.get('enabled')}+{stats.get('disabled')}）")
+    check(bool(pl.get("extra_files")),
+          f"[1] plugins/ 下的非插件文件被单独列出（{len(pl.get('extra_files') or [])} 个）")
+
+    # ---------- 作用范围（G）：打包态也必须能从旧设置里发现各模组 ----------
+    sc = json.loads(get(port, "/api/scopes"))
+    keys = [x["key"] for x in sc.get("scopes", [])]
+    check(sc.get("configured") is True, "[1] 作用范围接口可用")
+    check("global" in keys, f"[1] 含全局范围（{keys}）")
+    check(len(keys) >= 3,
+          f"[1] 从旧设置 d2r_root 也能发现模组范围（{keys}）")
+    check(all("plugin_total" in x for x in sc.get("scopes", [])),
+          "[1] 范围摘要带插件数（供界面下拉框显示）")
+
+    # ---------- 版本双源（A1）+ 模组版本标记（A6）----------
+    ver = json.loads(get(port, "/api/version"))
+    vv = ver.get("version", {})
+    check(bool(vv.get("file")), f"[1] 读到文件版本资源：{vv.get('file')}")
+    check(bool(vv.get("effective")), f"[1] 给出生效版本：{vv.get('effective')}")
+    check(isinstance(ver.get("mod_versions"), list) and len(ver["mod_versions"]) >= 1,
+          f"[1] 列出各模组所需版本（{len(ver.get('mod_versions') or [])} 条）")
+
+    # ---------- 新功能接口在打包态均可访问 ----------
+    snap = json.loads(get(port, "/api/snapshots"))
+    check(all(k in snap for k in ("snapshots", "current", "scopes", "snapshots_dir")),
+          "[1] 快照接口可用")
+    packs = json.loads(get(port, "/api/statepacks"))
+    check("packs" in packs, "[1] 版本档案接口可用")
+    fl = json.loads(get(port, "/api/files"))
+    check("files" in fl, f"[1] 配置页文件清单接口可用（{len(fl.get('files') or [])} 个文件）")
+    gr = json.loads(get(port, "/api/game/running"))
+    check(isinstance(gr.get("running"), bool),
+          f"[1] 游戏运行检测可用（running={gr.get('running')}）")
 
     # 前端修复必须已进包
     app_js = get(port, "/js/app.js")
@@ -159,14 +237,59 @@ def main():
           "[1] 包内 index.html 含顶部菜单栏与另存为入口（P1-8/P1-9）")
     check("/js/app.js" in idx_html and app_js.count("save-as") >= 1,
           "[1] 包内 app.js 含 save-as 通路（P1-9）")
+    # 新增的页面脚本必须都在包里（缺一个就会在实机上 404 → 页面空白）
+    for name, marker in (("plugins.js", "renderNotices"), ("versions.js", "renderModTable"),
+                         ("snapshots.js", "planRestoreSnapshot"),
+                         ("import.js", "analyzeImport")):
+        js = get(port, "/js/" + name)
+        check(marker in js, f"[1] 包内含 {name}（{marker}）")
+    check("scope-picker" in get(port, "/css/style.css"),
+          "[1] 包内 style.css 含新增组件样式（scope-picker）")
+    check("D2RLoader管理器" in idx_html, "[1] 包内界面标题已改名（D2）")
 
-    # 翻译链路：真实 WebSocket（websockets 未打进包则这里必然失败）
+    # ---------- .7z 导入：证明 py7zr 真的打进了包 ----------
+    # 源码运行发现不了这个问题：PyInstaller 追踪不到 py7zr 的动态导入，
+    # 漏收就只在打包态炸，所以这里必须实机跑一次。
+    try:
+        import py7zr
+        pkg7z = os.path.join(tempfile.gettempdir(), "cv_exe_probe.7z")
+        with py7zr.SevenZipFile(pkg7z, "w") as z:
+            # 注意参数顺序是 (data, arcname)，与 zipfile.writestr 相反
+            z.writestr(b"MZ probe", "MEMZ/plugins/d2rl-probe.dll")
+            z.writestr(b"# probe\nenabled = true\n", "MEMZ/config/probe.toml")
+        an = json.loads(post_json(port, "/api/import/analyze",
+                                  {"source": pkg7z, "scope": "global"}))
+        plans = an.get("plans") or []
+        got = plans[0] if plans else {}
+        check(len(got.get("plugins") or []) == 1 and len(got.get("configs") or []) == 1,
+              f"[2] 打包态可解析 .7z（py7zr 已打进包）：插件 "
+              f"{len(got.get('plugins') or [])} / 配置 {len(got.get('configs') or [])}"
+              f" error={str(got.get('error'))[:60]}")
+        os.remove(pkg7z)
+    except ImportError:
+        bad("[2] 驱动侧没有 py7zr，无法构造 .7z 进行验证")
+    except Exception as e:
+        bad(f"[2] .7z 导入异常：{e}")
+
+    # 翻译链路：先证明 WS 通道本身可用（websockets 未打进包则这里必然失败），
+    # 再试一次真实翻译；真实翻译依赖外部引擎，慢/不可达时单独说明，不混为打包问题。
+    try:
+        probe = ws_probe(port)
+    except Exception as e:
+        probe = {}
+        bad(f"[2] 翻译 WebSocket 连不上（websockets 可能没打进包）：{e}")
+    check(probe.get("type") == "done",
+          f"[2] 翻译 WebSocket 通道可用（websockets 已打进包）：{probe}")
+
     uniq = "Damage Multiplier"
-    msg = ws_translate(port, [uniq])
+    msg = ws_translate(port, [uniq], timeout=60)
     if msg.get("type") == "done" and msg.get("results", {}).get(uniq):
         ok(f"[2] 翻译链路可用（真实返回）：{uniq} → {msg['results'][uniq]}")
     elif msg.get("type") == "error":
         bad(f"[2] 翻译链路返回错误（未配置密钥或引擎拒绝）：{msg.get('kind')} {msg.get('msg')}")
+    elif not msg:
+        bad("[2] 翻译链路 60s 无响应 —— 通道已证明可用，这条是**外部引擎**慢/不可达，"
+            "不是打包问题；如需确认请在本机手工跑一次翻译")
     else:
         bad(f"[2] 翻译链路无响应：{msg}")
 
@@ -196,8 +319,13 @@ def main():
 
     closed1 = stop(proc)
     check(closed1, "[3] 关闭后端口已释放（否则下面的重启验证是假阳性）")
+    if not closed1:
+        bad("[3] 端口未释放，重启验证不可信，已中止 —— 请检查是否有残留进程")
+        return 1
 
     # ---------- 第 2 次启动：设置必须仍在 ----------
+    # 只有确认端口真的释放了，重启验证才有意义：否则探测到的可能还是旧进程，
+    # 「重启后设置仍在」会变成假阳性。这里宁可中止也不给可疑结论。
     proc2, port2, cold2 = launch_and_find()
     if port2 is None:
         bad("[3] 二次启动失败")
@@ -209,8 +337,8 @@ def main():
     pl2 = json.loads(get(port2, "/api/plugins"))
     check(st2.get("d2r_root") == st_before.get("d2r_root"),
           f"[3] 重启后 d2r_root 保留：{st2.get('d2r_root')}")
-    check(pl2.get("configured") is True and len(pl2.get("plugins", [])) == 12,
-          "[3] 重启后插件列表立即可用（12 个，无需重配）")
+    check(pl2.get("configured") is True and len(pl2.get("plugins", [])) == n_pl,
+          f"[3] 重启后插件列表立即可用（{n_pl} 个，无需重配）")
     check(os.path.isfile(os.path.join(data_dir, "settings.json")),
           f"[3] {data_dir}\\settings.json 落盘存在")
     check(not os.path.isfile(os.path.join(data_dir, "crash.log")),

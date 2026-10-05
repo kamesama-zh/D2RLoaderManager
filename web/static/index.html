@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ConfigView</title>
+  <title>D2RLoader管理器</title>
   <link rel="stylesheet" href="/css/style.css">
   <script>
   // 客户端诊断：--noconsole 包体无控制台，JS 异常只能回传服务端落盘
@@ -26,15 +26,19 @@
     });
     window.addEventListener("load", function () {
       setTimeout(function () {
-        var p = document.getElementById("page-plugins");
-        var e = document.getElementById("page-editor");
+        var ids = ["page-plugins", "page-editor", "page-versions", "page-snapshots"];
+        var lens = {};
+        ids.forEach(function (id) {
+          var el = document.getElementById(id);
+          lens[id] = el ? el.innerHTML.length : -1;
+        });
         report({kind: "ready", ua: navigator.userAgent,
                 inline: navigator.userAgent.indexOf("Trident") >= 0 || !!window.MSInputMethodContext,
                 hasApp: typeof window.App, hasPlugins: typeof window.Plugins,
                 hasEditor: typeof window.Editor, hasSettings: typeof window.Settings,
-                pluginsLen: p ? p.innerHTML.length : -1,
-                editorLen: e ? e.innerHTML.length : -1,
-                bodyH: document.body.clientHeight});
+                hasVersions: typeof window.Versions, hasSnapshots: typeof window.Snapshots,
+                hasImport: typeof window.Import,
+                lens: lens, bodyH: document.body.clientHeight});
       }, 1500);
     });
   })();
@@ -44,7 +48,7 @@
   <div id="app">
     <!-- 顶部菜单栏 -->
     <header id="menubar">
-      <span class="menu-brand">ConfigView</span>
+      <span class="menu-brand">D2RLoader管理器</span>
 
       <div class="menu" data-menu="file">
         <button class="menu-btn" onclick="toggleMenu(event, 'file')">文件</button>
@@ -58,9 +62,22 @@
         </div>
       </div>
 
+      <div class="menu" data-menu="version">
+        <button class="menu-btn" onclick="toggleMenu(event, 'version')">版本</button>
+        <div class="menu-drop" id="menu-version">
+          <button onclick="menuAction('create-pack')">建立当前版本档案…</button>
+          <button onclick="menuAction('switch-pack')">切换版本档案…</button>
+          <div class="menu-sep"></div>
+          <button onclick="menuAction('create-snapshot')">为当前范围建快照…</button>
+        </div>
+      </div>
+
       <div class="menu" data-menu="tools">
         <button class="menu-btn" onclick="toggleMenu(event, 'tools')">工具</button>
         <div class="menu-drop" id="menu-tools">
+          <button onclick="menuAction('import-archive')">导入插件包 / 版本包…<span class="kbd">Ctrl+I</span></button>
+          <div class="menu-sep"></div>
+          <button onclick="menuAction('open-d2rloader-toml')">打开 d2rloader.toml</button>
           <button onclick="menuAction('translate-all')">翻译当前文件<span class="kbd">F5</span></button>
           <button onclick="menuAction('writeback-all')">写回全部选项名</button>
           <div class="menu-sep"></div>
@@ -82,8 +99,18 @@
     <nav id="sidebar">
       <div class="sidebar-header">
         <span class="logo">⚙</span>
-        <span class="app-title">ConfigView</span>
+        <span class="app-title">D2RLoader管理器</span>
       </div>
+
+      <!-- 作用范围选择（G2）：插件/配置/快照都按范围隔离 -->
+      <div class="scope-picker">
+        <label for="scope-select">作用范围</label>
+        <select id="scope-select" title="全局 / 各模组，切换后所有列表按该范围刷新">
+          <option value="">加载中…</option>
+        </select>
+        <div class="scope-note" id="scope-note"></div>
+      </div>
+
       <div class="nav-items">
         <button class="nav-btn active" data-page="plugins" id="nav-plugins">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -97,6 +124,18 @@
           </svg>
           配置编辑
         </button>
+        <button class="nav-btn" data-page="versions" id="nav-versions">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2v6l4 2"/><circle cx="12" cy="14" r="8"/>
+          </svg>
+          版本管理
+        </button>
+        <button class="nav-btn" data-page="snapshots" id="nav-snapshots">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M8 4v6"/>
+          </svg>
+          快照
+        </button>
       </div>
       <div class="nav-divider"></div>
       <div class="nav-section-label">
@@ -105,7 +144,8 @@
       </div>
       <div id="tab-list" class="tab-list"></div>
       <div class="sidebar-footer">
-        <div class="root-display" id="root-display">未配置 D2RLoader 目录</div>
+        <button class="btn" id="btn-import-archive" title="导入插件包 / 版本包 (Ctrl+I)">📦 导入</button>
+        <div class="root-display" id="d2r-display">未配置游戏目录</div>
         <button class="btn settings-btn" id="btn-settings" title="设置 (Ctrl+,)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"/>
@@ -118,10 +158,10 @@
 
     <!-- 右内容区 -->
     <main id="content">
-      <!-- 插件管理页 -->
       <div id="page-plugins" class="page active"></div>
-      <!-- 配置编辑页 -->
       <div id="page-editor" class="page"></div>
+      <div id="page-versions" class="page"></div>
+      <div id="page-snapshots" class="page"></div>
     </main>
     </div><!-- /#app-body -->
 
@@ -135,6 +175,7 @@
       <span class="status-sep">|</span>
       <span id="status-engine">百度翻译</span>
       <span class="status-right">
+        <span id="game-running" class="badge-run" style="display:none" title="游戏运行中，修改类操作已被阻止">● 游戏运行中</span>
         <span id="status-translate"></span>
         <span id="status-modified"></span>
       </span>
@@ -149,5 +190,8 @@
   <script src="/js/app.js"></script>
   <script src="/js/plugins.js"></script>
   <script src="/js/editor.js"></script>
+  <script src="/js/import.js"></script>
+  <script src="/js/versions.js"></script>
+  <script src="/js/snapshots.js"></script>
 </body>
 </html>

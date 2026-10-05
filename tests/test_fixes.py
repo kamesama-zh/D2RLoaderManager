@@ -47,6 +47,12 @@ client = TestClient(api.app)
 TMP = tempfile.mkdtemp(prefix="cvfix_")
 
 
+def _w(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 def sandbox_root():
     """造一个假的 D2RLoader 目录：plugins/ + config/。"""
     root = os.path.join(TMP, "sandbox")
@@ -72,30 +78,54 @@ def test_paths():
           "[1] data_path 拼接正确")
 
     # 模拟打包态：frozen + _MEIPASS 指向临时目录，数据目录必须离开该临时目录
-    old = (getattr(sys, "frozen", None), getattr(sys, "_MEIPASS", None))
+    # 同时把 %APPDATA% 也指向临时目录 —— 否则这个测试会去动真实用户数据
+    old = (getattr(sys, "frozen", None), getattr(sys, "_MEIPASS", None),
+           os.environ.get("APPDATA"))
     sys.frozen = True
     sys._MEIPASS = os.path.join(TMP, "_MEI_fake")
     os.makedirs(sys._MEIPASS, exist_ok=True)
+    fake_appdata = os.path.join(TMP, "appdata")
+    os.makedirs(fake_appdata, exist_ok=True)
+    os.environ["APPDATA"] = fake_appdata
     try:
         d = app_paths.data_dir()
         check(sys._MEIPASS not in d,
               f"[1] 打包态数据目录不在 _MEIPASS 内：{d}")
-        check("ConfigView" in d, "[1] 打包态数据目录含应用名")
-        # 迁移：exe 旁边有旧 settings.json 时应搬到数据目录
+        check(app_paths.APP_NAME in d, f"[1] 打包态数据目录含应用名：{d}")
+        check(os.path.dirname(os.path.abspath(d)) == os.path.abspath(fake_appdata),
+              f"[1] 数据目录就在 %APPDATA% 下：{d}")
+
+        # 迁移 A：改名前的旧数据目录 %APPDATA%\ConfigView → 新目录（D2）
+        legacy_dir = os.path.join(fake_appdata, "ConfigView")
+        os.makedirs(os.path.join(legacy_dir, "versions", "1.3.1-beta"), exist_ok=True)
+        _w(os.path.join(legacy_dir, "settings.json"), '{"d2r_root": "H:/old"}')
+        _w(os.path.join(legacy_dir, "versions", "1.3.1-beta", "manifest.json"), "{}")
+        os.makedirs(os.path.join(legacy_dir, "snapshots", "global"), exist_ok=True)
+        moved = app_paths.migrate_legacy()
+        check("settings.json" in moved, f"[1] 改名迁移带走 settings.json：{moved}")
+        check("versions/" in moved, f"[1] 改名迁移带走档案目录：{moved}")
+        check("snapshots/" in moved, f"[1] 改名迁移带走快照目录：{moved}")
+        check(os.path.isfile(os.path.join(d, "settings.json")),
+              "[1] 迁移后设置落在新目录")
+        check(os.path.isfile(os.path.join(d, "versions", "1.3.1-beta", "manifest.json")),
+              "[1] 迁移后档案目录内容完整")
+        check(os.path.isfile(os.path.join(legacy_dir, "settings.json")),
+              "[1] 迁移是复制，旧目录未被破坏")
+
+        # 迁移 B：旧数据文件散落在 exe 旁边（v1 bug 遗留）→ 搬到数据目录
         legacy = os.path.join(app_paths.exe_dir(), "translate_cache.json")
         marker = '{"migrated": true}'
-        with open(legacy, "w", encoding="utf-8") as f:
-            f.write(marker)
+        _w(legacy, marker)
         target = app_paths.data_path("translate_cache.json")
         existed = os.path.isfile(target)
         if not existed:
-            moved = app_paths.migrate_legacy()
-            check("translate_cache.json" in moved, "[1] 旧数据文件被迁移")
+            moved2 = app_paths.migrate_legacy()
+            check("translate_cache.json" in moved2, f"[1] 旧数据文件被迁移：{moved2}")
             check(json.load(open(target, encoding="utf-8")).get("migrated") is True,
                   "[1] 迁移内容正确")
             os.remove(target)
         else:
-            ok("[1] 目标已存在，跳过迁移断言")
+            ok("[1] 目标已存在，跳过散落文件迁移断言")
         os.remove(legacy)
     finally:
         if old[0] is None:
@@ -106,6 +136,10 @@ def test_paths():
             del sys._MEIPASS
         else:
             sys._MEIPASS = old[1]
+        if old[2] is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = old[2]
 
 
 # ---------- 2. 设置持久化 ----------

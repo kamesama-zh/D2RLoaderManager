@@ -134,7 +134,9 @@ def make_sandbox():
     }
     for dll, toml in dlls.items():
         with open(os.path.join(root, "plugins", dll), "wb") as f:
-            f.write(b"FAKE_DLL_" + dll.encode())
+            # 真实 dll 以 MZ 开头。禁用=去 .dll 后缀后，靠 MZ 头才认得出来，
+            # 所以沙盒必须写 MZ，否则测出来的行为与实机不符。
+            f.write(b"MZ" + b"FAKE_DLL_" + dll.encode())
         if toml:
             with open(os.path.join(root, "config", toml), "w") as f:
                 f.write("# test\n")
@@ -156,7 +158,7 @@ def test_scan_and_match():
     assert bs.config_path.endswith("bindandsummon.toml")
     tb = names["d2rl-xinwang-toolbox.dll"]
     assert tb.config_path is None
-    assert fd.size == len(b"FAKE_DLL_d2rl-ruffneckk-floating-damage.dll")
+    assert fd.size == len(b"MZ" + b"FAKE_DLL_d2rl-ruffneckk-floating-damage.dll")
 
 
 def test_manual_map():
@@ -169,24 +171,95 @@ def test_manual_map():
         .endswith("input-bindings.toml")
 
 
-def test_toggle_moves_resource():
+def test_toggle_by_rename():
+    """启停的真实机制：**去掉 / 加回 `.dll` 后缀**。
+
+    实测证据：全 37 个插件里，被禁用的 13 个就是「无扩展名 + MZ 文件头」，
+    且 `plugins/disabled/` 目录是空的 —— 所以不是「移到 disabled 目录」。
+    同名 `.mpq` 资源不是插件本体，启停时不动它。
+    """
     root = make_sandbox()
     mgr = pm.PluginManager(root)
-    moved = mgr.toggle("d2rl-charm-inv.dll", False)
-    assert set(moved) == {"d2rl-charm-inv.dll", "d2rl-charm-inv.mpq"}, moved
-    assert not os.path.exists(os.path.join(root, "plugins", "d2rl-charm-inv.dll"))
-    assert not os.path.exists(os.path.join(root, "plugins", "d2rl-charm-inv.mpq"))
-    assert os.path.exists(os.path.join(root, "plugins", "disabled", "d2rl-charm-inv.dll"))
-    assert os.path.exists(os.path.join(root, "plugins", "disabled", "d2rl-charm-inv.mpq"))
-    # 再启用
-    moved2 = mgr.toggle("d2rl-charm-inv.dll", True)
-    assert set(moved2) == {"d2rl-charm-inv.dll", "d2rl-charm-inv.mpq"}
-    assert os.path.exists(os.path.join(root, "plugins", "d2rl-charm-inv.dll"))
-    assert not os.path.isdir(os.path.join(root, "plugins", "disabled")) or \
-        not os.listdir(os.path.join(root, "plugins", "disabled"))
-    # scan 状态
+    pdir = os.path.join(root, "plugins")
+
+    r = mgr.toggle("d2rl-charm-inv.dll", False)
+    assert r["action"] == "toggle", r
+    assert r["to"] == "d2rl-charm-inv", r
+    assert not os.path.exists(os.path.join(pdir, "d2rl-charm-inv.dll"))
+    assert os.path.isfile(os.path.join(pdir, "d2rl-charm-inv"))          # 去后缀
+    assert os.path.isfile(os.path.join(pdir, "d2rl-charm-inv.mpq"))      # 资源不动
+    assert not os.path.isdir(os.path.join(pdir, "disabled"))             # 不再用 disabled 目录
+
+    # 禁用后仍能被 scan 认出（靠 MZ 头），且状态是「未启用」
     plugins = {p.name: p for p in mgr.scan()}
-    assert plugins["d2rl-charm-inv.dll"].enabled
+    assert "d2rl-charm-inv" in plugins, list(plugins)
+    assert plugins["d2rl-charm-inv"].enabled is False
+
+    # 再启用 → 后缀加回来
+    r2 = mgr.toggle("d2rl-charm-inv", True)
+    assert r2["to"] == "d2rl-charm-inv.dll", r2
+    assert os.path.isfile(os.path.join(pdir, "d2rl-charm-inv.dll"))
+    plugins2 = {p.name: p for p in mgr.scan()}
+    assert plugins2["d2rl-charm-inv.dll"].enabled is True
+
+
+def test_toggle_conflict_three_ways():
+    """`X` 与 `X.dll` 同时存在：内容相同去重 / 内容不同必须让用户选。
+
+    这个场景下「该动哪一份」不能靠 `os.listdir` 的顺序（不稳定）——
+    引擎用 `_pair()` 把两份都取出来，再按目标状态决定，结果可复现。
+    """
+    root = make_sandbox()
+    mgr = pm.PluginManager(root)
+    pdir = os.path.join(root, "plugins")
+    bak = os.path.join(root, "_bak")
+
+    # 场景一：两份内容相同 → dedup：多余那份移入备份（不删），目标态达成
+    with open(os.path.join(pdir, "d2rl-charm-inv.dll"), "rb") as f:
+        same = f.read()
+    with open(os.path.join(pdir, "d2rl-charm-inv"), "wb") as f:
+        f.write(same)
+    r = mgr.toggle("d2rl-charm-inv.dll", True, backup_dir=bak)
+    assert r["action"] == "dedup", r
+    assert r["removed_duplicate"], r
+    assert os.path.isfile(os.path.join(bak, r["removed_duplicate"]))
+    assert os.path.isfile(os.path.join(pdir, "d2rl-charm-inv.dll"))
+    assert not os.path.exists(os.path.join(pdir, "d2rl-charm-inv"))
+
+    # 场景二：两份内容不同 → 默认 ask，抛错而不是擅自覆盖
+    os.remove(os.path.join(pdir, "d2rl-charm-inv.dll"))
+    with open(os.path.join(pdir, "d2rl-charm-inv"), "wb") as f:
+        f.write(b"MZ DISABLED_VER")
+    with open(os.path.join(pdir, "d2rl-charm-inv.dll"), "wb") as f:
+        f.write(b"MZ ENABLED_VER")
+    try:
+        mgr.toggle("d2rl-charm-inv.dll", True, backup_dir=bak)
+        raise AssertionError("内容不同时应当抛 PluginConflictError")
+    except pm.PluginConflictError:
+        pass
+    # 抛错后什么都没动
+    assert os.path.isfile(os.path.join(pdir, "d2rl-charm-inv"))
+    with open(os.path.join(pdir, "d2rl-charm-inv.dll"), "rb") as f:
+        assert f.read() == b"MZ ENABLED_VER"
+
+    # 选择「保留两者」→ 被切换的那份落到带序号的新名字，原有那份不动
+    r = mgr.toggle("d2rl-charm-inv.dll", True, backup_dir=bak, on_conflict="rename")
+    assert r["action"] == "toggle" and r["to"] == "d2rl-charm-inv (1).dll", r
+    assert os.path.isfile(os.path.join(pdir, "d2rl-charm-inv (1).dll"))
+    with open(os.path.join(pdir, "d2rl-charm-inv.dll"), "rb") as f:
+        assert f.read() == b"MZ ENABLED_VER"
+
+    # 选择「覆盖」→ 原有那份归档留痕，被切换的那份顶上
+    os.remove(os.path.join(pdir, "d2rl-charm-inv (1).dll"))
+    with open(os.path.join(pdir, "d2rl-charm-inv"), "wb") as f:
+        f.write(b"MZ DISABLED_VER")
+    r = mgr.toggle("d2rl-charm-inv.dll", True, backup_dir=bak, on_conflict="overwrite")
+    assert r["action"] == "toggle", r
+    with open(os.path.join(pdir, "d2rl-charm-inv.dll"), "rb") as f:
+        assert f.read() == b"MZ DISABLED_VER"
+    archived = [fn for fn in os.listdir(bak)] if os.path.isdir(bak) else []
+    assert archived, archived
+    assert any("(1)" in fn or "d2rl-charm-inv" in fn for fn in archived), archived
 
 
 def test_add_files_and_zip():

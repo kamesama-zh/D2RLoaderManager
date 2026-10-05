@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ConfigView WebUI 入口：pywebview 嵌入式 WebView2 或浏览器打开。
+"""D2RLoader管理器 WebUI 入口：pywebview 嵌入式 WebView2 或浏览器打开。
 启动 FastAPI 后端 → 创建桌面窗口 / 打开浏览器。
 
 原生能力（文件/目录选择）通过 pywebview js_api 暴露给前端：
@@ -24,6 +24,10 @@ from configview import paths as app_paths  # noqa: E402
 
 SETTINGS_PATH = app_paths.data_path("settings.json")
 CRASH_LOG = app_paths.data_path("crash.log")
+
+# D2：窗口标题与 exe 名统一为「D2RLoader管理器」。
+# 与 configview/paths.py 的 APP_NAME 保持同一个字符串，避免两处各写一份再漂移。
+APP_TITLE = app_paths.APP_NAME
 
 DEFAULT_SETTINGS = {
     "engine": "baidu", "target_lang": "zh",
@@ -162,7 +166,7 @@ def main():
 
     if settings.get("use_browser", False):
         webbrowser.open(url)
-        print(f"ConfigView 已在浏览器打开: {url}")
+        print(f"{APP_TITLE} 已在浏览器打开: {url}")
         try:
             while True:
                 time.sleep(1)
@@ -173,7 +177,7 @@ def main():
     import webview
     native = NativeApi()
     window = webview.create_window(
-        "ConfigView",
+        APP_TITLE,
         url,
         width=1280,
         height=860,

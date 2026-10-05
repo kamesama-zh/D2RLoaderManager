@@ -1,6 +1,16 @@
-// ===== ConfigView 主逻辑 =====
+// ===== D2RLoader管理器 主逻辑 =====
 
 // ---- API 封装 ----
+function q(obj) {
+  const parts = [];
+  Object.keys(obj || {}).forEach(k => {
+    const v = obj[k];
+    if (v === undefined || v === null || v === "") return;
+    parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(v));
+  });
+  return parts.length ? "?" + parts.join("&") : "";
+}
+
 const API = {
   async get(url) {
     const r = await fetch(url);
@@ -10,21 +20,31 @@ const API = {
   async post(url, body, isForm) {
     const opt = { method: "POST" };
     if (isForm) opt.body = body;
-    else { opt.headers = {"Content-Type": "application/json"}; opt.body = JSON.stringify(body); }
+    else { opt.headers = {"Content-Type": "application/json"}; opt.body = JSON.stringify(body || {}); }
     const r = await fetch(url, opt);
     if (!r.ok) throw await r.json().catch(() => ({detail: r.statusText}));
     return r.json();
   },
   meta() { return this.get("/api/meta"); },
-  open(path) { return this.post("/api/open?path=" + encodeURIComponent(path), {}); },
+  gameRunning() { return this.get("/api/game/running"); },
+
+  // ---- 标签页 / 配置文件 ----
+  open(path, scope) { return this.post("/api/open" + q({path, scope}), {}); },
   getTab(id) { return this.get(`/api/tab/${id}`); },
   updateEntry(id, idx, value, items) {
     return this.post(`/api/tab/${id}/update`, {idx, value, items});
+  },
+  // JSON 配置：按值路径定点改写（后端保证注释/缩进/键序不动）
+  updateJson(id, path, value) {
+    return this.post(`/api/tab/${id}/update`, {path, value});
   },
   addEntry(id, atIdx, key, value, comment) {
     return this.post(`/api/tab/${id}/add`, {at_idx: atIdx, key, value, comment});
   },
   deleteEntry(id, idx) { return this.post(`/api/tab/${id}/delete`, {idx}); },
+  editEntry(id, idx, key, comment) {
+    return this.post(`/api/tab/${id}/edit`, {idx, key, comment});
+  },
   undo(id) { return this.post(`/api/tab/${id}/undo`, {}); },
   save(id) { return this.post(`/api/tab/${id}/save`, {}); },
   saveAs(id, path) { return this.post(`/api/tab/${id}/save-as`, {path}); },
@@ -34,25 +54,88 @@ const API = {
   closeTab(id) { return this.post(`/api/tab/${id}/force-close`, {}); },
   // /close 在标签有未保存修改时返回 409，用于驱动确认流程
   requestClose(id) { return this.post(`/api/tab/${id}/close`, {}); },
-  getPlugins() { return this.get("/api/plugins"); },
-  togglePlugin(name, enable) { return this.post("/api/plugins/toggle", {name, enable}); },
-  enableAll() { return this.post("/api/plugins/enable-all", {}); },
-  addPlugins(files, mode) {
+
+  // ---- 作用范围（G）----
+  scopes() { return this.get("/api/scopes"); },
+  setScope(key) { return this.post("/api/scopes/current", {key}); },
+  discoverScopes(gameDir) { return this.post("/api/scopes/discover", {game_dir: gameDir}); },
+  validateScope(path) { return this.get("/api/scopes/validate" + q({path})); },
+
+  // ---- 版本联动（A）----
+  version() { return this.get("/api/version"); },
+  installedPacks() { return this.get("/api/version/installed"); },
+  statePacks() { return this.get("/api/statepacks"); },
+  createPack(body) { return this.post("/api/statepacks/create", body || {}); },
+  packDetail(path) { return this.post("/api/statepacks/detail", {path}); },
+  planSwitch(path, scopeKeys, restoreLoader) {
+    return this.post("/api/statepacks/plan-switch",
+      {path, scope_keys: scopeKeys, restore_loader: !!restoreLoader});
+  },
+  switchPack(path, scopeKeys, restoreLoader) {
+    return this.post("/api/statepacks/switch",
+      {path, scope_keys: scopeKeys, restore_loader: !!restoreLoader});
+  },
+  deletePack(path) { return this.post("/api/statepacks/delete", {path}); },
+  history(limit) { return this.get("/api/history" + q({limit: limit || 50})); },
+
+  // ---- 快照（E）----
+  snapshots() { return this.get("/api/snapshots"); },
+  createSnapshot(body) { return this.post("/api/snapshots/create", body || {}); },
+  planRestoreSnapshot(path) { return this.post("/api/snapshots/plan-restore", {path}); },
+  restoreSnapshot(path) { return this.post("/api/snapshots/restore", {path}); },
+  deleteSnapshot(path) { return this.post("/api/snapshots/delete", {path}); },
+
+  // ---- 基线（A4/A5）----
+  baseline(scope) { return this.get("/api/baseline" + q({scope})); },
+  saveBaseline(scope, force) { return this.post("/api/baseline/save", {scope, force: !!force}); },
+
+  // ---- 配置页文件清单（G3）----
+  files(scope) { return this.get("/api/files" + q({scope})); },
+
+  // ---- 插件管理 ----
+  getPlugins(scope) { return this.get("/api/plugins" + q({scope})); },
+  togglePlugin(name, enable, scope, onConflict) {
+    return this.post("/api/plugins/toggle",
+      {name, enable, scope, on_conflict: onConflict || "ask"});
+  },
+  enableAll(scope) { return this.post("/api/plugins/enable-all" + q({scope}), {}); },
+  addPlugins(files, mode, scope) {
     const fd = new FormData();
     files.forEach(f => fd.append("files", f));
-    const url = mode ? `/api/plugins/add-resolved?mode=${mode}` : "/api/plugins/add";
-    return this.post(url, fd, true);
+    return this.post("/api/plugins/add" + q({mode: mode || "probe", scope}), fd, true);
   },
-  addPluginPaths(paths, mode) {
-    return this.post("/api/plugins/add-paths", {paths, mode: mode || "skip"});
+  addPluginPaths(paths, mode, scope) {
+    return this.post("/api/plugins/add-paths", {paths, mode: mode || "skip", scope});
   },
-  getConfigs() { return this.get("/api/plugins/configs"); },
-  associate(stem, config) {
-    return this.post(`/api/plugins/associate?stem=${encodeURIComponent(stem)}&config_name=${encodeURIComponent(config)}`, {});
+  getConfigs(scope) { return this.get("/api/plugins/configs" + q({scope})); },
+  associate(stem, config, scope) {
+    return this.post("/api/plugins/associate", {stem, config_name: config, scope});
   },
+  summaries(scope) { return this.get("/api/plugins/summaries" + q({scope})); },
+
+  // ---- 导入与升级（B）----
+  analyzeImport(source, scope) {
+    const body = {scope};
+    if (Array.isArray(source)) body.sources = source; else body.source = source;
+    return this.post("/api/import/analyze", body);
+  },
+  uploadImport(files, scope) {
+    const fd = new FormData();
+    files.forEach(f => fd.append("files", f));
+    return this.post("/api/import/upload" + q({scope}), fd, true);
+  },
+  installImport(source, mode, inheritConfig, scope) {
+    return this.post("/api/import/install",
+      {source, mode, inherit_config: !!inheritConfig, scope});
+  },
+  importRelease(source, label, scope) {
+    return this.post("/api/import/release", {source, label, scope});
+  },
+
+  // ---- 设置 ----
   getSettings() { return this.get("/api/settings"); },
   saveSettings(settings) { return this.post("/api/settings", {settings}); },
-  validateRoot(root) { return this.post(`/api/settings/validate-root?root=${encodeURIComponent(root)}`, {}); },
+  validateRoot(root) { return this.post("/api/settings/validate-root" + q({root}), {}); },
 };
 
 // ---- 原生能力桥（pywebview js_api；浏览器模式下不可用）----
@@ -81,6 +164,7 @@ const Bridge = {
   async pickConfigFile() { return this.call("pick_config_file"); },
   async pickFolder() { return this.call("pick_folder"); },
   async pickSavePath(name) { return this.call("pick_save_path", name || ""); },
+  async pickArchive() { return this.call("pick_archive_files"); },
   async quit() { return this.call("quit"); },
   async env() { return this.call("env"); },
 };
@@ -110,12 +194,94 @@ function errText(e) {
 
 // ---- 应用状态 ----
 const App = {
-  tabs: new Map(),     // tabId -> {id, name, path, fmt, modified, data}
+  tabs: new Map(),     // tabId -> {id, name, path, fmt, kind, modified, data}
   currentTab: null,
   currentPage: "plugins",
   settings: {},
   meta: {},
+  scopes: [],          // 作用范围列表
+  currentScope: null,  // 当前范围 key
+  gameRunning: false,
 };
+
+// ---- 当前范围辅助 ----
+function scopeQuery() { return App.currentScope || ""; }
+
+function currentScopeObj() {
+  return (App.scopes || []).find(s => s.key === App.currentScope) || null;
+}
+
+/** 拉取范围列表并渲染选择器（G1/G5：只需填游戏目录，其余自动发现）。 */
+async function loadScopes() {
+  try {
+    const d = await API.scopes();
+    App.scopes = d.scopes || [];
+    App.currentScope = d.current;
+    renderScopeBar(d);
+    return d;
+  } catch (e) {
+    renderScopeBar({configured: false});
+    return {configured: false, scopes: []};
+  }
+}
+
+function renderScopeBar(d) {
+  const sel = document.getElementById("scope-select");
+  const note = document.getElementById("scope-note");
+  if (!sel) return;
+  d = d || {};
+  if (!d.configured || !(d.scopes || []).length) {
+    sel.innerHTML = '<option value="">未配置游戏目录</option>';
+    sel.disabled = true;
+    if (note) note.textContent = "请在设置里填「游戏目录」";
+    return;
+  }
+  sel.disabled = false;
+  sel.innerHTML = (d.scopes || []).map(s => {
+    const n = s.plugin_total ? ` · ${s.plugin_enabled}/${s.plugin_total} 插件` : "";
+    return `<option value="${s.key}">${esc2(s.label)}${n}</option>`;
+  }).join("");
+  sel.value = d.current || "";
+  if (note) {
+    const cur = currentScopeObj();
+    note.textContent = cur ? cur.path : "";
+    note.title = cur ? cur.path : "";
+  }
+}
+
+function esc2(s) {
+  if (s == null) return "";
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** 切换作用范围：所有列表页都要重取（插件/配置/快照都按范围隔离）。 */
+async function switchScope(key) {
+  try {
+    await API.setScope(key);
+    App.currentScope = key;
+    App.tabs.forEach(t => { t.scope = key; });
+    await loadScopes();
+    await refreshCurrentPage();
+  } catch (e) { toast("切换作用范围失败：" + errText(e), "error"); }
+}
+
+async function refreshCurrentPage() {
+  const p = App.currentPage;
+  if (p === "plugins") await Plugins.load();
+  else if (p === "versions") await Versions.load();
+  else if (p === "snapshots") await Snapshots.load();
+  else if (p === "editor") await Editor.loadTree();
+}
+
+async function setGameDir(gameDir) {
+  const r = await API.saveSettings({game_dir: gameDir});
+  App.settings = await API.getSettings();
+  App.currentScope = r.current;
+  await loadScopes();
+  await refreshCurrentPage();
+  return r;
+}
 
 // ---- 导航 ----
 function switchPage(page) {
@@ -126,15 +292,23 @@ function switchPage(page) {
   document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
   const el = document.getElementById("page-" + page);
   if (el) el.classList.add("active");
+  if (page === "versions" && window.Versions) Versions.load();
+  if (page === "snapshots" && window.Snapshots) Snapshots.load();
+  if (page === "editor" && window.Editor) Editor.loadTree();
 }
 
 document.querySelectorAll(".nav-btn").forEach(btn => {
   btn.addEventListener("click", () => switchPage(btn.dataset.page));
 });
 
+document.getElementById("scope-select")?.addEventListener("change", (e) => {
+  switchScope(e.target.value);
+});
+
 // ---- 标签页管理 ----
 function renderTabList() {
   const list = document.getElementById("tab-list");
+  if (!list) return;
   list.innerHTML = "";
   App.tabs.forEach(tab => {
     const item = document.createElement("div");
@@ -142,7 +316,7 @@ function renderTabList() {
       (tab.modified ? " modified" : "");
     item.innerHTML = `
       <span class="dot"></span>
-      <span class="name" title="${tab.path}">${tab.name}</span>
+      <span class="name" title="${esc2(tab.path)}">${esc2(tab.name)}</span>
       <button class="close">×</button>
     `;
     item.addEventListener("click", () => selectTab(tab.id));
@@ -186,6 +360,7 @@ async function selectTab(tabId) {
     const data = await API.getTab(tabId);
     tab.data = data.data;
     tab.modified = data.modified;
+    tab.kind = data.kind;
     // 必须带上 tab_id：编辑器所有写操作都依赖 currentData.tab_id
     Editor.render(Object.assign({}, data, { tab_id: tabId }));
     updateStatus();
@@ -199,7 +374,8 @@ async function selectTab(tabId) {
 function updateStatus() {
   const tab = App.tabs.get(App.currentTab);
   document.getElementById("status-file").textContent = tab ? tab.name : "就绪";
-  document.getElementById("status-fmt").textContent = tab ? (tab.fmt || "").toUpperCase() : "—";
+  const fmt = tab ? (tab.kind === "json" ? "JSON" : (tab.fmt || "").toUpperCase()) : "—";
+  document.getElementById("status-fmt").textContent = fmt;
   document.getElementById("status-count").textContent =
     tab && tab.data ? `${tab.data.entry_count} 项` : "0 项";
   document.getElementById("status-modified").textContent =
@@ -208,14 +384,21 @@ function updateStatus() {
   const el = document.getElementById("status-engine");
   if (el) el.textContent = engine;
 
-  const root = App.settings.d2r_root || "";
-  document.getElementById("root-display").textContent =
-    root ? "D2R: " + root : "未配置 D2RLoader 目录";
+  const d2r = document.getElementById("d2r-display");
+  if (d2r) {
+    const cur = currentScopeObj();
+    d2r.textContent = cur ? `${cur.label} · ${cur.path}` : "未配置游戏目录";
+    d2r.title = cur ? cur.path : "";
+  }
+  const runEl = document.getElementById("game-running");
+  if (runEl) runEl.style.display = App.gameRunning ? "inline" : "none";
 }
 
 // ---- 模态弹窗 ----
-function showModal(html) {
-  document.getElementById("modal-box").innerHTML = html;
+function showModal(html, wide) {
+  const box = document.getElementById("modal-box");
+  box.className = "modal-box" + (wide ? " wide" : "");
+  box.innerHTML = html;
   document.getElementById("modal-overlay").style.display = "flex";
 }
 
@@ -230,7 +413,7 @@ document.getElementById("modal-overlay").addEventListener("click", (e) => {
 function confirmDialog(title, msg) {
   return new Promise(resolve => {
     showModal(`
-      <div class="modal-title">${title}</div>
+      <div class="modal-title">${esc2(title)}</div>
       <div class="confirm-msg">${msg}</div>
       <div class="modal-footer">
         <button class="btn" onclick="closeModal(); window._confirmResolve(false)">取消</button>
@@ -242,13 +425,13 @@ function confirmDialog(title, msg) {
 }
 
 // ---- 打开文件 ----
-async function openFile(path) {
+async function openFile(path, scope) {
   if (!path) { toast("未选择文件", "error"); return; }
   try {
-    const r = await API.open(path);
+    const r = await API.open(path, scope || scopeQuery());
     App.tabs.set(r.tab_id, {
-      id: r.tab_id, name: r.name, path: r.path,
-      fmt: r.fmt, modified: false, data: r.data
+      id: r.tab_id, name: r.name, path: r.path, fmt: r.fmt, kind: r.kind,
+      scope: scope || scopeQuery(), modified: false, data: r.data,
     });
     App.currentTab = r.tab_id;
     renderTabList();
@@ -290,15 +473,9 @@ App.doPathOpen = async function () {
   if (v) await openFile(v);
 };
 
-// 隐藏文件输入（仅浏览器模式下作为兜底保留）
-const fileInput = document.createElement("input");
-fileInput.type = "file";
-fileInput.accept = ".toml,.cfg,.config,.ini,.conf";
-fileInput.style.display = "none";
-document.body.appendChild(fileInput);
-
 document.getElementById("btn-open-file").addEventListener("click", openFileViaPicker);
 document.getElementById("btn-settings").addEventListener("click", () => Settings.open());
+document.getElementById("btn-import-archive")?.addEventListener("click", () => Import.open());
 
 // 快捷键
 document.addEventListener("keydown", (e) => {
@@ -309,6 +486,7 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "w" && App.currentTab) { e.preventDefault(); requestCloseTab(App.currentTab); }
     if (e.key === "z" && App.currentTab) { e.preventDefault(); undoCurrent(); }
     if (e.key === "f") { e.preventDefault(); document.querySelector(".search-box input")?.focus(); }
+    if (e.key === "i") { e.preventDefault(); Import.open(); }
     if (e.key === ",") { e.preventDefault(); Settings.open(); }
   }
   if (e.key === "F5" && App.currentTab) { e.preventDefault(); Editor.translateAll(); }
@@ -340,6 +518,10 @@ async function menuAction(name) {
       if (App.currentTab) await requestCloseTab(App.currentTab);
       else toast("当前没有打开的标签");
       break;
+    case "import-archive": Import.open(); break;
+    case "create-pack": await Versions.createFlow(); break;
+    case "switch-pack": await Versions.switchFlow(); break;
+    case "create-snapshot": await Snapshots.createFlow(); break;
     case "translate-all":
       if (App.currentTab) Editor.translateAll(); else toast("请先打开配置文件");
       break;
@@ -351,6 +533,7 @@ async function menuAction(name) {
       await Plugins.load();
       toast("已重新扫描插件", "ok");
       break;
+    case "open-d2rloader-toml": await Editor.openD2RLoaderToml(); break;
     case "settings": Settings.open(); break;
     case "quit": await quitApp(); break;
   }
@@ -368,7 +551,8 @@ async function clearCacheAction() {
   if (!await confirmDialog("清空翻译缓存", "清空后下次翻译会重新请求引擎，确定？")) return;
   try {
     const r = await API.clearCache();
-    toast(`已清空翻译缓存（${r.cleared} 条）`, "ok");
+    App.meta = await API.meta();       // 让设置页显示条数同步归零（C2）
+    toast(`已清空翻译缓存（删掉 ${r.cleared} 条）`, "ok");
   } catch (e) { toast("清空缓存失败：" + errText(e), "error"); }
 }
 
@@ -387,7 +571,7 @@ async function saveAsCurrent() {
     <div class="modal-body">
       <div class="modal-field">
         <label>目标文件完整路径</label>
-        <input type="text" id="saveas-path" value="${tab ? tab.path : ""}">
+        <input type="text" id="saveas-path" value="${esc2(tab ? tab.path : "")}">
       </div>
       <div class="modal-hint">浏览器模式下无法弹出保存对话框，请填写完整路径（含文件名）。</div>
     </div>
@@ -409,7 +593,7 @@ async function doSaveAs(path) {
   try {
     const r = await API.saveAs(App.currentTab, path);
     const tab = App.tabs.get(App.currentTab);
-    tab.name = r.name; tab.path = r.path; tab.fmt = r.fmt;
+    tab.name = r.name; tab.path = r.path; tab.fmt = r.fmt; tab.kind = r.kind;
     tab.modified = false; tab.data = r.data;
     renderTabList();
     updateStatus();
@@ -447,25 +631,42 @@ async function undoCurrent() {
   } catch (e) { toast("撤销失败：" + errText(e), "error"); }
 }
 
+// ---- 游戏运行状态（E7：在跑时所有写操作都会被阻止）----
+async function pollGameRunning() {
+  try {
+    const r = await API.gameRunning();
+    if (r.running !== App.gameRunning) {
+      App.gameRunning = r.running;
+      updateStatus();
+      if (r.running) toast("检测到游戏正在运行：为避免写坏文件，修改类操作已被阻止", "warn");
+    }
+  } catch (e) { /* 静默 */ }
+}
+
 // ---- 初始化 ----
 async function init() {
   Bridge.init();
-  try {
-    App.meta = await API.meta();
-  } catch (e) {}
+  try { App.meta = await API.meta(); } catch (e) {}
   try {
     App.settings = await API.getSettings();
   } catch (e) {
     toast("读取设置失败：" + errText(e), "error");
   }
+  await loadScopes();
   updateStatus();
   await Plugins.load();
+  pollGameRunning();
+  setInterval(pollGameRunning, 8000);
 }
 
 window.App = App;
 window.API = API;
 window.Bridge = Bridge;
 window.switchPage = switchPage;
+window.switchScope = switchScope;
+window.loadScopes = loadScopes;
+window.refreshCurrentPage = refreshCurrentPage;
+window.setGameDir = setGameDir;
 window.openFile = openFile;
 window.openFileViaPicker = openFileViaPicker;
 window.saveCurrent = saveCurrent;
@@ -477,6 +678,8 @@ window.closeModal = closeModal;
 window.confirmDialog = confirmDialog;
 window.toast = toast;
 window.errText = errText;
-window.fileInput = fileInput;
+window.esc2 = esc2;
+window.menuAction = menuAction;
+window.toggleMenu = toggleMenu;
 
 init();

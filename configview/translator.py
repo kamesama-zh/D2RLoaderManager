@@ -32,7 +32,7 @@ def baidu_translate(text, target, appid, secret):
     })
     req = urllib.request.Request(
         "https://fanyi-api.baidu.com/api/trans/vip/translate?" + params,
-        headers={"User-Agent": "ConfigView/1.0"})
+        headers={"User-Agent": "D2RLoaderManager/1.0"})
     with _urlopen(req, 10) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if "error_code" in data:

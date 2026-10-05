@@ -21,8 +21,8 @@ from portscan import open_ports, wait_ports_closed  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGETS = [
-    ("onefile", os.path.join(ROOT, "dist", "ConfigView.exe")),
-    ("onedir", os.path.join(ROOT, "dist_onedir", "ConfigView", "ConfigView.exe")),
+    ("onefile", os.path.join(ROOT, "dist", "D2RLoader管理器.exe")),
+    ("onedir", os.path.join(ROOT, "dist_onedir", "D2RLoader管理器", "D2RLoader管理器.exe")),
 ]
 
 
