@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """P2 测试：翻译层（打桩网络）+ 插件层（沙盒目录）。"""
+import atexit
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -94,6 +96,7 @@ def test_translator_cache_and_batch():
     orig = tr._urlopen
     tr._urlopen = fake_urlopen
     tmp = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
     cache = os.path.join(tmp, "cache.json")
     try:
         t = tr.Translator({"engine": "baidu", "baidu_appid": "a",
@@ -123,6 +126,8 @@ def test_translator_cache_and_batch():
 
 def make_sandbox():
     root = tempfile.mkdtemp(prefix="d2rl_test_")
+    # 退出时无条件清理（实测一天能堆到 145 个空壳目录在 %TEMP%）
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
     for d in ("plugins", "config"):
         os.makedirs(os.path.join(root, d), exist_ok=True)
     dlls = {
@@ -266,6 +271,7 @@ def test_add_files_and_zip():
     root = make_sandbox()
     mgr = pm.PluginManager(root)
     tmp = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
     # 新 dll + zip（嵌套目录，含应忽略的 txt）
     new_dll = os.path.join(tmp, "brand-new.dll")
     with open(new_dll, "wb") as f:

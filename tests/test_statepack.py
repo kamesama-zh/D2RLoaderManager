@@ -4,6 +4,7 @@
 **全部在临时沙盒里跑**，绝不触碰真实游戏目录。
 自跑式：`python tests/test_statepack.py`，逐项打印 PASS/FAIL，末尾给汇总。
 """
+import atexit
 import json
 import os
 import shutil
@@ -83,6 +84,10 @@ def build_fake_game(root):
 
 def main():
     tmp = tempfile.mkdtemp(prefix="d2rl_test_")
+    # 退出时无条件清理：否则每次跑测试都会在 %TEMP% 留下一个沙盒目录
+    # （实测一天能堆到 145 个）。atexit 比 try/finally 覆盖面更广——中途抛异常、
+    # 或 sys.exit 提前返回时也都会清。
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
     try:
         game = os.path.join(tmp, "game")
         data = os.path.join(tmp, "appdata")
