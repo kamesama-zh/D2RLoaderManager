@@ -19,6 +19,7 @@ CSS 真的生效了、点下去真的会调接口」。本项目已经出现过�
 
 跑法：`.venv/Scripts/python.exe tests/e2e_ui.py`
 """
+import atexit
 import difflib
 import hashlib
 import json
@@ -45,6 +46,46 @@ CHROME_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 ]
+
+# run_e2e 的源码。用来把「E2E 不许复用固定 profile」这条基础设施约束钉成断言
+# （见 main() 末尾）—— 靠人记住「别改回固定目录」是不可靠的。
+# 用 inspect 取**函数本身**的源码：不能用 `text.find("def run_e2e(")` 截全文，
+# 那个字符串会先匹配到本函数体内的字面量，截出的一大段里反而不含真正的实现。
+# 也因此下面守卫的报错文案里可以放心出现 "cv_e2e_profile" 字样。
+# 做成函数（不是模块级常量）：本模块顶部的 run_e2e 还没定义，求值会 NameError。
+def run_e2e_source():
+    """返回 run_e2e 的源码文本；取不到时返回空串（守卫会据此报错而不是静默放过）。"""
+    try:
+        import inspect
+        return inspect.getsource(run_e2e)
+    except (OSError, TypeError, NameError):
+        return ""
+
+
+def _code_only(src):
+    """从源码文本里剥掉注释与文档字符串，只留真正的代码行。
+
+    守卫要在**代码**里查「有没有退回固定 profile 路径」，而 run_e2e 的文档字符串
+    必然要写明「旧实现就是固定 cv_e2e_profile」这段来龙去脉——那是说明，不是代码。
+    不剥掉的话守卫会把自己文档里的历史说明当成违规，恒假红。
+    """
+    out, in_doc = [], False
+    for line in src.splitlines():
+        st = line.strip()
+        if in_doc:
+            if st.endswith('"""') or st.endswith("'''"):
+                in_doc = False
+            continue
+        if st.startswith('"""') or st.startswith("'''"):
+            # 单行文档字符串
+            if not (st.endswith('"""') and len(st) > 3) and \
+               not (st.endswith("'''") and len(st) > 3):
+                in_doc = True
+            continue
+        if st.startswith("#"):
+            continue
+        out.append(line.split("  #")[0])
+    return "\n".join(out)
 
 # 与数据无关、任何情况下都必须成立的断言。带数据的断言只打印不判定。
 MUST = {
@@ -440,10 +481,37 @@ def find_chrome():
 
 
 def run_e2e(url):
+    """跑一次无头 Chrome，把 dump 出来的 DOM 返回。
+
+    ## 为什么每次都用**一次性 profile**（2026-10-05 修，根因见下）
+
+    旧实现复用固定目录 `%TEMP%\\cv_e2e_profile`。Chrome 会把 `app.js` 之类的
+    静态资源缓存进那个 profile（实测长到 14MB），于是**改了前端 JS 再跑 E2E，
+    测的可能是上一次的旧代码**。实测把 `confirmDialog` 改成不弹后重跑，
+    222 项断言**依然全绿**——因为跑的是缓存里的旧 JS；把 profile 移走才转红。
+
+    这跟本项目一直在清理的虚假绿灯是同一类问题，只是藏在测试基础设施里。
+    第 6/7/8 轮的 E2E 数字都建立在「跑的应该是最新代码」这个**没有保证**的前提上。
+
+    修法（三层，从根到辅）：
+      1. `mkdtemp` 一次性 profile —— 根本措施，跨次运行不可能命中缓存
+      2. `--incognito` —— 同一次运行内的两段（real / sandbox）也不共享缓存
+      3. `--disk-cache-size=0` —— 兜底，禁止落盘缓存
+    另加 `--disable-application-cache` 挡 HTTP 层缓存（实测 StaticFiles 未设
+    Cache-Control，Etag/Last-Modified 仍可能让 Chrome 自行决定复用）。
+
+    **为什么用 `atexit` 而不是 `try/finally`**：中途抛异常时 `finally` 虽也会执行，
+    但 `sys.exit` / 被 kill 等路径不保证；而 `atexit` 覆盖面更广
+    （与 `tests/test_statepack.py:90` 记的教训一致）。
+    """
     chrome = find_chrome()
-    out = os.path.join(tempfile.gettempdir(), "cv_e2e_profile")
+    prof = tempfile.mkdtemp(prefix="cv_e2e_prof_")
+    atexit.register(shutil.rmtree, prof, ignore_errors=True)
     cmd = [chrome, "--headless=new", "--disable-gpu", "--no-first-run",
-           "--no-default-browser-check", "--user-data-dir=" + out,
+           "--no-default-browser-check", "--user-data-dir=" + prof,
+           "--incognito",
+           "--disk-cache-size=0",
+           "--disable-application-cache",
            "--virtual-time-budget=120000", "--dump-dom", url]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=300)
@@ -692,6 +760,32 @@ def main():
                        f"应只改 default_mod 一行）")
         if c_o != c_c:
             bad.append("[i5] 改 default_mod 时把注释行也动了")
+
+        # ---------- 守卫：E2E 绝不能复用固定 profile（否则测到缓存里的旧 JS）----------
+        # 回归自 2026-10-05 修的缓存缺陷：旧实现用固定 %TEMP%\cv_e2e_profile，
+        # Chrome 把 app.js / style.css 缓存进去（实测长到 14MB），于是改了前端再跑
+        # E2E，测的可能是上一次的旧代码 —— 实测把 confirmDialog 改坏后 222 项仍全绿。
+        # 修法是 run_e2e() 每次 mkdtemp 一次性 profile。这里把「不许退回固定路径」
+        # 钉成断言，否则将来有人图省事改回固定目录，缓存缺陷会静默复发。
+        _src = run_e2e_source()
+        if not _src:
+            bad.append("[e2e_profile] 取不到 run_e2e 源码，缓存守卫无法生效")
+        else:
+            if "cv_e2e_profile" in _code_only(_src):
+                bad.append("[e2e_profile] run_e2e 里又出现了固定 profile 路径 "
+                           "cv_e2e_profile —— 会重新引入「测到旧 JS」的缓存缺陷")
+            if "mkdtemp" not in _src:
+                bad.append("[e2e_profile] run_e2e 没用 mkdtemp 建一次性 profile")
+            for flag in ("--incognito", "--disk-cache-size=0"):
+                if flag not in _src:
+                    bad.append(f"[e2e_profile] run_e2e 缺少兜底参数 {flag}")
+            if "atexit.register(shutil.rmtree" not in _src:
+                bad.append("[e2e_profile] 一次性 profile 没用 atexit 清理"
+                           "（中途抛异常会在 %TEMP% 堆残留）")
+        fixed_prof = os.path.join(tempfile.gettempdir(), "cv_e2e_profile")
+        if os.path.isdir(fixed_prof):
+            bad.append(f"[e2e_profile] 旧固定 profile 仍存在：{fixed_prof}"
+                       "（说明还有别处在用它）")
 
         print(f"\n共断言 {len(res)} 项；硬性断言失败 {len(bad)} 项")
         for b in bad:
