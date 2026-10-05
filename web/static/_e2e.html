@@ -14,7 +14,11 @@ const CFG = "H:\\gamess\\D2r3.29777\\d2rloader\\config\\ruffneckk-floating-damag
 const JSON_CFG = "H:\\gamess\\D2r3.29777\\d2rloader\\config\\BulkSkillPointAllocation.json";
 const NEWWANG_CFG = "H:\\gamess\\D2r3.29777\\Mods\\NewWang\\d2rloader\\config\\d2rloader.toml";
 
-document.getElementById("f").onload = () => setTimeout(run, 2000);
+// 两段式：真实数据目录（只读，跑既有回归 + H2 真实档案）与临时沙盒（跑写操作类 H1/H3/H4/H5/H6/H7/H8）。
+// 由驱动脚本用 ?mode=real|sandbox 切换，两段共用同一台后端（沙盒那台由驱动在两次 Chrome 运行之间切换 DATA_DIR/游戏目录）。
+const MODE = (new URLSearchParams(location.search)).get("mode") || "real";
+document.getElementById("f").onload = () =>
+  setTimeout(() => (MODE === "sandbox" ? runSandbox() : run()), 2000);
 
 async function run() {
   try {
@@ -112,6 +116,30 @@ async function run() {
     push("pack_modal_scopes", d.querySelectorAll("#modal-box .pack-scope").length);
     push("pack_modal_label", !!d.getElementById("pack-label"));
     w.closeModal();
+
+    // ---------- E2（H2）：真实档案「详情/校验」按钮必须在真实 DOM 上可点开 ----------
+    // 这才是 H2 的完成标志：对数据目录里每一份真实档案（含名字带 U+FFFD 的那份）
+    // 点「详情/校验」都能拿到 manifest 与校验结果，而不是弹「档案目录不存在」。
+    // 索引寻址保证「后端收到的 path 逐字符等于列表原值」——path 直接取自 _all[idx].path。
+    const packCards = d.querySelectorAll("#page-versions .pack-card");
+    let h2Checked = 0, h2Ok = 0, h2Bad = 0;
+    for (let i = 0; i < packCards.length; i++) {
+      const card = packCards[i];
+      if (card.querySelector(".chip.bad")) h2Bad++;
+      const btn = Array.from(card.querySelectorAll(".pack-actions .btn"))
+        .find(b => txt(b).indexOf("详情") >= 0);
+      if (!btn) continue;
+      btn.click();
+      await sleep(900);
+      const modal = txt(d.getElementById("modal-box"));
+      if (modal.indexOf("档案详情") >= 0) h2Ok++;
+      w.closeModal();
+      await sleep(150);
+    }
+    push("h2_packs_checked", packCards.length);
+    push("h2_packs_detailed_ok", h2Ok);
+    push("h2_pack_detail_all_ok", packCards.length > 0 && h2Ok === packCards.length);
+    push("h2_bad_pack_found", h2Bad);
 
     // ---------- F. 快照页（E 节）----------
     w.switchPage("snapshots");
@@ -239,6 +267,342 @@ async function run() {
     const sa = await w.API.saveAs(w.App.currentTab, saPath);
     push("save_as_ok", !!(sa && sa.ok));
     push("save_as_path_switched", !!(sa && sa.path === saPath));
+
+    push("done", 1);
+  } catch (e) {
+    push("EXCEPTION", e && e.stack ? String(e.stack).slice(0, 300)
+      : (e && e.message ? e.message : String(e)));
+  }
+  document.getElementById("out").textContent = "RESULT||" + log.join("||");
+}
+
+// =====================================================================
+// 沙盒段：临时游戏目录 + 临时数据目录里跑「写操作类」断言。
+// 绝不触碰用户真实数据（H:\gamess\D2r3.29777 与真实 %APPDATA% 数据目录）。
+// 期望值由驱动脚本通过 URL 参数传入（h6toml=临时副本路径，h6bool=直接从文件读到的布尔值）。
+// =====================================================================
+async function runSandbox() {
+  const f = document.getElementById("f");
+  const w = f.contentWindow, d = f.contentDocument;
+  const txt = el => (el ? (el.textContent || "").trim() : "");
+  const Q = new URLSearchParams(location.search);
+  const h6toml = Q.get("h6toml") || "";
+  const h6bool = Q.get("h6bool") || "";
+  const norm = p => String(p || "").replace(/\//g, "\\").toLowerCase();
+  try {
+    // ===== H1：索引寻址（含「搜索过滤后下标必须回到原始下标」回归）=====
+    await w.Plugins.load();
+    await sleep(900);
+    const pdata = await w.API.getPlugins("global");
+    const byStem = {};
+    (pdata.plugins || []).forEach(p => { byStem[p.stem] = p; });
+
+    // ===== H3：插件名人工覆盖（写入临时数据目录的 name_overrides.json）=====
+    const ovrText = "我的自定义名";
+    await w.API.setPluginName("d2rl-tester-p00", ovrText);
+    const pd2 = await w.API.getPlugins("global");
+    const p00b = (pd2.plugins || []).find(p => p.stem === "d2rl-tester-p00") || {};
+    push("h3_override_display", p00b.display_name || "NONE");
+    push("h3_override_source", p00b.name_source || "NONE");
+    push("h3_override_applied",
+      p00b.display_name === ovrText && p00b.name_source === "override");
+    // 作者名绝不进「送翻译的原文列表」
+    const summ = await w.API.summaries("global");
+    const srcs = summ.translated_sources || [];
+    push("h3_author_sources_n", srcs.length);
+    push("h3_author_sources", srcs.join(" ; ").slice(0, 120));
+    push("h3_author_not_translated",
+      !srcs.some(x => String(x).indexOf("tester") >= 0));
+    // 清理覆盖，避免影响后续断言
+    await w.API.setPluginName("d2rl-tester-p00", "");
+
+    // ---- H4（插件页/配置页）：注入假打开器，按顺序点 4 个页面的按钮 ----
+    const cap = [];
+    w.OpenFolder._stub = (dir) => { cap.push(dir); return { ok: true }; };
+    d.getElementById("btn-open-folder").click();
+    await sleep(80);
+
+    w.switchPage("editor");
+    await sleep(400);
+    await w.Editor.loadTree();
+    await sleep(900);
+    d.getElementById("btn-open-folder-config").click();
+    await sleep(80);
+
+    // H1：配置页文件清单点行（含文件名带单引号 ' 的边界）打开的 tab.path === 该行 f.path
+    let tree = w.Editor._tree || [];
+    const qi = tree.findIndex(x => String(x.path || "").indexOf("'") >= 0);
+    push("h1_tree_has_quote", qi >= 0);
+    if (qi >= 0) {
+      const rows = d.querySelectorAll("#page-editor .file-row");
+      if (rows[qi]) {
+        rows[qi].click();
+        await sleep(800);
+        const t = w.App.tabs.get(w.App.currentTab);
+        push("h1_editor_tree_open", (t ? t.path : null) === tree[qi].path);
+        push("h1_tree_actual", (t ? t.path : "NONE"));
+      } else {
+        push("h1_editor_tree_open", false);
+        push("h1_tree_actual", "NO_ROW");
+      }
+    } else {
+      push("h1_editor_tree_open", false);
+      push("h1_tree_actual", "NO_QUOTE_FILE");
+    }
+
+    // H1 第二边界：含空格 / CJK / # / % 的路径（重置回文件清单再点一次）
+    w.App.currentTab = null;
+    w.switchPage("editor");
+    await sleep(400);
+    await w.Editor.loadTree();
+    await sleep(700);
+    tree = w.Editor._tree || [];
+    const wi = tree.findIndex(x => {
+      const p2 = String(x.path || "");
+      return p2.indexOf("#") >= 0 && p2.indexOf("%") >= 0 && p2.indexOf(" ") >= 0;
+    });
+    push("h1_tree_has_weird", wi >= 0);
+    if (wi >= 0) {
+      const rows = d.querySelectorAll("#page-editor .file-row");
+      if (rows[wi]) {
+        rows[wi].click();
+        await sleep(800);
+        const t = w.App.tabs.get(w.App.currentTab);
+        push("h1_weird_path_open", (t ? t.path : null) === tree[wi].path);
+        push("h1_weird_actual", (t ? t.path : "NONE"));
+      } else {
+        push("h1_weird_path_open", false);
+        push("h1_weird_actual", "NO_ROW");
+      }
+    } else {
+      push("h1_weird_path_open", false);
+      push("h1_weird_actual", "NO_WEIRD_FILE");
+    }
+
+    // H1：插件行「配置链接」打开的 tab.path === /api/plugins 的 config_path（逐字符）
+    w.switchPage("plugins");
+    await sleep(150);
+    const rowP = d.querySelector('.plugin-row[data-name="d2rl-tester-p00.dll"]');
+    let p1 = null;
+    if (rowP) { rowP.querySelector(".config-link").click(); await sleep(800);
+      const t = w.App.tabs.get(w.App.currentTab); p1 = t ? t.path : null; }
+    push("h1_config_path_equal",
+      !!(byStem["d2rl-tester-p00"] && p1 === byStem["d2rl-tester-p00"].config_path));
+    push("h1_config_path_actual", p1 || "NONE");
+
+    // H1 边界：文件名含单引号 ' 的配置，点击后仍能正确打开、path 逐字符相等
+    const rowQ = d.querySelector('.plugin-row[data-name="d2rl-quote-test.dll"]');
+    let p2 = null;
+    if (rowQ) { rowQ.querySelector(".config-link").click(); await sleep(800);
+      const t = w.App.tabs.get(w.App.currentTab); p2 = t ? t.path : null; }
+    const qcfg = byStem["d2rl-quote-test"] ? byStem["d2rl-quote-test"].config_path : "";
+    push("h1_quote_in_path", !!qcfg && p2 === qcfg && qcfg.indexOf("'") >= 0);
+    push("h1_quote_actual", p2 || "NONE");
+
+    // 回归：搜索框过滤（filtered 是子集）后，下标必须回到原始下标
+    w.switchPage("plugins");
+    await sleep(150);
+    const sb = d.getElementById("plugin-search");
+    sb.value = "p00"; sb.dispatchEvent(new w.Event("input", { bubbles: true }));
+    await sleep(250);
+    let captured = null;
+    w.API.togglePlugin = async (name) => { captured = name; return { ok: true, result: {} }; };
+    const frow = d.querySelector('.plugin-row[data-name="d2rl-tester-p00.dll"]');
+    if (frow) { frow.querySelector(".switch").click(); await sleep(400); }
+    push("h1_search_toggle_index", captured === "d2rl-tester-p00.dll");
+    push("h1_search_toggle_got", captured || "NONE");
+
+    sb.value = "quote"; sb.dispatchEvent(new w.Event("input", { bubbles: true }));
+    await sleep(250);
+    const qrow2 = d.querySelector('.plugin-row[data-name="d2rl-quote-test.dll"]');
+    let p3 = null;
+    if (qrow2) { qrow2.querySelector(".config-link").click(); await sleep(800);
+      const t = w.App.tabs.get(w.App.currentTab); p3 = t ? t.path : null; }
+    push("h1_search_config_index", !!qcfg && p3 === qcfg);
+    push("h1_search_config_got", p3 || "NONE");
+    sb.value = ""; sb.dispatchEvent(new w.Event("input", { bubbles: true }));
+    await sleep(200);
+
+    // ---- H4（版本页/快照页）：打开当前文件夹 ----
+    w.switchPage("versions");
+    await sleep(1600);
+    d.getElementById("btn-open-folder-versions").click();
+    await sleep(80);
+    w.switchPage("snapshots");
+    await sleep(1600);
+    const snapBtn = d.getElementById("btn-open-folder-snapshots");
+    if (snapBtn) snapBtn.click();
+    await sleep(80);
+
+    const scopes = await w.API.scopes();
+    const g = (scopes.scopes || []).find(s => s.key === "global") || {};
+    const sep = String(g.path || "").indexOf("\\") >= 0 ? "\\" : "/";
+    const expPlugins = (g.path || "") + sep + "plugins";
+    const expConfig = (g.path || "") + sep + "config";
+    const spApi = await w.API.statePacks();
+    const snapApi = await w.API.snapshots();
+    push("h4_folder_plugin", cap[0] || "NONE");
+    push("h4_folder_config", cap[1] || "NONE");
+    push("h4_folder_versions", cap[2] || "NONE");
+    push("h4_folder_snapshots", cap[3] || "NONE");
+    push("h4_folder_paths",
+      cap.length === 4 &&
+      norm(cap[0]) === norm(expPlugins) &&
+      norm(cap[1]) === norm(expConfig) &&
+      norm(cap[2]) === norm(spApi.versions_dir) &&
+      norm(cap[3]) === norm(snapApi.snapshots_dir));
+
+    // ---- H4：全部关闭（沙盒范围）----
+    w.switchPage("plugins");
+    await sleep(200);
+    await w.Plugins.load();
+    await sleep(900);
+    const before = await w.API.getPlugins("global");
+    push("h4_enabled_before", (before.stats || {}).enabled);
+    const dbtn = d.getElementById("btn-disable-all");
+    if (dbtn) dbtn.click();
+    await sleep(450);
+    const confBtn = Array.from(d.querySelectorAll("#modal-box .modal-footer .btn"))
+      .find(b => txt(b) === "确定");
+    if (confBtn) confBtn.click();
+    await sleep(2000);
+    const after = await w.API.getPlugins("global");
+    const noDll = (after.plugins || []).every(p => !p.name.toLowerCase().endsWith(".dll"));
+    push("h4_disabled_after", (after.stats || {}).enabled);
+    push("h4_disabled_count", (after.stats || {}).disabled);
+    push("h4_disable_all", (after.stats || {}).enabled === 0 && noDll);
+
+    // ---- H5：点开关不再把滚动条弹回顶部 ----
+    const scroller = d.querySelector("#page-plugins .scroll-area");
+    scroller.scrollTop = 500;
+    await sleep(150);
+    push("h5_set_readback", Math.round(scroller.scrollTop));
+    const rows = d.querySelectorAll("#page-plugins .plugin-row");
+    push("h5_rows", rows.length);
+    const target = rows[29] || rows[rows.length - 1];
+    if (target && target.querySelector(".switch")) {
+      target.querySelector(".switch").click();
+      await sleep(1200);
+    }
+    push("h5_scroll_top", Math.round(scroller.scrollTop));
+    push("h5_scroll_kept", scroller.scrollTop >= 400);
+
+    // ---- H6：第 5 个导航「启动」页 ----
+    push("h6_nav_count", d.querySelectorAll(".nav-btn").length);
+    w.switchPage("launch");
+    await sleep(2600);
+    const lp = d.getElementById("page-launch");
+    push("h6_nav_and_page",
+      d.querySelectorAll(".nav-btn").length === 5 &&
+      !!lp && txt(lp).length > 0 && !!d.getElementById("launch-args"));
+
+    // ---- H6：临时副本上改一项，只有该行变（注释/顺序一字未动）----
+    const r0 = await w.API.open(h6toml, "");
+    const g0 = r0.data.groups || [];
+    const snap = gs => gs.map(g => ({ s: g.section,
+      e: (g.entries || []).map(e => ({ k: e.key, v: String(e.value),
+        c: e.comment || "", t: e.vtype })) }));
+    const s0 = snap(g0);
+    let bidx = null, bval = null;
+    g0.forEach(g => (g.entries || []).forEach(e => {
+      if (e.key === "display_item_levels") { bidx = e.idx; bval = String(e.value); }
+    }));
+    push("h6_structured_value", bval === null ? "MISSING" : bval);
+    push("h6_structured_matches_file", bval === h6bool);
+    await w.API.updateEntry(r0.tab_id, bidx, "true");
+    await w.API.save(r0.tab_id);
+    const r1 = await w.API.open(h6toml, "");
+    const s1 = snap(r1.data.groups || []);
+    let same = s0.length === s1.length, diffs = 0;
+    if (same) {
+      for (let i = 0; i < s0.length && same; i++) {
+        const a = s0[i], b = s1[i];
+        if (a.s !== b.s || a.e.length !== b.e.length) { same = false; break; }
+        for (let j = 0; j < a.e.length; j++) {
+          const x = a.e[j], y = b.e[j];
+          if (x.k !== y.k || x.c !== y.c || x.t !== y.t) { same = false; break; }
+          if (x.v !== y.v) { diffs++; if (x.k !== "display_item_levels") diffs += 100; }
+        }
+      }
+    }
+    push("h6_toml_diff", diffs);
+    push("h6_toml_no_loss", same && diffs === 1);
+    await w.API.closeTab(r0.tab_id);
+    await w.API.closeTab(r1.tab_id);
+
+    // ---- H6：参数写回（走 launch.js 真实落盘流程）----
+    const argText = "-w -ns -seed 424242";
+    const argEl = d.getElementById("launch-args");
+    if (argEl) {
+      argEl.value = argText;
+      argEl.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await sleep(150);
+      await w.Launch.saveArgs();
+      await sleep(500);
+    }
+    const gameDir = (await w.API.getLaunch()).game_dir || "";
+    const gsep = gameDir.indexOf("\\") >= 0 ? "\\" : "/";
+    const gt = gameDir.replace(/[\\/]+$/, "") + gsep + "d2rloader" + gsep +
+      "config" + gsep + "d2rloader.toml";
+    const rr = await w.API.open(gt, "global");
+    let got = "";
+    (rr.data.groups || []).forEach(g => (g.entries || []).forEach(e => {
+      if (e.key === "launch_arguments") got = String(e.value);
+    }));
+    push("h6_args_text", got || "EMPTY");
+    push("h6_args_roundtrip", got === argText);
+    await w.API.closeTab(rr.tab_id);
+
+    // ---- H8：坏 label 建档被拒（可读中文） + 坏名字档案改名入口 ----
+    let badErr = null;
+    try {
+      await w.API.createPack({ label: "坏\uFFFD名", scope_keys: ["global"] });
+    } catch (e) { badErr = e; }
+    const badDetail = badErr ? w.errText(badErr) : "";
+    push("h8_bad_label_detail", badDetail || "NO_ERROR");
+    push("h8_bad_label_rejected", !!badErr && badDetail.indexOf("U+FFFD") >= 0);
+
+    w.switchPage("versions");
+    await sleep(2000);
+    const vp = d.getElementById("page-versions");
+    const hasRename = Array.from(vp.querySelectorAll(".pack-actions .btn"))
+      .some(b => txt(b).indexOf("改名") >= 0);
+    push("h8_rename_btn", hasRename);
+    const sp0 = await w.API.statePacks();
+    const badPack = (sp0.packs || []).find(p => p.label_ok === false);
+    push("h8_bad_pack_path", badPack ? badPack.path : "NONE");
+    let renamedOk = false;
+    if (badPack) {
+      try {
+        await w.API.renamePack(badPack.path, "2.0.0-bad-fixed");
+        const sp1 = await w.API.statePacks();
+        renamedOk = (sp1.packs || []).some(
+          p => p.dir_name === "2.0.0-bad-fixed" && p.label_ok === true);
+      } catch (e) { push("h8_rename_err", w.errText(e)); }
+    }
+    push("h8_rename_entry", hasRename && renamedOk);
+
+    // ---- H7：亮/暗主题切换 + 重载保持（放在最后，因为会重载 iframe）----
+    w.switchPage("plugins");
+    await sleep(300);
+    const bgDark = w.getComputedStyle(d.body).backgroundColor;
+    await w.Theme.set("light");
+    await sleep(250);
+    const bgLight = w.getComputedStyle(d.body).backgroundColor;
+    push("h7_bg_dark", bgDark);
+    push("h7_bg_light", bgLight);
+    push("h7_theme_bg_changed", bgDark !== bgLight && bgLight.indexOf("245, 246, 250") >= 0);
+    push("h7_system_resolve", w.Theme.resolve("system"));
+    await new Promise(res => {
+      const fx = document.getElementById("f");
+      fx.onload = () => setTimeout(res, 2600);
+      w.location.reload();
+    });
+    const f3 = document.getElementById("f");
+    const w3 = f3.contentWindow, d3 = f3.contentDocument;
+    push("h7_attr_after_reload", d3.documentElement.getAttribute("data-theme") || "NONE");
+    push("h7_bg_after_reload", w3.getComputedStyle(d3.body).backgroundColor);
+    push("h7_theme_persisted", d3.documentElement.getAttribute("data-theme") === "light");
 
     push("done", 1);
   } catch (e) {

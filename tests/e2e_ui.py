@@ -5,18 +5,32 @@
 CSS 真的生效了、点下去真的会调接口」。本项目已经出现过「文件写进去了但界面空白」
 这类只有真实 DOM 才能发现的问题。
 
+## 两段式（第 6 轮新增）
+
+同一台后端，跑两次 Chrome：
+
+- **真实段 `?mode=real`**：`DATA_DIR` 指向**真实数据目录** `%APPDATA%\\D2RLoader管理器`
+  （只读；H2 要覆盖那份名字带 U+FFFD 的真实档案）。跑既有 A–L 回归 + H2。
+- **沙盒段 `?mode=sandbox`**：`DATA_DIR`/游戏目录都切到**临时目录**，
+  跑所有「写 / 启停 / 改名 / 建档 / 改 toml / 改主题」的断言（H1/H3/H4/H5/H6/H7/H8）。
+  两次 Chrome 运行之间由本脚本直接改 `web.api` 的全局（`DATA_DIR` / `state.settings`）。
+
+**绝不修改用户真实数据**：真实段只读；写操作全部落在临时沙盒里。
+
 跑法：`.venv/Scripts/python.exe tests/e2e_ui.py`
-前置：真实的游戏目录与设置（脚本只读它，写操作仅限「另存到临时目录」）。
 """
+import difflib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -57,6 +71,29 @@ MUST = {
     "css_notice_border": "3px",
     "tab_id_present": "true",
     "done": "1",
+    # ---- 第 6 轮新增（H1–H8）----
+    "h1_config_path_equal": "true",
+    "h1_editor_tree_open": "true",
+    "h1_tree_has_quote": "true",
+    "h1_quote_in_path": "true",
+    "h1_weird_path_open": "true",
+    "h1_tree_has_weird": "true",
+    "h1_search_toggle_index": "true",
+    "h1_search_config_index": "true",
+    "h2_pack_detail_all_ok": "true",
+    "h3_override_applied": "true",
+    "h3_author_not_translated": "true",
+    "h4_folder_paths": "true",
+    "h4_disable_all": "true",
+    "h5_scroll_kept": "true",
+    "h6_nav_and_page": "true",
+    "h6_structured_matches_file": "true",
+    "h6_toml_no_loss": "true",
+    "h6_args_roundtrip": "true",
+    "h7_theme_bg_changed": "true",
+    "h7_theme_persisted": "true",
+    "h8_bad_label_rejected": "true",
+    "h8_rename_entry": "true",
 }
 
 # 只要求「不是空/不是异常」的断言
@@ -78,14 +115,155 @@ MIN = {
     "versions_mod_table_rows": 2,   # A6 模组版本表（模组范围被发现才非空）
     "snap_modal_scopes": 3,
     "pack_modal_scopes": 3,
+    # ---- 第 6 轮新增 ----
+    "h2_packs_checked": 2,          # 真实数据目录里每一份档案都要点到（含 U+FFFD 那份）
+    "h3_author_sources_n": 1,       # 送翻译的原文列表必须非空（否则 H3 断言空转）
+    "h4_disabled_count": 30,        # 沙盒全关后 disabled 计数（沙盒有 34 个）
+    "h5_scroll_top": 400,           # 点第 30 个开关后 scrollTop 必须 ≥400
+    "h6_toml_diff": 1,              # 改一项后只允许 1 行不同
 }
 
 # 字符串集合断言：期望包含这些子串
 CONTAINS = {
     "scope_options": ["global", "NewWang"],
+    # ---- 第 6 轮新增 ----
+    "h1_quote_actual": ["'"],                 # 含单引号的路径必须逐字符原样打开
+    "h1_weird_actual": ["#", "%"],            # 含空格/CJK/#/% 的路径也要原样打开
+    "h4_folder_versions": ["versions"],
+    "h4_folder_snapshots": ["snapshots"],
+    "h7_bg_light": ["245, 246, 250"],         # #f5f6fa
+    "h8_bad_label_detail": ["U+FFFD"],        # 可读中文原因
 }
 
+# 需要打印实际取值的「新断言键」（报告用）
+NEW_KEYS = [
+    "h1_config_path_actual", "h1_tree_actual", "h1_quote_actual",
+    "h1_weird_actual",
+    "h1_search_toggle_got", "h1_search_config_got",
+    "h2_packs_checked", "h2_packs_detailed_ok", "h2_bad_pack_found",
+    "h3_override_display", "h3_override_source", "h3_author_sources_n",
+    "h3_author_sources",
+    "h4_folder_plugin", "h4_folder_config", "h4_folder_versions",
+    "h4_folder_snapshots", "h4_enabled_before", "h4_disabled_after",
+    "h4_disabled_count",
+    "h5_set_readback", "h5_rows", "h5_scroll_top",
+    "h6_nav_count", "h6_structured_value", "h6_toml_diff", "h6_args_text",
+    "h7_bg_dark", "h7_bg_light", "h7_system_resolve", "h7_attr_after_reload",
+    "h7_bg_after_reload",
+    "h8_bad_label_detail", "h8_rename_btn", "h8_bad_pack_path",
+]
 
+
+# --------------------------------------------------------------------------
+# 沙盒构造
+# --------------------------------------------------------------------------
+def _w(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def _wb(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def _head2(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(2)
+    except OSError:
+        return b""
+
+
+def _read_bool(path):
+    """直接从文件读 display_item_levels 的值（供「结构化视图 === 文件值」比对）。"""
+    from configview import config_model as cm
+    with open(path, "r", encoding="utf-8") as f:
+        lines, _ = cm.parse(f.read(), "toml")
+    for ln in lines:
+        if ln.kind == "entry" and ln.key == "display_item_levels":
+            return str(ln.value)
+    return ""
+
+
+def build_sandbox():
+    """造一个临时沙盒：临时游戏目录 + 临时数据目录。返回各路径。"""
+    tmp = tempfile.mkdtemp(prefix="d2rl_e2e_sbx_")
+    game = os.path.join(tmp, "game")
+    data = os.path.join(tmp, "data")
+    g = os.path.join(game, "d2rloader")
+
+    # 三件套（/api/launch 要 exe_exists=True）
+    _wb(os.path.join(game, "D2RLoader.exe"), b"MZ sandbox loader")
+    _wb(os.path.join(game, "D2RCore.dll"), b"MZ sandbox core")
+    _wb(os.path.join(game, "d2rloader.mpq"), b"MPQ sandbox")
+
+    # 全局 d2rloader.toml（启动页读/写它）
+    toml_text = (
+        "# 沙盒 D2RLoader 全局设置\n"
+        "[general]\n"
+        "# 语言\n"
+        'language = "zhCN"\n'
+        "\n"
+        "[d2rloader]\n"
+        "# 启动参数\n"
+        'launch_arguments = ""\n'
+        "\n"
+        "[d2rloader.plugins]\n"
+        "# 加载顺序\n"
+        'load_order = ["*"]\n')
+    _w(os.path.join(g, "config", "d2rloader.toml"), toml_text)
+
+    # 普通插件配置（H1 基本断言）
+    _w(os.path.join(g, "config", "d2rl-tester-p00.toml"), "# p00\nenabled = true\n")
+    # 边界：文件名里含单引号 ' 的配置（H1 反向验证）。
+    # 注意：normalize_name 把非 [a-z0-9] 一律删掉，所以单引号必须放在「不引入额外字符」
+    # 的位置（放中间），否则配置名与插件 stem 归一化后对不上、压根不会被匹配到。
+    _w(os.path.join(g, "config", "d2rl-quote'test.toml"), "# quote\nenabled = true\n")
+    # 另一个边界：含空格 / CJK / # / % 的配置名
+    _w(os.path.join(g, "config", "zzz 空格#1%.toml"), "# weird\nenabled = true\n")
+
+    # plugins/：>=30 个插件（H5 需要点第 30 行）
+    for i in range(32):
+        _wb(os.path.join(g, "plugins", "d2rl-tester-p%02d.dll" % i), b"MZ tester")
+    _wb(os.path.join(g, "plugins", "d2rl-onceonly-ccc.dll"), b"MZ once")
+    _wb(os.path.join(g, "plugins", "d2rl-quote-test.dll"), b"MZ quote")
+
+    # 数据目录：settings + versions（含一份名字带 U+FFFD 的档案）+ snapshots
+    _w(os.path.join(data, "settings.json"),
+       json.dumps({"game_dir": game, "current_scope": "global", "theme": "dark"},
+                  ensure_ascii=False, indent=1))
+    vdir = os.path.join(data, "versions")
+    for name in ("2.0.0-sbx", "2.0.0-bad\ufffd"):
+        _w(os.path.join(vdir, name, "manifest.json"), json.dumps(
+            {"label": name, "dir_name": name, "kind": "state", "totals": {}},
+            ensure_ascii=False))
+    os.makedirs(os.path.join(data, "snapshots"), exist_ok=True)
+
+    # H6 无损：单独一份「临时副本」，改一项后做字节级 diff
+    h6_text = (
+        "# 顶部注释：必须一字不动\n"
+        "[general]\n"
+        "# 语言设置\n"
+        'language = "zhCN"\n'
+        "\n"
+        "[d2rloader]\n"
+        "# 启动参数\n"
+        'launch_arguments = "-w"\n'
+        "# 显示物品等级（布尔项）\n"
+        "display_item_levels = false\n")
+    h6copy = os.path.join(tmp, "h6_copy.toml")
+    _w(h6copy, h6_text)
+
+    return {"tmp": tmp, "game": game, "data": data,
+            "h6copy": h6copy, "h6_orig": h6_text}
+
+
+# --------------------------------------------------------------------------
+# 服务与浏览器
+# --------------------------------------------------------------------------
 def free_port(start=17400, end=17460):
     for p in range(start, end):
         with socket.socket() as s:
@@ -124,35 +302,103 @@ def run_e2e(url):
     out = os.path.join(tempfile.gettempdir(), "cv_e2e_profile")
     cmd = [chrome, "--headless=new", "--disable-gpu", "--no-first-run",
            "--no-default-browser-check", "--user-data-dir=" + out,
-           "--virtual-time-budget=60000", "--dump-dom", url]
+           "--virtual-time-budget=120000", "--dump-dom", url]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=300)
     return r.stdout or ""
 
 
+def parse_dom(dom):
+    m = re.search(r"RESULT\|\|(.*?)</div>", dom, re.S)
+    if not m:
+        return None
+    raw = m.group(1).replace("<br>", "\n")
+    res = {}
+    for it in raw.split("||"):
+        if "=" not in it:
+            continue
+        k, _, v = it.partition("=")
+        res[k.strip()] = v.strip()
+    return res
+
+
+# --------------------------------------------------------------------------
 def main():
+    from web import api
+
+    real_data = os.path.join(os.environ.get("APPDATA", ""), "D2RLoader管理器")
+    if not os.path.isdir(real_data):
+        print("找不到真实数据目录：", real_data)
+        return 1
+
+    # 规则 2：翻译缓存必须一起隔离 —— state.translator 是用真实 CACHE_PATH 构造的，
+    # 只改 DATA_DIR 不够，会把用户真实翻译缓存清空/污染（本项目已踩过）。
+    api.state.translator.cache_path = os.path.join(
+        tempfile.gettempdir(), "d2rl_e2e_cache.json")
+    api.state.translator.cache = {}
+    api.OPEN_STUB = None
+
     port = free_port()
     server = start_server(port)
+    sb = None
+    bad = []
     try:
-        url = f"http://127.0.0.1:{port}/_e2e.html"
-        print(f"=== UI E2E（真实 DOM，无头浏览器）=== {url}")
-        dom = run_e2e(url)
-        m = re.search(r"RESULT\|\|(.*?)</div>", dom, re.S)
-        if not m:
-            print("  ✗ 页面没有产出 RESULT —— 界面多半根本没跑起来")
-            print("  DOM 片段：", dom[:600].replace("\n", " "))
+        # ---------- 第 1 段：真实数据目录（只读） ----------
+        api.DATA_DIR = real_data
+        api.SETTINGS_PATH = os.path.join(real_data, "settings.json")
+        api.state._pm_cache.clear()
+        api.state.tabs.clear()
+        print(f"=== [1/2] 真实数据段（只读）：{real_data}")
+        dom1 = run_e2e(f"http://127.0.0.1:{port}/_e2e.html?mode=real")
+        res1 = parse_dom(dom1)
+        if res1 is None:
+            print("  ✗ 真实段没产出 RESULT —— 界面多半没跑起来")
+            print("  DOM 片段：", dom1[:600].replace("\n", " "))
             return 1
-        raw = m.group(1).replace("<br>", "\n")
-        items = [x for x in raw.split("||") if "=" in x]
-        res = {}
-        for it in items:
-            k, _, v = it.partition("=")
-            res[k.strip()] = v.strip()
-        # 断言值里可能自带 "=" 或 "|"，只取第一段
-        bad = []
+
+        # ---------- 切到沙盒 ----------
+        sb = build_sandbox()
+        h6bool = _read_bool(sb["h6copy"])
+        api.DATA_DIR = sb["data"]
+        api.SETTINGS_PATH = os.path.join(sb["data"], "settings.json")
+        api.state.settings = {**api.DEFAULT_SETTINGS, "game_dir": sb["game"],
+                              "current_scope": "global", "theme": "dark"}
+        api.state.translator.settings = api.state.settings
+        api.state._pm_cache.clear()
+        api.state.tabs.clear()
+        print(f"=== [2/2] 沙盒段（可写，临时目录）：{sb['tmp']}")
+        url2 = (f"http://127.0.0.1:{port}/_e2e.html?mode=sandbox"
+                f"&h6toml={urllib.parse.quote(sb['h6copy'])}&h6bool={h6bool}")
+        # H3「作者名不进翻译原文」要确定化：把外部翻译引擎替换成本地桩。
+        # 否则本项目「不联网」的定位下 translate_batch 会失败返回空列表，
+        # 断言变成空转（translated_sources 恒空 → 恒「不含作者」）。只影响沙盒段。
+        real_tb = api.state.translator.translate_batch
+        api.state.translator.translate_batch = \
+            lambda texts, **kw: {t: "中:" + t for t in texts}
+        try:
+            dom2 = run_e2e(url2)
+        finally:
+            api.state.translator.translate_batch = real_tb
+        res2 = parse_dom(dom2)
+        if res2 is None:
+            print("  ✗ 沙盒段没产出 RESULT —— 界面多半没跑起来")
+            print("  DOM 片段：", dom2[:600].replace("\n", " "))
+            return 1
+
+        # 合并两段结果（键基本不重叠；同名键以沙盒段为准）
+        res = dict(res1)
+        res.update(res2)
+
+        print("-" * 64)
         for k in sorted(res):
             print(f"  {k} = {res[k][:170]}")
-        print("-" * 60)
+        print("-" * 64)
+        print(">> 第 6 轮新断言的实际取值：")
+        for k in NEW_KEYS:
+            if k in res:
+                print(f"   {k} = {res[k][:120]}")
+        print("-" * 64)
+
         if "EXCEPTION" in res:
             bad.append(f"页面抛异常：{res['EXCEPTION'][:200]}")
         for k, want in MUST.items():
@@ -178,16 +424,51 @@ def main():
             for sub in subs:
                 if sub not in got:
                     bad.append(f"[{k}] 缺少 {sub!r}：{got[:80]}")
-        print(f"共断言 {len(res)} 项；硬性断言失败 {len(bad)} 项")
+
+        # ---------- 浏览器读不到文件字节，这两项用 Python 兜底 ----------
+        pdir = os.path.join(sb["game"], "d2rloader", "plugins")
+        names = os.listdir(pdir)
+        no_dll = not any(n.lower().endswith(".dll") for n in names)
+        mz_ok = all(_head2(os.path.join(pdir, n)) == b"MZ"
+                    for n in names
+                    if "." not in n and os.path.isfile(os.path.join(pdir, n)))
+        print(f">> [Python 兜底] 全部关闭后 plugins/ 无 .dll = {no_dll}；"
+              f"每个插件头两字节 MZ = {mz_ok}")
+        if not (no_dll and mz_ok):
+            bad.append(f"[h4_disable_all/字节] 无.dll={no_dll} MZ={mz_ok}")
+
+        cur = open(sb["h6copy"], "r", encoding="utf-8").read()
+        olines = sb["h6_orig"].splitlines()
+        clines = cur.splitlines()
+        diffs = [(i, a, b) for i, (a, b) in enumerate(zip(olines, clines))
+                 if a != b]
+        only_target = (len(olines) == len(clines) and len(diffs) == 1
+                       and "display_item_levels" in diffs[0][1])
+        print(f">> [Python 兜底] h6 副本改动行数 = {len(diffs)}（应=1 且是 "
+              f"display_item_levels 行）-> only_target={only_target}")
+        for i, a, b in diffs:
+            print(f"     L{i + 1}: {a!r} -> {b!r}")
+        if not only_target:
+            bad.append(f"[h6_toml_no_loss/字节] 字节级 diff 不符（改了 {len(diffs)} 行）")
+
+        print(f"\n共断言 {len(res)} 项；硬性断言失败 {len(bad)} 项")
         for b in bad:
             print("  ✗ " + b)
         if bad:
             print("\n================= UI E2E 失败 =================")
             return 1
         print("\n================= UI E2E 全部通过 =================")
+        return 0
     finally:
         server.should_exit = True
-    return 0
+        # 收尾：恢复本进程内的真实 CACHE_PATH 指向（避免影响同进程后续测试），并删沙盒
+        try:
+            api.state.translator.cache_path = os.path.join(
+                _ROOT, "translate_cache.json")
+        except Exception:
+            pass
+        if sb:
+            shutil.rmtree(sb["tmp"], ignore_errors=True)
 
 
 if __name__ == "__main__":

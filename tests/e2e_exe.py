@@ -225,6 +225,50 @@ def main():
     check(isinstance(gr.get("running"), bool),
           f"[1] 游戏运行检测可用（running={gr.get('running')}）")
 
+    # ---------- 第 6 轮新增：导航 5 项 / reveal 白名单 / launch 守卫 / 主题持久化 ----------
+    idx6 = get(port, "/")
+    check(idx6.count('class="nav-btn') >= 5 and 'id="nav-launch"' in idx6,
+          "[6] index.html 导航含 5 项（含新增「启动」页）")
+    check('id="page-launch"' in idx6 and "/js/launch.js" in idx6,
+          "[6] index.html 含启动页容器与 launch.js 引用")
+    launch_js = get(port, "/js/launch.js")
+    check("LAUNCH_PRESETS" in launch_js and "saveArgs" in launch_js,
+          "[6] 包内 launch.js 含启动页逻辑")
+    # /api/reveal：端点存在 + 白名单生效（下面三条负例都不会真的弹资源管理器）
+    r_out = post_json(port, "/api/reveal", {"path": r"C:\Windows"})
+    check("不在允许" in r_out, f"[6] /api/reveal 白名单外被拒：{r_out[:120]}")
+    r_empty = post_json(port, "/api/reveal", {"path": ""})
+    check("路径不能为空" in r_empty, f"[6] /api/reveal 空路径被拒：{r_empty[:120]}")
+    r_ghost = post_json(port, "/api/reveal",
+                        {"path": os.path.join(data_dir, "__no_such_dir__")})
+    check("目录不存在" in r_ghost,
+          f"[6] /api/reveal 白名单内不存在的目录被拒：{r_ghost[:120]}")
+    # /api/launch：环境字段完整 + 拒绝分支（只在确已在运行时验证，避免真的拉起游戏）
+    env = json.loads(get(port, "/api/launch"))
+    check(all(k in env for k in ("configured", "game_dir", "exe_path", "exe_exists",
+                                 "loader_running", "game_running", "launch_arguments")),
+          "[6] /api/launch 返回完整环境字段")
+    check(env.get("configured") is True and env.get("exe_exists") is True,
+          f"[6] /api/launch 认到 D2RLoader.exe：{env.get('exe_path')}")
+    if env.get("loader_running") or env.get("game_running"):
+        d = json.loads(post_json(port, "/api/launch", {}))
+        check(d.get("launched") is False and d.get("running") is True,
+              f"[6] 已在运行时 /api/launch 拒绝且不重复启动：{d}")
+    else:
+        print("SKIP [6] 当前未在运行 —— 不触发 /api/launch 启动分支（避免真的拉起游戏）")
+    # 主题持久化写在 %APPDATA%\D2RLoader管理器\settings.json
+    theme_before = st.get("theme", "dark")
+    settings_file = os.path.join(data_dir, "settings.json")
+    post_json(port, "/api/settings", {"settings": {"theme": "light"}})
+    time.sleep(0.3)
+    raw_settings = open(settings_file, "r", encoding="utf-8").read()
+    check('"theme": "light"' in raw_settings, "[6] 主题写入 settings.json（light）")
+    post_json(port, "/api/settings", {"settings": {"theme": theme_before}})
+    time.sleep(0.3)
+    raw_settings2 = open(settings_file, "r", encoding="utf-8").read()
+    check(f'"theme": "{theme_before}"' in raw_settings2,
+          f"[6] 主题已还原为 {theme_before}")
+
     # 前端修复必须已进包
     app_js = get(port, "/js/app.js")
     check("tab_id: tabId" in app_js, "[1] 包内 app.js 含 tab_id 注入修复（P0-6）")
