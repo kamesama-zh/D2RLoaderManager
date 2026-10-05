@@ -204,8 +204,15 @@ def main():
         pack = [p for p in after_packs if p["label"] not in (None,)][0]
         pdir = pack["path"]
         check("档案里含三件套", os.path.isfile(os.path.join(pdir, "loader", "D2RLoader.exe")))
-        check("档案里含范围配置层",
-              os.path.isfile(os.path.join(pdir, "scopes", "global", "config", "d2rloader.toml")))
+        # 第 8 轮 I4：import_release 改为「仅三件套档案」——不再把**当前配置层**打进档案。
+        # 这正是旧实现把「切换版本」变成「把文件换成它自己」的根因（三份档案三件套全同）。
+        check("档案不再含范围配置层（I4 起只存三件套）",
+              not os.path.isdir(os.path.join(pdir, "scopes")),
+              str(sorted(os.listdir(pdir))))
+        pm = statepack.read_manifest(pdir) or {}
+        check("档案类型是「仅三件套」（kind=loader）", pm.get("kind") == "loader",
+              str(pm.get("kind")))
+        check("档案 manifest 的 scopes 为空", pm.get("scopes") == {}, str(pm.get("scopes")))
         check("出厂基线已保存（A4）",
               os.path.isfile(os.path.join(statepack.baselines_dir(data, "global"),
                                           "config", "d2rloader.toml")),

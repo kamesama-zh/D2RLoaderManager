@@ -154,6 +154,7 @@ const Versions = {
           <div>
             <div class="pack-title">${esc2(ver)}
               ${p.in_use ? '<span class="chip ok">当前使用中</span>' : ""}
+              ${p.kind === "loader" ? '<span class="chip">仅三件套</span>' : ""}
               ${isAuto ? '<span class="chip">自动存档</span>' : ""}
               ${badLabel ? '<span class="chip bad">名称异常</span>' : ""}
             </div>
@@ -169,6 +170,7 @@ const Versions = {
           </div>
           <div class="pack-actions">
             <button class="btn" onclick="Versions.detail(${idx})">详情/校验</button>
+            <button class="btn" onclick="Versions.noteFlow(${idx})">改备注</button>
             ${badLabel ? `<button class="btn" onclick="Versions.renameFlow(${idx})">改名</button>` : ""}
             ${isAuto ? "" : `<button class="btn primary"
               onclick="Versions.switchFlowByIndex(${idx})">切换到此版本</button>`}
@@ -238,11 +240,11 @@ const Versions = {
     await OpenFolder.open(dir);
   },
 
-  /** H8 薄封装：按下标取真实路径再切换（路径不进内联事件属性）。 */
+  /** H8 薄封装：按下标取真实路径与类型再切换（路径不进内联事件属性；kind 供 I4 用）。 */
   async switchFlowByIndex(idx) {
     const p = (this._all || [])[idx];
     if (!p) { toast("档案不存在（列表可能已刷新）", "error"); return; }
-    await this.switchFlow(p.path);
+    await this.switchFlow(p.path, p.kind);
   },
 
   /** H8：坏名字档案的改名入口。 */
@@ -281,6 +283,43 @@ const Versions = {
       await this.load();
       toast("已改名", "ok");
     } catch (e) { toast("改名失败：" + errText(e), "error"); }
+  },
+
+  // ---- I3：档案备注（独立字段，允许空＝清除；与「改名」互不影响）----
+  /** 按下标打设备注编辑弹窗（路径不进内联事件属性）。 */
+  noteFlow(idx) {
+    const p = (this._all || [])[idx];
+    if (!p) { toast("档案不存在（列表可能已刷新）", "error"); return; }
+    this._noteIndex = idx;
+    showModal(`
+      <div class="modal-title">改档案备注</div>
+      <div class="modal-body">
+        <div class="modal-field">
+          <label>备注（可选）</label>
+          <input type="text" id="pack-note-input" value="${esc2(p.note || "")}">
+          <div class="modal-hint">留空并保存 = 清除备注；不影响版本名（改名是另一个按钮）。</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn primary" onclick="Versions.doNote()">保存</button>
+      </div>
+    `);
+    setTimeout(() => document.getElementById("pack-note-input")?.focus(), 50);
+  },
+
+  async doNote() {
+    const idx = this._noteIndex;
+    const p = (this._all || [])[idx];
+    const el = document.getElementById("pack-note-input");
+    const note = el ? el.value.trim() : "";
+    closeModal();
+    if (!p) return;
+    try {
+      await API.setPackNote(p.path, note);
+      await this.load();                 // 刷新后卡片/详情同步显示
+      toast(note ? "已保存备注" : "已清除备注", "ok");
+    } catch (e) { toast("保存备注失败：" + errText(e), "error"); }
   },
 
   // ---- 建档（A2）----
@@ -362,7 +401,7 @@ const Versions = {
   },
 
   // ---- 切换（A3/A11/A12/A13）----
-  async switchFlow(packPath) {
+  async switchFlow(packPath, kind) {
     let d;
     try { d = await API.statePacks(); } catch (e) {}
     const packs = (d && d.packs) || [];
@@ -387,28 +426,36 @@ const Versions = {
       `);
       return;
     }
-    await this.planSwitch(packPath);
+    // 从下拉进来时未带 kind：按路径找回档案类型（仅三件套档案必须传 scope_keys=[]）
+    if (kind === undefined) {
+      const found = packs.find(p => p.path === packPath);
+      kind = found ? found.kind : undefined;
+    }
+    await this.planSwitch(packPath, kind);
   },
 
   /** 先预演：算出差异清单 + 悬空引用，让用户看清再决定。此步不改动任何文件。 */
-  async planSwitch(packPath) {
+  async planSwitch(packPath, kind) {
     showModal(`<div class="modal-title">正在计算差异…</div>
       <div class="modal-body"><div class="loading-state"><div class="spinner"></div>
       <div class="title">正在比对各文件指纹…</div></div></div>`, true);
     let plan;
     try {
       const restoreLoader = true;
-      plan = await API.planSwitch(packPath, undefined, restoreLoader);
+      // ★ 仅三件套档案：预演即强制「一个范围都不动」（与 doSwitch 的 scope_keys=[] 一致）
+      const scopeKeys = (kind === "loader") ? [] : undefined;
+      plan = await API.planSwitch(packPath, scopeKeys, restoreLoader);
     } catch (e) {
       showModal(`<div class="modal-title">无法切换</div>
         <div class="confirm-msg">${esc2(errText(e))}</div>
         <div class="modal-footer"><button class="btn primary" onclick="closeModal()">关闭</button></div>`);
       return;
     }
-    this.pendingSwitch = {path: packPath, plan};
+    this.pendingSwitch = {path: packPath, kind: kind, plan};
     const diff = plan.diff || {};
     const lt = diff.totals || {};
     const m = plan.manifest || {};
+    const isLoader = kind === "loader";
 
     const scopeBlocks = Object.keys(diff.scopes || {}).map(k => {
       const s = diff.scopes[k];
@@ -447,6 +494,11 @@ const Versions = {
     showModal(`
       <div class="modal-title">切换前确认：${esc2(m.label || "")}</div>
       <div class="modal-body">
+        ${isLoader ? `<div class="notice info">
+          <div class="notice-title">该档案仅含三件套</div>
+          <div class="notice-body">只替换 D2RLoader.exe / D2RCore.dll / d2rloader.mpq，
+            不碰任何配置与插件。</div>
+        </div>` : ""}
         <div class="notice info">
           <div class="notice-title">将要发生什么</div>
           <div class="notice-body">
@@ -472,7 +524,7 @@ const Versions = {
           ${scopeBlocks || '<div class="diff-same">没有可切换的范围</div>'}
         </div>
         ${danglingHtml}
-        <div class="modal-field adv-box">
+        ${isLoader ? "" : `<div class="modal-field adv-box">
           <label class="chk">
             <input type="checkbox" id="adv-only-exe">
             只换三件套，不换插件（高级选项）
@@ -481,7 +533,7 @@ const Versions = {
             ⚠️ 默认<b>不勾选</b>：插件与 loader 版本强耦合（API 分代际），只换 exe 会出现
             「dll 是旧版、loader 是新版」的错配，导致插件被拒绝加载。只在明确知道插件跨版本兼容时才勾。
           </div>
-        </div>
+        </div>`}
       </div>
       <div class="modal-footer">
         <button class="btn" onclick="closeModal()">取消（不写任何文件）</button>
@@ -494,7 +546,10 @@ const Versions = {
     const pend = this.pendingSwitch;
     if (!pend) return;
     const onlyExe = document.getElementById("adv-only-exe");
-    const scopeKeys = onlyExe && onlyExe.checked ? [] : undefined;
+    // ★ 仅三件套档案：强制「一个范围都不动」（scope_keys=[]）；否则按高级选项决定
+    const scopeKeys = (pend.kind === "loader")
+      ? []
+      : (onlyExe && onlyExe.checked ? [] : undefined);
     showModal(`<div class="modal-title">正在切换…</div>
       <div class="modal-body"><div class="loading-state"><div class="spinner"></div>
       <div class="title">先自动存档，再成套替换；请勿关闭窗口…</div></div></div>`, true);
@@ -579,6 +634,7 @@ const Versions = {
         ${m.note ? `<div class="card-note">备注：${esc2(m.note)}</div>` : ""}
       </div>
       <div class="modal-footer">
+        <button class="btn" onclick="closeModal(); Versions.noteFlow(${idx})">改备注</button>
         <button class="btn" onclick="closeModal()">关闭</button>
         <button class="btn primary" onclick="closeModal(); Versions.switchFlowByIndex(${idx})">切换到此版本</button>
       </div>

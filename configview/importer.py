@@ -31,6 +31,7 @@
 import json
 import os
 import shutil
+import tempfile
 import zipfile
 
 from . import config_model as cm
@@ -660,43 +661,51 @@ def _inherit_json(old_text, new_text, new_bytes, report):
 
 def import_release(data_dir, zip_path, target_scope, scopes_list=None,
                    game_dir=None, label=None):
-    """把拖进来的官方发行包解出来，直接建一份**完整状态包**（A2）。
+    """把拖进来的官方发行包导入为一份**仅含三件套**的版本档案（A2）。
 
-    - 三件套取自包内
-    - 各范围配置层：**当前实际状态**（不是包里的空目录——官方包里
-      `d2rloader/config` 只有一份默认 d2rloader.toml，plugins/patches 都是空的）
-    - 同时把包内的默认 `d2rloader.toml` 存为该范围的**基线**（A4）
+    I4① 修正「取源错」：以前 `create_state_pack(...)` **没传 `loader_dir`**，
+    于是取了**游戏目录里现成的三件套** → 三份档案三件套哈希全相同 →
+    「切换」＝把文件换成它自己（版本不变）。现在改为：
+
+    - 依据 `analyze()` 给的 `plan["release"]["files"]`（`{规范名: 包内成员名}`），
+      把**包内三件套**写入临时目录（文件名 = 规范名），再把该临时目录作为
+      `loader_dir` 交给 `create_state_pack`（它按目录里的文件名 `copy2`）；
+    - `scopes=[]` → 只建三件套档案，**不抓当前插件与配置**，档案不含 `scopes/`；
+    - `kind=KIND_LOADER` → 目录名走 label（不走 `auto-`）。
+    - `tempfile.mkdtemp()` 创建后由 `try/finally` 保证**无论成功失败都清理**。
+
+    `scopes_list` 形参保留但**不再使用**（保持 `api.py` 调用点不动）。
     """
     from . import statepack
+    from .versioning import read_file_version
     plan = analyze(zip_path)
     if not plan.get("is_release"):
         raise PackageError("这不是 D2RLoader 官方发行包（包内缺少三件套）")
     if target_scope is None:
         raise PackageError("请先配置游戏目录，才能导入版本包")
+    game_dir = game_dir or target_scope.path
 
-    ver = label
-    if not ver:
-        # 优先读包内 exe 的版本资源
-        try:
-            blob = read_member(zip_path, plan["release"]["exe_member"])
-            tmp = os.path.join(data_dir, ".tmp_release_exe")
-            os.makedirs(data_dir, exist_ok=True)
-            with open(tmp, "wb") as f:
-                f.write(blob)
-            from .versioning import read_file_version
-            ver = read_file_version(tmp)
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        except Exception:
-            ver = None
-    ver = ver or "unknown"
-
-    scopes_list = scopes_list or [target_scope]
-    manifest = statepack.create_state_pack(
-        data_dir, game_dir or target_scope.path, scopes_list,
-        label=ver, note=f"由官方包导入（{os.path.basename(zip_path)}）")
+    release_files = plan["release"]["files"]        # {规范名: 包内成员名}
+    tmp = tempfile.mkdtemp(prefix="d2rl_release_")  # 三件套落地用的临时目录
+    try:
+        blobs = read_all(zip_path, list(release_files.values()))
+        for canonical, member in release_files.items():
+            data = blobs.get(member)
+            if data is None:
+                raise PackageError(f"包内三件套读取失败：{canonical}")
+            with open(os.path.join(tmp, canonical), "wb") as f:
+                f.write(data)
+        # 版本号优先用包内 exe 的文件版本资源（不再往 data_dir 写临时文件）
+        ver = label or read_file_version(os.path.join(tmp, "D2RLoader.exe"))
+        ver = ver or "unknown"
+        manifest = statepack.create_state_pack(
+            data_dir, game_dir,
+            scopes=[],                              # ★ 只建三件套，不抓配置层
+            label=ver, kind=statepack.KIND_LOADER,
+            loader_dir=tmp,                         # ★ 从包内临时目录取三件套
+            note=f"由官方包导入（{os.path.basename(zip_path)}）；仅含三件套")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)       # ★ 无论成功/失败都清理
 
     # 官方包里的默认 d2rloader.toml 作为「出厂默认」基线（A4）
     baseline_note = None

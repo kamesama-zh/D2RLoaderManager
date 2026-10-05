@@ -54,6 +54,7 @@ from configview import gameproc  # noqa: E402
 from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
 from configview import paths as app_paths  # noqa: E402
+from configview import plugin_manager  # noqa: E402
 from configview import scopes as scope_mod  # noqa: E402
 from configview import statepack  # noqa: E402
 from configview import versioning  # noqa: E402
@@ -645,6 +646,19 @@ class NameOverrideReq(BaseModel):
 class RenamePackReq(BaseModel):
     path: str
     label: str
+
+
+class PackNoteReq(BaseModel):
+    """I3：改档案备注（`note` 空串 = 清除）。"""
+
+    path: str
+    note: str = ""
+
+
+class ModReq(BaseModel):
+    """I5：写全局 default_mod（`mod` 空串 = 不启用 / 清空该行值）。"""
+
+    mod: str = ""
 
 
 # ---- 应用 ----
@@ -1395,6 +1409,93 @@ async def rename_state_pack(req: RenamePackReq):
 @app.get("/api/history")
 async def get_history(limit: int = 50):
     return {"history": statepack.read_history(DATA_DIR, limit)}
+
+
+@app.post("/api/statepacks/note")
+async def set_pack_note(req: PackNoteReq):
+    """I3：改一份档案的备注（独立于 label）。`note` 为空串 = 清除。
+
+    守卫对齐既有 `rename`/`delete`（路径必须以 `versions/` 为前缀）；
+    写操作先过 `_running_guard`；`ValueError → 400` 可读中文。
+    成功后回带 `packs`（前端可少一次请求）。
+    """
+    _running_guard("修改档案备注")
+    p = req.path
+    if not os.path.isdir(p):
+        raise HTTPException(404, "档案目录不存在")
+    base = os.path.abspath(statepack.versions_dir(DATA_DIR))
+    if not os.path.abspath(p).startswith(base):
+        raise HTTPException(400, "只能改版本档案目录下的内容")
+    try:
+        r = statepack.set_note(p, req.note)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"写备注失败：{e}")
+    r["packs"] = statepack.list_state_packs(DATA_DIR)
+    return r
+
+
+@app.get("/api/mods")
+async def list_mods():
+    """I5：列 `Mods\\` 下**全部目录**（不论有没有 `d2rloader\\`）+ 当前 `default_mod`。
+
+    与 `scopes.discover()` 的区别：这里**不按 `d2rloader\\` 过滤** —— 没有独立配置的
+    模组也是合法的 `default_mod`；`has_scope` 只作为前端联动线索。
+    """
+    game = state.game_root()
+    out = {"configured": bool(game), "game_dir": game or "", "mods_dir": "",
+           "mods": [], "default_mod": None}
+    if not game:
+        return out
+    mods_dir = os.path.join(game, scope_mod.MODS_DIRNAME)
+    out["mods_dir"] = mods_dir
+    out["default_mod"] = plugin_manager.read_default_mod(
+        _global_d2rloader_toml(game))
+    if os.path.isdir(mods_dir):
+        try:
+            names = sorted(
+                (n for n in os.listdir(mods_dir)
+                 if os.path.isdir(os.path.join(mods_dir, n))
+                 and not n.startswith(".")),
+                key=lambda s: s.lower())
+        except OSError:
+            names = []
+        for n in names:
+            has_scope = os.path.isdir(
+                os.path.join(mods_dir, n, scope_mod.SCOPE_DIRNAME))
+            out["mods"].append({"name": n, "path": os.path.join(mods_dir, n),
+                                "has_scope": has_scope,      # 供联动用
+                                "scope_key": n if has_scope else None})
+    return out
+
+
+@app.post("/api/mods/default")
+async def set_mod_default(req: ModReq):
+    """I5：写全局 `d2rloader.toml` 的 `[d2rloader]` 段 `default_mod`（行级改值）。
+
+    `mod=""` = 不启用（只把该行值清空，行与注释保留）。
+    """
+    _running_guard("修改默认模组")
+    game = state.game_root()
+    if not game:
+        raise HTTPException(400, "尚未配置游戏目录")
+    toml = _global_d2rloader_toml(game)
+    if not toml:
+        raise HTTPException(400, "找不到全局 d2rloader.toml")
+    mod = (req.mod or "").strip()
+    if mod:
+        if any(c in mod for c in ("/", "\\")) or mod in (".", ".."):
+            raise HTTPException(400, "模组名不合法")
+        if not os.path.isdir(os.path.join(game, scope_mod.MODS_DIRNAME, mod)):
+            raise HTTPException(400, f"Mods\\ 下没有模组：{mod}")
+    try:
+        r = plugin_manager.set_default_mod(toml, mod)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"写入失败：{e}")
+    return {"ok": True, **r}
 
 
 # ==================== 单范围快照（E 节） ====================

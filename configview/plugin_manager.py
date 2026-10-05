@@ -180,6 +180,82 @@ def save_overrides(path, mapping):
         return False
 
 
+# ---------- 全局 default_mod：模块级读 / 写（I5） ----------
+# `set_default_mod` **必须**走 `config_model` 行级改值：`tomllib` 整体重写会把
+# 注释与键序冲掉（项目硬约定 2）。定位必须**精确匹配** `[d2rloader]` 段
+# （`[d2rloader.plugins]` 是另一个段）。
+
+def read_default_mod(toml_path):
+    """读全局 `d2rloader.toml` 的 `[d2rloader].default_mod`。读不到返回 None。
+
+    与原类方法保持**完全一致**的宽松行为：逐行 strip，跳过注释行与无 `=` 的行，
+    键名 == `default_mod` → 去引号。空值（`""`）返回 None。
+    """
+    if not toml_path:
+        return None
+    try:
+        with open(toml_path, "r", encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                s = ln.strip()
+                if s.startswith("#") or "=" not in s:
+                    continue
+                k, _, v = s.partition("=")
+                if k.strip() == "default_mod":
+                    return v.strip().strip('"').strip("'") or None
+    except OSError:
+        return None
+    return None
+
+
+def set_default_mod(toml_path, mod_name):
+    """行级改写全局 `d2rloader.toml` 的 `[d2rloader]` 段 `default_mod`。
+
+    - 该键存在：只改**该行的值**（注释/空行/键序一字不动）。
+      `mod_name` 为空 → 把值写成 `""`（保留那一行与它的注释）
+      ——「不启用模组」= 清空不改删。
+    - 该键不存在（首次）：在 `[d2rloader]` 段首插一行（仅此一次会新增行）。
+    - 无 `[d2rloader]` 段：抛 `ValueError`（不臆造结构）。
+
+    返回 `{"ok": True, "path", "old", "new", "created"}`；找不到 toml / 无段抛 ValueError。
+    """
+    from . import config_model as cm
+    if not toml_path or not os.path.isfile(toml_path):
+        raise ValueError("找不到全局 d2rloader.toml")
+    text = open(toml_path, "r", encoding="utf-8", errors="replace").read()
+    lines, meta = cm.parse(text, "toml")
+    section, target, sec = "", None, None
+    for i, ln in enumerate(lines):
+        if ln.kind == "section":
+            section = ln.raw.strip()
+            if section == "[d2rloader]" and sec is None:
+                sec = i
+        elif ln.kind == "entry" and section == "[d2rloader]" \
+                and ln.key == "default_mod":
+            target = i
+            break
+    new_name = "" if mod_name is None else str(mod_name)
+    created = False
+    if target is not None:
+        old = lines[target].value
+        lines[target].value = new_name
+        # 保证写成**带引号字符串**（含空串 ""）——vtype 也归一到 string，
+        # 否则遇到非字符串 vtype 时 `_value_token` 会漏掉引号。
+        lines[target].vtype = "string"
+        if not lines[target].quote:
+            lines[target].quote = '"'
+    else:
+        if sec is None:
+            raise ValueError("d2rloader.toml 里没有 [d2rloader] 段，无法写入 default_mod")
+        old = None
+        created = True
+        cm.insert_entry(lines, sec + 1, "default_mod", '"%s"' % new_name, "toml", None)
+    with open(toml_path, "w", encoding="utf-8", newline="") as f:
+        f.write(cm.serialize(lines, meta.get("newline", "\n"),
+                             meta.get("trailing_newline", True)))
+    return {"ok": True, "path": toml_path, "old": old, "new": new_name,
+            "created": created}
+
+
 class Plugin:
     __slots__ = ("name", "stem", "path", "enabled", "size", "mtime",
                  "config_path", "plugin_id", "plugin_id_source")
@@ -387,22 +463,12 @@ class PluginManager:
         return p if os.path.isfile(p) else None
 
     def read_default_mod(self):
-        """读 `default_mod`（当前声明生效的模组名）。读不到返回 None。"""
-        p = self.d2rloader_toml()
-        if not p:
-            return None
-        try:
-            with open(p, "r", encoding="utf-8", errors="replace") as f:
-                for ln in f:
-                    s = ln.strip()
-                    if s.startswith("#") or "=" not in s:
-                        continue
-                    k, _, v = s.partition("=")
-                    if k.strip() == "default_mod":
-                        return v.strip().strip('"').strip("'") or None
-        except OSError:
-            return None
-        return None
+        """读 `default_mod`（当前声明生效的模组名）。读不到返回 None。
+
+        改为委托**模块级** `read_default_mod`（I5）——保持既有调用点
+        （`api.py` 的 `/api/plugins`）行为不变。
+        """
+        return read_default_mod(self.d2rloader_toml())
 
     def read_load_order(self):
         r"""读 `[d2rloader.plugins] load_order = [...]`。

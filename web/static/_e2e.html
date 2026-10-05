@@ -627,6 +627,219 @@ async function runSandbox() {
     }
     push("h8_rename_entry", hasRename && renamedOk);
 
+    // =====================================================================
+    // 第 8 轮：I1–I5
+    // =====================================================================
+
+    // ---- I1：设置弹窗可滚动 + 固定「确定」+ 脏检查 ----
+    await w.Settings.open();
+    await sleep(800);
+    const mbox = d.getElementById("modal-box");
+    const mbody = mbox.querySelector(".modal-body");
+    const mfoot = mbox.querySelector(".modal-footer");
+    push("i1_scroll_class", mbox.className.indexOf("modal-scroll") >= 0);
+    push("i1_body_overflow", w.getComputedStyle(mbody).overflowY);
+    push("i1_box_maxh", w.getComputedStyle(mbox).maxHeight);
+    // 内容确实比可视区高（否则「可滚动」是空转）
+    push("i1_body_scrollable", mbody.scrollHeight > mbody.clientHeight + 1);
+    // ★ I1 的核心完成标志：限高生效，footer 底边不得被推出窗口
+    const winH = w.innerHeight;
+    const fRect = mfoot.getBoundingClientRect();
+    push("i1_win_h", winH);
+    push("i1_footer_in_view", fRect.bottom <= winH + 1 && fRect.height > 10);
+    // 滚到底能看到最后一个字段（翻译缓存）
+    mbody.scrollTop = mbody.scrollHeight;
+    await sleep(300);
+    const cacheEl = d.getElementById("set-cache");
+    push("i1_last_field", !!cacheEl && cacheEl.getBoundingClientRect().bottom <= winH + 1);
+    // 主按钮文案 = 「确定」
+    push("i1_confirm_btn",
+      Array.from(mfoot.querySelectorAll(".btn")).some(b => txt(b) === "确定"));
+    // 脏检查：刚回填完应为 false，改一个字段后应为 true
+    push("i1_dirty_after_fill", w.Settings._dirty());
+    d.getElementById("set-engine").value = "ai";
+    await sleep(200);
+    push("i1_dirty_after_edit", w.Settings._dirty());
+    // 点「取消」：confirm 答 false → 保持打开；答 true → 关闭
+    const realConfirm = w.confirm;
+    let asked = 0, answer = false, lastMsg = "";
+    w.confirm = (msg) => { asked++; lastMsg = String(msg || ""); return answer; };
+    w.Settings.cancel();
+    await sleep(350);
+    push("i1_confirm_asked", asked);
+    push("i1_confirm_msg", lastMsg.slice(0, 40));
+    push("i1_cancel_keeps_open",
+      d.getElementById("modal-overlay").style.display === "flex");
+    answer = true;
+    w.Settings.cancel();
+    await sleep(350);
+    push("i1_cancel_closes", d.getElementById("modal-overlay").style.display === "none");
+    w.confirm = realConfirm;
+
+    // ---- I2：主题开关在菜单栏末尾 + 内联 SVG + 真点即切 ----
+    const tbtn = d.getElementById("btn-theme-toggle");
+    push("i2_theme_btn", !!tbtn);
+    if (tbtn) {
+      const prev = tbtn.previousElementSibling, nxt = tbtn.nextElementSibling;
+      push("i2_theme_btn_pos", !!prev && prev.classList.contains("menu-spacer")
+        && !!nxt && nxt.id === "menu-hint");
+      push("i2_svg_count", tbtn.querySelectorAll("svg").length);
+      const sun = tbtn.querySelector(".ico-sun"), moon = tbtn.querySelector(".ico-moon");
+      const cur = d.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+      push("i2_theme_now", cur);
+      // 图标必须反映**实际生效**主题：暗→月亮可见；亮→太阳可见
+      push("i2_icon_matches", cur === "light"
+        ? (w.getComputedStyle(sun).display !== "none" && w.getComputedStyle(moon).display === "none")
+        : (w.getComputedStyle(moon).display !== "none" && w.getComputedStyle(sun).display === "none"));
+      tbtn.click();                       // 真点按钮，不是调 API
+      await sleep(800);
+      const after = d.documentElement.getAttribute("data-theme");
+      push("i2_click_after", after);
+      push("i2_click_toggle", cur !== after && (after === "light" || after === "dark"));
+      const st = await w.API.getSettings();
+      push("i2_persisted", st.theme);
+      push("i2_persisted_ok", st.theme === after);
+      await w.Theme.set("dark");          // 复原
+      await sleep(400);
+    }
+    await w.Settings.open();
+    await sleep(800);
+    push("i2_no_dup_select",
+      !d.getElementById("set-theme") && !!d.getElementById("set-theme-system"));
+    w.closeModal();
+    await sleep(250);
+
+    // ---- I3：档案备注可改 / 可清（独立于改名）----
+    w.switchPage("versions");
+    await sleep(1600);
+    const vp2 = d.getElementById("page-versions");
+    const pk0 = await w.API.statePacks();
+    const tgt = (pk0.packs || [])[0];
+    push("i3_target", tgt ? tgt.label : "NONE");
+    push("i3_note_btn", Array.from(vp2.querySelectorAll(".pack-actions .btn"))
+      .some(b => txt(b).indexOf("改备注") >= 0));
+    if (tgt) {
+      await w.API.setPackNote(tgt.path, "东日");
+      await w.Versions.load();
+      await sleep(1500);
+      const pk1 = await w.API.statePacks();
+      const t1 = (pk1.packs || []).find(x => x.path === tgt.path) || {};
+      push("i3_note_written", t1.note === "东日" ? "东日" : "BAD:" + JSON.stringify(t1.note));
+      const notes = Array.from(vp2.querySelectorAll(".pack-card"))
+        .map(c => txt(c.querySelector(".pack-note"))).join(" | ");
+      push("i3_card_note", notes.slice(0, 60));
+      push("i3_card_shows_note", notes.indexOf("东日") >= 0);
+      const di = (w.Versions._all || []).findIndex(x => x.path === tgt.path);
+      w.Versions.detail(di >= 0 ? di : 0);
+      await sleep(1200);
+      push("i3_detail_note_btn",
+        Array.from(d.querySelectorAll("#modal-box .modal-footer .btn"))
+          .some(b => txt(b).indexOf("改备注") >= 0));
+      w.closeModal();
+      await sleep(300);
+      await w.API.setPackNote(tgt.path, "");
+      await w.Versions.load();
+      await sleep(1400);
+      const pk2 = await w.API.statePacks();
+      const t2 = (pk2.packs || []).find(x => x.path === tgt.path) || {};
+      push("i3_note_cleared", t2.note === "");
+      const notes2 = Array.from(vp2.querySelectorAll(".pack-card"))
+        .map(c => txt(c.querySelector(".pack-note"))).join(" | ");
+      push("i3_card_note_gone", notes2.indexOf("东日") < 0);
+    }
+
+    // ---- I4：导入假官方包 → 仅三件套档案；切换只换三件套 ----
+    const relzip = Q.get("relzip") || "";
+    const epack = Q.get("emptypack") || "";
+    let loaderPackPath = "";
+    try {
+      const r = await w.API.importRelease(relzip, "9.9.9-sbx", "global");
+      // 端点返回 {"ok":true,"result":{manifest,...},"packs":[...]} —— manifest 在 result 里
+      const mf = (r && r.result && r.result.manifest) || {};
+      push("i4_kind", mf.kind || "NONE");
+      push("i4_scopes_empty", mf.scopes && Object.keys(mf.scopes).length === 0
+        ? "EMPTY" : JSON.stringify(mf.scopes));
+      const pk3 = await w.API.statePacks();
+      const np = (pk3.packs || []).find(p => p.label === "9.9.9-sbx");
+      loaderPackPath = np ? np.path : "";
+      push("i4_pack_found", !!np);
+    } catch (e) { push("i4_import_err", w.errText(e)); }
+    await w.Versions.load();
+    await sleep(1500);
+    const vp3 = d.getElementById("page-versions");
+    push("i4_loader_badge", Array.from(vp3.querySelectorAll(".pack-card"))
+      .some(c => txt(c).indexOf("9.9.9-sbx") >= 0 && txt(c).indexOf("仅三件套") >= 0));
+    if (loaderPackPath) {
+      try {
+        const sw = await w.API.switchPack(loaderPackPath, [], true);
+        push("i4_switch_ok", sw.ok === true);
+        const steps = (sw.steps || []).map(x => x.step).join(",");
+        push("i4_switch_steps", steps);
+        push("i4_no_restore_scope", steps.indexOf("restore-scope") < 0);
+      } catch (e) { push("i4_switch_err", w.errText(e)); }
+    } else {
+      push("i4_switch_ok", false);
+    }
+    // 空 loader/ 档案：必须报错，不许静默假成功
+    if (epack) {
+      try {
+        const sw2 = await w.API.switchPack(epack, [], true);
+        push("i4_empty_ok", sw2.ok === true);
+        push("i4_empty_errors", (sw2.errors || []).join(" ; ").slice(0, 120));
+      } catch (e) {
+        push("i4_empty_ok", false);      // 抛异常也算拒绝了
+        push("i4_empty_errors", w.errText(e).slice(0, 120));
+      }
+    }
+
+    // ---- I5：启动页 mod 下拉（写全局 default_mod + 联动范围）----
+    w.switchPage("launch");
+    await sleep(2500);
+    // 基线快照：把「I5 动手之前」的全局 toml 另存一份，供 Python 侧做严格字节级 diff。
+    // 为什么不用建档时的原文？H6b（真实点击开关）早就改过同一份文件的另外两行，
+    // 拿建档原文当基线会把别人的改动算到 I5 头上，就分不清是谁动的了。
+    // （另外：/api/open 返回的是「按条目分组」的数据，没有原文行数组，
+    //   所以浏览器侧拿不到逐行原文，只能靠另存为把真文件交出去。）
+    const i5base = Q.get("i5base") || "";
+    try {
+      const tp0 = (w.Launch && w.Launch._tomlPath) ? w.Launch._tomlPath() : "";
+      const tb0 = await w.API.open(tp0, "global");
+      await w.API.saveAs(tb0.tab_id, i5base);
+      try { await w.API.closeTab(tb0.tab_id); } catch (e) {}
+      push("i5_baseline_saved", true);
+    } catch (e) { push("i5_baseline_saved", w.errText(e).slice(0, 80)); }
+    const sel0 = d.getElementById("launch-mod");
+    push("i5_mod_select", !!sel0);
+    if (sel0) {
+      const opts = Array.from(sel0.options).map(o => o.value);
+      push("i5_mod_opts", opts.join(","));
+      push("i5_mod_opts_n", opts.length);
+      push("i5_has_none", opts.indexOf("") >= 0);
+      // Beta 没有 d2rloader\ 也必须列出（scopes.discover() 会漏它）
+      push("i5_lists_all_dirs", opts.indexOf("Alpha") >= 0 && opts.indexOf("Beta") >= 0);
+      push("i5_cur_default", opts.indexOf("NewWang") >= 0 ? "NewWang" : "NOT_SELECTED");
+    }
+    const selA = d.getElementById("launch-mod");
+    if (selA) {
+      selA.value = "Alpha";
+      selA.dispatchEvent(new w.Event("change"));
+      await sleep(3200);                    // 会联动 switchScope → 启动页整体重载
+      const md = await w.API.mods();
+      push("i5_default_mod", md.default_mod || "EMPTY");
+      push("i5_scope_linked", (w.App.currentScope || "") === "Alpha");
+      const selB = d.getElementById("launch-mod");
+      if (selB) {
+        selB.value = "";
+        selB.dispatchEvent(new w.Event("change"));
+        await sleep(2800);
+        const md2 = await w.API.mods();
+        push("i5_after_none", (!md2.default_mod) ? "EMPTY" : md2.default_mod);
+        const selC = d.getElementById("launch-mod");
+        push("i5_none_selected", !!selC && selC.value === "");
+      }
+    }
+    // 「只改了 default_mod 那一行」由 Python 侧拿基线副本做字节级 diff 判定。
+
     // ---- H7：亮/暗主题切换 + 重载保持（放在最后，因为会重载 iframe）----
     w.switchPage("plugins");
     await sleep(300);

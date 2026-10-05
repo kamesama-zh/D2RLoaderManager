@@ -77,6 +77,8 @@ const API = {
   },
   deletePack(path) { return this.post("/api/statepacks/delete", {path}); },
   renamePack(path, label) { return this.post("/api/statepacks/rename", {path, label}); },
+  // 改档案备注（独立于 label；note 为空串 = 清除）
+  setPackNote(path, note) { return this.post("/api/statepacks/note", {path, note}); },
   history(limit) { return this.get("/api/history" + q({limit: limit || 50})); },
 
   // ---- 快照（E）----
@@ -123,6 +125,10 @@ const API = {
   reveal(path) { return this.post("/api/reveal", {path}); },
   getLaunch() { return this.get("/api/launch"); },
   launchGame() { return this.post("/api/launch", {}); },
+
+  // ---- 模组列表 / 默认模组（第 8 轮 I5）----
+  mods() { return this.get("/api/mods"); },
+  setDefaultMod(mod) { return this.post("/api/mods/default", {mod: mod || ""}); },
 
   // ---- 导入与升级（B）----
   analyzeImport(source, scope) {
@@ -438,19 +444,25 @@ function updateStatus() {
 }
 
 // ---- 模态弹窗 ----
-function showModal(html, wide) {
+// showModal(html, wide, scroll)：第三参 scroll 为真时给 box 加 `.modal-scroll`
+// （内容区滚动 + footer 固定，I1）。未传第三参的旧调用行为不变。
+function showModal(html, wide, scroll) {
   const box = document.getElementById("modal-box");
-  box.className = "modal-box" + (wide ? " wide" : "");
+  box.className = "modal-box" + (wide ? " wide" : "") + (scroll ? " modal-scroll" : "");
   box.innerHTML = html;
   document.getElementById("modal-overlay").style.display = "flex";
 }
 
 function closeModal() {
   document.getElementById("modal-overlay").style.display = "none";
+  window._modalBeforeClose = null;   // 每次关闭都清钩子，避免污染下一个弹窗
 }
 
 document.getElementById("modal-overlay").addEventListener("click", (e) => {
-  if (e.target.id === "modal-overlay") closeModal();
+  if (e.target.id !== "modal-overlay") return;
+  // 脏检查钩子：返回 false 表示「用户取消关闭」，此时不关（I1）
+  if (typeof window._modalBeforeClose === "function" && !window._modalBeforeClose()) return;
+  closeModal();
 });
 
 function confirmDialog(title, msg) {
@@ -752,6 +764,11 @@ const Theme = {
     this.apply(mode);
     try { await API.saveSettings({theme: mode}); } catch (e) { /* 持久化失败不阻断 */ }
     this._watchSystem();
+  },
+  /** I2：菜单栏按钮 —— 暗 ⇄ 亮 两态切换（当前为 system 时按实际生效主题翻转）。 */
+  async toggle() {
+    const cur = this.resolve(this.current());           // 实际生效主题（system 也解析掉）
+    await this.set(cur === "light" ? "dark" : "light");
   },
   /** 启动时按设置应用，并在「跟随系统」时监听系统变化。 */
   init() {

@@ -515,11 +515,8 @@ const Settings = {
         </div>
         <div class="modal-field">
           <label>主题（H7）</label>
-          <select id="set-theme" style="width:100%">
-            <option value="dark">暗色</option>
-            <option value="light">亮色</option>
-            <option value="system">跟随系统</option>
-          </select>
+          <label class="chk"><input type="checkbox" id="set-theme-system"> 跟随系统（亮/暗自动匹配系统设置）</label>
+          <div class="modal-hint">亮/暗切换请用菜单栏最右的 ☀/🌙 按钮。</div>
         </div>
         <div class="modal-hint" id="set-datadir"></div>
         <hr class="modal-hr">
@@ -536,11 +533,14 @@ const Settings = {
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn" onclick="closeModal()">取消</button>
-        <button class="btn primary" onclick="Settings.save()">保存</button>
+        <button class="btn" onclick="Settings.cancel()">取消</button>
+        <button class="btn primary" onclick="Settings.save()">确定</button>
       </div>
-    `);
+    `, false, true);
     await this.fill();
+    // I1：脏检查钩子 —— 关闭前（点遮罩等）若有未保存修改先询问；返回 false 则保持打开
+    window._modalBeforeClose = () => !this._dirty() ||
+      window.confirm("设置有未保存的修改，确定放弃吗？");
   },
 
   async fill() {
@@ -554,8 +554,8 @@ const Settings = {
       document.getElementById("set-ai-url").value = s.ai_base_url || "";
       document.getElementById("set-ai-model").value = s.ai_model || "";
       document.getElementById("set-browser").value = s.use_browser ? "1" : "0";
-      const themeSel = document.getElementById("set-theme");
-      if (themeSel) themeSel.value = s.theme || "dark";
+      const sysChk = document.getElementById("set-theme-system");
+      if (sysChk) sysChk.checked = (s.theme === "system");
       const meta = App.meta || {};
       document.getElementById("set-datadir").textContent =
         "数据目录：" + (meta.data_dir || "未知") +
@@ -573,6 +573,8 @@ const Settings = {
         hint.textContent = "检测到旧设置：D2RLoader 目录 = " + s.d2r_root +
           "（仍可使用）。建议改成上层的**游戏目录**，这样能自动发现各模组。";
       }
+      // I1：初值 = 回填进 DOM 后的当前值（不是服务端返回值的快照）——两处必然一致
+      this._initial = this._snapshot();
     } catch (e) { toast("读取设置失败：" + errText(e), "error"); }
   },
 
@@ -648,6 +650,13 @@ const Settings = {
       const ok = await this.validate(gameDir);
       if (!ok) { toast("目录校验未通过，请检查后重试", "error"); return; }
     }
+    // I2：主题只由「跟随系统」复选框决定。
+    //  - 勾选 → "system"；
+    //  - 未勾选 → 保留当前**实际生效**的亮/暗（当前是 system 时固化为它解析出的亮/暗）。
+    const sysOn = document.getElementById("set-theme-system").checked;
+    const curTheme = Theme.current();
+    const theme = sysOn ? "system"
+                        : (curTheme === "system" ? Theme.resolve("system") : curTheme);
     const settings = {
       game_dir: gameDir,
       engine: document.getElementById("set-engine").value,
@@ -658,19 +667,52 @@ const Settings = {
       ai_api_key: document.getElementById("set-ai-key").value,
       ai_model: document.getElementById("set-ai-model").value.trim(),
       use_browser: document.getElementById("set-browser").value === "1",
-      theme: document.getElementById("set-theme").value,
+      theme: theme,
     };
     try {
       const r = await API.saveSettings(settings);
       closeModal();
       App.settings = await API.getSettings();
       App.currentScope = r.current;
-      Theme.apply(settings.theme);
+      Theme.apply(theme);
+      Theme._watchSystem();
       await loadScopes();
       updateStatus();
       await refreshCurrentPage();
       toast(`设置已保存（发现 ${(r.scopes || []).length} 个作用范围）`, "ok");
     } catch (e) { toast("保存失败：" + errText(e), "error"); }
+  },
+
+  // ---- I1：脏检查（初值 = 回填进 DOM 后的快照；比对设置弹窗里全部可编辑项）----
+
+  /** 当前 DOM 里全部可编辑字段的值快照（密钥字段 value 留空=未改，读到 ""）。 */
+  _snapshot() {
+    const g = (id) => (document.getElementById(id) || {}).value ?? "";
+    return {
+      game_dir: g("set-game").trim(),
+      engine: g("set-engine"),
+      target_lang: g("set-lang"),
+      baidu_appid: g("set-baidu-appid").trim(),
+      baidu_secret: g("set-baidu-secret"),
+      ai_base_url: g("set-ai-url").trim(),
+      ai_api_key: g("set-ai-key"),
+      ai_model: g("set-ai-model").trim(),
+      use_browser: g("set-browser") === "1",
+      theme_system: !!(document.getElementById("set-theme-system") || {}).checked,
+    };
+  },
+
+  /** 是否相对 `_initial` 有改动（`_initial` 未设置时视为不脏）。 */
+  _dirty() {
+    if (!this._initial) return false;
+    const c = this._snapshot();
+    return Object.keys(c).some(k => c[k] !== this._initial[k]);
+  },
+
+  /** 取消：有未保存修改先询问，确认放弃才关闭（不落盘）。 */
+  cancel() {
+    if (this._dirty() && !window.confirm("设置有未保存的修改，确定放弃吗？")) return;
+    closeModal();
   },
 };
 

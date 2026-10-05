@@ -302,6 +302,43 @@ def main():
     check("不合法" in r422 and "[object Object]" not in r422,
           f"[7] 422 返回可读中文而非对象数组：{r422[:90]}")
 
+    # ---- 第 8 轮（I1–I5）：源码改了但没打进包，对用户就等于没修 ----
+    css8 = get(port, "/css/style.css")
+    plugins_js8 = get(port, "/js/plugins.js")
+    versions_js8 = get(port, "/js/versions.js")
+    check(".modal-box.modal-scroll" in css8,
+          "[8] 包内 style.css 含设置弹窗滚动样式（I1）")
+    check(".theme-toggle" in css8, "[8] 包内 style.css 含菜单栏主题按钮样式（I2）")
+    check('id="btn-theme-toggle"' in idx_html and "Theme.toggle()" in idx_html,
+          "[8] 包内 index.html 菜单栏末尾含主题按钮（I2）")
+    check("_modalBeforeClose" in app_js and "modal-scroll" in app_js,
+          "[8] 包内 app.js 的 showModal 三参 + 关闭前脏检查钩子（I1）")
+    check("set-theme-system" in plugins_js8 and 'id="set-theme"' not in plugins_js8,
+          "[8] 设置里主题改为「跟随系统」复选框、无重复下拉（I2）")
+    check(">确定<" in plugins_js8, "[8] 设置主按钮文案为「确定」（I1）")
+    check("noteFlow" in versions_js8 and "仅三件套" in versions_js8,
+          "[8] 包内 versions.js 含备注入口与「仅三件套」徽标（I3/I4）")
+    check("launch-mod" in launch_js and "setMod" in launch_js,
+          "[8] 包内 launch.js 含 mod 下拉与写入（I5）")
+    check(all(k in app_js for k in ("setPackNote", "setDefaultMod", "mods()")),
+          "[8] 包内 app.js 含备注/mod 的 API 包装（I3/I5）")
+    # 只读接口：必须列出 Mods\ 下的真实目录（含没有 d2rloader\ 的那些）
+    mods8 = json.loads(get(port, "/api/mods"))
+    check(mods8.get("configured") is True, "[8] /api/mods 可用（只读）")
+    check(isinstance(mods8.get("mods"), list) and len(mods8["mods"]) >= 1,
+          f"[8] /api/mods 列出 Mods\\ 下的模组（{len(mods8.get('mods') or [])} 个）")
+    check(all(("has_scope" in m and "scope_key" in m) for m in mods8.get("mods") or []),
+          "[8] /api/mods 每项带 has_scope/scope_key（供界面标注与联动）")
+    check("default_mod" in mods8, "[8] /api/mods 返回当前 default_mod")
+    # 写接口只测**拒绝**分支：端点在落盘之前就完成校验（模组名合法性 + 是否真在 Mods 下），
+    # 所以这一条不会碰用户真实的 d2rloader.toml。
+    r_mod = post_json(port, "/api/mods/default", {"mod": "不存在的模组_XYZ"})
+    check("没有" in r_mod or "不合法" in r_mod,
+          f"[8] /api/mods/default 非法模组名被拒且未写文件：{r_mod[:90]}")
+    r_mod2 = post_json(port, "/api/mods/default", {"mod": "a/b"})
+    check("不合法" in r_mod2,
+          f"[8] /api/mods/default 含斜杠的模组名被拒：{r_mod2[:90]}")
+
     # ---------- .7z 导入：证明 py7zr 真的打进了包 ----------
     # 源码运行发现不了这个问题：PyInstaller 追踪不到 py7zr 的动态导入，
     # 漏收就只在打包态炸，所以这里必须实机跑一次。

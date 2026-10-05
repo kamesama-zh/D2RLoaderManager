@@ -20,6 +20,7 @@ CSS 真的生效了、点下去真的会调接口」。本项目已经出现过�
 跑法：`.venv/Scripts/python.exe tests/e2e_ui.py`
 """
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -31,6 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import zipfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -105,6 +107,46 @@ MUST = {
     "h7_theme_persisted": "true",
     "h8_bad_label_rejected": "true",
     "h8_rename_entry": "true",
+    # ---- 第 8 轮新增（I1–I5）----
+    "i1_scroll_class": "true",
+    "i1_body_overflow": "auto",
+    "i1_body_scrollable": "true",
+    "i1_footer_in_view": "true",
+    "i1_last_field": "true",
+    "i1_confirm_btn": "true",
+    "i1_dirty_after_fill": "false",
+    "i1_dirty_after_edit": "true",
+    "i1_confirm_asked": "1",
+    "i1_cancel_keeps_open": "true",
+    "i1_cancel_closes": "true",
+    "i2_theme_btn": "true",
+    "i2_theme_btn_pos": "true",
+    "i2_svg_count": "2",
+    "i2_icon_matches": "true",
+    "i2_click_toggle": "true",
+    "i2_persisted_ok": "true",
+    "i2_no_dup_select": "true",
+    "i3_note_btn": "true",
+    "i3_note_written": "东日",
+    "i3_card_shows_note": "true",
+    "i3_detail_note_btn": "true",
+    "i3_note_cleared": "true",
+    "i3_card_note_gone": "true",
+    "i4_kind": "loader",
+    "i4_scopes_empty": "EMPTY",
+    "i4_pack_found": "true",
+    "i4_loader_badge": "true",
+    "i4_switch_ok": "true",
+    "i4_no_restore_scope": "true",
+    "i4_empty_ok": "false",        # 空 loader/ 档案必须被拒绝
+    "i5_mod_select": "true",
+    "i5_has_none": "true",
+    "i5_lists_all_dirs": "true",
+    "i5_default_mod": "Alpha",
+    "i5_scope_linked": "true",
+    "i5_after_none": "EMPTY",
+    "i5_none_selected": "true",
+    "i5_baseline_saved": "true",
 }
 
 # 只要求「不是空/不是异常」的断言
@@ -135,6 +177,8 @@ MIN = {
     "h4_disabled_count": 30,        # 沙盒全关后 disabled 计数（沙盒有 34 个）
     "h5_scroll_top": 400,           # 点第 30 个开关后 scrollTop 必须 ≥400
     "h6_toml_diff": 1,              # 改一项后只允许 1 行不同
+    # ---- 第 8 轮 ----
+    "i5_mod_opts_n": 3,              # （不启用）+ Alpha + Beta
 }
 
 # 字符串集合断言：期望包含这些子串
@@ -147,6 +191,11 @@ CONTAINS = {
     "h4_folder_snapshots": ["snapshots"],
     "h7_bg_light": ["245, 246, 250"],         # #f5f6fa
     "h8_bad_label_detail": ["U+FFFD"],        # 可读中文原因
+    # ---- 第 8 轮 ----
+    "i1_confirm_msg": ["未保存"],             # 脏检查的提问必须是中文且说清后果
+    "i4_switch_steps": ["restore-loader"],    # 只换三件套那一档必须有这一步
+    "i4_empty_errors": ["三件套"],            # 空档案的报错要点名三件套
+    "i5_mod_opts": ["Alpha", "Beta"],         # Beta 无 d2rloader\ 也必须列出
 }
 
 # 需要打印实际取值的「新断言键」（报告用）
@@ -166,6 +215,13 @@ NEW_KEYS = [
     "h7_bg_dark", "h7_bg_light", "h7_system_resolve", "h7_attr_after_reload",
     "h7_bg_after_reload",
     "h8_bad_label_detail", "h8_rename_btn", "h8_bad_pack_path",
+    # ---- 第 8 轮 ----
+    "i1_box_maxh", "i1_win_h", "i1_body_overflow", "i1_confirm_msg",
+    "i2_theme_now", "i2_click_after", "i2_persisted",
+    "i3_target", "i3_card_note",
+    "i4_switch_steps", "i4_empty_errors",
+    "i5_mod_opts", "i5_mod_opts_n", "i5_cur_default", "i5_default_mod",
+    "i5_after_none", "i5_baseline_saved",
 ]
 
 
@@ -211,9 +267,13 @@ def build_sandbox():
     g = os.path.join(game, "d2rloader")
 
     # 三件套（/api/launch 要 exe_exists=True）
-    _wb(os.path.join(game, "D2RLoader.exe"), b"MZ sandbox loader")
-    _wb(os.path.join(game, "D2RCore.dll"), b"MZ sandbox core")
-    _wb(os.path.join(game, "d2rloader.mpq"), b"MPQ sandbox")
+    # 初始内容记成常量：I4 要证明「档案里的三件套 ≠ 这份初始安装」，所以不能事后重抄一遍。
+    init_loader = {"D2RLoader.exe": b"MZ sandbox loader",
+                   "D2RCore.dll": b"MZ sandbox core",
+                   "d2rloader.mpq": b"MPQ sandbox"}
+    for _n, _b in init_loader.items():
+        _wb(os.path.join(game, _n), _b)
+    init_sha = {n: hashlib.sha256(b).hexdigest() for n, b in init_loader.items()}
 
     # 全局 d2rloader.toml（启动页读/写它）
     # ⚠️ 必须含**至少一个布尔项**：启动页的开关（H6b 真实点击断言）只对
@@ -228,6 +288,8 @@ def build_sandbox():
         "[d2rloader]\n"
         "# 启动参数\n"
         'launch_arguments = ""\n'
+        "# 默认模组（第 8 轮 I5：启动页下拉改的就是这一行）\n"
+        'default_mod = "NewWang"\n'
         "\n"
         "[d2rloader.plugins]\n"
         "# 加载顺序\n"
@@ -279,8 +341,48 @@ def build_sandbox():
     h6copy = os.path.join(tmp, "h6_copy.toml")
     _w(h6copy, h6_text)
 
+    # ---- 第 8 轮 I5：Mods\ 下的模组目录 ----
+    # Alpha：有 d2rloader\（has_scope=True → 选中它会联动切换侧栏作用范围）
+    # Beta ：**没有** d2rloader\（has_scope=False，但仍是合法的 default_mod）
+    # 两者都必须是「Mods\ 下的目录」—— 现有 scopes.discover() 只列含 d2rloader\ 的，
+    # 用它当模组清单会漏掉 Beta，这正是新增 /api/mods 的理由。
+    _w(os.path.join(game, "Mods", "Alpha", "d2rloader", "config", "d2rloader.toml"),
+       "# Alpha 模组层\n[d2rloader]\n# 模组层改这个不生效（官方已锁）\n"
+       "display_item_levels = false\n")
+    os.makedirs(os.path.join(game, "Mods", "Beta"), exist_ok=True)
+
+    # ---- 第 8 轮 I4：假官方包（三件套内容**刻意**与上面已装的不同）----
+    # 用来反证「档案里的三件套来自包内，而不是建档那一刻游戏目录里的现成品」。
+    # 官方包的判定只看三个文件名在不在包里（importer.analyze → is_release），
+    # 所以内容随便填也能被识别。
+    zip_path = os.path.join(tmp, "fake_release.zip")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("D2RLoader.exe", b"MZ PACK loader v9")
+        z.writestr("D2RCore.dll", b"MZ PACK core v9")
+        z.writestr("d2rloader.mpq", b"MPQ PACK v9")
+        # 官方包里的默认 d2rloader.toml（导入后会被存为「出厂基线」）
+        z.writestr("d2rloader/config/d2rloader.toml",
+                   "# 官方包默认\n[d2rloader]\nmax_level = \"99\"\n")
+
+    # ---- 第 8 轮 I4②：空 loader/ 的档案（切换必须报错，不许静默假成功）----
+    # 三件套名单从引擎取，避免测试里再抄一份常量（抄一份就会漂移）。
+    from configview.importer import RELEASE_FILES
+    epack = os.path.join(data, "versions", "empty-loader-sbx")
+    os.makedirs(os.path.join(epack, "loader"), exist_ok=True)
+    _w(os.path.join(epack, "manifest.json"), json.dumps(
+        {"schema": 1, "kind": "loader", "label": "empty-loader-sbx",
+         "dir_name": "empty-loader-sbx", "note": "", "created_at": "2026-01-01T00:00:00",
+         "loader": {"files": {}, "missing": list(RELEASE_FILES)},
+         "scopes": {}, "totals": {"files": 0, "bytes": 0}},
+        ensure_ascii=False))
+
     return {"tmp": tmp, "game": game, "data": data,
-            "h6copy": h6copy, "h6_orig": h6_text}
+            "h6copy": h6copy, "h6_orig": h6_text,
+            "zip_path": zip_path, "toml_orig": toml_text, "epack": epack,
+            "init_sha": init_sha,
+            # I5 的 diff 基线：由浏览器在改写**之前**另存到此路径（见 _e2e.html）。
+            # 不能用 toml_orig —— H6b 早就改过同一份文件的另外两行了。
+            "i5base": os.path.join(tmp, "i5_baseline.toml")}
 
 
 # --------------------------------------------------------------------------
@@ -390,7 +492,10 @@ def main():
         api.state.tabs.clear()
         print(f"=== [2/2] 沙盒段（可写，临时目录）：{sb['tmp']}")
         url2 = (f"http://127.0.0.1:{port}/_e2e.html?mode=sandbox"
-                f"&h6toml={urllib.parse.quote(sb['h6copy'])}&h6bool={h6bool}")
+                f"&h6toml={urllib.parse.quote(sb['h6copy'])}&h6bool={h6bool}"
+                f"&relzip={urllib.parse.quote(sb['zip_path'])}"
+                f"&emptypack={urllib.parse.quote(sb['epack'])}"
+                f"&i5base={urllib.parse.quote(sb['i5base'])}")
         # H3「作者名不进翻译原文」要确定化：把外部翻译引擎替换成本地桩。
         # 否则本项目「不联网」的定位下 translate_batch 会失败返回空列表，
         # 断言变成空转（translated_sources 恒空 → 恒「不含作者」）。只影响沙盒段。
@@ -472,6 +577,103 @@ def main():
             print(f"     L{i + 1}: {a!r} -> {b!r}")
         if not only_target:
             bad.append(f"[h6_toml_no_loss/字节] 字节级 diff 不符（改了 {len(diffs)} 行）")
+
+        # ---------- 第 8 轮：浏览器读不到文件字节，这几项用 Python 兜底 ----------
+        # ① I4 核心反证：档案里的三件套必须来自**包内**，而不是建档那一刻游戏目录里的
+        #    现成品。旧实现正是这里取错了源 —— 每份档案都存成同一份，「切换」＝换成它
+        #    自己，所以点多少次版本都不变。
+        def _sha_file(p):
+            if not os.path.isfile(p):
+                return None
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    h.update(b)
+            return h.hexdigest()
+
+        with zipfile.ZipFile(sb["zip_path"]) as z:
+            pkg_sha = {n: hashlib.sha256(z.read(n)).hexdigest()
+                       for n in ("D2RLoader.exe", "D2RCore.dll", "d2rloader.mpq")}
+
+        lpack = lman = None
+        vroot = os.path.join(sb["data"], "versions")
+        for name in (sorted(os.listdir(vroot)) if os.path.isdir(vroot) else []):
+            mp = os.path.join(vroot, name, "manifest.json")
+            if not os.path.isfile(mp):
+                continue
+            try:
+                with open(mp, "r", encoding="utf-8") as f:
+                    mm = json.load(f)
+            except Exception:
+                continue
+            if mm.get("label") == "9.9.9-sbx":
+                lpack, lman = os.path.join(vroot, name), mm
+                break
+
+        if not lpack:
+            bad.append("[i4] 沙盒里没找到 9.9.9-sbx 档案（导入没成功）")
+        else:
+            same_as_pkg = True
+            diff_installed = True
+            for n, want in pkg_sha.items():
+                got = _sha_file(os.path.join(lpack, "loader", n))
+                if got != want:
+                    same_as_pkg = False
+                # 与**沙盒初始安装**比，而不是与"此刻游戏目录里的"比 ——
+                # 浏览器侧已经把这份档案切上去了，此刻两者本来就该相同，拿它当基准是自证。
+                if got == sb["init_sha"][n]:
+                    diff_installed = False
+            print(f">> [Python 兜底] I4 档案三件套 SHA-256 == 包内成员 = {same_as_pkg}"
+                  f"；!= 沙盒初始安装 = {diff_installed}")
+            print(f">> [Python 兜底] I4 包内 D2RLoader.exe = {pkg_sha['D2RLoader.exe'][:16]}"
+                  f"；档案里 = {str(_sha_file(os.path.join(lpack, 'loader', 'D2RLoader.exe')))[:16]}"
+                  f"；已装 = {str(_sha_file(os.path.join(sb['game'], 'D2RLoader.exe')))[:16]}")
+            if not same_as_pkg:
+                bad.append("[i4_sha_matches_pack] 档案里的三件套不来自包内（取源仍然错）")
+            if not diff_installed:
+                bad.append("[i4_sha_differs_installed] 档案三件套与已装的相同（切换会等于没换）")
+            no_scopes = (not os.path.isdir(os.path.join(lpack, "scopes"))
+                         and lman.get("scopes") == {})
+            print(f">> [Python 兜底] I4 档案无 scopes/ 且 manifest.scopes 为空 = {no_scopes}")
+            if not no_scopes:
+                bad.append("[i4_no_scopes] 「仅三件套」档案里仍有配置层")
+            # 切换之后，已装 exe 的指纹必须变成档案里那份 —— 这才是「版本真的变了」
+            now_exe = _sha_file(os.path.join(sb["game"], "D2RLoader.exe"))
+            pack_exe = _sha_file(os.path.join(lpack, "loader", "D2RLoader.exe"))
+            changed = now_exe == pack_exe == pkg_sha["D2RLoader.exe"]
+            print(f">> [Python 兜底] I4 切换后已装 exe 指纹 == 档案里的 = {changed}")
+            if not changed:
+                bad.append("[i4_switch_changed_exe] 切换后 exe 指纹没变成档案里的（版本没真变）")
+
+        # ② I5：全局 toml 的 default_mod 必须「只改那一行」地改。
+        #    基线用浏览器在**动手前另存**的副本（sb["i5base"]），不用建档时的原文 ——
+        #    H6b 早就改过同一份文件的另外两行，拿旧原文比就分不清是谁动的了。
+        gtoml = os.path.join(sb["game"], "d2rloader", "config", "d2rloader.toml")
+        with open(gtoml, "r", encoding="utf-8") as f:
+            cur_txt = f.read()
+        if os.path.isfile(sb["i5base"]):
+            with open(sb["i5base"], "r", encoding="utf-8") as f:
+                base_txt = f.read()
+        else:
+            base_txt = sb["toml_orig"]
+            print(">> [Python 兜底] ⚠ 浏览器没另存到基线文件，退回建档原文做 diff")
+        o5 = base_txt.splitlines()
+        c5 = cur_txt.splitlines()
+        d5 = [(i, a, b) for i, (a, b) in enumerate(zip(o5, c5)) if a != b]
+        only_mod = (len(o5) == len(c5) and len(d5) == 1
+                    and "default_mod" in d5[0][1] and "default_mod" in d5[0][2])
+        c_o = sum(1 for x in o5 if x.strip().startswith("#"))
+        c_c = sum(1 for x in c5 if x.strip().startswith("#"))
+        print(f">> [Python 兜底] I5 相对「动手前基线」改动 {len(d5)} 行"
+              f"（应=1 且是 default_mod 行）；注释行 {c_o} -> {c_c}；"
+              f"总行数 {len(o5)} -> {len(c5)}")
+        for i, a, b in d5:
+            print(f"     L{i + 1}: {a!r} -> {b!r}")
+        if not only_mod:
+            bad.append(f"[i5_default_mod_byte_diff] 字节级 diff 不符（改了 {len(d5)} 行，"
+                       f"应只改 default_mod 一行）")
+        if c_o != c_c:
+            bad.append("[i5] 改 default_mod 时把注释行也动了")
 
         print(f"\n共断言 {len(res)} 项；硬性断言失败 {len(bad)} 项")
         for b in bad:

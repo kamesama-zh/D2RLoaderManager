@@ -220,6 +220,36 @@
 
 ---
 
+### 第 8 轮（2026-10-05）：设置弹窗放不下 / 主题切换 / 档案备注 / 切换版本不换 loader / 启动页选 mod
+
+来源：腾讯文档《待优化修改清单》第 8 轮 5 项（I1–I5）→ `需求确认稿-第8轮.md` → `设计稿-第8轮.md`。
+**清单里 I4 写的是「切换版本 loader 版本没有实现」，实测结论相反：机制没坏，是建档时的取源错了**（见下）。
+
+| 项 | 状态 | 落点 | 完成标志的实测证据 |
+|---|---|---|---|
+| **I1** 设置弹窗可滚动 + 固定「确定」+ 脏检查 | ✅ | `style.css` 新增 `.modal-box.modal-scroll`；`app.js` `showModal(html, wide, scroll)` 三参 + `window._modalBeforeClose` 钩子；`plugins.js` `Settings._snapshot/_dirty/cancel` | E2E：`.modal-body` 的 `overflowY=auto`、box `max-height=738px`、footer 底边在 900px 窗口内、滚到底能看到「翻译缓存」、主按钮文案「确定」、改字段后 `_dirty()=true`、点取消先弹中文确认且答 false 时保持打开 |
+| **I2** 主题开关移到菜单栏末尾 | ✅ | `index.html` `menu-spacer` 与 `menu-hint` 之间插 `#btn-theme-toggle`（内联双 SVG）；`style.css` 按 `html[data-theme]` 显隐；`app.js` `Theme.toggle()`；设置里主题改「跟随系统」复选框 | E2E：按钮位置正确、内联 SVG 恰好 2 个、图标随实际主题、**真点按钮**后 `data-theme` dark→light 且 `settings.theme` 同步持久化、设置里已无 `#set-theme` 下拉 |
+| **I3** 档案备注可编辑 | ✅ | 新增 `statepack.set_note()` + `POST /api/statepacks/note`；卡片与详情弹窗双入口（索引寻址） | E2E：写「东日」→ 接口回读一致 → 卡片 `.pack-note` 显示；详情弹窗 footer 有「改备注」；再置空 → 回读为 `""` 且卡片不再显示。注：备注字段本身早就存在，缺的是写入入口 |
+| **I4** 导入只存三件套 + 修静默假成功 | ✅ | `importer.import_release` 改为包内取三件套（临时目录 → `create_state_pack(scopes=[], kind=KIND_LOADER, loader_dir=tmp)` → `finally` 清理）；新增 `statepack.KIND_LOADER`；`restore_loader` 空/部分均报错且不碰目标目录 | E2E + Python 兜底：假官方包导入的档案三件套 SHA-256 **== 包内成员**且**!= 沙盒初始安装**；档案无 `scopes/`、`kind=loader`；切换后已装 exe 指纹变成档案里的；空 `loader/` 档案切换 `ok=false`（报错点名"没有任何三件套文件"） |
+| **I5** 启动页 mod 选择框 | ✅ | 新增 `plugin_manager.set_default_mod()`（行级改写）+ `GET /api/mods`（列 `Mods\` **全部**目录）+ `POST /api/mods/default`；`launch.js` `#launch-mod` 下拉 + 范围联动 | E2E：下拉含「（不启用模组）」+ Alpha（无 `d2rloader\` 的 Beta 也在列，`scopes.discover()` 会漏它）；选 Alpha → 全局 `default_mod` 变 + 侧栏范围联动；选「不启用」→ 清空。**字节级 diff：相对动手前基线只改 1 行且是 `default_mod` 行，注释 6→6、总行 18→18** |
+
+**本轮根因（值得单独记）**：`import_release` 调 `create_state_pack` 时**漏传 `loader_dir`** → 默认取 `game_dir`
+→ 档案里的三件套是「建档那一刻游戏目录里的现成品」。实测已安装 / `1.3.1-beta` 档案 / `1.2.0-beta` 档案的
+三件套 SHA-256 **三方完全相同** → 「切换」等于把文件换成它自己，所以点多少次版本都不变。
+**探针还挖到一个清单没提的缺陷**：`loader/` 目录存在但为空时 `restore_loader` 返回 `ok=True`，
+一个文件没换却报成功（静默假成功），已一并修。
+
+**验证结果**：
+- 后端单测 **481** 项（基线 411 ＋ 新增 `test_round8.py` 70），基线无一条由绿转红
+- 真实 DOM E2E **209** 项 / 硬失败 0（基线 157 ＋ 新增 52）
+- 打包 exe 实机 **73** 项（基线 58 ＋ 新增 15）
+- **反向验证**：把 `loader_dir=tmp` 改回 `game_dir` 重跑 E2E → `i4_sha_matches_pack`、
+  `i4_sha_differs_installed`、`i4_switch_changed_exe` **三条立即报红**（包内 `6b8af919…` vs 档案 `787294c5…`＝已装）。
+  **新断言确实抓得住这个 bug，不是假防线。**
+- 顺手修 `tests/test_importer.py` 一条**编码旧行为**的断言（「档案里含范围配置层」）→ 改为 I4 新语义
+- 全程用户真实的 `d2rloader.toml` 与 `%APPDATA%` 下真实档案**只读**；E2E 写操作全在临时沙盒；
+  exe 实机只测**拒绝**分支（端点在落盘前完成校验，不碰真实 toml）
+
 ### 第 7 轮（2026-10-05）：启动页点开关报「保存失败: [object Object]」
 
 **现象**：启动页里点布尔开关，右下角弹两条 `保存失败: [object Object]`，开关值不落盘。

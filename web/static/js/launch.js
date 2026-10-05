@@ -29,6 +29,7 @@ const Launch = {
   _groups: [],       // 结构化视图数据（来自 tab.data.groups）
   _savedArgs: "",    // 已落盘的 launch_arguments 文本（用于判断是否变化）
   _tomlError: "",    // 打不开 toml 时的原因（结构化视图里提示）
+  _mods: null,       // /api/mods 返回值（I5）：{mods:[{name,has_scope,scope_key}], default_mod}
 
   // ---------- 生命周期 ----------
 
@@ -50,6 +51,10 @@ const Launch = {
       </div>`;
       return;
     }
+
+    // I5：模组清单（失败降级为空，不影响启动页其它功能）
+    try { this._mods = await API.mods(); }
+    catch (e) { this._mods = { configured: false, mods: [], default_mod: null }; }
 
     // 换新标签前先收起上一次的隐藏会话，避免堆积
     await this._closeTab();
@@ -140,6 +145,18 @@ const Launch = {
       </div>
       <div class="scroll-area">
         <div class="card">
+          <div class="card-head"><div class="card-title">要启动的模组（default_mod）</div></div>
+          <div class="card-note dim">
+            决定 D2RLoader 开机加载哪个模组。写入<b>全局</b>
+            <code>…\d2rloader\config\d2rloader.toml</code> 的 <code>default_mod</code>
+            （只改该行，注释与键序不动）。
+          </div>
+          <div class="launch-mod-row">
+            <select id="launch-mod">${this._modOptions()}</select>
+          </div>
+        </div>
+
+        <div class="card">
           <div class="card-head">
             <div class="card-title">启动参数（launch_arguments）</div>
           </div>
@@ -205,6 +222,53 @@ const Launch = {
       return `<span class="chip warn">已在运行（${esc2(which)}）</span>`;
     }
     return `<span class="chip ok">就绪</span>`;
+  },
+
+  // ---------- I5：默认模组（default_mod，全局） ----------
+
+  /** 下拉选项 HTML：`（不启用模组）` + `Mods\` 下全部目录（value 只放模组名，无路径）。 */
+  _modOptions() {
+    const d = this._mods || {};
+    const cur = d.default_mod || "";
+    const mods = d.mods || [];
+    const opts = [`<option value=""${cur === "" ? " selected" : ""}>（不启用模组）</option>`];
+    let hasCur = false;
+    mods.forEach(m => {
+      if (m.name === cur) hasCur = true;
+      opts.push(`<option value="${esc2(m.name)}"${m.name === cur ? " selected" : ""}>` +
+        `${esc2(m.name)}${m.has_scope ? " · 有独立配置" : ""}</option>`);
+    });
+    // 当前 default_mod 指向的目录已不在 Mods\ 下：保留一项，避免下拉显示与实际不符
+    if (cur && !hasCur) {
+      opts.splice(1, 0,
+        `<option value="${esc2(cur)}" selected>${esc2(cur)}（目录不存在？）</option>`);
+    }
+    return opts.join("");
+  },
+
+  /** 写入全局 default_mod；若该模组有独立配置则联动切换侧栏作用范围。 */
+  async setMod(mod) {
+    try {
+      const r = await API.setDefaultMod(mod || "");
+      this._mods = this._mods || { mods: [] };
+      this._mods.default_mod = r.new || "";
+      toast(mod ? `默认模组已设为「${mod}」` : "已取消默认模组（default_mod 已清空）", "ok");
+      const m = mod ? (this._mods.mods || []).find(x => x.name === mod) : null;
+      if (m && m.has_scope && m.scope_key && m.scope_key !== (window.App && App.currentScope)) {
+        await window.switchScope(m.scope_key);   // ★ 联动：切到该模组的作用范围
+        return;                                  // switchScope → refreshCurrentPage → Launch.load() 重渲染
+      }
+      const sel = document.getElementById("launch-mod");
+      if (sel) sel.value = this._mods.default_mod || "";
+      // 全局 toml 已被直接改写 → 旧隐藏 tab 是陈旧行模型，必须重开后再渲染
+      await this._closeTab();
+      try { await this._openTab(); } catch (e) { /* 结构视图降级 */ }
+      this.renderToml();
+    } catch (e) {
+      toast("设置默认模组失败：" + errText(e), "error");
+      const sel = document.getElementById("launch-mod");
+      if (sel) sel.value = (this._mods && this._mods.default_mod) || "";  // 回滚下拉显示
+    }
   },
 
   /** 结构化视图：按 [节] 折叠、搜索过滤、布尔开关、显示原注释。 */
@@ -540,6 +604,9 @@ const Launch = {
 
     const search = document.getElementById("launch-toml-search");
     if (search) search.addEventListener("input", () => this.renderToml());
+
+    const modSel = document.getElementById("launch-mod");
+    if (modSel) modSel.addEventListener("change", () => this.setMod(modSel.value));
   },
 };
 

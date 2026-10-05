@@ -52,6 +52,7 @@ _LABEL_INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u2028\u2029\ufeff]")
 KIND_STATE = "state"        # 完整状态包（手动建档）
 KIND_AUTO = "auto"          # 切换前自动存档（A13）
 KIND_SNAPSHOT = "snapshot"  # 单范围快照
+KIND_LOADER = "loader"      # 仅三件套档案（I4：由官方包导入，不抓配置层）
 
 
 # ---------- 数据目录布局 ----------
@@ -165,6 +166,33 @@ def rename_pack(pack_dir, new_label):
             "dir_name": new_dir_name, "manifest": m}
 
 
+def set_note(pack_dir, note):
+    """改一份档案的备注（独立于 label）。空 = 清除。
+
+    - 非空：复用 `validate_label` 的**长度/字符规则**（上限 64、允许字集与 label
+      一致）；先 `.strip()` 再校验（避免首尾空格触发 label 的「首尾不能有空格」）。
+    - 空 / None：把 `manifest.note` 写为 `""`（卡片随即不再显示那一行）。
+    - 校验发生在**写盘之前**：非法时抛 `ValueError(reason)`，磁盘上的 manifest
+      一个字节都不会动（不会留下半个状态）。
+
+    返回 `{"ok": True, "path", "note", "manifest"}`；非法抛 `ValueError(reason)`。
+    """
+    if not os.path.isdir(pack_dir):
+        raise ValueError("档案目录不存在")
+    m = read_manifest(pack_dir)
+    if not m:
+        raise ValueError("不是有效的档案（缺少 manifest.json）")
+    text = "" if note is None else str(note)
+    text = text.strip()
+    if text:
+        ok, reason = validate_label(text)
+        if not ok:
+            raise ValueError(reason)
+    m["note"] = text
+    _write_manifest(pack_dir, m)
+    return {"ok": True, "path": pack_dir, "note": text, "manifest": m}
+
+
 def _game_dir_of(scope):
     """从范围路径反推游戏目录。
 
@@ -222,7 +250,8 @@ def create_state_pack(data_dir, game_dir, scopes, label=None, kind=KIND_STATE,
         raise ValueError(reason)
 
     existing = os.listdir(versions_dir(data_dir)) if os.path.isdir(versions_dir(data_dir)) else []
-    dir_name = _safe(label) if kind == KIND_STATE else f"auto-{_stamp()}"
+    # KIND_LOADER（仅三件套）也按 label 命名（I4）；只有自动存档走 auto- 前缀。
+    dir_name = _safe(label) if kind in (KIND_STATE, KIND_LOADER) else f"auto-{_stamp()}"
     if dir_name in existing:
         dir_name = f"{dir_name}-{_stamp()}"
     pack_dir = os.path.join(versions_dir(data_dir), dir_name)
@@ -568,11 +597,30 @@ def restore_scope(content_dir, scope_path, backup_to=None, on_progress=None):
 
 
 def restore_loader(pack_loader_dir, loader_dir, backup_to=None):
-    """把三件套还回游戏目录。返回 {"ok","restored","backup","errors"}。"""
+    """把三件套还回游戏目录。返回 {"ok","restored","backup","errors"}。
+
+    I4② 修复「空 loader/ 静默假成功」：**动手之前**先把三件套的存在性一次性判完。
+    - 一个都没有 → `ok=False` + 可读中文 errors，**不放行、不备份、不写**；
+    - 只找到一部分 → 同样 `ok=False` + errors 说明「不完整」，且**不许**先替换掉
+      已存在的文件（拒绝要拒绝得干净，不留半个状态）。
+    """
     out = {"ok": False, "restored": [], "backup": None, "errors": []}
     if not os.path.isdir(pack_loader_dir):
         out["errors"].append("档案里没有 loader 目录")
         return out
+    present = [fn for fn in versioning.LOADER_FILES
+               if os.path.isfile(os.path.join(pack_loader_dir, fn))]
+    missing = [fn for fn in versioning.LOADER_FILES if fn not in present]
+    if not present:
+        out["errors"].append(
+            "档案的 loader/ 目录里没有任何三件套文件，无法切换（已阻止误报成功）")
+        return out                                   # 不放行、不备份、不写
+    if missing:
+        out["errors"].append(
+            "三件套不完整：档案里只有 " + "、".join(present)
+            + "，缺少 " + "、".join(missing)
+            + "。拒绝切换以免出现新旧错配的 loader")
+        return out                                   # 拒绝得干净：目标目录不动
     if backup_to:
         os.makedirs(backup_to, exist_ok=True)
         for fn in versioning.LOADER_FILES:
@@ -583,10 +631,8 @@ def restore_loader(pack_loader_dir, loader_dir, backup_to=None):
                 except OSError as e:
                     out["errors"].append(f"备份 {fn} 失败：{e}")
         out["backup"] = backup_to
-    for fn in versioning.LOADER_FILES:
+    for fn in present:
         src = os.path.join(pack_loader_dir, fn)
-        if not os.path.isfile(src):
-            continue
         try:
             shutil.copy2(src, os.path.join(loader_dir, fn))
             out["restored"].append(fn)

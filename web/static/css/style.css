@@ -104,6 +104,15 @@ body {
 .menu-btn:hover { background: var(--bg-card-hover); }
 .menu.open > .menu-btn { background: var(--bg-card); }
 
+/* I2：菜单栏主题切换按钮 —— 两个内联 SVG 由 <html data-theme> 决定显示哪一个，
+   因此图标永远反映**实际生效**的主题（含「跟随系统」解析后的结果），无需 JS 切换。 */
+.menu-btn.theme-toggle { display: inline-flex; align-items: center; padding: 4px 8px; }
+.theme-toggle svg { display: block; }
+.theme-toggle .ico-sun { display: none; }          /* 默认（暗）：显示月亮 */
+.theme-toggle .ico-moon { display: block; }
+html[data-theme="light"] .theme-toggle .ico-sun  { display: block; }
+html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
+
 .menu-drop {
   display: none;
   position: absolute;
@@ -650,6 +659,14 @@ body {
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* I1：设置弹窗内容可滚动、底部按钮固定。
+   只对加了 .modal-scroll 的 box 生效，其它弹窗不受影响：
+   box 变 flex 列并限高；title/footer 不参与伸缩（固定），body 吃掉剩余高度并滚动。 */
+.modal-box.modal-scroll { display: flex; flex-direction: column; max-height: 82vh; }
+.modal-box.modal-scroll .modal-title  { flex: 0 0 auto; }
+.modal-box.modal-scroll .modal-body   { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-bottom: 16px; }
+.modal-box.modal-scroll .modal-footer { flex: 0 0 auto; }
 
 /* ===== 引导提示 ===== */
 .empty-state {
@@ -1334,6 +1351,15 @@ body {
 }
 .preset-chk code { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); }
 .launch-args-row { display: flex; gap: 8px; margin-top: 12px; }
+/* I5：启动页「要启动的模组」下拉 */
+.launch-mod-row { margin-top: 10px; }
+.launch-mod-row select {
+  max-width: 360px; width: 100%; padding: 6px 8px;
+  background: var(--bg-input); border: 1px solid var(--border);
+  color: var(--text-primary); font-size: 13px; font-family: inherit;
+  border-radius: var(--radius-sm); outline: none;
+}
+.launch-mod-row select:focus { border-color: var(--accent); }
 .launch-args-input {
   flex: 1; padding: 7px 10px; font-family: var(--font-mono); font-size: 13px;
   background: var(--bg-input); color: var(--text-primary);
