@@ -291,6 +291,17 @@ def main():
           "[1] 包内 style.css 含新增组件样式（scope-picker）")
     check("D2RLoader管理器" in idx_html, "[1] 包内界面标题已改名（D2）")
 
+    # ---- 第 7 轮：启动页开关「保存失败: [object Object]」修复必须已进包 ----
+    # 用户拿到的就是这个 exe —— 源码改了但没打进包，等于没修。
+    launch_js = get(port, "/js/launch.js")
+    check("Launch.setEntry(${e.idx}, '" in launch_js,
+          "[7] 包内 launch.js 开关传字符串字面量（不是裸布尔）")
+    check("Array.isArray(raw)" in app_js,
+          "[7] 包内 app.js 的 errText 会解析 422 数组")
+    r422 = post_json(port, "/api/tab/__probe__/update", {"idx": 1, "value": True})
+    check("不合法" in r422 and "[object Object]" not in r422,
+          f"[7] 422 返回可读中文而非对象数组：{r422[:90]}")
+
     # ---------- .7z 导入：证明 py7zr 真的打进了包 ----------
     # 源码运行发现不了这个问题：PyInstaller 追踪不到 py7zr 的动态导入，
     # 漏收就只在打包态炸，所以这里必须实机跑一次。

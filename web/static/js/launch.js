@@ -260,9 +260,13 @@ const Launch = {
       ? `<div class="entry-comment">${esc2(e.comment)}</div>` : "";
     let control;
     if (isBool) {
-      // 开关：点击 → 无损写一项（只传 int 下标 + 布尔字面量，无路径进内联属性）
+      // 开关：点击 → 无损写一项（只传 int 下标，无路径进内联属性）
+      // ⚠️ 第二个参数必须是**带引号的字符串字面量**：/api/tab/{id}/update 的
+      //    value 契约是 str（UpdateReq.value: Optional[str]），传裸 true/false
+      //    会被 Pydantic 判 422 string_type，开关全部保存失败（第 7 轮实测）。
+      const next = on ? "false" : "true";
       control = `<div class="switch ${on ? "on" : ""}" title="点击切换"
-          onclick="Launch.setEntry(${e.idx}, ${on ? "false" : "true"})">
+          onclick="Launch.setEntry(${e.idx}, '${next}')">
           <div class="knob"></div></div>`;
     } else {
       control = `<input class="toml-input" value="${esc2(e.value)}"
@@ -283,6 +287,9 @@ const Launch = {
   /** 改一项 → 只走行模型 update + save（注释 / 缩进 / 键序不动）。 */
   async setEntry(idx, value) {
     if (this._tabId == null) { toast("尚未打开 d2rloader.toml", "error"); return; }
+    // 契约守卫：后端 value 必须是字符串。内联事件理论上只会传字符串，
+    // 但布尔/数字/undefined 一旦漏进来就是 422，这里统一归一化兜底。
+    value = (value === null || value === undefined) ? "" : String(value);
     try {
       const r = await API.updateEntry(this._tabId, idx, value);
       this._groups = (r.data && r.data.groups) || this._groups;

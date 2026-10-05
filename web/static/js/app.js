@@ -196,11 +196,36 @@ function toast(msg, kind) {
   setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 4200);
 }
 
+/** 把任意异常转成能给人看的一句话。
+ *
+ *  必须覆盖的形态（原实现只处理了第 1 种，第 2 种会退化成 "[object Object]"，
+ *  把真实原因整个吞掉 —— 第 7 轮实测踩到）：
+ *    1. {"detail": "文件不存在: ..."}             → 直接用
+ *    2. {"detail": [{loc, msg, type}, ...]}       → FastAPI/Pydantic 422 校验错误
+ *    3. Error / 其它对象                           → message / JSON
+ */
 function errText(e) {
   if (!e) return "未知错误";
   if (typeof e === "string") return e;
-  const d = e.detail && e.detail.detail ? e.detail.detail : e.detail;
-  return d || e.message || JSON.stringify(e);
+  const raw = (e.detail && e.detail.detail) ? e.detail.detail : e.detail;
+  if (Array.isArray(raw)) {
+    const parts = raw.map(it => {
+      if (!it || typeof it !== "object") return String(it);
+      // loc 形如 ["body","value"]，首段是位置来源（body/query/path），去掉更好读
+      const loc = (Array.isArray(it.loc) ? it.loc : []).slice(1).join(".");
+      const msg = it.msg || it.type || JSON.stringify(it);
+      return loc ? loc + "：" + msg : msg;
+    }).filter(Boolean);
+    if (parts.length) return parts.join("；");
+  }
+  if (raw && typeof raw === "object") return JSON.stringify(raw);
+  if (raw) return String(raw);
+  if (e.message) return String(e.message);
+  try {
+    const s = JSON.stringify(e);
+    if (s && s !== "{}") return s;
+  } catch (_) { /* 循环引用，忽略 */ }
+  return String(e);
 }
 
 // ---- 应用状态 ----

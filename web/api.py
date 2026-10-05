@@ -35,7 +35,11 @@ import time
 import uuid
 from typing import Optional
 
-from fastapi import FastAPI, WebSocket, UploadFile, File, HTTPException
+from fastapi import (
+    FastAPI, WebSocket, UploadFile, File, HTTPException, Request,
+)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -645,6 +649,51 @@ class RenamePackReq(BaseModel):
 
 # ---- 应用 ----
 app = FastAPI(title="D2RLoader管理器 API")
+
+
+# ---- 请求体校验失败：转成可读中文 ----
+# FastAPI 默认返回 {"detail":[{"type","loc","msg","input"}]}，前端拿到的是一串对象，
+# 直接拼接只会显示 "[object Object]"，真实原因整个被吞掉（第 7 轮实测：
+# 「启动」页开关传了布尔值 → string_type 校验失败 → 用户只看到 [object Object]）。
+# 这里把 detail 换成一句话中文（前端可直接显示），结构化明细留在 errors 里备查。
+_FIELD_LABELS = {
+    "value": "值", "items": "数组项", "idx": "行号", "at_idx": "插入位置",
+    "path": "路径", "pack_dir": "档案目录", "dir": "目录", "label": "名称",
+    "new_label": "新名称", "scope_keys": "作用范围", "scope": "作用范围",
+    "stem": "插件标识", "text": "文本", "name": "名称", "key": "键名",
+    "comment": "注释", "mode": "模式", "source": "来源", "sources": "来源",
+    "config_name": "配置文件名", "url": "地址", "fmt": "格式",
+}
+_VALIDATION_MSG = {
+    "missing": "缺少必填项",
+    "string_type": "应为文本，收到的是其他类型",
+    "int_type": "应为整数", "int_parsing": "应为整数",
+    "float_type": "应为数字", "float_parsing": "应为数字",
+    "bool_type": "应为布尔值", "bool_parsing": "应为布尔值",
+    "list_type": "应为数组", "tuple_type": "应为数组",
+    "dict_type": "应为对象",
+    "json_invalid": "不是合法 JSON",
+}
+
+
+@app.exception_handler(RequestValidationError)
+async def _on_validation_error(request: Request, exc: RequestValidationError):
+    items = []
+    for err in exc.errors():
+        loc = [str(x) for x in err.get("loc", ()) if x not in ("body", "query", "path")]
+        field = ".".join(loc) or "请求参数"
+        etype = str(err.get("type", ""))
+        msg = _VALIDATION_MSG.get(etype, err.get("msg", "")) or "格式不正确"
+        items.append({"field": field,
+                      "label": _FIELD_LABELS.get(field, field),
+                      "msg": msg, "type": etype})
+    if items:
+        detail = f"{items[0]['label']}不合法：{items[0]['msg']}"
+        if len(items) > 1:
+            detail += f"（另有 {len(items) - 1} 处同类问题）"
+    else:
+        detail = "请求参数不合法"
+    return JSONResponse(status_code=422, content={"detail": detail, "errors": items})
 
 
 def _running_guard(action="此操作"):

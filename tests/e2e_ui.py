@@ -90,6 +90,17 @@ MUST = {
     "h6_structured_matches_file": "true",
     "h6_toml_no_loss": "true",
     "h6_args_roundtrip": "true",
+    # ---- 第 7 轮新增：真实点击开关（不绕开 onclick）+ errText 可读性 ----
+    "h6b_switch_found": "true",
+    "h6b_switch_ok": "true",
+    "h6b_err_toasts": "0",
+    "h6b_no_object_object": "true",
+    "et_plain": "true",
+    "et_422_cn": "true",
+    "et_422_arr": "true",
+    "et_no_object_object": "true",
+    "et_error_obj": "true",
+    "et_null": "true",
     "h7_theme_bg_changed": "true",
     "h7_theme_persisted": "true",
     "h8_bad_label_rejected": "true",
@@ -116,7 +127,10 @@ MIN = {
     "snap_modal_scopes": 3,
     "pack_modal_scopes": 3,
     # ---- 第 6 轮新增 ----
-    "h2_packs_checked": 2,          # 真实数据目录里每一份档案都要点到（含 U+FFFD 那份）
+    # 注意：这里只要求「至少 1 份」，不写死 2 —— 档案数是**用户环境**决定的，
+    # 用户删掉档案后写死 2 会变成假失败（2026-10-05 实测：versions/ 只剩 1.2.0-beta）。
+    # 「每一份都点到了」由 MUST 的 h2_pack_detail_all_ok（h2Ok === 卡片数）保证。
+    "h2_packs_checked": 1,
     "h3_author_sources_n": 1,       # 送翻译的原文列表必须非空（否则 H3 断言空转）
     "h4_disabled_count": 30,        # 沙盒全关后 disabled 计数（沙盒有 34 个）
     "h5_scroll_top": 400,           # 点第 30 个开关后 scrollTop 必须 ≥400
@@ -148,6 +162,7 @@ NEW_KEYS = [
     "h4_disabled_count",
     "h5_set_readback", "h5_rows", "h5_scroll_top",
     "h6_nav_count", "h6_structured_value", "h6_toml_diff", "h6_args_text",
+    "h6b_switch_idx", "h6b_err_text", "h6b_ok_text", "h6b_switch_value",
     "h7_bg_dark", "h7_bg_light", "h7_system_resolve", "h7_attr_after_reload",
     "h7_bg_after_reload",
     "h8_bad_label_detail", "h8_rename_btn", "h8_bad_pack_path",
@@ -201,6 +216,9 @@ def build_sandbox():
     _wb(os.path.join(game, "d2rloader.mpq"), b"MPQ sandbox")
 
     # 全局 d2rloader.toml（启动页读/写它）
+    # ⚠️ 必须含**至少一个布尔项**：启动页的开关（H6b 真实点击断言）只对
+    #    vtype == "bool" 的项渲染 .switch。首版 fixture 全是字符串/数组，
+    #    导致「找不到开关」把整条断言空转过去。
     toml_text = (
         "# 沙盒 D2RLoader 全局设置\n"
         "[general]\n"
@@ -213,7 +231,11 @@ def build_sandbox():
         "\n"
         "[d2rloader.plugins]\n"
         "# 加载顺序\n"
-        'load_order = ["*"]\n')
+        'load_order = ["*"]\n'
+        "\n"
+        "[d2rcore.automap]\n"
+        "# 在小地图上显示当前区域名\n"
+        "show_area_name = true\n")
     _w(os.path.join(g, "config", "d2rloader.toml"), toml_text)
 
     # 普通插件配置（H1 基本断言）

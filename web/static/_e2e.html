@@ -553,6 +553,51 @@ async function runSandbox() {
     push("h6_args_roundtrip", got === argText);
     await w.API.closeTab(rr.tab_id);
 
+    // ---- H6b：**真实点击**启动页开关（第 7 轮补，防复发）----
+    // 上一版 H6 只调 API.updateEntry(tab, idx, "true") 传字符串，
+    // 恰好**绕开了界面的 onclick**，于是漏掉真缺陷：
+    // onclick 传的是 JS 布尔字面量 → UpdateReq.value(str) 校验 422 → 开关全部存不上。
+    // 这里必须真点 DOM 元素，走完整链路：onclick → Launch.setEntry → update → save。
+    const rr0 = await w.API.open(gt, "global");
+    let swIdx = null, swVal = null;
+    (rr0.data.groups || []).forEach(g => (g.entries || []).forEach(e => {
+      if (swIdx === null && e.vtype === "bool") { swIdx = e.idx; swVal = String(e.value); }
+    }));
+    await w.API.closeTab(rr0.tab_id);
+    const swEl = d.querySelector(
+      `#launch-toml-view .entry-card[data-idx="${swIdx}"] .switch`);
+    push("h6b_switch_found", !!swEl);
+    push("h6b_switch_idx", swIdx === null ? "NONE" : swIdx);
+    const tbEl = d.getElementById("toast-box");
+    if (tbEl) tbEl.innerHTML = "";                  // 清掉上一段的残留 toast
+    if (swEl) { swEl.click(); await sleep(1600); }  // ← 真实点击，不绕路
+    const errs = Array.from(d.querySelectorAll("#toast-box .toast.error")).map(txt);
+    const oks = Array.from(d.querySelectorAll("#toast-box .toast.ok")).map(txt);
+    push("h6b_err_toasts", errs.length);
+    push("h6b_err_text", errs.join(" ; ") || "NONE");
+    push("h6b_ok_text", oks.join(" ; ") || "NONE");
+    push("h6b_no_object_object", errs.join(" ").indexOf("[object Object]") < 0);
+    const rrA = await w.API.open(gt, "global");
+    let swVal2 = null;
+    (rrA.data.groups || []).forEach(g => (g.entries || []).forEach(e => {
+      if (e.idx === swIdx) swVal2 = String(e.value);
+    }));
+    await w.API.closeTab(rrA.tab_id);
+    push("h6b_switch_value", swVal2 === null ? "MISSING" : swVal2);
+    push("h6b_switch_ok",
+      swVal2 !== null && swVal2 !== swVal && errs.length === 0);
+
+    // ---- errText：必须读懂后端校验错误（否则界面只显示 "[object Object]"）----
+    const e422 = { detail: [{ type: "string_type", loc: ["body", "value"],
+      msg: "Input should be a valid string", input: true }] };
+    push("et_plain", w.errText({ detail: "文件不存在: x" }) === "文件不存在: x");
+    push("et_422_cn", w.errText({ detail: "值不合法：应为文本" }).indexOf("不合法") >= 0);
+    push("et_422_arr",
+      w.errText(e422).indexOf("Input should be a valid string") >= 0);
+    push("et_no_object_object", w.errText(e422).indexOf("[object Object]") < 0);
+    push("et_error_obj", w.errText(new Error("boom")) === "boom");
+    push("et_null", w.errText(null) === "未知错误");
+
     // ---- H8：坏 label 建档被拒（可读中文） + 坏名字档案改名入口 ----
     let badErr = null;
     try {
