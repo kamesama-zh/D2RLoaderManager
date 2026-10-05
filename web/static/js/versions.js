@@ -22,12 +22,15 @@ const Versions = {
     }
     try { packs = await API.statePacks(); } catch (e) {}
     this.version = v;
+    this._packsResponse = packs;
+    this._versionsDir = packs && packs.versions_dir;
     page.innerHTML = `
       <div class="toolbar">
         <button class="btn primary" id="btn-create-pack">＋ 建立当前版本档案</button>
         <button class="btn" id="btn-switch-pack">⟳ 切换版本档案…</button>
         <button class="btn" id="btn-import-release">📦 导入版本包…</button>
         <div class="spacer"></div>
+        <button class="btn" id="btn-open-folder-versions">打开当前文件夹</button>
         <button class="btn" id="btn-refresh-versions">刷新</button>
       </div>
       <div class="scroll-area">
@@ -135,33 +138,41 @@ const Versions = {
   },
 
   renderPacks(d) {
-    if (!d) return "";
+    if (!d) { this._all = []; return ""; }
     const packs = d.packs || [];
     const autos = d.auto || [];
-    const card = (p, isAuto) => {
+    // H2：统一下标空间 —— 手动档案 idx = i，自动存档 idx = packs.length + i
+    this._all = [...packs, ...autos];
+    this._versionsDir = d.versions_dir || this._versionsDir;
+    const card = (p, idx, isAuto) => {
       const t = p.totals || {};
       const mb = t.bytes ? (t.bytes / 1048576).toFixed(1) : "?";
       const ver = (p.version || {}).effective || p.label || "未知";
+      const badLabel = p.label_ok === false;
       return `<div class="pack-card${p.in_use ? " in-use" : ""}">
         <div class="pack-head">
           <div>
             <div class="pack-title">${esc2(ver)}
               ${p.in_use ? '<span class="chip ok">当前使用中</span>' : ""}
               ${isAuto ? '<span class="chip">自动存档</span>' : ""}
+              ${badLabel ? '<span class="chip bad">名称异常</span>' : ""}
             </div>
             <div class="pack-meta">
               ${mb} MB · ${t.files || 0} 文件 · 插件 ${p.plugin_enabled || 0}/${p.plugin_total || 0}
               · ${p.scope_count || 0} 个范围 · ${esc2(p.created_at || "")}
             </div>
             ${p.note ? `<div class="pack-note">${esc2(p.note)}</div>` : ""}
+            ${badLabel ? `<div class="pack-note warn">
+              名称问题：${esc2(p.label_issue || "")}（可点「改名」修复）</div>` : ""}
             ${(p.errors || []).length ? `<div class="pack-note warn">
               ${p.errors.length} 个文件复制时出错</div>` : ""}
           </div>
           <div class="pack-actions">
-            <button class="btn" onclick="Versions.detail('${esc2(p.path)}')">详情/校验</button>
+            <button class="btn" onclick="Versions.detail(${idx})">详情/校验</button>
+            ${badLabel ? `<button class="btn" onclick="Versions.renameFlow(${idx})">改名</button>` : ""}
             ${isAuto ? "" : `<button class="btn primary"
-              onclick="Versions.switchFlow('${esc2(p.path)}')">切换到此版本</button>`}
-            <button class="btn danger" onclick="Versions.remove('${esc2(p.path)}')">删除</button>
+              onclick="Versions.switchFlowByIndex(${idx})">切换到此版本</button>`}
+            <button class="btn danger" onclick="Versions.remove(${idx})">删除</button>
           </div>
         </div>
       </div>`;
@@ -172,14 +183,14 @@ const Versions = {
           <div class="card-title">版本档案（${packs.length}）</div>
           <span class="card-note dim">一份档案 ＝ 三件套 ＋ 各范围配置层（含插件），成套切换</span>
         </div>
-        ${packs.length ? packs.map(p => card(p, false)).join("")
+        ${packs.length ? packs.map((p, i) => card(p, i, false)).join("")
           : '<div class="empty-state sm"><div class="title">还没有版本档案</div><div class="desc">点「建立当前版本档案」把现在这套完整存下来</div></div>'}
       </div>
       ${autos.length ? `
       <div class="card">
         <div class="card-head"><div class="card-title">切换前自动存档（A13，${autos.length}）</div></div>
         <div class="card-note dim">每次切换/还原前都会自动存一份当时状态，出问题可回退。</div>
-        ${autos.slice(0, 5).map(p => card(p, true)).join("")}
+        ${autos.slice(0, 5).map((p, i) => card(p, packs.length + i, true)).join("")}
       </div>` : ""}`;
   },
 
@@ -214,6 +225,62 @@ const Versions = {
     document.getElementById("btn-create-pack")?.addEventListener("click", () => this.createFlow());
     document.getElementById("btn-switch-pack")?.addEventListener("click", () => this.switchFlow());
     document.getElementById("btn-import-release")?.addEventListener("click", () => Import.open());
+    document.getElementById("btn-open-folder-versions")?.addEventListener("click", () => this.openFolder());
+  },
+
+  /** H4：打开版本档案目录（数据目录下的 versions/）。 */
+  async openFolder() {
+    let dir = this._versionsDir;
+    if (!dir) {
+      try { const d = await API.statePacks(); dir = d.versions_dir; } catch (e) {}
+    }
+    if (!dir) { toast("无法确定版本档案目录", "error"); return; }
+    await OpenFolder.open(dir);
+  },
+
+  /** H8 薄封装：按下标取真实路径再切换（路径不进内联事件属性）。 */
+  async switchFlowByIndex(idx) {
+    const p = (this._all || [])[idx];
+    if (!p) { toast("档案不存在（列表可能已刷新）", "error"); return; }
+    await this.switchFlow(p.path);
+  },
+
+  /** H8：坏名字档案的改名入口。 */
+  renameFlow(idx) {
+    const p = (this._all || [])[idx];
+    if (!p) { toast("档案不存在（列表可能已刷新）", "error"); return; }
+    this._renameIndex = idx;
+    showModal(`
+      <div class="modal-title">档案改名</div>
+      <div class="modal-body">
+        <div class="modal-field">
+          <label>新名称</label>
+          <input type="text" id="pack-rename-label" value="${esc2(p.label || "")}">
+          ${p.label_issue ? `<div class="modal-hint warn">当前名称问题：${esc2(p.label_issue)}</div>` : ""}
+          <div class="modal-hint">改名会同步重命名档案目录与 manifest，不会影响游戏目录里的文件。</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn primary" onclick="Versions.doRename()">保存</button>
+      </div>
+    `);
+    setTimeout(() => document.getElementById("pack-rename-label")?.focus(), 50);
+  },
+
+  async doRename() {
+    const idx = this._renameIndex;
+    const p = (this._all || [])[idx];
+    const el = document.getElementById("pack-rename-label");
+    const label = el ? el.value.trim() : "";
+    if (!p) { closeModal(); return; }
+    if (!label) { toast("名称不能为空", "error"); return; }
+    closeModal();
+    try {
+      await API.renamePack(p.path, label);
+      await this.load();
+      toast("已改名", "ok");
+    } catch (e) { toast("改名失败：" + errText(e), "error"); }
   },
 
   // ---- 建档（A2）----
@@ -471,9 +538,11 @@ const Versions = {
     `, true);
   },
 
-  async detail(packPath) {
+  async detail(idx) {
+    const pack = (this._all || [])[idx];
+    if (!pack) { toast("档案不存在（列表可能已刷新）", "error"); return; }
     let d;
-    try { d = await API.packDetail(packPath); }
+    try { d = await API.packDetail(pack.path); }
     catch (e) { toast("读取档案失败：" + errText(e), "error"); return; }
     const m = d.manifest || {};
     const v = d.verify || {};
@@ -511,16 +580,18 @@ const Versions = {
       </div>
       <div class="modal-footer">
         <button class="btn" onclick="closeModal()">关闭</button>
-        <button class="btn primary" onclick="closeModal(); Versions.switchFlow('${esc2(packPath)}')">切换到此版本</button>
+        <button class="btn primary" onclick="closeModal(); Versions.switchFlowByIndex(${idx})">切换到此版本</button>
       </div>
     `, true);
   },
 
-  async remove(packPath) {
+  async remove(idx) {
+    const pack = (this._all || [])[idx];
+    if (!pack) { toast("档案不存在（列表可能已刷新）", "error"); return; }
     if (!await confirmDialog("删除档案",
         "删除后这份版本档案就没了（不影响游戏目录里的文件）。确定删除？")) return;
     try {
-      await API.deletePack(packPath);
+      await API.deletePack(pack.path);
       await this.load();
       toast("已删除档案", "ok");
     } catch (e) { toast("删除失败：" + errText(e), "error"); }

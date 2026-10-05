@@ -24,6 +24,7 @@ D2RLoader 只加载 `plugins/` 下的 `.dll` 文件。禁用插件**不是**把�
 可编辑范围＝ `config/*.toml` ＋ `config/*.json` ＋ `patches/*.json`；
 `*.bak*`、`*.template`、`*.tmp` 一律排除（备份与样板不参与编辑）。
 """
+import json
 import os
 import re
 import shutil
@@ -95,6 +96,88 @@ def is_editable_config(name):
     if fsutil.is_excluded_name(low):
         return False
     return low.endswith(CONFIG_EXTS)
+
+
+# ---------- 插件名解析：剥作者名 + 人工覆盖表（H3） ----------
+# 覆盖表落盘结构：{ "<插件 stem>": "<自定义文本>" }。
+# ⚠️ 键必须用 **stem（去扩展名）**，不能用文件名全名——启停会加/去 `.dll` 后缀，
+#    用全名键会让「禁用后覆盖失效」。
+
+def _strip_d2rl_prefix(stem):
+    """去掉插件的 `d2rl-` / `d2rl_` 前缀。"""
+    low = stem.lower()
+    for pre in ("d2rl-", "d2rl_"):
+        if low.startswith(pre):
+            return stem[len(pre):]
+    return stem
+
+
+def _name_segments(stem):
+    """把 stem 去掉前缀后按 `-` / `_` 切分为非空段。"""
+    s = _strip_d2rl_prefix(stem or "")
+    return [p for p in re.split(r"[-_]", s) if p]
+
+
+def detect_authors(stems):
+    """从一批插件 stem 里识别「作者名」。
+
+    规则：每个 stem 去 `d2rl-` 前缀后按 `-` / `_` 切分，取**首段**为候选；
+    候选在整批语料里**出现 ≥ 2 次**才认定为作者名（单次出现视作名字的一部分，
+    例如 `d2rl-onceonly-c` 的 `onceonly` 不会被误判）。
+
+    返回作者名集合。
+    """
+    counts = {}
+    for st in stems or []:
+        segs = _name_segments(st)
+        if not segs:
+            continue
+        first = segs[0]
+        counts[first] = counts.get(first, 0) + 1
+    return {name for name, n in counts.items() if n >= 2}
+
+
+def author_split(stem, authors=None):
+    """把 stem 拆成 `(作者 | None, 名字部分文本)`。
+
+    命中作者（首段在 `authors` 里）→ `(作者, 剩余段用空格连接)`；
+    否则 `(None, 全名段用空格连接)`。
+    """
+    segs = _name_segments(stem)
+    if not segs:
+        return None, ""
+    if authors and segs[0] in authors:
+        return segs[0], " ".join(segs[1:])
+    return None, " ".join(segs)
+
+
+def load_overrides(path):
+    """读人工覆盖表。缺省容错：文件不存在 / 损坏 / 非 dict → 返回 `{}`（绝不抛）。"""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for k, v in data.items():
+        if isinstance(v, str):
+            out[str(k)] = v
+    return out
+
+
+def save_overrides(path, mapping):
+    """写人工覆盖表。返回是否成功。"""
+    try:
+        d = os.path.dirname(path)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(mapping or {}, f, ensure_ascii=False, indent=1)
+        return True
+    except Exception:
+        return False
 
 
 class Plugin:
@@ -502,6 +585,23 @@ class PluginManager:
                 continue
             try:
                 r = self.toggle(p.name, True, backup_dir, on_conflict="ask")
+                results.append(r["to"])
+            except (PluginLockedError, PluginConflictError, FileNotFoundError):
+                continue
+        return results
+
+    def disable_all(self, backup_dir=None):
+        """禁用全部已启用插件（镜像 `enable_all`）。返回被处理的文件名列表。
+
+        与 `enable_all` 对称：逐个对当前 `enabled` 的插件走启停流程，
+        原文件经 `_retire()` 归档到备份目录（不直接删除）。
+        """
+        results = []
+        for p in self.scan():
+            if not p.enabled:
+                continue
+            try:
+                r = self.toggle(p.name, False, backup_dir, on_conflict="ask")
                 results.append(r["to"])
             except (PluginLockedError, PluginConflictError, FileNotFoundError):
                 continue

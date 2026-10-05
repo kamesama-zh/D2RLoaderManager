@@ -28,6 +28,8 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -52,7 +54,8 @@ from configview import scopes as scope_mod  # noqa: E402
 from configview import statepack  # noqa: E402
 from configview import versioning  # noqa: E402
 from configview.plugin_manager import (  # noqa: E402
-    PluginConflictError, PluginLockedError, PluginManager, normalize_name,
+    PluginConflictError, PluginLockedError, PluginManager, author_split,
+    detect_authors, load_overrides, normalize_name, save_overrides,
 )
 from configview.translator import EngineError, Translator  # noqa: E402
 
@@ -85,7 +88,92 @@ DEFAULT_SETTINGS = {
     # 插件 ↔ 配置手工关联表，按范围隔离：{scope_key: {stem: config_name}}
     "plugin_config_map": {},
     "use_browser": False,
+    # 主题（H7）：dark | light | system；老 settings.json 无该键时用此默认值
+    "theme": "dark",
 }
+
+
+# 打开文件夹的测试缝：单测里设成可调用对象即可避免真的弹资源管理器。
+# 生产（打包/源码运行）始终为 None，走 os.startfile。
+OPEN_STUB = None
+
+
+def _name_overrides_path():
+    """插件名人工覆盖表路径（全局一份，不按范围分）。"""
+    return os.path.join(DATA_DIR, "name_overrides.json")
+
+
+def _in_whitelist(path, roots):
+    """`path` 是否落在某个白名单根（或其子目录）内。
+
+    用 `os.path.abspath(os.path.normcase(p))` 归一化后按子树判定
+    （`os.path.commonpath([root, p]) == root`）。跨盘符等情况一律视为不在白名单。
+    """
+    try:
+        p = os.path.abspath(os.path.normcase(path))
+    except Exception:
+        return False
+    for root in roots:
+        if not root:
+            continue
+        try:
+            r = os.path.abspath(os.path.normcase(root))
+            if os.path.commonpath([r, p]) == r:
+                return True
+        except (ValueError, OSError):
+            continue
+    return False
+
+
+def _reveal_roots():
+    """「打开文件夹」允许的目录根：数据目录 + 游戏目录（哪个为空就跳过）。"""
+    roots = []
+    try:
+        dd = app_paths.data_dir()
+        if dd:
+            roots.append(dd)
+    except Exception:
+        pass
+    try:
+        g = state.game_root()
+        if g:
+            roots.append(g)
+    except Exception:
+        pass
+    return roots
+
+
+def _global_d2rloader_toml(game_dir):
+    """全局 `d2rloader.toml` 路径（不存在返回 None）。"""
+    if not game_dir:
+        return None
+    p = os.path.join(game_dir, "d2rloader", "config", "d2rloader.toml")
+    return p if os.path.isfile(p) else None
+
+
+def _read_launch_arguments(game_dir):
+    """从全局 `d2rloader.toml` 的 `[d2rloader]` 段读 `launch_arguments`。
+
+    **必须**精确匹配 `section === "[d2rloader]"`（`[d2rloader.plugins]` 是另一个段）。
+    走 `config_model` 行模型解析（不整体解析 TOML，保持无损）。
+    """
+    p = _global_d2rloader_toml(game_dir)
+    if not p:
+        return ""
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        lines, _ = cm.parse(text, "toml")
+    except Exception:
+        return ""
+    section = ""
+    for ln in lines:
+        if ln.kind == "section":
+            section = ln.raw.strip()
+        elif ln.kind == "entry" and section == "[d2rloader]" \
+                and ln.key == "launch_arguments":
+            return ln.value
+    return ""
 
 
 def _load_json(path, default=None):
@@ -539,6 +627,20 @@ class AssociateReq(BaseModel):
     stem: str
     config_name: str
     scope: Optional[str] = None
+
+
+class RevealReq(BaseModel):
+    path: str
+
+
+class NameOverrideReq(BaseModel):
+    stem: str
+    text: str = ""
+
+
+class RenamePackReq(BaseModel):
+    path: str
+    label: str
 
 
 # ---- 应用 ----
@@ -1042,6 +1144,11 @@ async def list_state_packs():
     game = state.game_root()
     ident = statepack.identify_installed(DATA_DIR, game) if game else {"matched": []}
     cur_paths = {os.path.abspath(p["path"]) for p in ident.get("matched", [])}
+    # H8：每份档案带上名称是否可用（label 坏掉的档案在界面上给「改名」入口）
+    for p in states + autos:
+        ok, issue = statepack.validate_label(p.get("label") or p.get("dir_name"))
+        p["label_ok"] = ok
+        p["label_issue"] = None if ok else issue
     for p in states:
         p["in_use"] = os.path.abspath(p["path"]) in cur_paths
     return {"packs": states, "auto": autos, "data_dir": DATA_DIR,
@@ -1062,10 +1169,17 @@ async def create_state_pack(req: CreatePackReq):
         [x for x in lst if x.key in set(req.scope_keys)]
     if not scopes:
         raise HTTPException(400, "选中的作用范围为空")
+    # H8：建档前校验 label（不合法 → 400 可读原因，而不是静默造目录）
+    if req.label:
+        ok, reason = statepack.validate_label(req.label)
+        if not ok:
+            raise HTTPException(400, reason)
     try:
         m = statepack.create_state_pack(
             DATA_DIR, game, scopes, label=req.label, note=req.note,
             loader_dir=game)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     except OSError as e:
         raise HTTPException(500, f"建档失败：{e}")
     return {"ok": True, "manifest": m,
@@ -1204,6 +1318,29 @@ async def delete_state_pack(req: PackPathReq):
         raise
     ok = statepack.delete_pack(p)
     return {"ok": ok, "packs": statepack.list_state_packs(DATA_DIR)}
+
+
+@app.post("/api/statepacks/rename")
+async def rename_state_pack(req: RenamePackReq):
+    """H8：给一份档案改名（目录 + manifest）。守卫对齐 delete 端点。"""
+    _running_guard("重命名版本档案")
+    p = req.path
+    if not os.path.isdir(p):
+        raise HTTPException(404, "档案目录不存在")
+    try:
+        base = os.path.abspath(statepack.versions_dir(DATA_DIR))
+        if not os.path.abspath(p).startswith(base):
+            raise HTTPException(400, "只能改版本档案目录下的内容")
+    except HTTPException:
+        raise
+    try:
+        r = statepack.rename_pack(p, req.label)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"改名失败：{e}")
+    r["packs"] = statepack.list_state_packs(DATA_DIR)
+    return r
 
 
 @app.get("/api/history")
@@ -1373,8 +1510,18 @@ async def list_plugins(scope: Optional[str] = None):
                 "plugins": [], "stats": {}}
     s = state.get_scope(scope)
     plugins = pm.scan()
+    # H3：先在本范围全部 stem 上识别作者，再逐条决定展示名
+    authors = detect_authors([p.stem for p in plugins])
+    overrides = load_overrides(_name_overrides_path())
     result = []
     for p in plugins:
+        author, rest = author_split(p.stem, authors)
+        if p.stem in overrides:
+            display_name = overrides[p.stem]
+            name_source = "override"
+        else:
+            display_name = rest
+            name_source = "auto"
         result.append({
             "name": p.name, "stem": p.stem, "enabled": p.enabled,
             "size": p.size, "mtime": p.mtime,
@@ -1382,6 +1529,9 @@ async def list_plugins(scope: Optional[str] = None):
             "config_name": os.path.basename(p.config_path) if p.config_path else None,
             "plugin_id": p.plugin_id,
             "plugin_id_source": p.plugin_id_source,
+            "display_name": display_name,
+            "author": author,
+            "name_source": name_source,
         })
     enabled = sum(1 for p in result if p["enabled"])
     order, order_comment, order_set = pm.read_load_order()
@@ -1435,6 +1585,41 @@ async def enable_all_plugins(scope: Optional[str] = None):
     bak = os.path.join(DATA_DIR, "backups", "plugins")
     enabled = pm.enable_all(backup_dir=bak)
     return {"ok": True, "enabled": enabled}
+
+
+@app.post("/api/plugins/disable-all")
+async def disable_all_plugins(scope: Optional[str] = None):
+    """H4：全部关闭（与「全部启用」对称，原文件先归档到 backups/plugins）。"""
+    pm = state.get_pm(scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    _running_guard("批量关闭插件")
+    bak = os.path.join(DATA_DIR, "backups", "plugins")
+    disabled = pm.disable_all(backup_dir=bak)
+    return {"ok": True, "disabled": disabled, "backup_dir": bak}
+
+
+@app.get("/api/plugins/name-overrides")
+async def get_name_overrides():
+    """H3：读插件名人工覆盖表。"""
+    return {"overrides": load_overrides(_name_overrides_path())}
+
+
+@app.post("/api/plugins/name-override")
+async def set_name_override(req: NameOverrideReq):
+    """H3：写/删一条插件名覆盖。`text` 为空 = 删除该键（回退自动名）。"""
+    stem = (req.stem or "").strip()
+    if not stem:
+        raise HTTPException(400, "插件 stem 不能为空")
+    mapping = load_overrides(_name_overrides_path())
+    text = req.text or ""
+    if text.strip():
+        mapping[stem] = text
+    else:
+        mapping.pop(stem, None)
+    if not save_overrides(_name_overrides_path(), mapping):
+        raise HTTPException(500, "保存插件名覆盖表失败")
+    return {"ok": True, "overrides": mapping}
 
 
 def _add_with_mode(pm, paths, mode):
@@ -1507,26 +1692,39 @@ async def add_plugins_paths(req: AddPathsReq):
 
 @app.get("/api/plugins/summaries")
 async def plugin_summaries(scope: Optional[str] = None):
-    """插件名的中文摘要（走当前翻译引擎，命中缓存即时返回）。"""
+    """插件名的中文摘要。
+
+    H3：**只把「名字部分（rest）」送翻译**，作者名绝不进 `texts`；
+    override 命中的插件直接返回自定义文本、不进翻译。
+    响应额外给出 `author_names` 与 `translated_sources`（真实送翻译的原文列表）。
+    """
     pm = state.get_pm(scope)
     if pm is None:
-        return {"summaries": {}}
-    names = []
-    for p in pm.scan():
-        stem = p.stem
-        for pre in ("d2rl-", "d2rl_"):
-            if stem.lower().startswith(pre):
-                stem = stem[len(pre):]
-                break
-        names.append((p.name, stem.replace("_", " ").replace("-", " ")))
-    texts = [t for _, t in names]
+        return {"summaries": {}, "author_names": {}, "translated_sources": []}
+    plugins = pm.scan()
+    authors = detect_authors([p.stem for p in plugins])
+    overrides = load_overrides(_name_overrides_path())
+    items = []            # [(name, stem, src|None)]
+    author_names = {}
+    for p in plugins:
+        author, rest = author_split(p.stem, authors)
+        if author:
+            author_names[p.name] = author
+        items.append((p.name, p.stem, None if p.stem in overrides else rest))
+    texts = [src for _, _, src in items if src]
     try:
         results = state.translator.translate_batch(texts)
     except EngineError as e:
-        return {"summaries": {}, "error": str(e)}
+        return {"summaries": {}, "author_names": author_names,
+                "translated_sources": [], "error": str(e)}
     except Exception as e:
-        return {"summaries": {}, "error": f"{type(e).__name__}: {e}"}
-    return {"summaries": {name: results.get(src, "") for name, src in names}}
+        return {"summaries": {}, "author_names": author_names,
+                "translated_sources": [], "error": f"{type(e).__name__}: {e}"}
+    summaries = {}
+    for name, stem, src in items:
+        summaries[name] = overrides[stem] if src is None else results.get(src, "")
+    return {"summaries": summaries, "author_names": author_names,
+            "translated_sources": texts}
 
 
 @app.get("/api/plugins/configs")
@@ -1766,6 +1964,83 @@ async def import_release(req: ReleaseImportReq):
 async def game_running():
     """E7：游戏是否在运行（在跑时所有写操作都会被阻止）。"""
     return {"running": gameproc.is_game_running()}
+
+
+@app.post("/api/reveal")
+async def reveal_path(req: RevealReq):
+    """H4：在资源管理器里打开某个目录（只允许白名单目录及其子目录）。"""
+    p = (req.path or "").strip()
+    if not p:
+        raise HTTPException(400, "路径不能为空")
+    if not _in_whitelist(p, _reveal_roots()):
+        raise HTTPException(400, "路径不在允许的目录范围内")
+    if not os.path.isdir(p):
+        raise HTTPException(400, "目录不存在")
+    # 测试缝：单测注入 OPEN_STUB 避免真的弹资源管理器
+    if OPEN_STUB is not None:
+        OPEN_STUB(p)
+        return {"ok": True, "opened": p, "path": p, "error": None}
+    if not sys.platform.startswith("win"):
+        return {"ok": False, "opened": None, "path": p,
+                "error": "当前平台不支持打开文件夹"}
+    try:
+        os.startfile(p)                      # noqa: S606  (仅 Windows)
+    except Exception as e:
+        return {"ok": False, "opened": None, "path": p, "error": str(e)}
+    return {"ok": True, "opened": p, "path": p, "error": None}
+
+
+def _launch_env():
+    """启动页环境：exe 路径、是否存在、loader/游戏是否已在运行、当前参数。"""
+    game = state.game_root()
+    exe = os.path.join(game, "D2RLoader.exe") if game else ""
+    return {
+        "configured": bool(game),
+        "game_dir": game or "",
+        "exe_path": exe,
+        "exe_exists": bool(exe) and os.path.isfile(exe),
+        "loader_running": gameproc.is_game_running("D2RLoader.exe"),
+        "game_running": gameproc.is_game_running("D2R.exe"),
+        "launch_arguments": _read_launch_arguments(game),
+    }
+
+
+@app.get("/api/launch")
+async def get_launch():
+    """H6：启动页环境信息。"""
+    return _launch_env()
+
+
+@app.post("/api/launch")
+async def launch_game():
+    """H6：以游戏目录为 cwd 启动 D2RLoader.exe。
+
+    - 找不到 exe → {ok:false, reason:"找不到 D2RLoader.exe"}；
+    - 游戏或 loader 已在运行 → 只提示、**不启动**；
+    - 否则 subprocess.Popen（DETACHED_PROCESS：打包态无控制台不弹黑窗）。
+    """
+    game = state.game_root()
+    if not game:
+        return {"ok": False, "launched": False, "reason": "尚未配置游戏目录"}
+    exe = os.path.join(game, "D2RLoader.exe")
+    if not os.path.isfile(exe):
+        return {"ok": False, "launched": False, "reason": "找不到 D2RLoader.exe"}
+    if gameproc.is_game_running("D2R.exe") or \
+            gameproc.is_game_running("D2RLoader.exe"):
+        return {"ok": False, "launched": False, "running": True,
+                "reason": "游戏或 loader 已在运行，未重复启动"}
+    flags = 0
+    if sys.platform.startswith("win"):
+        DETACHED_PROCESS = 0x00000008
+        CREATE_NEW_PROCESS_GROUP = 0x00000200
+        flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    try:
+        proc = subprocess.Popen([exe], cwd=game, creationflags=flags)
+    except OSError as e:
+        return {"ok": False, "launched": False, "reason": f"启动失败：{e}"}
+    return {"ok": True, "launched": True, "pid": proc.pid, "exe": exe,
+            "loader_running": gameproc.is_game_running("D2RLoader.exe"),
+            "game_running": gameproc.is_game_running("D2R.exe")}
 
 
 @app.get("/api/meta")

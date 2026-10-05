@@ -32,12 +32,22 @@
 import datetime
 import json
 import os
+import re
 import shutil
 
 from . import fsutil, scopes as scopes_mod, versioning
 
 SCHEMA = 1
 MANIFEST_NAME = "manifest.json"
+
+# 档案名称（label）校验用到的常量（H8）
+LABEL_MAX_LEN = 64
+# Windows 目录/文件名非法字符
+_LABEL_INVALID_CHARS = '<>:"/\\|?*'
+# 控制字符（含 DEL）
+_LABEL_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+# 零宽 / 行分隔 / BOM 等不可见字符
+_LABEL_INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u2028\u2029\ufeff]")
 
 KIND_STATE = "state"        # 完整状态包（手动建档）
 KIND_AUTO = "auto"          # 切换前自动存档（A13）
@@ -78,10 +88,81 @@ def _iso():
 
 
 def _safe(name):
-    """目录名安全化（去掉路径分隔符与非法字符）。"""
+    """目录名安全化（去掉路径分隔符与非法字符）。
+
+    **注意**：本函数只做「目录名安全化」，不做输入校验（保持既有行为不变）。
+    输入是否合法由 `validate_label()` 独立负责——两者职责分开，
+    避免改动 `_safe()` 影响到所有历史调用点。
+    """
     bad = '<>:"/\\|?*'
     out = "".join("_" if c in bad else c for c in str(name)).strip()
     return out or "unnamed"
+
+
+def validate_label(label):
+    """校验档案名称（label）。返回 `(ok, reason)`；合法时 reason 为 ""。
+
+    H8：以前建档对 label 不做任何校验，粘贴进来的 U+FFFD 替换字符被直接
+    固化成目录名（用户机器上真实存在 `versions\\1.2.0-beta\\ufffd`）。
+    这里在**建目录之前**把不可用名称挡下来，并给出可读中文原因。
+    """
+    if label is None:
+        return False, "名称不能为空"
+    s = str(label)
+    if not s.strip():
+        return False, "名称不能为空"
+    if _LABEL_CONTROL_RE.search(s):
+        return False, "名称不能包含控制字符"
+    if "\ufffd" in s:
+        return False, "名称包含无法识别的替换字符（U+FFFD），请重新输入"
+    if _LABEL_INVISIBLE_RE.search(s):
+        return False, "名称包含不可见字符"
+    if any(c in _LABEL_INVALID_CHARS for c in s):
+        return False, '名称不能包含 \\ / : * ? " < > |'
+    if s != s.strip():
+        return False, "名称首尾不能有空格"
+    if s.startswith(".") or s.endswith("."):
+        return False, "名称首尾不能有点号"
+    if len(s) > LABEL_MAX_LEN:
+        return False, f"名称长度不能超过 {LABEL_MAX_LEN} 个字符"
+    return True, ""
+
+
+def rename_pack(pack_dir, new_label):
+    """给一份档案改名（目录名 + manifest）。
+
+    - 先 `validate_label`，不合法抛 `ValueError(reason)`；
+    - 新目录已存在抛 `ValueError("同名档案已存在")`；
+    - `os.rename` 后更新 `manifest.json` 的 `label`（有 `dir_name` 就一起更新）。
+
+    返回 `{"ok": True, "old_path", "path", "dir_name", "manifest"}`。
+    """
+    ok, reason = validate_label(new_label)
+    if not ok:
+        raise ValueError(reason)
+    if not os.path.isdir(pack_dir):
+        raise ValueError("档案目录不存在")
+
+    old_path = os.path.abspath(pack_dir)
+    parent = os.path.dirname(old_path)
+    new_dir_name = _safe(new_label)
+    new_path = os.path.join(parent, new_dir_name)
+
+    if os.path.abspath(new_path) == old_path:
+        # 目录名没变（例如只把 label 规范化）→ 原地更新 manifest 即可
+        path = old_path
+    else:
+        if os.path.exists(new_path):
+            raise ValueError("同名档案已存在")
+        os.rename(old_path, new_path)
+        path = new_path
+
+    m = read_manifest(path) or {}
+    m["label"] = new_label
+    m["dir_name"] = new_dir_name
+    _write_manifest(path, m)
+    return {"ok": True, "old_path": old_path, "path": path,
+            "dir_name": new_dir_name, "manifest": m}
 
 
 def _game_dir_of(scope):
@@ -134,6 +215,11 @@ def create_state_pack(data_dir, game_dir, scopes, label=None, kind=KIND_STATE,
     loader_dir = loader_dir or game_dir
     ver = versioning.detect_version(game_dir, loader_dir=loader_dir)
     label = label or ver.get("effective") or "unknown"
+
+    # H8：建目录之前先校验 label（不合法就抛，不再静默造目录）
+    ok, reason = validate_label(label)
+    if not ok:
+        raise ValueError(reason)
 
     existing = os.listdir(versions_dir(data_dir)) if os.path.isdir(versions_dir(data_dir)) else []
     dir_name = _safe(label) if kind == KIND_STATE else f"auto-{_stamp()}"

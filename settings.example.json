@@ -6,6 +6,9 @@
   "ai_base_url": "",
   "ai_api_key": "",
   "ai_model": "",
+  "game_dir": "",
   "d2r_root": "",
+  "use_browser": false,
+  "theme": "dark",
   "plugin_config_map": {}
 }

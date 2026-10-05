@@ -99,7 +99,9 @@ const Editor = {
     }
     const sc = d.scope || {};
     const list = d.files || [];
-    const row = f => `<div class="file-row" onclick="Editor.openFromTree('${esc2(f.path)}')">
+    // H1：文件清单存进模块属性，内联事件只传下标（路径绝不进 onclick）
+    this._tree = list;
+    const row = (f, i) => `<div class="file-row" onclick="Editor.openFromTreeByIndex(${i})">
         <span class="kind ${f.kind === "patch" ? "patch" : "config"}">
           ${f.kind === "patch" ? "补丁" : "配置"}</span>
         <span class="fname">${esc2(f.name)}</span>
@@ -109,13 +111,14 @@ const Editor = {
       <div class="toolbar">
         <span class="scope-chip">范围：${esc2(sc.label || "-")}</span>
         <div class="spacer"></div>
+        <button class="btn" id="btn-open-folder-config" onclick="Editor.openFolder()">打开当前文件夹</button>
         <button class="btn" onclick="Editor.loadTree()">刷新</button>
         <button class="btn primary" onclick="openFileViaPicker()">打开其它文件…</button>
       </div>
       <div class="scroll-area">
         <div class="file-list">
           <div class="file-list-title">${esc2(sc.label || "")} 下共 ${list.length} 个可编辑文件</div>
-          ${list.map(row).join("") || '<div class="empty-state"><div class="title">该范围下没有可编辑配置</div></div>'}
+          ${list.map((f, i) => row(f, i)).join("") || '<div class="empty-state"><div class="title">该范围下没有可编辑配置</div></div>'}
         </div>
         <div class="notice">
           <div class="notice-title">提示</div>
@@ -126,9 +129,24 @@ const Editor = {
       </div>`;
   },
 
+  /** H1：按下标从文件清单取真实路径打开（路径不进内联事件属性）。 */
+  async openFromTreeByIndex(i) {
+    const f = (this._tree || [])[i];
+    if (!f || !f.path) return;
+    await window.openFile(f.path, App.currentScope || "");
+  },
+
   async openFromTree(path) {
     const s = (App.currentScope || "");
     await window.openFile(path, s);
+  },
+
+  /** H4：打开当前范围的 config/ 目录。 */
+  async openFolder() {
+    const cur = currentScopeObj();
+    if (!cur) { toast("请先在设置里配置游戏目录", "error"); return; }
+    const sep = cur.path.indexOf("\\") >= 0 ? "\\" : "/";
+    await OpenFolder.open(cur.path + sep + "config");
   },
 
   renderGroups(data) {

@@ -30,7 +30,6 @@ const Plugins = {
       }
 
       this.data = data;
-      const stats = data.stats;
       const sc = data.scope || {};
       page.innerHTML = `
         <div class="toolbar">
@@ -40,6 +39,8 @@ const Plugins = {
           </div>
           <button class="btn primary" id="btn-add-plugin">＋ 添加插件</button>
           <button class="btn" id="btn-enable-all">全部启用</button>
+          <button class="btn" id="btn-disable-all">全部关闭</button>
+          <button class="btn" id="btn-open-folder">打开当前文件夹</button>
           <button class="btn" id="btn-refresh">刷新</button>
           <div class="spacer"></div>
           <span class="scope-chip" title="${esc2(sc.path || "")}">
@@ -47,15 +48,9 @@ const Plugins = {
           </span>
         </div>
         <div class="scroll-area">
-          ${this.renderNotices(data)}
+          <div class="plugin-notices">${this.renderNotices(data)}</div>
           <div class="plugin-list" id="plugin-list"></div>
-          <div class="plugin-stats">
-            <span>共 ${stats.total} 个</span>
-            <span class="stat-on">已启用 ${stats.enabled}</span>
-            <span class="stat-off">已禁用 ${stats.disabled}</span>
-            ${stats.extra ? `<span class="stat-extra">其他文件 ${stats.extra}</span>` : ""}
-            ${data.default_mod ? `<span class="stat-mod">默认模组：${esc2(data.default_mod)}</span>` : ""}
-          </div>
+          <div class="plugin-stats">${this.renderStats(data)}</div>
         </div>
       `;
       this.plugins = data.plugins;
@@ -72,6 +67,49 @@ const Plugins = {
           <button class="btn primary" onclick="Settings.open()">打开设置</button>
         </div>`;
     }
+  },
+
+  /** H5：局部刷新 —— 只更新 `#plugin-list` 与 `.plugin-stats` 的内层内容，
+   *  **不替换 `.scroll-area` 这个 DOM 元素本身**（换了它 scrollTop 会归零）。
+   *  外壳不在（首次进入）时回退到完整 `load()`。 */
+  async reload(keepScroll = true) {
+    const list = document.getElementById("plugin-list");
+    if (!list) { return this.load(); }
+    const scroller = document.querySelector("#page-plugins .scroll-area");
+    const st = (keepScroll && scroller) ? scroller.scrollTop : 0;
+    let data;
+    try {
+      data = await API.getPlugins(scopeQuery());
+    } catch (e) {
+      toast("刷新插件列表失败：" + errText(e), "error");
+      return;
+    }
+    if (!data.configured) { return this.load(); }
+    this.data = data;
+    this.plugins = data.plugins || [];
+    this.renderList(this.plugins);
+    const statsEl = document.querySelector("#page-plugins .plugin-stats");
+    if (statsEl) statsEl.innerHTML = this.renderStats(data);
+    const noticesEl = document.querySelector("#page-plugins .plugin-notices");
+    if (noticesEl) noticesEl.innerHTML = this.renderNotices(data);
+    if (keepScroll) {
+      requestAnimationFrame(() => {
+        const el = document.querySelector("#page-plugins .scroll-area");
+        if (el) el.scrollTop = st;
+      });
+    }
+    this.loadSummaries();
+  },
+
+  /** 统计块内容（供 load 与 reload 复用）。 */
+  renderStats(data) {
+    const stats = (data && data.stats) || {};
+    return `
+      <span>共 ${stats.total} 个</span>
+      <span class="stat-on">已启用 ${stats.enabled}</span>
+      <span class="stat-off">已禁用 ${stats.disabled}</span>
+      ${stats.extra ? `<span class="stat-extra">其他文件 ${stats.extra}</span>` : ""}
+      ${data && data.default_mod ? `<span class="stat-mod">默认模组：${esc2(data.default_mod)}</span>` : ""}`;
   },
 
   /** A12 悬空引用 + load_order + 非插件文件，都要如实列出来，不能静默。 */
@@ -111,10 +149,15 @@ const Plugins = {
   renderList(plugins) {
     const list = document.getElementById("plugin-list");
     if (!list) return;
+    // H1：数据都在 this.plugins 里，内联事件只传 int 下标（路径绝不进 onclick）。
+    // filtered 是过滤后的子集，但元素与 this.plugins 是同一批对象引用，
+    // 用 indexOf 取**原始下标**写进 onclick。
+    const all = this.plugins || [];
     const search = (document.getElementById("plugin-search")?.value || "").toLowerCase();
     const filtered = search
       ? plugins.filter(p => p.name.toLowerCase().includes(search) ||
-          (p.summary || "").toLowerCase().includes(search))
+          (p.summary || "").toLowerCase().includes(search) ||
+          (p.display_name || "").toLowerCase().includes(search))
       : plugins;
     if (filtered.length === 0) {
       list.innerHTML = `<div class="empty-state"><div class="title">没有匹配的插件</div></div>`;
@@ -122,13 +165,14 @@ const Plugins = {
     }
 
     list.innerHTML = filtered.map(p => {
+      const i = all.indexOf(p);
       const sizeKB = (p.size / 1024).toFixed(0);
       const date = new Date(p.mtime * 1000).toLocaleDateString("zh-CN");
       const configHtml = p.config_path
         ? `<span class="config-link" title="${esc2(p.config_path)}"
-             onclick="Plugins.openConfig('${esc2(p.config_path)}')">${esc2(p.config_name)}</span>`
+             onclick="Plugins.openConfigByIndex(${i})">${esc2(p.config_name)}</span>`
         : `<span class="no-config">无配置文件 · <span class="config-link"
-             onclick="Plugins.associate('${esc2(p.stem)}')">手动关联</span></span>`;
+             onclick="Plugins.associateByIndex(${i})">手动关联</span></span>`;
       const idHtml = p.plugin_id
         ? `<div class="meta">插件 id：<code>${esc2(p.plugin_id)}</code>
              <span class="src">（来源：${esc2(p.plugin_id_source || "-")}）</span></div>`
@@ -136,14 +180,20 @@ const Plugins = {
       const meta = p.enabled
         ? `${sizeKB} KB · ${date}`
         : `已禁用 · ${sizeKB} KB · ${date}`;
+      const title = p.display_name || p.stem || p.name;
+      const authorHtml = p.author
+        ? `<span class="src">${esc2(p.author)}</span>` : "";
       return `
         <div class="plugin-row${p.enabled ? "" : " disabled"}" data-name="${esc2(p.name)}">
           <div class="switch ${p.enabled ? "on" : ""}" title="${p.enabled ? "点击禁用" : "点击启用"}"
-               onclick="Plugins.toggle('${esc2(p.name)}', ${!p.enabled})">
+               onclick="Plugins.toggleByIndex(${i}, ${!p.enabled})">
             <div class="knob"></div>
           </div>
           <div class="info">
-            <div class="name">${esc2(p.name)}</div>
+            <div class="name">${esc2(title)} ${authorHtml}
+              <button class="btn-icon" title="重命名" onclick="Plugins.editNameByIndex(${i})">✎</button>
+            </div>
+            <div class="stem-hint src">文件名：${esc2(p.name)}</div>
             <div class="summary">${esc2(p.summary || "")}</div>
             <div class="meta">${meta}</div>
             ${idHtml}
@@ -171,53 +221,93 @@ const Plugins = {
     });
     document.getElementById("btn-refresh")?.addEventListener("click", () => this.load());
     document.getElementById("btn-add-plugin")?.addEventListener("click", () => this.addFlow());
+    document.getElementById("btn-open-folder")?.addEventListener("click", () => this.openFolder());
+    document.getElementById("btn-disable-all")?.addEventListener("click", () => this.disableAll());
     document.getElementById("btn-enable-all")?.addEventListener("click", async () => {
       try {
         const r = await API.enableAll(scopeQuery());
-        await this.load();
+        await this.reload();
         toast(r.enabled && r.enabled.length
           ? `已启用 ${r.enabled.length} 个插件` : "没有需要启用的插件", "ok");
       } catch (e) { toast("操作失败：" + errText(e), "error"); }
     });
   },
 
-  /** 启停。遇到「同名文件已存在且内容不同」时后端返回 409，这里弹三选。 */
+  /** H4：全部关闭（与「全部启用」对称，原文件先归档到 backups/plugins）。 */
+  async disableAll() {
+    if (!await confirmDialog("全部关闭插件",
+        "将禁用当前范围内的全部插件（原文件会先归档到 backups\\plugins\\）。确定？")) return;
+    try {
+      const r = await API.disableAll(scopeQuery());
+      await this.reload();
+      toast(r.disabled && r.disabled.length
+        ? `已关闭 ${r.disabled.length} 个插件` : "没有需要关闭的插件", "ok");
+    } catch (e) { toast("操作失败：" + errText(e), "error"); }
+  },
+
+  /** H4：打开当前范围的 plugins/ 目录。 */
+  async openFolder() {
+    const cur = currentScopeObj();
+    if (!cur) { toast("请先在设置里配置游戏目录", "error"); return; }
+    const sep = cur.path.indexOf("\\") >= 0 ? "\\" : "/";
+    await OpenFolder.open(cur.path + sep + "plugins");
+  },
+
+  /** 启停。遇到「同名文件已存在且内容不同」时后端返回 409，这里弹三选。
+   *  旧签名（带 name）保留：内部逻辑复用，语义不变（`_running_guard` 之外不动）。 */
   async toggle(name, enable, onConflict) {
     try {
       await API.togglePlugin(name, enable, scopeQuery(), onConflict);
-      await this.load();
+      await this.reload();
     } catch (e) {
       const msg = errText(e);
       if (msg.indexOf("已存在且内容不同") >= 0) {
-        this.conflictDialog(name, enable);
+        const i = (this.plugins || []).findIndex(p => p.name === name);
+        this.conflictDialog(i, enable);
         return;
       }
       toast(msg.indexOf("占用") >= 0 || msg.indexOf("游戏") >= 0
         ? "插件文件被占用，请先关闭游戏后重试" : "操作失败：" + msg, "error");
-      await this.load();
+      await this.reload();
     }
   },
 
-  conflictDialog(name, enable) {
+  /** H1：按下标启停（路径/文件名不进内联事件属性）。 */
+  async toggleByIndex(i, enable, onConflict) {
+    const p = (this.plugins || [])[i];
+    if (!p) return;
+    await this.toggle(p.name, enable, onConflict);
+  },
+
+  conflictDialog(i, enable) {
+    const p = (this.plugins || [])[i];
+    if (!p) { toast("插件不存在（列表可能已刷新）", "error"); return; }
     showModal(`
       <div class="modal-title">同名文件冲突</div>
       <div class="confirm-msg">
-        「${esc2(name)}」${enable ? "启用" : "禁用"}后的目标文件名已被占用，且**内容不同**。<br>
+        「${esc2(p.name)}」${enable ? "启用" : "禁用"}后的目标文件名已被占用，且**内容不同**。<br>
         请选择处理方式（原始文件都会先归档到 backups\\plugins\\，不会直接删掉）：
       </div>
       <div class="modal-footer">
         <button class="btn" onclick="closeModal()">取消</button>
-        <button class="btn" onclick="closeModal(); Plugins.toggle('${esc2(name)}', ${enable}, 'rename')">两者保留</button>
-        <button class="btn danger" onclick="closeModal(); Plugins.toggle('${esc2(name)}', ${enable}, 'overwrite')">覆盖</button>
+        <button class="btn" onclick="closeModal(); Plugins.toggleByIndex(${i}, ${enable}, 'rename')">两者保留</button>
+        <button class="btn danger" onclick="closeModal(); Plugins.toggleByIndex(${i}, ${enable}, 'overwrite')">覆盖</button>
       </div>
     `);
   },
 
-  async openConfig(path) {
-    await window.openFile(path, scopeQuery());
+  /** H1：按下标打开配置文件（path 取自 this.plugins[i]，逐字符为后端原值）。 */
+  async openConfigByIndex(i) {
+    const p = (this.plugins || [])[i];
+    if (!p || !p.config_path) return;
+    await window.openFile(p.config_path, scopeQuery());
   },
 
-  async associate(stem) {
+  /** H1：按下标发起手动关联（stem 不进内联事件属性）。 */
+  async associateByIndex(i) {
+    const p = (this.plugins || [])[i];
+    if (!p) return;
+    this._pendingAssocIndex = i;
     try {
       const data = await API.getConfigs(scopeQuery());
       const configs = data.configs || [];
@@ -232,27 +322,70 @@ const Plugins = {
             </select>
           </div>
           <div class="modal-hint">
-            关联表按作用范围分开保存：这里选的是「${esc2(currentScopeObj()?.label || "-")}」范围内的配置。
+            正在关联「${esc2(p.display_name || p.name)}」；关联表按作用范围分开保存：
+            这里选的是「${esc2(currentScopeObj()?.label || "-")}」范围内的配置。
           </div>
         </div>
         <div class="modal-footer">
           <button class="btn" onclick="closeModal()">取消</button>
-          <button class="btn primary" onclick="Plugins.doAssociate('${esc2(stem)}')">确定</button>
+          <button class="btn primary" onclick="Plugins.doAssociate()">确定</button>
         </div>
       `);
     } catch (e) { toast("加载配置列表失败：" + errText(e), "error"); }
   },
 
-  async doAssociate(stem) {
+  async doAssociate() {
+    const i = this._pendingAssocIndex;
+    const p = (this.plugins || [])[i];
     const sel = document.getElementById("assoc-select");
     const config = sel && sel.value;
     closeModal();
-    if (!config) return;
+    if (!config || !p) return;
     try {
-      await API.associate(stem, config, scopeQuery());
-      await this.load();
+      await API.associate(p.stem, config, scopeQuery());
+      await this.reload();
       toast("已关联", "ok");
     } catch (e) { toast("关联失败：" + errText(e), "error"); }
+  },
+
+  /** H3：重命名插件（人工覆盖，键用 stem）。 */
+  editNameByIndex(i) {
+    const p = (this.plugins || [])[i];
+    if (!p) return;
+    this._editNameIndex = i;
+    const cur = (p.name_source === "override") ? (p.display_name || "") : "";
+    showModal(`
+      <div class="modal-title">重命名插件</div>
+      <div class="modal-body">
+        <div class="modal-field">
+          <label>显示名称</label>
+          <input type="text" id="plugin-name-input" value="${esc2(cur)}"
+                 placeholder="${esc2(p.display_name || p.stem || "")}">
+          <div class="modal-hint">
+            覆盖表按插件文件名（<code>${esc2(p.stem)}</code>）记忆；清空并保存可恢复为自动名称。
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn primary" onclick="Plugins.saveName()">保存</button>
+      </div>
+    `);
+    setTimeout(() => document.getElementById("plugin-name-input")?.focus(), 50);
+  },
+
+  async saveName() {
+    const i = this._editNameIndex;
+    const p = (this.plugins || [])[i];
+    const el = document.getElementById("plugin-name-input");
+    const text = el ? el.value.trim() : "";
+    closeModal();
+    if (!p) return;
+    try {
+      await API.setPluginName(p.stem, text);
+      await this.reload();
+      toast(text ? "已重命名" : "已恢复自动名称", "ok");
+    } catch (e) { toast("重命名失败：" + errText(e), "error"); }
   },
 
   // 添加插件：先探测冲突，再由用户决定模式，避免"重传一次"造成重复文件
@@ -380,6 +513,14 @@ const Settings = {
           </select>
           <div class="modal-hint">下次启动生效</div>
         </div>
+        <div class="modal-field">
+          <label>主题（H7）</label>
+          <select id="set-theme" style="width:100%">
+            <option value="dark">暗色</option>
+            <option value="light">亮色</option>
+            <option value="system">跟随系统</option>
+          </select>
+        </div>
         <div class="modal-hint" id="set-datadir"></div>
         <hr class="modal-hr">
         <div class="modal-field">
@@ -413,6 +554,8 @@ const Settings = {
       document.getElementById("set-ai-url").value = s.ai_base_url || "";
       document.getElementById("set-ai-model").value = s.ai_model || "";
       document.getElementById("set-browser").value = s.use_browser ? "1" : "0";
+      const themeSel = document.getElementById("set-theme");
+      if (themeSel) themeSel.value = s.theme || "dark";
       const meta = App.meta || {};
       document.getElementById("set-datadir").textContent =
         "数据目录：" + (meta.data_dir || "未知") +
@@ -515,12 +658,14 @@ const Settings = {
       ai_api_key: document.getElementById("set-ai-key").value,
       ai_model: document.getElementById("set-ai-model").value.trim(),
       use_browser: document.getElementById("set-browser").value === "1",
+      theme: document.getElementById("set-theme").value,
     };
     try {
       const r = await API.saveSettings(settings);
       closeModal();
       App.settings = await API.getSettings();
       App.currentScope = r.current;
+      Theme.apply(settings.theme);
       await loadScopes();
       updateStatus();
       await refreshCurrentPage();

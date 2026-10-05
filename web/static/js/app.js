@@ -76,6 +76,7 @@ const API = {
       {path, scope_keys: scopeKeys, restore_loader: !!restoreLoader});
   },
   deletePack(path) { return this.post("/api/statepacks/delete", {path}); },
+  renamePack(path, label) { return this.post("/api/statepacks/rename", {path, label}); },
   history(limit) { return this.get("/api/history" + q({limit: limit || 50})); },
 
   // ---- 快照（E）----
@@ -112,6 +113,16 @@ const API = {
     return this.post("/api/plugins/associate", {stem, config_name: config, scope});
   },
   summaries(scope) { return this.get("/api/plugins/summaries" + q({scope})); },
+  disableAll(scope) { return this.post("/api/plugins/disable-all" + q({scope}), {}); },
+  nameOverrides() { return this.get("/api/plugins/name-overrides"); },
+  setPluginName(stem, text) {
+    return this.post("/api/plugins/name-override", {stem, text});
+  },
+
+  // ---- 打开文件夹 / 启动（第 6 轮）----
+  reveal(path) { return this.post("/api/reveal", {path}); },
+  getLaunch() { return this.get("/api/launch"); },
+  launchGame() { return this.post("/api/launch", {}); },
 
   // ---- 导入与升级（B）----
   analyzeImport(source, scope) {
@@ -652,6 +663,7 @@ async function init() {
   } catch (e) {
     toast("读取设置失败：" + errText(e), "error");
   }
+  Theme.init();
   await loadScopes();
   updateStatus();
   await Plugins.load();
@@ -659,9 +671,77 @@ async function init() {
   setInterval(pollGameRunning, 8000);
 }
 
+// ---- 打开当前文件夹（H4）----
+// 测试缝：E2E 注入假打开器（OpenFolder._stub），避免真的弹资源管理器。
+const OpenFolder = {
+  _stub: null,
+  async open(dir) {
+    if (!dir) { toast("没有可打开的目录", "error"); return null; }
+    if (OpenFolder._stub) return OpenFolder._stub(dir);
+    try {
+      const r = await API.reveal(dir);
+      if (!r || !r.ok) {
+        toast("打开文件夹失败：" + ((r && r.error) || "未知错误"), "error");
+        return r || null;
+      }
+      return r;
+    } catch (e) {
+      toast("打开文件夹失败：" + errText(e), "error");
+      return null;
+    }
+  },
+};
+
+// ---- 亮/暗主题（H7）----
+const Theme = {
+  _mq: null,
+  /** 把模式（dark/light/system）解析成实际主题（dark/light）。 */
+  resolve(mode) {
+    if (!mode || mode === "system") {
+      try {
+        return (window.matchMedia &&
+          window.matchMedia("(prefers-color-scheme: light)").matches)
+          ? "light" : "dark";
+      } catch (e) { return "dark"; }
+    }
+    return mode === "light" ? "light" : "dark";
+  },
+  /** 当前设置里的主题模式。 */
+  current() { return (App.settings && App.settings.theme) || "dark"; },
+  /** 应用主题到 <html data-theme>。 */
+  apply(mode) {
+    const resolved = this.resolve(mode || this.current());
+    document.documentElement.setAttribute("data-theme", resolved);
+    return resolved;
+  },
+  /** 修改并持久化主题。 */
+  async set(mode) {
+    App.settings.theme = mode;
+    this.apply(mode);
+    try { await API.saveSettings({theme: mode}); } catch (e) { /* 持久化失败不阻断 */ }
+    this._watchSystem();
+  },
+  /** 启动时按设置应用，并在「跟随系统」时监听系统变化。 */
+  init() {
+    this.apply(this.current());
+    this._watchSystem();
+  },
+  _watchSystem() {
+    if (!window.matchMedia) return;
+    if (!this._mq) {
+      this._mq = window.matchMedia("(prefers-color-scheme: light)");
+      const handler = () => { if (this.current() === "system") this.apply("system"); };
+      if (this._mq.addEventListener) this._mq.addEventListener("change", handler);
+      else if (this._mq.addListener) this._mq.addListener(handler);
+    }
+  },
+};
+
 window.App = App;
 window.API = API;
 window.Bridge = Bridge;
+window.OpenFolder = OpenFolder;
+window.Theme = Theme;
 window.switchPage = switchPage;
 window.switchScope = switchScope;
 window.loadScopes = loadScopes;
