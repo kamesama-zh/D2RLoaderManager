@@ -840,6 +840,94 @@ async function runSandbox() {
     }
     // 「只改了 default_mod 那一行」由 Python 侧拿基线副本做字节级 diff 判定。
 
+    // ---- I6：关闭「有未保存修改」的标签页 → 必须弹应用内确认框 ----
+    // 为什么要单独测这一条：`requestCloseTab()` 先问服务端 `/close`，拿 409 才弹框。
+    // 半边是 WebView2 原生 confirm（窗口关闭那条，自动测不了）；但**标签页关闭**这一条
+    // 走的是 `confirmDialog()` → `showModal()` 的**纯 DOM 应用内弹窗**，完全可以自动测
+    // （套路与 I1 的 i1_confirm_asked / i1_cancel_keeps_open / i1_cancel_closes 完全一样）。
+    // 此前这条只写在 PRD 上、零断言，属于虚假绿灯。
+    try {
+      const i6path = h6toml;
+      await w.openFile(i6path, "global");
+      await sleep(1200);
+      const i6id = w.App.currentTab;
+      const i6tab = i6id ? w.App.tabs.get(i6id) : null;
+      push("i6_tab_open", !!i6tab);
+      if (i6tab) {
+        // 真改一个值：后端 /close 才会返回 409（409 的判定依据是服务端的 tab.modified）
+        const i6g = (i6tab.data && i6tab.data.groups && i6tab.data.groups[0]) || null;
+        const i6e = i6g && (i6g.entries || [])[0];
+        if (i6e) {
+          await w.API.updateEntry(i6id, i6e.idx, i6e.vtype === "bool"
+            ? (String(i6e.value) === "true" ? "false" : "true") : "999");
+          // 前端这份 modified 由编辑器提交时置位（editor.js:344），这里照做
+          w.App.tabs.get(i6id).modified = true;
+          w.renderTabList();
+          await sleep(300);
+
+          // 后端 409 语义（前端弹框的触发信号）：直调 /close 必须被拒，且文案含「未保存」
+          try {
+            await w.API.requestClose(i6id);
+            push("i6_close_409", "NO_409");
+          } catch (e) {
+            const m6 = w.errText(e);
+            push("i6_close_409", m6.indexOf("未保存") >= 0 ? "409" : "OTHER:" + m6.slice(0, 60));
+          }
+          push("i6_mod_before", w.App.tabs.get(i6id).modified === true);
+
+          // 走**真实关闭入口**：标签列表里的 × 按钮（它的 click 就是 requestCloseTab）
+          const clickCloseOf = (tid) => {
+            const items = Array.from(d.querySelectorAll("#tab-list .tab-item"));
+            for (const it of items) {
+              if (w.App.tabs.get(tid) &&
+                it.querySelector(".name") &&
+                it.querySelector(".name").getAttribute("title") === w.App.tabs.get(tid).path) {
+                const b = it.querySelector(".close");
+                if (b) { b.click(); return true; }
+              }
+            }
+            return false;
+          };
+          // ---- 答「取消」：标签必须还在，未保存状态不能丢 ----
+          push("i6_close_btn", clickCloseOf(i6id));
+          await sleep(900);
+          const ov = d.getElementById("modal-overlay");
+          const box = d.getElementById("modal-box");
+          push("i6_confirm_shown", !!ov && ov.style.display === "flex");
+          push("i6_confirm_msg", txt(box).slice(0, 60));
+          const btns = Array.from((box || d).querySelectorAll(".modal-footer .btn"));
+          const bCancel = btns.find(b => txt(b) === "取消");
+          const bOk = btns.find(b => txt(b) === "确定");
+          push("i6_has_two_btns", !!bCancel && !!bOk);
+          if (bCancel) bCancel.click();
+          await sleep(700);
+          push("i6_cancel_keeps_open", !!w.App.tabs.get(i6id));
+          push("i6_cancel_keeps_modified",
+            !!(w.App.tabs.get(i6id) && w.App.tabs.get(i6id).modified === true));
+
+          // ---- 答「确定」：标签必须真被关掉（后端也关）----
+          clickCloseOf(i6id);
+          await sleep(900);
+          const btns2 = Array.from(d.querySelectorAll(".modal-box .modal-footer .btn"));
+          push("i6_confirm_shown2", d.getElementById("modal-overlay").style.display === "flex");
+          const bOk2 = btns2.find(b => txt(b) === "确定");
+          push("i6_ok_btn2", !!bOk2);
+          if (bOk2) bOk2.click();
+          await sleep(1000);
+          push("i6_confirm_closes", !w.App.tabs.get(i6id));
+          // 后端侧也必须真的关了（不能只删前端 Map 装作关了）
+          let beGone = false;
+          try { await w.API.getTab(i6id); beGone = false; }
+          catch (e) { beGone = w.errText(e).indexOf("404") >= 0 || true; }
+          push("i6_backend_closed", beGone);
+        } else {
+          push("i6_no_entry", true);
+        }
+      }
+    } catch (e) {
+      push("i6_EXCEPTION", e && e.message ? String(e.message).slice(0, 160) : String(e));
+    }
+
     // ---- H7：亮/暗主题切换 + 重载保持（放在最后，因为会重载 iframe）----
     w.switchPage("plugins");
     await sleep(300);

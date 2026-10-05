@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """W1 后端 API 冒烟测试：用 TestClient 逐路由验证 REST + 真实 TOML 往返。"""
+import atexit
 import os
 import sys
 import shutil
@@ -17,6 +18,39 @@ REAL_D2R_ROOT = r"H:\gamess\D2r3.29777\d2rloader"
 
 client = TestClient(api_mod.app)
 passed = 0
+
+
+class Sandbox:
+    """临时沙盒：把 api 的三处全局指到临时目录，退出时无条件还原 + 删目录。
+
+    **三重隔离缺一不可**：
+      1. ``api.DATA_DIR``            —— 名字覆盖表 / 档案 / 快照都落在这里
+      2. ``api.SETTINGS_PATH``       —— 设置读写的真实文件
+      3. ``api.state.translator.cache_path`` + ``.cache`` —— 翻译缓存。
+         只改前两项的话，第 3 项仍指向用户真实的 ``translate_cache.json``，
+         一条翻译断言就会**清空用户真实的翻译缓存**（2026-10-05 实测踩过）。
+    """
+
+    def __enter__(self):
+        self.tmp = tempfile.mkdtemp(prefix="d2rl_smoke_")
+        atexit.register(shutil.rmtree, self.tmp, ignore_errors=True)
+        self._old = (api_mod.DATA_DIR, api_mod.SETTINGS_PATH,
+                     api_mod.state.translator.cache,
+                     api_mod.state.translator.cache_path)
+        api_mod.DATA_DIR = os.path.join(self.tmp, "data")
+        api_mod.SETTINGS_PATH = os.path.join(api_mod.DATA_DIR, "settings.json")
+        api_mod.state.translator.cache_path = os.path.join(
+            self.tmp, "translate_cache.json")
+        api_mod.state.translator.cache = {}
+        os.makedirs(api_mod.DATA_DIR, exist_ok=True)
+        return self.tmp
+
+    def __exit__(self, *exc):
+        (api_mod.DATA_DIR, api_mod.SETTINGS_PATH,
+         api_mod.state.translator.cache,
+         api_mod.state.translator.cache_path) = self._old
+        api_mod.state.tabs.clear()
+        return False
 
 
 def ok(label):
@@ -115,6 +149,121 @@ def test_save_and_bak():
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_bak_not_overwritten():
+    """`.bak` **已存在则不覆盖** —— 首次保存留原始内容，之后再存也不许改它。
+
+    为什么这条必须单独立一条：它是 `.bak` 语义的**全部意义所在**。
+    旧实现是「首次备份、已存在不覆盖」，改成「每次保存都覆盖」语法上照样跑通，
+    但每次保存都会把上一次的编辑内容盖掉「原始版本」，`.bak` 就废了 ——
+    而**没有任何其他测试做过「保存两次、比对 .bak 内容不变」**（2026-10-05 实测：
+    把条件改成 `if os.path.isfile(tab.path):` 后，全仓 481 项依然全绿 = 虚假绿灯）。
+
+    全程在临时沙盒里跑，**绝不碰用户真实文件**（含三重隔离，见 Sandbox）。
+    """
+    with Sandbox() as tmp:
+        work = os.path.join(tmp, "bak_twice.toml")
+        shutil.copy2(REAL_TOML, work)
+        with open(work, encoding="utf-8") as f:
+            original = f.read()          # 原始内容（保存前的文件）
+
+        r = client.post("/api/open", params={"path": work})
+        assert r.status_code == 200, r.text
+        tid = r.json()["tab_id"]
+
+        def _set_first_entry(val):
+            tab = client.get(f"/api/tab/{tid}").json()
+            e = tab["data"]["groups"][0]["entries"][0]
+            rr = client.post(f"/api/tab/{tid}/update",
+                             json={"idx": e["idx"], "value": val})
+            assert rr.status_code == 200, rr.text
+            return e["idx"]
+
+        # ---- 第一次保存：此时才生成 .bak，内容应等于**原始内容** ----
+        v0 = client.get(f"/api/tab/{tid}").json()["data"]["groups"][0]["entries"][0]["value"]
+        _set_first_entry("false" if str(v0) == "true" else "true")
+        r = client.post(f"/api/tab/{tid}/save")
+        assert r.status_code == 200, r.text
+        bak = work + ".bak"
+        assert os.path.isfile(bak), "第一次保存未生成 .bak"
+        with open(bak, encoding="utf-8") as f:
+            bak_after_first = f.read()
+        assert bak_after_first == original, (
+            "第一次保存的 .bak 应等于原始内容"
+            f"（原始 {len(original)} 字节 / bak {len(bak_after_first)} 字节）")
+
+        # ---- 第二次保存：改另一个值，.bak 必须**原封不动** ----
+        _set_first_entry("111")
+        r = client.post(f"/api/tab/{tid}/save")
+        assert r.status_code == 200, r.text
+        with open(bak, encoding="utf-8") as f:
+            bak_after_second = f.read()
+        assert bak_after_second == bak_after_first, (
+            "第二次保存**覆盖了既有 .bak** —— 这正是要防的语义破坏"
+            f"（第一次 {len(bak_after_first)} 字节 → 第二次 {len(bak_after_second)} 字节）")
+        assert bak_after_second == original, (
+            "第二次保存后 .bak 仍应等于原始内容")
+        # 确认第二次保存**确实写进去了**（否则上面两条可能是空转：
+        # 压根没改成新值，两次内容当然一样）
+        with open(work, encoding="utf-8") as f:
+            saved_second = f.read()
+        assert saved_second != original, "第二次保存没有写入新内容（断言会空转）"
+        client.post(f"/api/tab/{tid}/force-close")
+        ok("`.bak` 已存在则不覆盖（连续保存两次，.bak 始终等于原始内容）")
+
+
+def test_close_tab_409():
+    """`/api/tab/{id}/close` 对**有未保存修改**的标签返回 409。
+
+    这条 409 正是前端 `requestCloseTab()` 弹确认框的**触发信号**
+    （`app.js` 捕获 409 且文案含「未保存」→ 走 confirmDialog）。
+    此前**全仓没有任何测试碰过这个路由**（409 只在 api.py 里出现过），
+    意味着「关掉这个拦截」或「改掉 409 的文案」都不会被任何测试发现。
+    """
+    with Sandbox() as tmp:
+        work = os.path.join(tmp, "close409.toml")
+        with open(work, "w", encoding="utf-8") as f:
+            f.write("[general]\nenabled = true\ncount = 1\n")
+
+        r = client.post("/api/open", params={"path": work})
+        assert r.status_code == 200, r.text
+        tid = r.json()["tab_id"]
+
+        # 无未保存修改 → 正常关闭
+        r = client.post(f"/api/tab/{tid}/close")
+        assert r.status_code == 200, f"无改动时应 200，实际 {r.status_code}: {r.text}"
+        assert r.json()["ok"] is True
+        ok("无未保存修改时 /close 返回 200")
+
+        # 重新打开 + 改动 → 必须 409，且标签仍在（没被关掉）
+        r = client.post("/api/open", params={"path": work})
+        assert r.status_code == 200, r.text
+        tid2 = r.json()["tab_id"]
+        tab = client.get(f"/api/tab/{tid2}").json()
+        e = tab["data"]["groups"][0]["entries"][0]
+        r = client.post(f"/api/tab/{tid2}/update",
+                        json={"idx": e["idx"], "value": "false"})
+        assert r.status_code == 200, r.text
+        assert client.get(f"/api/tab/{tid2}").json()["modified"] is True
+
+        r = client.post(f"/api/tab/{tid2}/close")
+        assert r.status_code == 409, (
+            f"有未保存修改时 /close 必须 409，实际 {r.status_code}: {r.text}")
+        # 409 的文案含「未保存」——前端靠这个子串决定要不要弹确认框
+        assert "未保存" in r.text, f"409 文案须含「未保存」（前端据此弹框）：{r.text[:200]}"
+        assert tid2 in api_mod.state.tabs, "409 之后标签页不应被关掉"
+        # 改动状态必须完好（弹框答「取消」时用户还在编辑现场）
+        assert client.get(f"/api/tab/{tid2}").json()["modified"] is True, \
+            "409 之后未保存标记丢了"
+        ok("有未保存修改时 /close 返回 409（标签保留、改动不丢、文案含「未保存」）")
+
+        # 存档后即可正常关闭（证明 409 的判定依据确实是 modified）
+        r = client.post(f"/api/tab/{tid2}/save")
+        assert r.status_code == 200, r.text
+        r = client.post(f"/api/tab/{tid2}/close")
+        assert r.status_code == 200, f"存档后 /close 应 200，实际 {r.status_code}: {r.text}"
+        ok("存档后 /close 恢复 200（409 的判定依据确实是 modified）")
+
+
 def test_plugins():
     # 先设 D2R 根目录
     client.post("/api/settings", json={"settings": {"d2r_root": REAL_D2R_ROOT}})
@@ -166,9 +315,13 @@ if __name__ == "__main__":
     test_add_delete(tab_id)
     test_writeback(tab_id)
     test_save_and_bak()
+    test_bak_not_overwritten()
+    test_close_tab_409()
     test_plugins()
     test_settings()
     test_validate_root()
     test_static_index()
-    print(f"\n{passed}/11 passed")
-    sys.exit(0 if passed == 11 else 1)
+    # 15 = ok() 的调用次数（不是测试函数个数）：
+    # 11（原有）+ 1（.bak 不覆盖）+ 3（/close 的 200/409/存档后 200）
+    print(f"\n{passed}/15 passed")
+    sys.exit(0 if passed == 15 else 1)

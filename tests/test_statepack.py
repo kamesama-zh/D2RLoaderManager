@@ -320,6 +320,40 @@ def main():
               not os.path.exists(os.path.join(rp, "crashes"))
               and not os.path.exists(os.path.join(rp, "logs")))
 
+        print("\n=== 13. 版本字符串清洗（A1：文件版本资源带尾随 NUL）===")
+        # 实测 `D2RLoader.exe` 的 FileVersion 返回 '1.3.1-beta\x00' ——
+        # version.dll 的字符串资源是以 NUL 结尾的定长缓冲区，长度取不准就会
+        # 把结尾 NUL 一起读出来。不洗掉的话 detect_version()['file'] 会**原样**
+        # 经 API 返回给前端（界面上可能出现不可见字符），与 effective 的字符串
+        # 比较也会莫名不相等。
+        check("清洗：去掉尾随 NUL", versioning._clean_version_text("1.3.1-beta\x00")
+              == "1.3.1-beta", repr(versioning._clean_version_text("1.3.1-beta\x00")))
+        check("清洗：去掉首部 NUL",
+              versioning._clean_version_text("\x001.3.1-beta") == "1.3.1-beta")
+        check("清洗：去掉首尾空白",
+              versioning._clean_version_text("  1.3.1-beta \r\n") == "1.3.1-beta")
+        # 绝不能把有意义的字符洗掉
+        check("清洗：保留 -beta / +build / . 等等有意义的字符",
+              versioning._clean_version_text("1.3.1-beta+build.7") == "1.3.1-beta+build.7")
+        check("清洗：只有不可见字符 → None（而不是空串）",
+              versioning._clean_version_text("\x00\x00") is None)
+        check("清洗：None 进 None 出", versioning._clean_version_text(None) is None)
+        # read_file_version 的返回值必须是干净的 —— 用真实的 PE（有版本资源）验；
+        # 沙盒里那些 "MZ fake" 不是真 PE，会返回 None，那不算验证。
+        real_exe = r"H:\gamess\D2r3.29777\D2RLoader.exe"
+        if os.path.isfile(real_exe):
+            fv = versioning.read_file_version(real_exe)
+            check("read_file_version 返回干净字符串（无 NUL/控制符）",
+                  bool(fv) and not any(ord(ch) < 32 or ord(ch) == 127 for ch in fv),
+                  repr(fv))
+            dv = versioning.detect_version(os.path.dirname(real_exe))
+            check("detect_version()['file'] 与 ['effective'] 同样干净且可比较",
+                  dv["file"] == dv["file"].strip() and dv["file"] == dv["effective"],
+                  f"file={dv['file']!r} effective={dv['effective']!r}")
+        else:
+            check(f"真实 D2RLoader.exe 不存在（{real_exe}），跳过 PE 版本资源验证",
+                  True, "非 Windows/未安装环境")
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

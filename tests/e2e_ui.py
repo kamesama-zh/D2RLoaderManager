@@ -147,6 +147,21 @@ MUST = {
     "i5_after_none": "EMPTY",
     "i5_none_selected": "true",
     "i5_baseline_saved": "true",
+    # ---- 第 9 轮新增（I6）：关闭「有未保存修改」的标签页必须弹应用内确认框 ----
+    # 窗口关闭那条走 WebView2 原生 confirm（自动测不了），但**标签页关闭**走
+    # confirmDialog() → showModal() 的纯 DOM 弹窗，可以自动测。
+    # i6_close_409 是前端弹框的触发信号：服务端 /close 对 modified 标签返回 409。
+    "i6_tab_open": "true",
+    "i6_close_btn": "true",
+    "i6_close_409": "409",
+    "i6_mod_before": "true",
+    "i6_confirm_shown": "true",
+    "i6_has_two_btns": "true",
+    "i6_cancel_keeps_open": "true",       # 答「取消」→ 标签仍在
+    "i6_cancel_keeps_modified": "true",   # 且未保存状态不丢
+    "i6_ok_btn2": "true",
+    "i6_confirm_closes": "true",          # 答「确定」→ 标签真被关掉
+    "i6_backend_closed": "true",          # 后端侧也真关了（不是只删前端 Map）
 }
 
 # 只要求「不是空/不是异常」的断言
@@ -196,6 +211,7 @@ CONTAINS = {
     "i4_switch_steps": ["restore-loader"],    # 只换三件套那一档必须有这一步
     "i4_empty_errors": ["三件套"],            # 空档案的报错要点名三件套
     "i5_mod_opts": ["Alpha", "Beta"],         # Beta 无 d2rloader\ 也必须列出
+    "i6_confirm_msg": ["未保存"],             # 确认框必须说清「有未保存的修改」
 }
 
 # 需要打印实际取值的「新断言键」（报告用）
@@ -222,6 +238,8 @@ NEW_KEYS = [
     "i4_switch_steps", "i4_empty_errors",
     "i5_mod_opts", "i5_mod_opts_n", "i5_cur_default", "i5_default_mod",
     "i5_after_none", "i5_baseline_saved",
+    # ---- 第 9 轮 ----
+    "i6_confirm_msg",
 ]
 
 

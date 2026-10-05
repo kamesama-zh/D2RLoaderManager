@@ -3,16 +3,30 @@
 
 ## 为什么要两个来源
 
-实测你机器上两者**互相矛盾**：
+**历史上**实测这两个来源**互相矛盾**（2026-09-23 那套三件套）：
 
 - 文件版本资源（`D2RLoader.exe` / `D2RCore.dll`）：`1.3.1-beta`
 - 运行时日志自报（`d2rloader/logs/*.log`）：`D2RLoader v1.2.0-beta started.`
 
-三件套 mtime（2026-09-23）早于最新日志 mtime（2026-10-03）→ 跑的确实是这套文件，
+当时三件套 mtime（2026-09-23）早于最新日志 mtime（2026-10-03）→ 跑的确实是那套文件，
 它自报 1.2.0-beta；文件资源里的 1.3.1-beta 是**构建时未更新**。
 
 **裁定：以运行时自报为准**（那是真正在跑的东西），文件资源作为交叉检查，
-两者不一致时界面高亮提示。绝不只读文件版本资源——否则会把你现在这套显示成 1.3.1-beta。
+两者不一致时界面高亮提示。绝不只读文件版本资源——否则会把实际在跑的版本显示错。
+
+**裁定仍然有效，但矛盾本身已经消失。** 2026-10-05 12:08 换过一套三件套之后，
+三来源重新一致：
+
+- `D2RLoader.exe` 文件版本资源 = `1.3.1-beta`
+- `D2RCore.dll` 文件版本资源 = `1.3.1-beta`
+- 运行时日志自报（2026-10-05 12:10:37 那次启动）= `D2RLoader v1.3.1-beta`
+- `detect_version()` → `{'effective': '1.3.1-beta', 'file': '1.3.1-beta',
+  'runtime': '1.3.1-beta', 'consistent': True}`
+
+历史日志里 `D2RLoader v*` **只出现过 1.3.1-beta**，从来没有 1.2.0-beta ——
+说明上面记的那次矛盾来自**换掉之前**的那一套文件（ctime = 2026-10-05 12:08:25），
+不是当前状态。**注释不要断言「现在仍在矛盾」** —— 矛盾会随换 loader 出现或消失，
+下面的代码必须两种情况都能正确处理（不一致时高亮、以运行时为准）。
 
 ## 版本比较
 
@@ -24,9 +38,12 @@ import re
 
 VERSION_RE = re.compile(r"(\d+(?:\.\d+)*)(?:[-+]?([0-9A-Za-z.\-]+))?")
 
-# 实测日志原文（注意版本号与 started/loaded 之间还有 (Release, Release) 之类的尾巴）：
+# 日志行样本（注意版本号与 started/loaded 之间还有 (Release, Release) 之类的尾巴）。
+# 下面是**历史**样本（1.2.0-beta 那套旧 loader）；当前日志是 1.3.1-beta。
+# 两种形态都要能匹配，所以正则不写死具体版本号：
 #   [2026-10-03 11:07:06.914] [INFO] D2RLoader v1.2.0-beta (Release, Release) started.
 #   [2026-09-24 01:38:23.225] [INFO] D2RCore v1.2.0-beta (Release) loaded into the D2R process.
+#   [2026-10-05 12:10:37.000] [INFO] D2RLoader v1.3.1-beta (Release, Release) started.
 LOG_STARTED_RE = re.compile(
     r"D2RLoader\s+v?([0-9][0-9A-Za-z.\-]*)[^\r\n]{0,80}?started", re.I)
 LOG_CORE_RE = re.compile(
@@ -84,6 +101,27 @@ def versions_match(declared, running):
 
 # ---------- 来源一：文件版本资源 ----------
 
+# PE 版本资源里的不可见/不可打印字符。实测 `D2RLoader.exe` 的 FileVersion
+# 返回值尾部带了一个 NUL（`'1.3.1-beta\x00'`）——version.dll 的字符串资源是
+# 以 NUL 结尾的定长缓冲区，取长度不准就会把结尾的 NUL 一起读出来。
+# 不洗掉的话：`detect_version()['file']` 会原样经 API 返回给前端，界面上
+# 可能显示成一个不可见字符；与 `effective` 做字符串比较也会莫名其妙不相等。
+_INVISIBLE_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_version_text(s):
+    """清洗版本字符串：去掉首尾空白 + 全部不可见控制字符。
+
+    只删**不可见**字符（NUL / C0 控制符 / DEL），不碰任何可打印字符 ——
+    版本号里可能有 `-beta`、`+build`、`.` 这些有意义的内容，绝不能被洗掉。
+    洗完为空则返回 None（让上层按「读不到」处理，而不是把空串当版本号）。
+    """
+    if s is None:
+        return None
+    cleaned = _INVISIBLE_RE.sub("", str(s)).strip()
+    return cleaned or None
+
+
 def read_file_version(path):
     """读 PE 的 FileVersion 字符串资源。失败返回 None。
 
@@ -124,7 +162,8 @@ def read_file_version(path):
             if ver.VerQueryValueW(buf, ctypes.c_wchar_p(sub),
                                   ctypes.byref(val_ptr), ctypes.byref(val_len)):
                 if val_len.value:
-                    return ctypes.wstring_at(val_ptr, val_len.value).strip()
+                    return _clean_version_text(
+                        ctypes.wstring_at(val_ptr, val_len.value))
         return None
     except Exception:
         return None
