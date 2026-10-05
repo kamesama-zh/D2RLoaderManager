@@ -35,7 +35,7 @@ MUST = {
     "has_App": "true", "has_Plugins": "true", "has_Editor": "true",
     "has_Versions": "true", "has_Snapshots": "true", "has_Import": "true",
     "has_Settings": "true",
-    "nav_buttons": "4",
+    "nav_buttons": "5",
     "scope_has_global": "true",
     "game_running_hidden": "true",
     "sidebar_import_btn": "true",

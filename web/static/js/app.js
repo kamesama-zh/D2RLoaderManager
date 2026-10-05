@@ -283,6 +283,7 @@ async function refreshCurrentPage() {
   else if (p === "versions") await Versions.load();
   else if (p === "snapshots") await Snapshots.load();
   else if (p === "editor") await Editor.loadTree();
+  else if (p === "launch" && window.Launch) await Launch.load();
 }
 
 async function setGameDir(gameDir) {
@@ -296,6 +297,11 @@ async function setGameDir(gameDir) {
 
 // ---- 导航 ----
 function switchPage(page) {
+  const prev = App.currentPage;
+  // 离开「启动」页：收起隐藏的 d2rloader.toml 会话（已保存，不会误触发退出询问）
+  if (prev === "launch" && page !== "launch" && window.Launch) {
+    try { Launch.close(); } catch (e) { /* 关闭失败不阻断导航 */ }
+  }
   App.currentPage = page;
   document.querySelectorAll(".nav-btn").forEach(b => {
     b.classList.toggle("active", b.dataset.page === page);
@@ -306,6 +312,7 @@ function switchPage(page) {
   if (page === "versions" && window.Versions) Versions.load();
   if (page === "snapshots" && window.Snapshots) Snapshots.load();
   if (page === "editor" && window.Editor) Editor.loadTree();
+  if (page === "launch" && window.Launch) Launch.load();
 }
 
 document.querySelectorAll(".nav-btn").forEach(btn => {

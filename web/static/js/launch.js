@@ -1,0 +1,544 @@
+// ===== 第 5 个导航页「启动」（H6）=====
+// 三块功能：
+//   (a) 参数区：自由文本框 + 6 个预置勾选，双向同步同一个字符串
+//   (b) d2rloader.toml 结构化视图：[节] 折叠 + 搜索 + 布尔开关 + 显示注释
+//   (c) 一键启动：以游戏目录为 cwd 启动 D2RLoader.exe
+//
+// 无损保证：写值只走后端 config_model 行模型（复用 /api/open + /api/tab/{id}/update|save
+// 的隐藏 tab），注释、缩进、键序一字不动。**不使用 tomllib / 文本正则整体重写**。
+//
+// 写入路径 = 全局 <游戏目录>\d2rloader\config\d2rloader.toml
+// （当前 D2RLoader 版本只认全局值，界面上已明写这句话）。
+
+// 6 个预置参数对应的 D2R 命令行 flag（取值来自 D2RMM Custom 1.9.9 的 asar 源码原文，
+// 非猜测）：[{arg:"-ns"},{arg:"-w"},{arg:"-skiplogovideo"},{arg:"-enablerespec"},
+//            {arg:"-resetofflinemaps"}]
+// 注意：**不放** -mod（d2rloader 官方明令禁止写在 launch_arguments 里）与 -txt（由 loader 自行处理）。
+const LAUNCH_PRESETS = [
+  { id: "window",    flag: "-w",                label: "窗口化" },
+  { id: "noSound",   flag: "-ns",               label: "无声音" },
+  { id: "resetMaps", flag: "-resetofflinemaps", label: "重置地图" },
+  { id: "respec",    flag: "-enablerespec",     label: "重置技能点" },
+  { id: "seed",      flag: "-seed",             label: "固定种子", hasValue: true },
+  { id: "skipIntro", flag: "-skiplogovideo",    label: "跳过片头" },
+];
+
+const Launch = {
+  _env: null,        // /api/launch 环境信息
+  _tabId: null,      // 隐藏的 d2rloader.toml 标签会话 id（不进 App.tabs）
+  _groups: [],       // 结构化视图数据（来自 tab.data.groups）
+  _savedArgs: "",    // 已落盘的 launch_arguments 文本（用于判断是否变化）
+  _tomlError: "",    // 打不开 toml 时的原因（结构化视图里提示）
+
+  // ---------- 生命周期 ----------
+
+  async load() {
+    const page = document.getElementById("page-launch");
+    if (!page) return;
+    page.innerHTML = `<div class="loading-state"><div class="spinner"></div>
+      <div class="title">正在读取启动环境…</div></div>`;
+
+    try {
+      this._env = await API.getLaunch();
+    } catch (e) {
+      this._env = { configured: false };
+      page.innerHTML = `<div class="empty-state">
+        <div class="icon">⚠️</div>
+        <div class="title">读取启动环境失败</div>
+        <div class="desc">${esc2(errText(e))}</div>
+        <button class="btn" onclick="Launch.load()">重试</button>
+      </div>`;
+      return;
+    }
+
+    // 换新标签前先收起上一次的隐藏会话，避免堆积
+    await this._closeTab();
+    this._groups = [];
+    this._tomlError = "";
+    this._savedArgs = (this._env && this._env.launch_arguments) || "";
+
+    if (this._env && this._env.configured) {
+      try {
+        await this._openTab();
+      } catch (e) {
+        this._tomlError = errText(e);
+      }
+    }
+    this.render();
+  },
+
+  /** 离开「启动」页 / 关窗：若参数有改动先落盘，再关掉隐藏 tab。 */
+  close() {
+    const dirty = this._readArgs() !== this._savedArgs;
+    const done = () => this._closeTab();
+    if (dirty && this._tabId != null) {
+      this.saveArgs().then(done, done);
+    } else {
+      done();
+    }
+  },
+
+  async _closeTab() {
+    if (this._tabId == null) return;
+    const id = this._tabId;
+    this._tabId = null;
+    try { await API.closeTab(id); } catch (e) { /* 忽略 */ }
+  },
+
+  /** 全局 d2rloader.toml 的路径（由 /api/launch 的 game_dir 反推）。 */
+  _tomlPath() {
+    const game = (this._env && this._env.game_dir) || "";
+    if (!game) return "";
+    const sep = game.indexOf("\\") >= 0 ? "\\" : "/";
+    const base = game.replace(/[\\/]+$/, "");
+    return base + sep + "d2rloader" + sep + "config" + sep + "d2rloader.toml";
+  },
+
+  /** 打开隐藏 tab（复用 /api/open，拿到 TOML 行模型；不进 App.tabs / 标签栏）。 */
+  async _openTab() {
+    const path = this._tomlPath();
+    if (!path) throw new Error("尚未配置游戏目录");
+    const r = await API.open(path, "global");
+    this._tabId = r.tab_id;
+    this._groups = (r.data && r.data.groups) || [];
+    return r;
+  },
+
+  // ---------- 渲染 ----------
+
+  render() {
+    const page = document.getElementById("page-launch");
+    if (!page) return;
+    const env = this._env || {};
+
+    if (!env.configured) {
+      page.innerHTML = `
+        <div class="empty-state">
+          <div class="icon">🎮</div>
+          <div class="title">未配置游戏目录</div>
+          <div class="desc">在设置里填「游戏目录」后，这里可以配启动参数、改 d2rloader.toml、一键启动 D2RLoader.exe</div>
+          <button class="btn primary" onclick="Settings.open()">打开设置</button>
+        </div>`;
+      return;
+    }
+
+    const sep = env.game_dir.indexOf("\\") >= 0 ? "\\" : "/";
+    const tomlPath = (env.game_dir || "").replace(/[\\/]+$/, "") + sep +
+      "d2rloader" + sep + "config" + sep + "d2rloader.toml";
+    const canLaunch = !!env.exe_exists;
+    const running = !!(env.loader_running || env.game_running);
+
+    page.innerHTML = `
+      <div class="toolbar">
+        <span id="launch-status">${this._statusHtml(env)}</span>
+        <div class="spacer"></div>
+        <button class="btn primary" id="btn-launch"
+          title="${canLaunch ? "以游戏目录为工作目录启动 D2RLoader.exe"
+                            : "找不到 D2RLoader.exe，无法启动"}"
+          ${canLaunch ? "" : "disabled"}>▶ 启动游戏</button>
+        <button class="btn" id="btn-refresh-launch">刷新</button>
+      </div>
+      <div class="scroll-area">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">启动参数（launch_arguments）</div>
+          </div>
+          <div class="card-note dim">
+            D2RLoader 启动 D2R 时附带的额外参数。勾选与文本框双向同步成同一个字符串。<br>
+            <b>当前 D2RLoader 版本只认全局值</b>：写入
+            <code>${esc2(tomlPath)}</code>（改值只动该行，注释与键序一字不动）。
+          </div>
+          <div class="launch-presets" id="launch-presets">
+            ${LAUNCH_PRESETS.map(p => `
+              <label class="preset-chk" title="${esc2(p.flag)}">
+                <input type="checkbox" id="preset-${p.id}">
+                <span>${esc2(p.label)}</span>
+                <code>${esc2(p.hasValue ? p.flag + " &lt;值&gt;" : p.flag)}</code>
+              </label>`).join("")}
+          </div>
+          <div class="launch-args-row">
+            <input type="text" id="launch-args" class="launch-args-input"
+              placeholder="例如 -w -ns" value="${esc2(this._savedArgs)}">
+            <button class="btn" id="btn-save-args">保存参数</button>
+          </div>
+          <div class="launch-seed-row" id="launch-seed-wrap" style="display:none">
+            <label for="launch-seed">种子值</label>
+            <input type="text" id="launch-seed" placeholder="例如 12345">
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">d2rloader.toml 设置（全局）</div>
+            <span class="card-note dim">按 [节] 折叠 · 布尔项用开关 · 每项下方是文件里的原注释</span>
+          </div>
+          ${this._tomlError
+            ? `<div class="notice warn"><div class="notice-title">读不到 d2rloader.toml</div>
+                 <div class="notice-body">${esc2(this._tomlError)}</div>
+                 <div class="notice-hint">路径：<code>${esc2(tomlPath)}</code></div></div>`
+            : ""}
+          <div class="launch-search">
+            <div class="search-box">
+              <input type="text" id="launch-toml-search" placeholder="搜索 key / 注释 / 值…">
+            </div>
+          </div>
+          <div id="launch-toml-view"></div>
+        </div>
+      </div>`;
+
+    if (running) {
+      // 已在运行：按钮仍可点，但后端只会提示不启动；此处文案同步说明
+      const b = document.getElementById("btn-launch");
+      if (b) b.title = "检测到已在运行，点击只会提示、不会重复启动";
+    }
+    this.bind();
+    this.renderToml();
+    this.syncPresets();
+  },
+
+  _statusHtml(env) {
+    if (!env.exe_exists) {
+      return `<span class="chip warn">找不到 D2RLoader.exe</span>`;
+    }
+    if (env.loader_running || env.game_running) {
+      const which = env.game_running ? "D2R.exe" : "D2RLoader.exe";
+      return `<span class="chip warn">已在运行（${esc2(which)}）</span>`;
+    }
+    return `<span class="chip ok">就绪</span>`;
+  },
+
+  /** 结构化视图：按 [节] 折叠、搜索过滤、布尔开关、显示原注释。 */
+  renderToml() {
+    const box = document.getElementById("launch-toml-view");
+    if (!box) return;
+    const q = (document.getElementById("launch-toml-search") || {}).value || "";
+    const query = q.trim().toLowerCase();
+    const groups = this._groups || [];
+
+    if (!groups.length) {
+      if (this._tomlError) return;                 // 上面已经给出错误提示
+      box.innerHTML = `<div class="empty-state sm">
+        <div class="title">没有可显示的设置项</div>
+        <div class="desc">文件里没有可编辑的 [节] 内容。</div></div>`;
+      return;
+    }
+
+    let html = "";
+    let shown = 0;
+    groups.forEach((g, gi) => {
+      const entries = (g.entries || []).filter(e => {
+        if (!query) return true;
+        const hay = [e.key, e.comment, e.value, e.inline]
+          .map(x => String(x == null ? "" : x)).join(" ").toLowerCase();
+        return hay.indexOf(query) >= 0;
+      });
+      if (!entries.length) return;
+      shown += entries.length;
+      html += `
+        <div class="group-section" data-group-index="${gi}">
+          <div class="group-header" onclick="Editor.toggleGroup(this)">
+            <span class="arrow">▼</span>
+            <span class="gname">${esc2(g.section || "(文件开头)")}</span>
+            <span class="count">${entries.length} 项</span>
+          </div>
+          <div class="group-entries">
+            ${entries.map(e => this.renderEntry(e)).join("")}
+          </div>
+        </div>`;
+    });
+
+    box.innerHTML = shown
+      ? html
+      : `<div class="empty-state sm"><div class="title">没有匹配的设置项</div>
+         <div class="desc">换个关键词试试（可搜 key、注释或值）。</div></div>`;
+  },
+
+  renderEntry(e) {
+    const isBool = e.vtype === "bool";
+    const on = ["true", "yes", "on"].includes(String(e.value).toLowerCase());
+    const commentHtml = e.comment
+      ? `<div class="entry-comment">${esc2(e.comment)}</div>` : "";
+    let control;
+    if (isBool) {
+      // 开关：点击 → 无损写一项（只传 int 下标 + 布尔字面量，无路径进内联属性）
+      control = `<div class="switch ${on ? "on" : ""}" title="点击切换"
+          onclick="Launch.setEntry(${e.idx}, ${on ? "false" : "true"})">
+          <div class="knob"></div></div>`;
+    } else {
+      control = `<input class="toml-input" value="${esc2(e.value)}"
+          onchange="Launch.setEntry(${e.idx}, this.value)">`;
+    }
+    const rowCls = isBool ? (on ? " bool-on" : " bool-off") : "";
+    return `<div class="entry-card${rowCls}" data-idx="${e.idx}">
+      ${commentHtml}
+      <div class="entry-row">
+        <span class="entry-key">${esc2(e.key)}</span>
+        <span class="entry-controls">${control}</span>
+      </div>
+    </div>`;
+  },
+
+  // ---------- 结构化视图：无损写一项 ----------
+
+  /** 改一项 → 只走行模型 update + save（注释 / 缩进 / 键序不动）。 */
+  async setEntry(idx, value) {
+    if (this._tabId == null) { toast("尚未打开 d2rloader.toml", "error"); return; }
+    try {
+      const r = await API.updateEntry(this._tabId, idx, value);
+      this._groups = (r.data && r.data.groups) || this._groups;
+      await API.save(this._tabId);
+      // 若改的是 launch_arguments，同步参数区文本框
+      if (this._entryKey(idx) === "launch_arguments" && this._inD2RLoaderSection(idx)) {
+        this._savedArgs = this._entryValue(idx);
+        const el = document.getElementById("launch-args");
+        if (el) el.value = this._savedArgs;
+        this.syncPresets();
+      }
+      this.renderToml();
+      toast("已保存该项（注释与顺序未动）", "ok");
+    } catch (e) {
+      // 失败：从服务端重新取回数据，界面回到真实状态
+      toast("保存失败：" + errText(e), "error");
+      try {
+        const t = await API.getTab(this._tabId);
+        this._groups = (t.data && t.data.groups) || this._groups;
+        this.renderToml();
+      } catch (e2) { /* 忽略二次失败 */ }
+    }
+  },
+
+  _findEntry(idx) {
+    for (const g of (this._groups || [])) {
+      for (const e of (g.entries || [])) {
+        if (e.idx === idx) return { group: g, entry: e };
+      }
+    }
+    return null;
+  },
+  _entryKey(idx) { const f = this._findEntry(idx); return f ? f.entry.key : ""; },
+  _entryValue(idx) { const f = this._findEntry(idx); return f ? String(f.entry.value) : ""; },
+  _inD2RLoaderSection(idx) {
+    const f = this._findEntry(idx);
+    return !!(f && f.group.section === "[d2rloader]");
+  },
+
+  /** 精确定位 [d2rloader] 段里的 launch_arguments（[d2rloader.plugins] 是另一个段）。 */
+  _findLaunchEntry() {
+    const g = (this._groups || []).find(x => x.section === "[d2rloader]");
+    if (!g) return null;
+    const entry = (g.entries || []).find(e => e.key === "launch_arguments");
+    return entry ? { group: g, entry } : null;
+  },
+
+  /** 无 launch_arguments 时插入到 [d2rloader] 段首（无该段则追加到文件末尾）。 */
+  _insertIndexForLaunch() {
+    const g = (this._groups || []).find(x => x.section === "[d2rloader]");
+    if (g) return g.start_idx + 1;
+    let last = 0;
+    (this._groups || []).forEach(x => (x.entries || []).forEach(e => {
+      if (e.idx > last) last = e.idx;
+    }));
+    return last + 1;
+  },
+
+  // ---------- 参数区：文本 ↔ 勾选双向同步 ----------
+
+  _readArgs() {
+    const el = document.getElementById("launch-args");
+    return el ? el.value : "";
+  },
+  _writeArgs(v) {
+    const el = document.getElementById("launch-args");
+    if (el) el.value = v;
+  },
+  _tokens(s) {
+    const t = String(s == null ? "" : s).trim();
+    return t ? t.split(/\s+/) : [];
+  },
+
+  /** 勾/去勾某预置：只增删对应 flag token，不动其它 token 的顺序与内容。 */
+  applyPreset(id, checked) {
+    const p = LAUNCH_PRESETS.find(x => x.id === id);
+    if (!p) return;
+    let tk = this._tokens(this._readArgs());
+
+    if (p.hasValue) {
+      const i = tk.indexOf(p.flag);
+      if (checked) {
+        if (i < 0) {
+          const si = document.getElementById("launch-seed");
+          let v = si ? si.value.trim() : "";
+          if (!v) v = "0";
+          tk.push(p.flag);
+          tk.push(v);
+          if (si) si.value = v;
+        }
+      } else if (i >= 0) {
+        const remove = [i];
+        if (i + 1 < tk.length && !tk[i + 1].startsWith("-")) remove.push(i + 1);
+        tk = tk.filter((_, k) => remove.indexOf(k) < 0);
+      }
+    } else {
+      const i = tk.indexOf(p.flag);
+      if (checked && i < 0) tk.push(p.flag);
+      else if (!checked && i >= 0) tk = tk.filter(t => t !== p.flag);
+    }
+
+    this._writeArgs(tk.join(" "));
+    this.syncPresets();
+  },
+
+  /** 手改文本 → 回算各 checkbox 的勾选态与种子输入框。 */
+  syncPresets() {
+    const tk = this._tokens(this._readArgs());
+    LAUNCH_PRESETS.forEach(p => {
+      const cb = document.getElementById("preset-" + p.id);
+      if (!cb) return;
+      const i = tk.indexOf(p.flag);
+      cb.checked = i >= 0;
+      if (p.hasValue) {
+        const wrap = document.getElementById("launch-seed-wrap");
+        if (wrap) wrap.style.display = i >= 0 ? "flex" : "none";
+        const si = document.getElementById("launch-seed");
+        if (si && i >= 0) {
+          si.value = (i + 1 < tk.length && !tk[i + 1].startsWith("-")) ? tk[i + 1] : "";
+        }
+        if (si && i < 0) si.value = "";
+      }
+    });
+  },
+
+  /** 种子输入框改动 → 原地替换 -seed 后面的值 token（不改其它 token）。 */
+  onSeedInput() {
+    const p = LAUNCH_PRESETS.find(x => x.id === "seed");
+    const tk = this._tokens(this._readArgs());
+    const i = tk.indexOf(p.flag);
+    if (i < 0) return;
+    const si = document.getElementById("launch-seed");
+    const v = si ? si.value.trim() : "";
+    if (i + 1 < tk.length && !tk[i + 1].startsWith("-")) tk[i + 1] = v;
+    else tk.splice(i + 1, 0, v);
+    this._writeArgs(tk.join(" "));
+    this.syncPresets();
+  },
+
+  // ---------- 落盘 launch_arguments（全局） ----------
+
+  async saveArgs() {
+    const text = this._readArgs();
+    try {
+      if (this._tabId == null) await this._openTab();
+    } catch (e) {
+      toast("无法打开 d2rloader.toml：" + errText(e), "error");
+      return false;
+    }
+    const found = this._findLaunchEntry();
+    try {
+      let r;
+      if (found) {
+        r = await API.updateEntry(this._tabId, found.entry.idx, text);
+      } else {
+        r = await API.addEntry(this._tabId, this._insertIndexForLaunch(),
+          "launch_arguments", text, "");
+      }
+      this._groups = (r.data && r.data.groups) || this._groups;
+      await API.save(this._tabId);
+      this._savedArgs = text;
+      this.renderToml();
+      toast("已保存启动参数（全局 d2rloader.toml）", "ok");
+      return true;
+    } catch (e) {
+      toast("保存启动参数失败：" + errText(e), "error");
+      return false;
+    }
+  },
+
+  // ---------- 一键启动 ----------
+
+  async launchFlow() {
+    const env = this._env || {};
+    if (!env.exe_exists) {
+      toast("找不到 D2RLoader.exe，无法启动", "error");
+      return;
+    }
+    // 1) 参数有改动 → 先落盘（loader 读的是已落盘的文件）
+    if (this._readArgs() !== this._savedArgs) {
+      const ok = await this.saveArgs();
+      if (!ok) return;
+    }
+    // 2) 有未保存标签页 → 提示先保存
+    const dirty = Array.from(App.tabs.values()).filter(t => t.modified);
+    if (dirty.length) {
+      const go = await confirmDialog("有未保存的修改",
+        `还有 ${dirty.length} 个标签未保存。先保存再启动？`);
+      if (!go) return;
+      for (const t of dirty) {
+        try {
+          await API.save(t.id);
+          t.modified = false;
+        } catch (e) { toast(`保存「${t.name}」失败：${errText(e)}`, "error"); }
+      }
+      renderTabList();
+      updateStatus();
+    }
+    // 3) 调后端启动
+    try {
+      const r = await API.launchGame();
+      if (r && r.ok) {
+        toast(`已启动 D2RLoader.exe（pid ${r.pid}）`, "ok");
+        // 刷新环境，反映运行状态
+        this._env = await API.getLaunch();
+        this.render();
+      } else {
+        const reason = (r && r.reason) || "启动失败";
+        toast(reason, r && r.running ? "warn" : "error");
+        this._env = await API.getLaunch();
+        this.render();
+      }
+    } catch (e) {
+      toast("启动失败：" + errText(e), "error");
+    }
+  },
+
+  // ---------- 事件绑定 ----------
+
+  bind() {
+    document.getElementById("btn-launch")
+      ?.addEventListener("click", () => this.launchFlow());
+    document.getElementById("btn-refresh-launch")
+      ?.addEventListener("click", () => this.load());
+    document.getElementById("btn-save-args")
+      ?.addEventListener("click", () => this.saveArgs());
+
+    const args = document.getElementById("launch-args");
+    if (args) {
+      args.addEventListener("input", () => {
+        this.syncPresets();
+        // 手动改动后，未勾选/勾选态已在 syncPresets 里回算
+      });
+    }
+
+    LAUNCH_PRESETS.forEach(p => {
+      const cb = document.getElementById("preset-" + p.id);
+      if (cb) {
+        cb.addEventListener("change", () => this.applyPreset(p.id, cb.checked));
+      }
+    });
+
+    const seed = document.getElementById("launch-seed");
+    if (seed) {
+      seed.addEventListener("input", () => this.onSeedInput());
+      seed.addEventListener("change", () => this.onSeedInput());
+    }
+
+    const search = document.getElementById("launch-toml-search");
+    if (search) search.addEventListener("input", () => this.renderToml());
+  },
+};
+
+window.Launch = Launch;
+
+// 关窗时尽力收起隐藏 tab（参数有改动则先落盘）。
+window.addEventListener("beforeunload", () => {
+  try { Launch.close(); } catch (e) { /* 忽略 */ }
+});

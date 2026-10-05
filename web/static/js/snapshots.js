@@ -5,6 +5,7 @@ const Snapshots = {
   _list: [],        // 索引寻址用：避免把 Windows 路径塞进内联 onclick
   _scopes: [],
   _current: null,
+  _dir: "",         // H4：快照存放目录（来自 /api/snapshots 的 snapshots_dir）
 
   async load() {
     const page = document.getElementById("page-snapshots");
@@ -27,6 +28,7 @@ const Snapshots = {
     this._list = d.snapshots || [];
     this._scopes = d.scopes || [];
     this._current = d.current;
+    this._dir = d.snapshots_dir || "";
     if (!this._scopes.length) {
       page.innerHTML = `
         <div class="empty-state">
@@ -44,6 +46,7 @@ const Snapshots = {
         <button class="btn primary" id="btn-new-snapshot">＋ 为当前范围建快照</button>
         <div class="spacer"></div>
         ${App.gameRunning ? '<span class="chip warn">游戏运行中：建/还原已被阻止</span>' : ""}
+        <button class="btn" id="btn-open-folder-snapshots">打开当前文件夹</button>
         <button class="btn" id="btn-refresh-snapshots">刷新</button>
       </div>
       <div class="scroll-area">
@@ -143,6 +146,18 @@ const Snapshots = {
       ?.addEventListener("click", () => this.load());
     document.getElementById("btn-new-snapshot")
       ?.addEventListener("click", () => this.createFlow());
+    document.getElementById("btn-open-folder-snapshots")
+      ?.addEventListener("click", () => this.openFolder());
+  },
+
+  /** H4：打开快照目录（数据目录下的 snapshots/）。 */
+  async openFolder() {
+    let dir = this._dir;
+    if (!dir) {
+      try { const d = await API.snapshots(); dir = d.snapshots_dir; } catch (e) {}
+    }
+    if (!dir) { toast("无法确定快照目录", "error"); return; }
+    await OpenFolder.open(dir);
   },
 
   // ---- E1/E2 建快照 ----
