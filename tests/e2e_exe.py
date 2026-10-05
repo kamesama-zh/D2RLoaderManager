@@ -27,6 +27,9 @@ APP_NAME = "D2RLoader管理器"
 EXE = os.path.join(ROOT, "dist", APP_NAME + ".exe")
 EXPECTED_ROOT = r"H:\gamess\D2r3.29777\d2rloader"
 
+# 本脚本拉起过的 exe 进程。正常路径各自会 stop()，异常路径靠 __main__ 的 finally 兜底。
+_SPAWNED = []
+
 PASS, FAIL = [], []
 
 
@@ -80,6 +83,10 @@ def launch_and_find(timeout=60, ignore=()):
     """
     proc = subprocess.Popen([EXE], cwd=os.path.dirname(EXE),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # 登记到模块级列表：main() 正常路径会 stop()，但**中途抛异常时不会**，
+    # 于是 exe 会留在后台继续监听（表现为任务栏窗口一直转圈、端口不释放）。
+    # __main__ 的 finally 靠这个列表兜底（见文件末尾）。
+    _SPAWNED.append(proc)
     t0 = time.time()
     while time.time() - t0 < timeout:
         for port in open_ports():
@@ -447,4 +454,13 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    finally:
+        # 兜底收尾：无论 main 正常返回还是中途抛异常，都把本脚本拉起的 exe 关掉。
+        # 之前只在正常路径上调 stop()，一旦中间某步报错（json 解析失败、端口超时等），
+        # 进程就留在后台 —— 表现是「窗口卡在加载、端口一直被占」，下一轮验收还会因此
+        # 变成假失败。只杀本脚本自己拉起的那几个，不按进程名批量杀。
+        for _p in _SPAWNED:
+            if _p.poll() is None:
+                stop(_p)
