@@ -10,12 +10,19 @@
 // 写入路径 = 全局 <游戏目录>\d2rloader\config\d2rloader.toml
 // （当前 D2RLoader 版本只认全局值，界面上已明写这句话）。
 
-// 6 个预置参数对应的 D2R 命令行 flag（取值来自 D2RMM Custom 1.9.9 的 asar 源码原文，
-// 非猜测）：[{arg:"-ns"},{arg:"-w"},{arg:"-skiplogovideo"},{arg:"-enablerespec"},
-//            {arg:"-resetofflinemaps"}]
-// 注意：**不放** -mod（d2rloader 官方明令禁止写在 launch_arguments 里）与 -txt（由 loader 自行处理）。
+// 7 个预置参数。前 6 个的 flag 取值来自 D2RMM Custom 1.9.9 的 asar 源码原文（非猜测）。
+//
+// `-txt` 是第 8 轮补进来的。官方定义：「Runs game using .txt files instead of .bin files,
+// useable with -direct or -mod」，且 d2rloader 官方 toml 的示例注释里就写着
+// `# Example: launch_arguments = "-w -txt"`。社区的标准做法是 **-mod 与 -txt 成对使用** ——
+// 只给 -mod 不给 -txt，模组 mpq 里的 txt 改动不会生效。
+// ⚠️ 早前这里写的是「-txt（由 loader 自行处理）故不放」，那是错的：2026-10-06 实测
+// `logs/d2rloader.log` 的 `D2R command line:` 里 -txt 正常出现在实际启动命令中。
+// 真正不放的只有 -mod —— 它由「启动页的模组下拉」写入，不该出现在手填参数里。
 const LAUNCH_PRESETS = [
   { id: "window",    flag: "-w",                label: "窗口化" },
+  { id: "txt",       flag: "-txt",              label: "用 txt 文件",
+    hint: "让游戏读 .txt 而不是 .bin（配合 -mod / -direct）。读盘更快、模组里的 txt 改动直接生效。⚠️ 游戏更新后可能要重新提取文件，否则可能崩溃" },
   { id: "noSound",   flag: "-ns",               label: "无声音" },
   { id: "resetMaps", flag: "-resetofflinemaps", label: "重置地图" },
   { id: "respec",    flag: "-enablerespec",     label: "重置技能点" },
@@ -167,7 +174,7 @@ const Launch = {
           </div>
           <div class="launch-presets" id="launch-presets">
             ${LAUNCH_PRESETS.map(p => `
-              <label class="preset-chk" title="${esc2(p.flag)}">
+              <label class="preset-chk" title="${esc2(p.hint ? p.flag + " — " + p.hint : p.flag)}">
                 <input type="checkbox" id="preset-${p.id}">
                 <span>${esc2(p.label)}</span>
                 <code>${esc2(p.hasValue ? p.flag + " &lt;值&gt;" : p.flag)}</code>

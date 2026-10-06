@@ -587,6 +587,51 @@ async function runSandbox() {
     push("h6b_switch_ok",
       swVal2 !== null && swVal2 !== swVal && errs.length === 0);
 
+    // ---- H6c：-txt 勾选项（第 8 轮补，防复发）----
+    // 起因：用户机器上 -txt 早就在 launch_arguments 里生效了
+    // （`logs/d2rloader.log` 的 `D2R command line:` 里有它，d2rloader 官方 toml 的
+    //   示例注释也写着 `# Example: launch_arguments = "-w -txt"`），
+    // 但界面上一直没有对应勾选项 → 只能手填，勾选与文本框无法双向同步。
+    // 这里要证明三件事：勾选项在、真点它能把 -txt 写进文本框、文本框里删掉 -txt 时复选框跟着取消勾。
+    const txtBox = d.getElementById("preset-txt");
+    const argsEl2 = d.getElementById("launch-args");
+    push("h6c_txt_preset_found", !!txtBox);
+    push("h6c_txt_has_hint",
+      !!(txtBox && txtBox.closest("label") && (txtBox.closest("label").title || "").indexOf("重新提取") >= 0));
+    if (txtBox && argsEl2) {
+      // 干净起点：只留 -w，避免受上一段残留影响
+      argsEl2.value = "-w";
+      argsEl2.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await sleep(150);
+      w.Launch.syncPresets();
+      push("h6c_start_unchecked", txtBox.checked === false);
+      txtBox.click();                                   // ← 真点，不是调 applyPreset
+      await sleep(250);
+      const afterArgs = argsEl2.value;
+      // ⚠️ 必须按 **token** 精确比对，不能用 indexOf 子串匹配：
+      // 反向验证时把 flag 改成 "-txtmode"，子串匹配会漏过去（实测报过这个坑）。
+      const tk2 = afterArgs.trim() ? afterArgs.trim().split(/\s+/) : [];
+      push("h6c_args_actual", afterArgs || "EMPTY");
+      push("h6c_txt_added", tk2.indexOf("-txt") >= 0);
+      push("h6c_kept_w", tk2.indexOf("-w") >= 0);
+      // 反向：文本框里去掉 -txt，复选框应自动取消勾选（双向同步的另一向）
+      argsEl2.value = tk2.filter(t => t !== "-txt").join(" ");
+      argsEl2.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await sleep(250);
+      push("h6c_sync_back", txtBox.checked === false);
+      // 复原成 H6 用的那份参数，别把这一段的残留带给后面的断言
+      argsEl2.value = argText;
+      argsEl2.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await sleep(150);
+      w.Launch.syncPresets();
+    } else {
+      push("h6c_start_unchecked", false);
+      push("h6c_args_actual", "NO_EL");
+      push("h6c_txt_added", false);
+      push("h6c_kept_w", false);
+      push("h6c_sync_back", false);
+    }
+
     // ---- errText：必须读懂后端校验错误（否则界面只显示 "[object Object]"）----
     const e422 = { detail: [{ type: "string_type", loc: ["body", "value"],
       msg: "Input should be a valid string", input: true }] };
