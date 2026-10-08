@@ -1,0 +1,24 @@
+{
+  "module": "d2rl-data-txt",
+  "version": 1,
+  "priority": 30,
+  "description": "txt 类插件：dll 进 plugins/，配套 txt 进游戏数据目录 data/global/excel/（不在 d2rloader 目录内）",
+  "evidence": "whirlwindctcchance/readme.txt: 行 'plugins' + 行 'd2rloader\\plugins\\WhirlwindCTCChance.dll'，另有独立段落 'txt' + 行 'data\\global\\excel\\wwctc.txt' 与 'data\\global\\excel\\wwctcskills.txt' —— txt 是插件读的游戏数据表，不是 D2RLoader 配置",
+  "rules": [
+    {
+      "kind": "primary",
+      "match": {"ext": ".dll"},
+      "target": "plugins",
+      "role": "本体",
+      "evidence": "InventoryRule/readme.txt: 行 'plugins' + 行 'd2rloader\\plugins\\InventoryRule.dll'"
+    },
+    {
+      "kind": "attached",
+      "match": {"ext": ".txt"},
+      "target": "data",
+      "role": "附属物（游戏数据表）",
+      "note": "目标目录在**游戏根目录下的 data\\**，不是 d2rloader\\ 里。勾选时复制过去，取消时移走。",
+      "evidence": "whirlwindctcchance/readme.txt: 段落 'txt' + 行 'data\\global\\excel\\wwctc.txt'、'data\\global\\excel\\wwctcskills.txt'"
+    }
+  ]
+}

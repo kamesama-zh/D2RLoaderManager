@@ -1,6 +1,10 @@
 // ===== 导入与升级（B 节）=====
-// 支持三种入口：拖拽到窗口、原生文件对话框、浏览器 file input。
+// 支持四种入口：拖文件、拖文件夹、原生文件对话框、浏览器 file input。
 // 流程：解析（只看不动）→ 展示识别结果 → 冲突三选 → 安装。
+//
+// 拖文件夹（2026-10-08 补）：用 `webkitGetAsEntry()` 递归读目录树，按
+// **相对路径**打包上传，服务端据此重建目录结构（原实现直接把目录塞进
+// FormData，拿不到内容 → 前端只看到 `Failed to fetch`）。
 const Import = {
   dragoverBound: false,
 
@@ -10,7 +14,7 @@ const Import = {
       <div class="modal-body">
         <div class="dropzone" id="dropzone">
           <div class="dz-icon">📦</div>
-          <div class="dz-title">把 .zip / .7z 拖到这里</div>
+          <div class="dz-title">把 .zip / .7z / 文件夹拖到这里</div>
           <div class="dz-hint">也支持 .dll / .toml / .json 单文件</div>
           <div class="dz-actions">
             <button class="btn" onclick="Import.pickFiles()">选择文件…</button>
@@ -32,8 +36,9 @@ const Import = {
       dz.addEventListener("drop", (e) => {
         e.preventDefault();
         dz.classList.remove("over");
-        const files = Array.from(e.dataTransfer.files || []);
-        if (files.length) Import.analyzeFiles(files);
+        // ★ 立刻同步快照 dataTransfer：条目对象必须在事件回调里取出来，
+        //   事件结束后 dataTransfer 会失效（异步 await 后取就取不到了）。
+        Import.handleDrop(snapshotDataTransfer(e.dataTransfer), false);
       });
     }
   },
@@ -61,6 +66,49 @@ const Import = {
     } catch (e) { this.showError(errText(e)); }
   },
 
+  /**
+   * 处理一次拖放。`snap` 是**同步快照**（见 `snapshotDataTransfer`）。
+   *
+   * - 有目录条目（`snap.entries`）→ 递归读出所有文件再上传（支持拖文件夹）；
+   * - 只有普通文件 → 走原来的单文件上传路径；
+   * - 环境不支持读目录、但拖入的确实是文件夹 → 明确提示「压缩成 zip」，
+   *   而不是让用户看到 `Failed to fetch`。
+   */
+  handleDrop(snap, openFirst) {
+    if (openFirst) this.open();
+    if (snap.entries && snap.entries.length) { this.analyzeEntries(snap.entries); return; }
+    const files = (snap.files || []);
+    if (!files.length) {
+      this.showError("没有读到任何文件。若是文件夹，请先压缩成 .zip 再拖。");
+      return;
+    }
+    if (snap.itemsPresent && !snap.hasEntryApi && looksLikeFolderList(files)) {
+      this.showError(
+        "当前环境无法直接读取文件夹（浏览器不支持文件夹拖拽）。" +
+        "请把文件夹压缩成 .zip 再拖，或使用桌面版。");
+      return;
+    }
+    this.analyzeFiles(files);
+  },
+
+  /** 拖文件夹：递归读目录树 → 带相对路径上传 → 复用同一条解析链路。 */
+  async analyzeEntries(entries) {
+    this.showBusy("正在读取文件夹…");
+    let items;
+    try {
+      items = await collectEntryFiles(entries);
+    } catch (e) {
+      this.showError(e && e.message ? e.message : String(e));
+      return;
+    }
+    if (!items.length) { this.showError("选中的文件夹里没有任何文件。"); return; }
+    this.showBusy(`正在上传并解析（${items.length} 个文件）…`);
+    try {
+      const r = await API.uploadImport(items, scopeQuery());
+      this.showPlans(r.plans || []);
+    } catch (e) { this.showError(errText(e)); }
+  },
+
   async analyzeFiles(files) {
     this.showBusy("正在上传并解析…");
     try {
@@ -74,6 +122,12 @@ const Import = {
     if (dz) dz.innerHTML = `<div class="spinner"></div><div class="dz-title">${esc2(msg)}</div>`;
   },
 
+  /**
+   * 解析失败提示。
+   *
+   * `scroll=true`：错误文本长度不可控（可能是很长的异常/路径清单），
+   * 传 true 保证内容区可滚动、底部按钮始终可点。
+   */
   showError(msg) {
     showModal(`
       <div class="modal-title">解析失败</div>
@@ -82,10 +136,17 @@ const Import = {
         <button class="btn" onclick="closeModal()">关闭</button>
         <button class="btn primary" onclick="Import.open()">重新选择</button>
       </div>
-    `, true);
+    `, true, true);
   },
 
-  /** 展示识别结果：哪些会装、装到哪、有没有冲突。**此步不改动任何文件**。 */
+  /**
+   * 展示识别结果：哪些会装、装到哪、有没有冲突。**此步不改动任何文件**。
+   *
+   * ⚠️ 第三个参数 `scroll=true` 必须有（2026-10-08 修的缺陷）：
+   * 一个包可能列出几十个文件，内容比屏幕还高，原来的弹窗**不滚动**，
+   * 底部的「确认 / 导入进库并安装」按钮被顶到屏幕外，用户够不着。
+   * `showModal` 的第三参会给 box 加 `.modal-scroll`（内容区滚动 + footer 固定）。
+   */
   showPlans(plans) {
     this.plans = plans;
     const blocks = plans.map((p, i) => this.renderPlan(p, i)).join("");
@@ -98,10 +159,58 @@ const Import = {
       <div class="modal-footer">
         <button class="btn" onclick="closeModal()">取消</button>
         <button class="btn" onclick="Import.pickFiles()">换个文件</button>
-        ${anyInstallable ? `<button class="btn primary" onclick="Import.install('skip')">安装（跳过同名）</button>` : ""}
+        ${anyInstallable ? `
+          <button class="btn" onclick="Import.install('skip')"
+                  title="直接复制到使用目录，不经过插件库">仅安装</button>
+          <button class="btn primary" onclick="Import.toLibrary()"
+                  title="先收进插件库（dll+mpq+README 一起），再从库复制到使用目录。
+库是唯一本体，以后开关、删除、换版本都从库走。">导入进库并安装</button>
+          <button class="btn" onclick="Import.toLibraryOnly()"
+                  title="只收进插件库，不动使用目录（以后在库里勾选才生效）">仅导入进库</button>
+        ` : ""}
       </div>
-    `, true);
+      <div class="modal-hint" style="margin:0 12px 10px">
+        <b>「导入进库并安装」</b>：先在插件库里存一份完整副本（dll + mpq 一起），
+        再从库里复制到使用目录 —— 这样库是<b>唯一本体</b>，开关与删除都从库走。
+        <br>你之前直接「安装」的插件，库里没有存mpq，需要重新走一次这个按钮才补得全。
+      </div>
+    `, true, true);
   },
+
+  /** D3：先入库，再启用（库里是唯一本体）。 */
+  async toLibrary(enable = true) {
+    const plans = (this.plans || []).filter(p => p.source && !p.error);
+    if (!plans.length) { toast("没有可导入的包", "error"); return; }
+    this.showBusy(enable ? "正在入库并启用…" : "正在导入进库…");
+    const done = [];
+    const failed = [];
+    for (const p of plans) {
+      try {
+        const r = await API.libImport([p.source], "", enable, scopeQuery());
+        if ((r.added || []).length) done.push(...r.added);
+        if ((r.failed || []).length) failed.push(...r.failed);
+        for (const nt of (r.notes || [])) {
+          toast(nt, "warn");
+        }
+      } catch (e) {
+        failed.push({path: p.source, error: errText(e)});
+      }
+    }
+    closeModal();
+    if (failed.length) {
+      toast(`入库：成功 ${done.length} 个，失败 ${failed.length} 个 —— ` +
+            failed.map(f => `${basename(f.path)}（${f.error}）`).join("；"), "error");
+    } else if (enable) {
+      toast(`已入库 ${done.length} 个并启用（使用目录已生效）`, "ok");
+    } else {
+      toast(`已入库 ${done.length} 个（未启用，在库里勾选才生效）`, "ok");
+    }
+    // D4：入库/启用后立刻刷新相关页面，用户不用手动点刷新
+    await Library.load();
+    if (App.currentPage === "plugins") await Plugins.load();
+  },
+
+  toLibraryOnly() { return this.toLibrary(false); },
 
   renderPlan(p, i) {
     if (p.error) {
@@ -208,6 +317,10 @@ const Import = {
     await Import.report(done, failed, mode);
   },
 
+  /**
+   * 安装完成汇总。`scroll=true`：装了多个包时逐条列出，条目数不可控，
+   * 关掉「完成」按钮的可达性前提就是内容区可滚动。
+   */
   async report(results, failed, mode) {
     const lines = results.map(r => {
       if (r.error) return `<div class="plan-block error">
@@ -237,7 +350,7 @@ const Import = {
       <div class="modal-footer">
         <button class="btn primary" onclick="closeModal(); refreshCurrentPage()">完成</button>
       </div>
-    `, true);
+    `, true, true);
     toast(failed ? `有 ${failed} 个包安装失败` : "导入完成", failed ? "error" : "ok");
   },
 
@@ -289,7 +402,7 @@ const Import = {
           <button class="btn" onclick="closeModal()">关闭</button>
           <button class="btn primary" onclick="closeModal(); switchPage('versions')">打开版本管理</button>
         </div>
-      `, true);
+      `, true, true);
     } catch (e) { this.showError(errText(e)); }
   },
 };
@@ -300,18 +413,136 @@ function basename(p) {
   return s.substring(s.lastIndexOf("/") + 1);
 }
 
+// ===== 拖文件夹支持（2026-10-08）=====
+// 上限：拖一个大目录（比如整个游戏目录）时，不设上限会把内存/请求拖死。
+// 超限时报**具体超了多少**，绝不静默失败。
+// 阈值取 10000 文件 / 1 GB：带贴图的插件，其 mpq 里 sprite 上几百个是常态
+// （实测 monsterdisplay 的 mpq 内有 20 个 sprite），对「单个插件包」要留足；
+// 而「整个游戏目录」是几万到几十万文件，仍会被拦下。
+const MAX_DROP_FILES = 10000;
+const MAX_DROP_BYTES = 1024 * 1024 * 1024;   // 1 GB
+
+/**
+ * 同步快照一次 `DataTransfer`。
+ *
+ * ⚠️ `webkitGetAsEntry()` 必须在 drop 事件回调里**同步**调用 —— 事件结束后
+ * `dataTransfer` 会失效，异步再取只会得到 null。所以这里先把目录/文件
+ * **条目对象**取出来，之后再异步读它们的内容。
+ *
+ * 返回 `{itemsPresent, hasEntryApi, entries, files}`。
+ */
+function snapshotDataTransfer(dt) {
+  const out = {itemsPresent: false, hasEntryApi: false, entries: [], files: []};
+  if (!dt) return out;
+  const items = dt.items ? Array.prototype.slice.call(dt.items) : [];
+  out.itemsPresent = items.length > 0;
+  out.hasEntryApi = items.length > 0 &&
+    typeof items[0].webkitGetAsEntry === "function";
+  if (out.hasEntryApi) {
+    for (let k = 0; k < items.length; k++) {
+      if (items[k].kind !== "file") continue;
+      const en = items[k].webkitGetAsEntry();
+      if (en) out.entries.push(en);
+    }
+  }
+  out.files = dt.files ? Array.prototype.slice.call(dt.files) : [];
+  return out;
+}
+
+/** 拖入物的列表「看起来像文件夹」：全是 0 字节且无 MIME 类型。 */
+function looksLikeFolderList(files) {
+  if (!files || !files.length) return false;
+  for (let i = 0; i < files.length; i++) {
+    if (files[i].type || files[i].size) return false;
+  }
+  return true;
+}
+
+/** `readEntries` **一次不一定读完**，必须循环读到返回空数组为止（常见坑）。 */
+function readAllEntries(reader) {
+  return new Promise((resolve, reject) => {
+    const all = [];
+    const next = () => {
+      reader.readEntries((batch) => {
+        if (!batch || !batch.length) { resolve(all); return; }
+        for (let i = 0; i < batch.length; i++) all.push(batch[i]);
+        next();
+      }, (err) => reject(new Error("读取文件夹失败：" + err)));
+    };
+    next();
+  });
+}
+
+/** 取一个文件条目的 File 对象；取不到时 resolve(null)（不抛）。 */
+function readEntryFile(entry) {
+  return new Promise((resolve) => {
+    try { entry.file((f) => resolve(f), () => resolve(null)); }
+    catch (e) { resolve(null); }
+  });
+}
+
+/** 超限时返回可读错误串，未超限返回 null。 */
+function budgetError(budget) {
+  if (budget.files > MAX_DROP_FILES) {
+    return "文件夹太大：已读数 " + budget.files + " 个文件，超过上限 " +
+           MAX_DROP_FILES + " 个。请压缩成 .zip 再拖，或只拖单个插件文件夹。";
+  }
+  if (budget.bytes > MAX_DROP_BYTES) {
+    return "文件夹太大：已读数 " + humanSize(budget.bytes) + "，超过上限 " +
+           humanSize(MAX_DROP_BYTES) + "。请压缩成 .zip 再拖，或只拖单个插件文件夹。";
+  }
+  return null;
+}
+
+/**
+ * 递归读一个条目（文件或目录），把 `{file, path}` 收进 `out`。
+ * `prefix` 是相对路径前缀（如 `monsterdisplay/plugins/`），
+ * 服务端据此重建目录结构。
+ */
+async function walkEntry(entry, prefix, out, budget) {
+  if (!entry) return;
+  if (entry.isFile) {
+    const file = await readEntryFile(entry);
+    if (!file) return;
+    budget.files += 1;
+    budget.bytes += (file.size || 0);
+    const err = budgetError(budget);
+    if (err) throw new Error(err);
+    out.push({file: file, path: prefix + entry.name});
+    return;
+  }
+  if (entry.isDirectory) {
+    const kids = await readAllEntries(entry.createReader());
+    for (let i = 0; i < kids.length; i++) {
+      await walkEntry(kids[i], prefix + entry.name + "/", out, budget);
+    }
+  }
+}
+
+/** 把一组目录/文件条目递归展开成 `[{file, path}]`（相对路径）。 */
+async function collectEntryFiles(entries) {
+  const budget = {files: 0, bytes: 0};
+  const out = [];
+  for (let i = 0; i < entries.length; i++) {
+    await walkEntry(entries[i], "", out, budget);
+  }
+  return out;
+}
+
 window.Import = Import;
 
-// 全局拖拽（在窗口任意位置拖入文件都能导入）
+// 全局拖拽（在窗口任意位置拖入文件 / 文件夹都能导入）
 (function bindGlobalDrop() {
   const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
   ["dragenter", "dragover", "dragleave", "drop"].forEach(ev => {
     window.addEventListener(ev, stop, false);
   });
   window.addEventListener("drop", (e) => {
-    const files = e.dataTransfer && e.dataTransfer.files;
-    if (!files || !files.length) return;
-    Import.open();
-    setTimeout(() => Import.analyzeFiles(Array.from(files)), 60);
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    // ★ 同步快照后再 open()：open() 会重绘弹窗，而条目对象必须现在就取。
+    const snap = snapshotDataTransfer(dt);
+    if (!snap.entries.length && !(snap.files && snap.files.length)) return;
+    Import.handleDrop(snap, true);
   }, false);
 })();

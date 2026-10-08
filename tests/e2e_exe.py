@@ -194,13 +194,93 @@ def main():
     check(pl.get("configured") is True, "[1] 插件目录识别为已配置")
     n_pl = len(pl.get("plugins", []))
     stats = pl.get("stats", {})
-    check(n_pl >= 10, f"[1] 扫描到插件（{n_pl} 个）")
+    # ⚠️ 不能再断言 `n_pl >= 10`（2026-10-06 选项 B 迁移后失效）。
+    # 迁移把插件从 `plugins/` 顶层搬进了 `%APPDATA%` 的库（需求稿第 0.9 节
+    # 的「库本体与使用目录彻底分离」），顶层现在**一个 dll 都没有**。
+    # 照抄旧值就是一条永远红的假失败 —— 而且它会把排查方向错误地引到
+    # 「插件扫描是不是坏了」上，而扫描其实是对的。
+    # 现在断言「列表与统计自洽」：总数 = 列表长度 = 启用 + 禁用。
+    # 这三条与插件有多少个无关，是真正该保证的不变式。
     check(stats.get("total") == n_pl,
           f"[1] stats.total 与列表一致（{stats.get('total')} / {n_pl}）")
     check((stats.get("enabled", 0) + stats.get("disabled", 0)) == n_pl,
           f"[1] 启用+禁用 == 总数（{stats.get('enabled')}+{stats.get('disabled')}）")
-    check(bool(pl.get("extra_files")),
-          f"[1] plugins/ 下的非插件文件被单独列出（{len(pl.get('extra_files') or [])} 个）")
+    # 插件本体在**库里**，这是当前架构下的真东西 —— 打包态必须也能读库。
+    lib = json.loads(get(port, "/api/library?scope=global"))
+    entries = lib.get("entries") or []
+    check(len(entries) >= 1, f"[1] 打包态能读插件库（{len(entries)} 条）")
+    # 库里的条目要带三态与勾选信息（缺了说明打包态漏收了后端模块）
+    check(any(e.get("state") in ("works", "broken", "unknown") for e in entries),
+          "[1] 库条目带三态")
+    # 「非插件文件」在迁移后也可能为 0（plugins/ 是空的）——
+    # 那是**正常的**，不是缺陷。原来用 `bool(...)` 断言它必须非空，
+    # 等于断言「plugins/ 里必须躺着垃圾文件」，毫无道理。
+    # 改成断言字段类型正确（是个列表），不强行要求非空。
+    check(isinstance(pl.get("extra_files"), list),
+          f"[1] extra_files 是列表（{len(pl.get('extra_files') or [])} 个）")
+
+    # ---- 规则模块必须打进包（2026-10-07 新增）----
+    # `configview/rules/*.json` 是**数据文件**，PyInstaller 静态分析看不见
+    # `load_modules()` 用 os.listdir 去读它。漏收的话打包态规则表为空，
+    # 而 api.py「规则表为空就拒绝盲导入」会让「打开文件 / 导入进库」直接报错
+    # —— 而源码态一切正常，**这类「只在打包态炸」的缺陷最难查**。
+    # 所以必须在这里硬断言：库能列出来不等于规则表可用，导入依赖的是后者。
+    lib2 = json.loads(get(port, "/api/library?scope=global"))
+    check(lib2.get("ok") is True, "[1] 库接口自报 ok")
+    # 每条库条目都应带 display_name（A9：两页名字打通）
+    check(all("display_name" in e for e in (lib2.get("entries") or [])),
+          "[1] 库条目带 display_name（A9 两页名字打通）")
+    # ★ 规则表可用性的间接证明：`/api/library/summaries` 不依赖规则表，
+    #   所以要用「导入端点不报规则表空」来证明 —— 传一个必定不存在的路径，
+    #   若规则表为空会先撞上 500「规则表是空的」，存在才会走到「路径不存在」400。
+    # ★ 规则表可用性的间接证明：传一个必定不存在的路径 ——
+    #   若规则表为空会先撞上 500「规则表是空的」，
+    #   规则表正常才会走到「路径不存在」那步 400。
+    body_imp = post_json(port, "/api/library/import",
+                         {"paths": ["Z:\\不存在\\x.dll"]})
+    check("规则表是空的" not in body_imp,
+          f"[1] ★打包态规则表非空（否则导入直接不可用）：{str(body_imp)[:140]}")
+    check("不存在" in body_imp,
+          f"[1] 导入不存在路径 → 如实报「不存在」（证明走到了路径校验）："
+          f"{str(body_imp)[:140]}")
+
+    # ---- C3/C4/C5 的打包态断言（2026-10-07 新增）----
+    # ① C3：日志名解析函数必须打进包且能跑。`datadir_migrate` / `paths`
+    #    是被`api.py` import 的代码，PyInstaller 会自动收 —— 但**函数名在
+    #    onefile 二进制里搜不到**（已压缩），所以只能靠「端点真的能用」证明。
+    #    这里打的是真端点，不是直接调函数（直接调测不出「调用点被删」）。
+    u = json.loads(get(port, "/api/datadir/usage"))
+    check(u.get("ok") is True, "[1] 数据目录占用接口可用")
+    check(u.get("data_dir"), f"[1] 数据目录非空：{str(u.get('data_dir'))[:80]}")
+    check(isinstance(u.get("items"), list),
+          f"[1] 占用明细是列表（{len(u.get('items') or [])} 项）")
+    check(u.get("total_human"),
+          f"[1] ★占用有人看的体积（不能只有字节数）：{u.get('total_human')}")
+    check("0.0 MB" != u.get("total_human"),
+          f"[1] ★非空目录不会显示「0.0 MB」（会骗用户）：{u.get('total_human')}")
+
+    # ② C4：临时文件清理端点在打包态可用
+    tu = json.loads(post_json(port, "/api/tmp/usage", {}))
+    check(isinstance(tu.get("total_bytes"), int),
+          f"[1] 临时文件占用报得出字节数：{str(tu)[:110]}")
+    tc = json.loads(post_json(port, "/api/tmp/clean?older_than_days=0", {}))
+    check(tc.get("ok") is True, f"[1] ★临时文件清理端点可用：{str(tc)[:110]}")
+    check(isinstance(tc.get("freed_bytes"), int),
+          f"[1] 清理回报释放字节数：{str(tc)[:110]}")
+
+    # ③ C5：数据目录迁移的**可行性检查**（dry-run，一个字节都不动）
+    bad = json.loads(post_json(port, "/api/datadir/check", {"path": "Z:\\盘不存在\\x"}))
+    check(bad.get("ok") is False,
+          f"[1] ★迁移检查能识别非法目标（打包态也要能判）：{str(bad)[:130]}")
+    same = json.loads(post_json(port, "/api/datadir/check", {"path": u.get("data_dir")}))
+    check(same.get("ok") is False and"相同" in str(same.get("error", "")),
+          f"[1] ★★迁到当前目录被拒（防自我嵌套）：{str(same)[:130]}")
+
+    # ④ 指针机制：打包态也必须能读到（哪怕是「没自定义」）
+    meta2 = json.loads(get(port, "/api/meta"))
+    check("data_dir_custom" in meta2,
+          f"[1] ★meta 带 data_dir_custom（界面靠它显示当前用哪个）："
+          f"{sorted(meta2.keys())[:8]}")
 
     # ---------- 作用范围（G）：打包态也必须能从旧设置里发现各模组 ----------
     sc = json.loads(get(port, "/api/scopes"))
@@ -395,8 +475,23 @@ def main():
     st_before = st
 
     # 另存为：真实落盘（P1-9）
-    cfg = os.path.join(EXPECTED_ROOT, "config", "ruffneckk-floating-damage.toml")
-    if os.path.isfile(cfg):
+    # ⚠️ 不要写死样本文件名。原先写死 `ruffneckk-floating-damage.toml`，
+    # 2026-10-06 选项 B 迁移后该文件已不在 `config/` 里（实测只剩
+    # d2rloader.toml / debugsettings.json / imgui.ini）→ 这条一直红。
+    # 写死的危害比断言过期更坏：它红着，看着像「另存为坏了」，
+    # 而其实是「样本没了」。改成**动态挑一个真实存在的 .toml**。
+    cfg = ""
+    try:
+        cdir = os.path.join(EXPECTED_ROOT, "config")
+        for name in sorted(os.listdir(cdir)):
+            if name.lower().endswith(".toml"):
+                cand = os.path.join(cdir, name)
+                if os.path.isfile(cand):
+                    cfg = cand
+                    break
+    except OSError:
+        cfg = ""
+    if cfg:
         opened = json.loads(post_json(
             port, "/api/open?path=" + urllib.parse.quote(cfg), {}))
         tid = opened["tab_id"]
@@ -414,7 +509,10 @@ def main():
         except OSError:
             pass
     else:
-        bad(f"[2] 真实配置文件不存在，无法验证另存为：{cfg}")
+        # config/ 里一个 .toml 都没有 = 环境不满足，如实说明是哪台机器、
+        # 哪个目录，不要让读报告的人猜「另存为」是不是坏了。
+        bad(f"[2] {EXPECTED_ROOT}\\config 下没有任何 .toml，"
+            f"无法验证另存为（这是**环境**不满足，不是另存为功能坏了）")
 
     closed1 = stop(proc)
     check(closed1, "[3] 关闭后端口已释放（否则下面的重启验证是假阳性）")

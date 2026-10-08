@@ -13,8 +13,22 @@ sys.path.insert(0, PARENT)
 from fastapi.testclient import TestClient
 from web import api as api_mod
 
-REAL_TOML = r"H:\gamess\D2r3.29777\d2rloader\config\ruffneckk-floating-damage.toml"
-REAL_D2R_ROOT = r"H:\gamess\D2r3.29777\d2rloader"
+# 真实 TOML 语料：放在**仓库内**的固定样本。
+# ⚠️ 2026-10-06：原先硬编码 `H:\gamess\D2r3.29777\d2rloader\config\`，那是用户
+# 真实游戏目录，用户已清空该目录 → 冒烟测试第一个用例就AssertionError，
+# 而且**别人机器上根本跑不了**。测试不得依赖任何用户目录。
+REAL_TOML = os.path.join(HERE, "samples", "ruffneckk-floating-damage.toml")
+assert os.path.isfile(REAL_TOML), (
+    f"缺少真实 TOML 样本：{REAL_TOML}\n"
+    "该文件是解析器往返保真的基准语料，必须随仓库一起提供。")
+# 沙盒游戏根由Sandbox 提供（见 __main__），这里只留名字占位
+REAL_D2R_ROOT = ""
+
+# ★ 免得环境里游戏/loader 恰好在跑导致写操作全被 409 拦下
+#   （实测 2026-10-07：保存被拦 → save 断言失败）。打桩要打在
+#   `which_game_process()` 上 —— 那是 `_running_guard` 真正调的函数。
+api_mod.gameproc.is_game_running = lambda *a, **k: False
+api_mod.gameproc.which_game_process = lambda *a, **k: ""
 
 client = TestClient(api_mod.app)
 passed = 0
@@ -264,9 +278,36 @@ def test_close_tab_409():
         ok("存档后 /close 恢复 200（409 的判定依据确实是 modified）")
 
 
-def test_plugins():
-    # 先设 D2R 根目录
-    client.post("/api/settings", json={"settings": {"d2r_root": REAL_D2R_ROOT}})
+def build_sandbox_game(root):
+    """在沙盒里造一个可用的游戏目录（供 test_plugins / test_validate_root 用）。
+
+    ⚠️ 2026-10-06：原先这两个用例把 `d2r_root` 设成用户真实游戏目录
+    `H:\\gamess\\D2r3.29777\\d2rloader`。用户已清空该目录 →
+    「插件数为 0」断言失败；而在别人机器上该路径根本不存在，同样失败。
+    **测试必须自建游戏目录**，不依赖任何用户路径。
+    """
+    game = os.path.join(root, "game")
+    os.makedirs(os.path.join(game, "d2rloader", "config"), exist_ok=True)
+    os.makedirs(os.path.join(game, "d2rloader", "plugins"), exist_ok=True)
+    for name, data in (("D2RLoader.exe", b"MZ loader"),
+                       ("D2RCore.dll", b"MZ core"),
+                       ("d2rloader.mpq", b"MPQ core")):
+        with open(os.path.join(game, name), "wb") as f:
+            f.write(data)
+    with open(os.path.join(game, "d2rloader", "config", "d2rloader.toml"),
+              "w", encoding="utf-8") as f:
+        f.write("# D2RLoader 设置\n[general]\nlanguage = \"zhCN\"\n")
+    for nm, blob in (("d2rl-charm-inv.dll", b"MZ charm"),
+                     ("d2rl-charm-inv.mpq", b"MPQ charm"),
+                     ("d2rl-mapsense", b"MZ mapsense-disabled")):
+        with open(os.path.join(game, "d2rloader", "plugins", nm), "wb") as f:
+            f.write(blob)
+    return game
+
+
+def test_plugins(game_dir):
+    # 设D2R 根目录（沙盒自建，非用户目录）
+    client.post("/api/settings", json={"settings": {"game_dir": game_dir}})
     r = client.get("/api/plugins")
     assert r.status_code == 200, r.text
     data = r.json()
@@ -285,9 +326,9 @@ def test_settings():
     ok(f"设置获取（engine={s['engine']}）")
 
 
-def test_validate_root():
+def test_validate_root(game_dir):
     r = client.post("/api/settings/validate-root",
-                    params={"root": REAL_D2R_ROOT})
+                    params={"root": game_dir})
     assert r.status_code == 200, r.text
     assert r.json()["ok"] is True, r.text
     r = client.post("/api/settings/validate-root",
@@ -309,18 +350,21 @@ def test_static_index():
 
 if __name__ == "__main__":
     print("=== W1 后端 API 冒烟测试 ===")
-    tab_id = test_open_and_parse()
-    test_update_value(tab_id)
-    test_undo(tab_id)
-    test_add_delete(tab_id)
-    test_writeback(tab_id)
-    test_save_and_bak()
-    test_bak_not_overwritten()
-    test_close_tab_409()
-    test_plugins()
-    test_settings()
-    test_validate_root()
-    test_static_index()
+    with Sandbox() as tmp:
+        # 沙盒自建游戏目录：不依赖任何用户路径（2026-10-06 起）
+        game_dir = build_sandbox_game(tmp)
+        tab_id = test_open_and_parse()
+        test_update_value(tab_id)
+        test_undo(tab_id)          # 必须紧跟 update_value：undo 撤销的是上一步编辑
+        test_add_delete(tab_id)
+        test_writeback(tab_id)
+        test_save_and_bak()
+        test_bak_not_overwritten()
+        test_close_tab_409()
+        test_plugins(game_dir)
+        test_settings()
+        test_validate_root(game_dir)
+        test_static_index()
     # 15 = ok() 的调用次数（不是测试函数个数）：
     # 11（原有）+ 1（.bak 不覆盖）+ 3（/close 的 200/409/存档后 200）
     print(f"\n{passed}/15 passed")

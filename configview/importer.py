@@ -213,9 +213,27 @@ def _classify_member(member):
         return PLUGIN_DIRNAME
     if ext == ".toml":
         return CONFIG_DIRNAME
+    # ★ mpq 内部的 `.json` 是 mpq 数据的一部分（UI 布局本来就是 json），
+    #   不是补丁。见 `_inside_mpq`。
     if ext == ".json":
-        return PATCH_DIRNAME
+        return PLUGIN_DIRNAME if _inside_mpq(member) else PATCH_DIRNAME
     return None
+
+
+def _inside_mpq(member):
+    """这个成员是不是位于某个 `.mpq` 目录里面。
+
+    ★ 2026-10-07 实测修的缺陷：`BUFF显示.zip` 里的
+      `d2rl-buff-panel.mpq/data/global/ui/layouts/buff-panel/BuffHudhd.json`
+      被判成「补丁」。根因：`_classify_member` 拿不到目录线索就按扩展名兜底，
+      而 D2R 的 **UI 布局文件本来就是 `.json`** —— 于是 mpq 里的布局文件
+      全被当成 patches，mpq 本身反而被跳过。
+
+    mpq 目录是**整目录收下**的，它的内部文件不该单独分类 ——
+    它们不是独立的补丁，而是 mpq 数据的一部分。
+    """
+    parts = [p.lower() for p in member.replace("\\", "/").split("/") if p]
+    return any(p.endswith(".mpq") for p in parts[:-1])
 
 
 def _member_kind(member):
@@ -232,6 +250,9 @@ def _member_kind(member):
         return "metadata", False
     if base in _DOC_NAMES or base.startswith("readme") or base.startswith("license"):
         return "doc", False
+    # ★ mpq 内部的文件不是独立补丁（见 `_inside_mpq` 的说明）。
+    if _inside_mpq(member):
+        return "plugin", True
 
     target = _classify_member(member)
     if target == PLUGIN_DIRNAME or ext == ".dll":

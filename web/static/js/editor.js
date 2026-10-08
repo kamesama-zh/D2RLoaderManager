@@ -8,6 +8,7 @@ const COLOR_PALETTE = [
 const Editor = {
   currentData: null,
   searchFilter: "",
+  fileFilter: "",       // 左侧**文件列表**的搜索词（与 searchFilter 是两回事）
   ws: null,
   translateFailed: false,   // 引擎故障时只提示一次，避免刷屏
   dirtyArrays: new Set(),   // 已改动未落库的数组行索引
@@ -46,7 +47,17 @@ const Editor = {
       return;
     }
 
-    page.innerHTML = `
+    // ★ B7（2026-10-07）：**不整页覆盖**。
+    //   旧写法是 `page.innerHTML = <编辑区全部内容>` —— 一打开配置就把
+    //   文件列表整个顶掉，再也回不来（用户反馈的现象）。现在：
+    //   ① 先确保 shell 在（工具栏 + 左侧列表 + 右侧容器）；
+    //   ② 编辑区内容只写进**右侧容器**，左侧列表不动。
+    this._curFilePath = tabData.path || tabData.name || "";
+    if (!page.querySelector(".editor-split")) this.renderShell();
+    const main = document.getElementById("editor-main");
+    if (!main) { this.renderShell(); }
+    const host = document.getElementById("editor-main") || main;
+    host.innerHTML = `
       <div class="toolbar">
         <div class="search-box">
           <span>🔍</span>
@@ -71,22 +82,46 @@ const Editor = {
       <div class="scroll-area" id="editor-scroll"></div>
     `;
 
+    // ★ B7（2026-10-07）：编辑区内容只写进**右侧**容器，左侧文件列表由
+    //   `renderShell()` 常驻。切配置时列表不动 —— 这样"打开一个配置"
+    //   不再等于"吃掉整个页面"，文件列表一直都在，还能点别的配置。
+    this._curFilePath = tabData.path || tabData.name || "";
+    // 列表重画一次只为更新高亮（内容不变，只多一个 active 类）。
+    // 走 `renderTree()`：它按 id 找容器，且**保留当前搜索词**——
+    // 直接 `innerHTML` 整个侧栏会把用户刚打的字冲掉。
+    this.renderTree();
     this.renderGroups(data);
     this.bindToolbar();
+    // H6g：段名按需翻译。**不 await** —— 首屏先按原名画出来（`renderGroups`
+    // 已经跑完了），译文回来后它自己 `rerender()`。await 就会让用户干等引擎。
+    this.translateSectionsOnDemand(tabData.tab_id);
   },
 
   /** 配置编辑页的空态：直接列出当前范围内的可编辑文件（G3），
    *  不再只提示「去插件列表点配置」。 */
-  async loadTree() {
+  async loadTree(force) {
     const page = document.getElementById("page-editor");
-    if (!page || (App.currentTab && this.currentData && this.currentData.data)) return;
-    const tab = App.tabs.get(App.currentTab);
-    if (tab) return;
+    if (!page) return;
+    // ⚠️ B7（2026-10-07）：这里**不再因为「已经打开过配置」就 return**。
+    //   旧代码第 82 行 `if (App.currentTab && this.currentData && ...) return;`
+    //   的本意是「别打断正在编辑的内容」，但实际效果是**打开一个配置后
+    //   文件列表就再也回不来了**（用户 2026-10-07 反馈的现象）。
+    //   现在改成：文件列表**常驻左侧**，切配置只换右边内容。
+    //   `force=true`（点刷新）时才重新读后端；否则复用已读到的 `this._tree`。
+    if (!force && this._tree && this._tree.length
+        && !this._scanning) {
+      this.renderShell();
+      return;
+    }
+    // 正在读，且已有列表 → 不重复请求（避免切页时反复打后端）
+    if (this._scanning && this._tree && this._tree.length) return;
     page.innerHTML = `
       <div class="loading-state"><div class="spinner"></div>
         <div class="title">正在读取配置文件列表…</div></div>`;
     let d = null;
+    this._scanning = true;
     try { d = await API.files(scopeQuery()); } catch (e) {}
+    this._scanning = false;
     if (!d || !d.configured) {
       page.innerHTML = `
         <div class="empty-state">
@@ -98,35 +133,372 @@ const Editor = {
       return;
     }
     const sc = d.scope || {};
-    const list = d.files || [];
     // H1：文件清单存进模块属性，内联事件只传下标（路径绝不进 onclick）
-    this._tree = list;
-    const row = (f, i) => `<div class="file-row" onclick="Editor.openFromTreeByIndex(${i})">
+    this._tree = d.files || [];
+    this._scopeLabel = sc.label || "-";
+    this.renderShell();
+  },
+
+  /** B7：整页骨架 = 工具栏 + 左侧文件列表（常驻）+ 右侧内容。
+   *  切配置时只换 `this._rightHtml`（右侧），左侧列表不动。 */
+  renderShell() {
+    const page = document.getElementById("page-editor");
+    if (!page) return;
+    // ★ H4（2026-10-08）：整页重建会把 `#editor-file-list` 换成新节点 →
+    //   它的 `scrollTop` 归零（"点一个配置，左边列表跳回顶部"）。
+    //   重建前先记住位置，重建后还原。本项目记忆里的老问题「别整体重建
+    //   滚动容器」，这里重建不可避免（要保证骨架在），所以显式保滚动。
+    const prevBox = document.getElementById("editor-file-list");
+    const prevTop = prevBox ? prevBox.scrollTop : 0;
+    // A（2026-10-08）：左侧栏宽度从**本地**读回（默认 300，钳制 200–600）。
+    // 宽度只写在 `--eside-w` 上，由 CSS 用它设 flex-basis/max-width（见 style.css）。
+    const sideW = this.readSideWidth();
+    page.innerHTML = `
+      ${this.toolbarHtml()}
+      <div class="editor-split">
+        <div class="editor-side" id="editor-side" style="--eside-w:${sideW}px">
+          <div class="file-list-title">${esc2(this._scopeLabel || "-")} 下共
+            ${(this._tree || []).length} 个可编辑文件</div>
+          ${this.fileSearchHtml()}
+          <div class="scroll-area" id="editor-file-list">${this.treeRowsHtml()}</div>
+        </div>
+        <div class="editor-resizer" id="editor-resizer" role="separator"
+             aria-orientation="vertical" title="拖动调整文件列表宽度"></div>
+        <div class="editor-main" id="editor-main">${this._rightHtml || ""}</div>
+      </div>`;
+    this.bindFileSearch();
+    this.bindResizer();
+    const box = document.getElementById("editor-file-list");
+    if (box) box.scrollTop = prevTop;   // H4：还原滚动位置
+  },
+
+  // ---- A（2026-10-08）：左侧栏可拖宽 + 本地记忆 ----
+  // 只做**右边缘**（列表与编辑区之间的那条分界）：拖它 = 调整列表宽度，
+  // 语义明确。列表的**左边缘**是面板与页面留白之间的外边，拖它没有可调目标
+  // （左边没有别的东西可伸缩），所以不做，也没有横向拖拽条。
+  SIDE_W_KEY: "d2rl.editorSideWidth",
+  SIDE_W_MIN: 200,
+  SIDE_W_MAX: 600,
+
+  /** 读回记忆宽度：非法/缺失 → 默认 300，并**钳制**到 [MIN, MAX]。 */
+  readSideWidth() {
+    let v = 0;
+    try { v = parseInt(localStorage.getItem(this.SIDE_W_KEY), 10); } catch (e) {}
+    if (!v) v = 300;
+    return Math.max(this.SIDE_W_MIN, Math.min(this.SIDE_W_MAX, v));
+  },
+
+  /** 记到本地（下一句就重开也保得住）。 */
+  saveSideWidth(w) {
+    try { localStorage.setItem(this.SIDE_W_KEY, String(w)); } catch (e) {}
+  },
+
+  /** 绑右边缘拖拽。**每次 renderShell 都要重绑**（整页 innerHTML 被换掉了）。
+   *
+   *  约束：
+   *    ① 拖拽条是 `.file-row` **之外的独立元素** → 不会触发 `openFromTreeByIndex`；
+   *    ② 拖动期间给 `<body>` 加 `.editor-resizing`（`user-select:none`）→ 不选文本；
+   *    ③ 宽度**钳制**在 [SIDE_W_MIN, SIDE_W_MAX]，拖不出范围；
+   *    ④ ★兜底：`pointerup` 万一没送达（拖出窗口/切走再松手）也要解绑 + 摘掉
+   *       `.editor-resizing`，否则残留的 `user-select:none` 会让整页选不中文字，
+   *       用户会以为「卡住了」。所以 `pointercancel`（触控/触笔被系统取消）与
+   *       窗口 `blur`（拖出窗口后失焦）都走同一个 `onUp`。
+   */
+  bindResizer() {
+    const rz = document.getElementById("editor-resizer");
+    const side = document.getElementById("editor-side");
+    if (!rz || !side) return;
+    const clamp = (w) => Math.max(this.SIDE_W_MIN,
+                                  Math.min(this.SIDE_W_MAX, w));
+    const onMove = (ev) => {
+      const w = ev.clientX - side.getBoundingClientRect().left;
+      side.style.setProperty("--eside-w", clamp(w) + "px");
+    };
+    // 收尾：解绑**所有**监听 + 摘掉 .editor-resizing + 记忆宽度。
+    // 幂等：pointerup/pointercancel/blur 可能都触发，重复调用无害。
+    const onUp = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
+      document.body.classList.remove("editor-resizing");
+      const w = parseFloat(side.style.getPropertyValue("--eside-w"));
+      this.saveSideWidth(Math.round(isNaN(w) ? this.readSideWidth() : w));
+    };
+    rz.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      document.body.classList.add("editor-resizing");
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+      document.addEventListener("pointercancel", onUp);   // 触控/触笔被系统取消
+      window.addEventListener("blur", onUp);               // 拖出窗口后失焦 → 兜底
+    });
+  },
+
+  /**
+   * 左侧文件列表上方的搜索框（用户 2026-10-08 反馈「配置编辑页没有搜索框」）。
+   *
+   * 参照插件库页 `library.js` 的 `lib-search` 写法（同款 `.search-box` 结构），
+   * **输入即过滤**。搜索无结果时显示「没有匹配的文件」而不是空白 ——
+   * 空白看起来像页面坏了。
+   *
+   * ⚠️ 这段说明写在模板字符串**外面**：反引号里的 `//` 只是普通字符，
+   * 会被整段当正文渲染到页面上（本项目已犯过两次，用户两次截图反馈）。
+   */
+  fileSearchHtml() {
+    return `
+      <div class="file-search-row">
+        <div class="search-box file-search">
+          <span>🔍</span>
+          <input type="text" id="editor-file-search" autocomplete="off"
+                 placeholder="搜索配置文件..."
+                 value="${esc2(this.fileFilter)}">
+        </div>
+        <button class="btn sm" id="btn-translate-names"
+                title="把当前列表里还没翻译的配置名翻成中文（只翻点得着的、缓存里没有的那些）"
+                onclick="Editor.translateNames()">🌐 翻译文件名</button>
+      </div>`;
+  },
+
+  /** 绑文件列表搜索框。**每次 renderShell 都要重绑**（整页 innerHTML 被换掉了）。 */
+  bindFileSearch() {
+    const inp = document.getElementById("editor-file-search");
+    if (!inp) return;
+    inp.addEventListener("input", () => {
+      this.fileFilter = inp.value;
+      this.renderTree();
+    });
+  },
+
+  // ---- H6g：按需翻译（点一下才翻） ----
+
+  /** 配置文件名的**翻译输入**：去扩展名（`os.path.splitext(name)[0]`）。
+   *
+   *  ⚠️ 必须与后端 `_cached_name_tr` 的输入**逐字符一致** ——
+   *    `name_tr` 读缓存用的就是这个去扩展名的名字。带扩展名去翻，
+   *    写进缓存的键和读的键就是两个，界面上还是英文名，
+   *    看着像"点了没反应"。这是同一个坑，别在两边各写一种算法。
+   */
+  nameStem(name) {
+    const s = String(name == null ? "" : name);
+    const i = s.lastIndexOf(".");
+    // i > 0：`.gitignore` 这种点开头的没有扩展名（与 Python splitext 一致）
+    return i > 0 ? s.slice(0, i) : s;
+  },
+
+  /** 要翻哪些名字：**当前列表可见的**（受搜索框过滤）**且缓存里还没有的**。
+   *
+   *  返回去重后的去扩展名清单。为什么只翻可见的：用户搜索框打了一半，
+   *  意图是"翻我眼前这几项"，替他翻全部 101 个既慢又可能挨翻译额度。
+   *  为什么跳过已有缓存的：那是别人已经翻好的（同一个 `name_tr` 键），
+   *  再翻一遍是白等引擎。
+   */
+  namesNeedingTranslation() {
+    const seen = new Set();
+    const out = [];
+    for (const f of this.filterFiles(this.fileFilter)) {
+      if (String(f.name_tr || "").trim()) continue;   // 已有 → 不用翻
+      const stem = this.nameStem(f.name);
+      if (!stem || seen.has(stem)) continue;
+      seen.add(stem);
+      out.push(stem);
+    }
+    return out;
+  },
+
+  /** 「翻译文件名」按钮。翻**当前列表可见 + 缓存里没有**的那些。
+   *
+   *  翻完**重读文件清单**（`loadTree(true)`）而不是就地改 `this._tree`：
+   *  后端已经把译文写进缓存，重读一次就带回了 `name_tr`，
+   *  口径只有后端一处说了算 —— 前端自己拼一遍译文迟早与后端漂移。
+   */
+  async translateNames() {
+    const btn = document.getElementById("btn-translate-names");
+    const names = this.namesNeedingTranslation();
+    if (!names.length) {
+      // 不 disable：按钮还得能点，用户搜别的词再回来翻
+      toast("这些名字都已有翻译", "ok");
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "翻译中…"; }
+    try {
+      const r = await API.translateNames(names);
+      if (!r || r.ok === false) {
+        // 失败**不阻断**：照常显示原名，只是没中文。措辞沿用插件库页
+        // 「翻译摘要」的既有说法（用户已经见过这句）。
+        toast("翻译引擎未配置或不可达", "error");
+        return;
+      }
+      await this.loadTree(true);
+      toast("已翻译 " + (r.translated || 0) + " 个", "ok");
+    } catch (e) {
+      toast("翻译引擎未配置或不可达", "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🌐 翻译文件名"; }
+    }
+  },
+
+  /** 段名的**翻译输入**：去掉 TOML 的方括号（`[a.b]` → `a.b`）。
+   *  与后端 `/api/tab` 里填 `section_tr` 时的算法一致（同一把尺子）。 */
+  sectionStem(section) {
+    const s = String(section == null ? "" : section).trim();
+    if (s.length >= 2 && s[0] === "[" && s[s.length - 1] === "]") {
+      return s.slice(1, -1);
+    }
+    return s;
+  },
+
+  /** 打开某个配置时，**这个文件的段名**若还没缓存，就翻它（一次调用全翻）。
+   *
+   *  为什么不能并进「翻译文件名」按钮：段名在**文件内容里**，要拿到它就得
+   *  打开那个文件 —— 101 个文件就是 101 次读取。所以改成"打开哪份配置、
+   *  才翻哪份配置的段名"（通常 1–10 段，一次 `translate_batch` 搞定）。
+   *
+   *  三条护栏：
+   *  ① **不阻塞渲染** —— 先按原样渲染（`renderGroups` 已经画完了），
+   *     译文回来再 `rerender()` 一次，用户不用等。
+   *  ② **缓存命中就跳过** —— 逐段看 `section_tr`，只有空的才送翻。
+   *  ③ **同一文件不重复翻** —— 三态标记（见下），**只在内存**、不写盘。
+   *
+   *  ★ ③ 为什么是**三态**而不是一个"试过了"：
+   *    「避免重复请求」是**体验**问题，「配好了引擎却不生效」是**信任**问题 ——
+   *    后者严重得多。设想：引擎没配时打开某配置，翻译失败。若此时把它
+   *    永久标记成"试过了"，用户后来配好引擎，这个文件**永远不会补翻**，
+   *    而他看到的现象是"我明明配好了，为什么还是不翻译" → 会被当成功能坏了。
+   *    所以**只有成功才进 `_tried`**；失败只从 `_flying` 撤走，
+   *    下次切回这个文件**允许重试**（引擎配好了就会真的翻出来）。
+   */
+  async translateSectionsOnDemand(tabId) {
+    const data = this.currentData && this.currentData.data;
+    if (!tabId || !data || !data.groups || !data.groups.length) return;
+    // 两个 Set 都纯内存、不写盘：写盘会把「这次会话翻过什么」变成跨会话状态，
+    // 用户清过缓存后界面还留着旧译名，反而更怪。
+    if (!this._secFlying) this._secFlying = new Set();   // 请求在飞
+    if (!this._secTried) this._secTried = new Set();     // 成功过
+    if (this._secTried.has(tabId)) return;      // ③ 成功过 → 不再请求
+    if (this._secFlying.has(tabId)) return;     // ③ 正在翻 → 别重复发
+
+    const pending = [];
+    const seen = new Set();
+    for (const g of data.groups) {
+      if (String(g.section_tr || "").trim()) continue;   // ② 已有 → 跳过
+      const stem = this.sectionStem(g.section);
+      if (!stem || seen.has(stem)) continue;
+      seen.add(stem);
+      pending.push(stem);
+    }
+    if (!pending.length) return;               // 全都有译文，连请求都不发
+
+    // 标记「在飞」要**在 await 之前**：请求还没回来时用户切走再切回来，
+    // 不该再发一次（那会把同一个请求变成两个）。
+    this._secFlying.add(tabId);
+    const isCurrent = () => this.currentData
+      && this.currentData.data === data;       // 等的过程中可能已切到别的文件
+    try {
+      const r = await API.translateNames(pending);
+      if (r && r.ok !== false) {
+        this._secTried.add(tabId);             // ★ 只有成功才进「试过」
+      }
+      this._secFlying.delete(tabId);
+      if (!r || r.ok === false) return;        // 失败不阻断：原样显示即可
+      if (!isCurrent()) return;                // 已切走 → 别把译文写错文件
+      const map = r.names_tr || {};
+      let hit = 0;
+      for (const g of data.groups) {
+        const t = map[this.sectionStem(g.section)];
+        // 只填空的：这段可能在我们等的时候被别的路径填上了，别覆盖
+        if (t && !String(g.section_tr || "").trim()) { g.section_tr = t; hit++; }
+      }
+      if (hit) this.rerender();                // 译文回来了才重画
+    } catch (e) {
+      // 失败：**不进 _tried**（下次切回允许重试，见上面 ③ 的说明），
+      // 只从「在飞」里撤掉 —— 否则这个 key 会永远卡在"正在翻"，
+      // 之后真的想重试也发不出去。
+      this._secFlying.delete(tabId);
+      // 失败不阻断：段名继续显示原文，不弹错误框（用户没点按钮，
+      // 凭空弹个红条只会吓人）。真要翻可以点工具栏「翻译全部」。
+    }
+  },
+
+  /** 只重画左侧文件列表 —— 不动输入框（否则打字时焦点丢失）。
+   *
+   *  ★ H4（2026-10-08）：`innerHTML` 整体替换会把滚动容器滚回顶部。
+   *    「点一个配置」会走到这里（只为更新 active 高亮），若不复位滚动位置，
+   *    列表稍长时用户就看不到自己刚点的是哪一个。所以替换前后保 `scrollTop`。
+   */
+  renderTree() {
+    const box = document.getElementById("editor-file-list");
+    if (!box) return;
+    const top = box.scrollTop;          // 重建前记住
+    box.innerHTML = this.treeRowsHtml();
+    box.scrollTop = top;                // 重建后还原
+  },
+
+  /**
+   * 按搜索词过滤文件清单。**纯函数**：`kw` 空/空白时**原样返回全部**
+   * （不是返回空数组），搜不到时返回空数组 —— 由调用方决定显示「无匹配」。
+   *
+   * 匹配范围：文件名 + 作用范围标签 + 类别（配置/补丁），
+   * 与插件库页 `Library.filtered()` 的做法一致（都匹配多个字段而非只匹配名字）。
+   */
+  filterFiles(kw) {
+    const list = this._tree || [];
+    const k = (kw || "").trim().toLowerCase();
+    if (!k) return list;
+    return list.filter(f => [f.name, f.scope_label, f.kind, f.path]
+      .map(x => String(x || ""))
+      .join(" ")
+      .toLowerCase()
+      .includes(k));
+  },
+
+  toolbarHtml() {
+    // ⚠️ 顺序必须与插件管理 / 插件库两页**一致**（2026-10-07 统一三页工具条）：
+    //   [搜索] → 主操作(primary) → 全部启用 → 全部关闭 → 打开当前文件夹
+    //   → 刷新 → [各页次要] → spacer → 范围 chip
+    // 本页没有批量按钮与搜索框（搜索在左侧文件列表上方），所以是
+    //   主操作 → 打开当前文件夹 → 刷新 → spacer → 范围 chip
+    // ★ 范围 chip 原在**最左边**，另两页在**最右边** —— 位置统一到右边。
+    return `
+      <div class="toolbar">
+        <button class="btn primary" onclick="openFileViaPicker()">打开其它文件…</button>
+        <button class="btn" id="btn-open-folder-config" onclick="Editor.openFolder()">打开当前文件夹</button>
+        <button class="btn" onclick="Editor.loadTree(true)">刷新</button>
+        <div class="spacer"></div>
+        <span class="scope-chip">范围：${esc2(this._scopeLabel || "-")}</span>
+      </div>`;
+  },
+
+  treeRowsHtml() {
+    const all = this._tree || [];
+    const cur = this.currentData || {};
+    const curPath = cur.path || (this._curFilePath || "");
+    const row = (f) => {
+      const on = curPath && (f.path === curPath || f.name === curPath);
+      // H1：内联事件只传**原始清单里的下标** —— 过滤后 list 是子集，
+      // 直接用过滤后的下标会打开另一个文件（路径绝不进 onclick）。
+      const i = all.indexOf(f);
+      // H6f：配置名显示**译文**（后端给的缓存内译名 `name_tr`）；
+      //   **未命中回退原名**、绝不显示空白/undefined；真实文件名进 `title`。
+      const disp = (f.name_tr && String(f.name_tr).trim()) ? f.name_tr : f.name;
+      return `<div class="file-row${on ? " active" : ""}"
+        onclick="Editor.openFromTreeByIndex(${i})">
         <span class="kind ${f.kind === "patch" ? "patch" : "config"}">
           ${f.kind === "patch" ? "补丁" : "配置"}</span>
-        <span class="fname">${esc2(f.name)}</span>
+        <span class="fname" title="${esc2(f.name)}">${esc2(disp)}</span>
         <span class="scope-tag" title="${esc2(f.scope_label || "")}">${esc2(f.scope_label || "")}</span>
       </div>`;
-    page.innerHTML = `
-      <div class="toolbar">
-        <span class="scope-chip">范围：${esc2(sc.label || "-")}</span>
-        <div class="spacer"></div>
-        <button class="btn" id="btn-open-folder-config" onclick="Editor.openFolder()">打开当前文件夹</button>
-        <button class="btn" onclick="Editor.loadTree()">刷新</button>
-        <button class="btn primary" onclick="openFileViaPicker()">打开其它文件…</button>
-      </div>
-      <div class="scroll-area">
-        <div class="file-list">
-          <div class="file-list-title">${esc2(sc.label || "")} 下共 ${list.length} 个可编辑文件</div>
-          ${list.map((f, i) => row(f, i)).join("") || '<div class="empty-state"><div class="title">该范围下没有可编辑配置</div></div>'}
-        </div>
-        <div class="notice">
-          <div class="notice-title">提示</div>
-          <div class="notice-body">切换左上角的「作用范围」可以查看其它模组的配置；
-            全局范围的 <code>d2rloader.toml</code> 是 loader 自身设置，
-            模组的同名文件在该模组激活时**覆盖**全局。</div>
-        </div>
-      </div>`;
+    };
+    const list = this.filterFiles(this.fileFilter);
+    if (!list.length) {
+      // 搜不到 ≠ 没有文件。这两种空态必须分开说，否则用户会以为
+      // 「这个范围一个配置都没有」而跑去改设置。
+      return all.length
+        ? `<div class="empty-state"><div class="title">没有匹配的文件</div>
+             <div class="desc">当前筛选「${esc2(this.fileFilter)}」没有命中任何配置</div></div>`
+        : '<div class="empty-state"><div class="title">该范围下没有可编辑配置</div></div>';
+    }
+    return list.map(row).join("");
   },
 
   /** H1：按下标从文件清单取真实路径打开（路径不进内联事件属性）。 */
@@ -169,10 +541,14 @@ const Editor = {
       if (search && entries.length === 0) continue;
 
       const sectionName = group.section || "(无分组)";
+      // H6f：分组头名字显示**译文**（后端给的缓存内译名 `section_tr`，口径同配置名）；
+      //   未命中回退原名；原名进 `title`（esc2 转义双引号，属性安全）。
+      const secDisp = (group.section_tr && String(group.section_tr).trim())
+        ? group.section_tr : sectionName;
       html += `<div class="group-section" data-group="${sectionName}">`;
       html += `<div class="group-header" onclick="Editor.toggleGroup(this)">
         <span class="arrow">▼</span>
-        <span>${sectionName}</span>
+        <span title="${esc2(sectionName)}">${esc2(secDisp)}</span>
         <span class="count">${entries.length} 项</span>
       </div>`;
       html += `<div class="group-entries">`;

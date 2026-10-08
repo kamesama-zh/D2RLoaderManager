@@ -102,6 +102,31 @@ class NativeApi:
             return []
         return list(res) if isinstance(res, (list, tuple)) else [res]
 
+    def pick_plugin_package(self):
+        """选择一个插件**包**（文件夹或 zip），返回路径。
+
+        为什么要有这个（A12）：真实的插件包是**整个文件夹**
+        （dll + mpq 目录 + README + 配置），只让用户逐个勾文件既费劲又
+        容易漏。原生对话框的 `FOLDER_DIALOG` 能选目录，选不上的用户
+        可以用「＋ 导入进库」走 zip/多选。
+
+        返回 `{kind, path}`；`kind` 为 `folder` / `file` / ""（取消）。
+        """
+        import webview
+        res = self._dialog(webview.FOLDER_DIALOG)
+        if res:
+            p = res[0] if isinstance(res, (list, tuple)) else res
+            return {"kind": "folder", "path": p}
+        # 文件夹对话框被取消时，再给一次选 zip 的机会（Windows 的
+        # FOLDER_DIALOG 不能选文件，所以单独走OPEN_DIALOG）
+        res2 = self._dialog(
+            webview.OPEN_DIALOG, allow_multiple=False,
+            file_types=("插件包 (*.zip)", "所有文件 (*.*)"))
+        if not res2:
+            return {"kind": "", "path": ""}
+        p2 = res2[0] if isinstance(res2, (list, tuple)) else res2
+        return {"kind": "file", "path": p2}
+
     def pick_save_path(self, default_name=""):
         """另存为：返回目标文件绝对路径或 None。"""
         import webview

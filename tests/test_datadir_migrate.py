@@ -1,0 +1,256 @@
+# -*- coding: utf-8 -*-
+"""C5：数据目录迁移（复制 → 校验 → 写指针 → 旧目录改名保留）。
+
+## 为什么这些断言这么严
+
+迁移 1.1 GB 数据，**写错一次就是用户丢档案**。所以每一步都要单独断言：
+
+- 不可逆动作（旧目录）必须是**改名保留**，不是删除
+- 校验不过时**不许写指针** —— 否则下次启动就找不到数据了
+- 目标非法（盘符根 / 自己 / 子目录）必须在**动任何文件前**就拦住
+
+## 护栏自验证
+
+第 7 段用 monkeypatch 把复制数量改少，验证**校验真的会挡住**并拒写指针。
+"""
+import io
+import os
+import shutil
+import sys
+import tempfile
+import atexit
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from configview import datadir_migrate as dm    # noqa: E402
+from configview import paths                     # noqa: E402
+
+_results = []
+
+
+def check(name, cond, detail=""):
+    _results.append((name, bool(cond), detail))
+
+
+TMP = tempfile.mkdtemp(prefix="c5_")
+atexit.register(shutil.rmtree, TMP, True)
+
+# 让指针写在沙盒里，不碰真实数据目录
+SANDBOX_DEFAULT = os.path.join(TMP, "default")
+os.makedirs(SANDBOX_DEFAULT)
+_real_default = paths.default_data_dir
+paths.default_data_dir = lambda: SANDBOX_DEFAULT
+dm.paths = paths
+
+
+def build_datadir(root, n_ver=2):
+    """造一个像样的数据目录。"""
+    os.makedirs(root, exist_ok=True)
+    for i in range(n_ver):
+        d = os.path.join(root, "versions", "v%d" % i, "d2rloader")
+        os.makedirs(d)
+        with io.open(os.path.join(d, "d2rloader.toml"), "w", encoding="utf-8") as f:
+            f.write("x = %d\n" % i)
+    os.makedirs(os.path.join(root, "snapshots"))
+    with io.open(os.path.join(root, "snapshots", "s1.json"), "w", encoding="utf-8") as f:
+        f.write("{}")
+    os.makedirs(os.path.join(root, "backups"))
+    with io.open(os.path.join(root, "backups", "b.zip"), "wb") as f:
+        f.write(b"z" * 500)
+    os.makedirs(os.path.join(root, "plugin-library", "pkgs", "plug-a"))
+    with io.open(os.path.join(root, "plugin-library", "pkgs", "plug-a", "p.dll"),
+                 "wb") as f:
+        f.write(b"MZ" + b"\0" * 300)
+    with io.open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
+        f.write('{"game_dir": "H:/x"}')
+    # 垃圾：不该被搬
+    os.makedirs(os.path.join(root, ".tmp_upload"))
+    with io.open(os.path.join(root, ".tmp_upload", "junk.dll"), "wb") as f:
+        f.write(b"j" * 200)
+    return root
+
+
+# =============== 1. 目标校验：非法目标必须被拦住 ===============
+SRC = build_datadir(os.path.join(TMP, "src"))
+
+ok, p = dm.check_target(SRC, "")
+check("[C5] 空路径被拒", not ok, str(p))
+ok, p = dm.check_target(SRC, "相对\\路径")
+check("[C5] 相对路径被拒", not ok, str(p))
+ok, p = dm.check_target(SRC, SRC)
+check("[C5] ★与当前目录相同被拒", not ok, str(p))
+# ⚠️ 这几条断言必须**同时检查拒绝原因**。
+#   只断言 `ok == False` 的话，「因为别的原因被拒」也算过 ——
+#   自验证时把盘符根那行改成 `if False:`（其实拦不住了），
+#   这条断言**依然绿**，因为它被「父目录不存在」那条规则拦住了。
+#   拒绝类断言一律要问「凭什么拒」。
+ok, p = dm.check_target(SRC, os.path.join(SRC, "versions"))
+check("[C5] ★迁到自己的子目录被拒（会自我嵌套）",
+      (not ok) and any("子目录" in x for x in p), str(p))
+ok, p = dm.check_target(SRC, os.path.join(SRC, "..", ".."))
+check("[C5] 迁到自己的父目录被拒",
+      (not ok) and any("父目录" in x or "子目录" in x for x in p), str(p))
+ok, p = dm.check_target(SRC, "H:\\")
+check("[C5] ★盘符根被拒（会把文件铺满根目录）",
+      (not ok) and any("盘符根" in x for x in p), str(p))
+# 无尾反斜杠的盘符根也是根
+ok, p = dm.check_target(SRC, "H:")
+check("[C5] ★无尾斜杠的盘符根也被拒",
+      (not ok) and any("盘符根" in x for x in p), str(p))
+# 盘符根下的**具体文件夹**应该放行（不是把整个 H:\ 都禁了）。
+# 父目录必须真实存在 —— 用沙盒里造出来的父目录，不能写死本机没有的路径
+# （第一版写 `H:\Games\D2RData`，本机没 H:\Games，于是被「上级目录不存在」
+#  拦掉，断言红了 —— 那是测试自己的路径假设错，不是实现的错）。
+_deep_parent = os.path.join(TMP, "Games")
+os.makedirs(_deep_parent, exist_ok=True)
+ok, p = dm.check_target(SRC, os.path.join(_deep_parent, "D2RData"))
+check("[C5] ★盘下的具体文件夹放行（不能连合法路径一起禁）",
+      ok, str(p))
+ok, p = dm.check_target(SRC, os.path.join(TMP, "..", "ok_target"))
+check("[C5] 正常目标通过（父目录存在）", ok, str(p))
+ok, p = dm.check_target(SRC, os.path.join(TMP, "no_such_parent", "x"))
+check("[C5] ★父目录不存在时会被指出来（写错路径的常见原因）",
+      (not ok) and any("上级目录不存在" in x for x in p), str(p))
+
+# =============== 2. dry-run：一个字节都不动 ===============
+DST = os.path.join(TMP, "dst1")
+r = dm.migrate_data_dir(SRC, DST, dry_run=True)
+check("[C5] dry-run 标记正确", r.get("dry_run") is True, str(r)[:80])
+check("[C5] ★dry-run 没建目标目录", not os.path.exists(DST))
+check("[C5] ★dry-run 没写指针", paths.read_pointer() is None)
+check("[C5] dry-run 列出了要搬的项", r["total_files"] > 0, str(r.get("total_files")))
+names = [p["name"] for p in r["plan"]]
+check("[C5] dry-run 包含 versions/snapshots/backups/plugin-library",
+      all(n in names for n in ("versions", "snapshots", "backups",
+                               "plugin-library")), str(names))
+check("[C5] ★dry-run 排除了 .tmp_upload（纯垃圾不搬）",
+      ".tmp_upload" not in names, str(names))
+
+# =============== 3. 真实迁移 ===============
+r = dm.migrate_data_dir(SRC, DST)
+check("[C5] 迁移返回 ok", r["ok"], str(r)[:200])
+check("[C5] ★校验通过标记为真", r["verified"] is True)
+check("[C5] 文件都搬了", set(r["moved"]) >= {"versions", "snapshots",
+                                            "backups", "plugin-library",
+                                            "settings.json"},
+      str(r["moved"]))
+check("[C5] ★新目录里档案真的在",
+      os.path.isfile(os.path.join(DST, "versions", "v0", "d2rloader",
+                                  "d2rloader.toml")))
+check("[C5] ★新目录里插件库本体真的在",
+      os.path.isfile(os.path.join(DST, "plugin-library", "pkgs", "plug-a",
+                                  "p.dll")))
+check("[C5] ★垃圾目录没被搬过去",
+      not os.path.exists(os.path.join(DST, ".tmp_upload")))
+check("[C5] ★指针写成了新路径",
+      paths.read_pointer() and os.path.normcase(paths.read_pointer())
+      == os.path.normcase(DST), str(paths.read_pointer()))
+check("[C5] ★旧目录被改名保留（不是删除）",
+      bool(r["old_kept"]) and os.path.isdir(r["old_kept"]), str(r.get("old_kept")))
+check("[C5] ★旧目录改成了 *.migrated-* 名字",
+      ".migrated-" in (r["old_kept"] or ""), r.get("old_kept"))
+check("[C5] ★旧目录里内容仍完整（可回滚）",
+      os.path.isfile(os.path.join(r["old_kept"], "versions", "v1", "d2rloader",
+                                  "d2rloader.toml")))
+check("[C5] 迁移带字节数报告", r["total_bytes"] > 0, str(r.get("total_bytes")))
+check("[C5] ★小数据量也报得出人看的体积（不能显示「0.0 MB」）",
+      r["total_human"] and not r["total_human"].startswith("0.0 MB"),
+      str(r.get("total_human")))
+
+# =============== 4. 指针机制本身 ===============
+check("[C5] data_dir() 跟随指针", os.path.normcase(paths.data_dir())
+      == os.path.normcase(DST), paths.data_dir())
+check("[C5] data_path() 跟随指针",
+      os.path.normcase(paths.data_path("settings.json"))
+      == os.path.normcase(os.path.join(DST, "settings.json")))
+
+# 指针指向不存在的目录 → 必须退回默认，不能崩
+paths.write_pointer(os.path.join(TMP, "不存在的盘\\xyz"))
+check("[C5] ★指针指向不存在目录时 read_pointer 返回 None",
+      paths.read_pointer() is None, str(paths.read_pointer()))
+check("[C5] ★这种情况下 data_dir() 退回默认目录而不是崩",
+      os.path.normcase(paths.data_dir())
+      == os.path.normcase(SANDBOX_DEFAULT), paths.data_dir())
+
+# 恢复有效指针
+paths.write_pointer(DST)
+check("[C5] 写回有效指针后又能读到",
+      os.path.normcase(paths.read_pointer()) == os.path.normcase(DST))
+# 指回默认目录 = 取消自定义
+paths.write_pointer(SANDBOX_DEFAULT)
+check("[C5] ★指回默认目录等于取消（read_pointer 返回 None）",
+      paths.read_pointer() is None, str(paths.read_pointer()))
+
+# =============== 5. 撤销 ===============
+paths.write_pointer(DST)
+back = dm.unmigrate(r["old_kept"])
+check("[C5] 撤销成功", back["ok"], str(back)[:200])
+check("[C5] ★撤销后指针被清除", paths.read_pointer() is None)
+check("[C5] 撤销时没有自定义目录时报错而非崩",
+      dm.unmigrate("/不存在")["ok"] is False)
+
+# =============== 6. 目标非空时报出来（不静默混在一起）===============
+BUSY = os.path.join(TMP, "busy")
+os.makedirs(BUSY)
+with io.open(os.path.join(BUSY, "别人的东西.txt"), "w", encoding="utf-8") as f:
+    f.write("x")
+SRC2 = build_datadir(os.path.join(TMP, "src2"), n_ver=1)
+r2 = dm.migrate_data_dir(SRC2, BUSY, dry_run=True)
+# 目标非空 → check_target 直接判不合格 → **在 dry_run 阶段就拦住**，
+# 一个字节都不搬。这是正确行为：不能让迁入的文件和用户的已有文件混在一起。
+check("[C5] ★目标非空会被指出来",
+      (not r2["ok"]) and "已存在且非空" in (r2.get("error") or ""),
+      str(r2)[:160])
+check("[C5] ★目标非空时**不搬**（要求先处理）",
+      r2.get("moved") == [], str(r2.get("moved")))
+check("[C5] ★目标非空时目标目录内容没被动过",
+      os.listdir(BUSY) == ["别人的东西.txt"], str(os.listdir(BUSY)))
+# 目标为空目录时应该放行
+EMPTY = os.path.join(TMP, "empty_target")
+os.makedirs(EMPTY)
+r2b = dm.migrate_data_dir(SRC2, EMPTY, dry_run=True)
+check("[C5] 目标为空目录时放行", r2b["ok"] and r2b.get("dry_run"), str(r2b)[:120])
+
+# =============== 7. ★★校验护栏自验证 ===============
+# 模拟「复制少了东西」：把 copytree 换成只拷一半，
+# 期望迁移**失败、不写指针、并如实报出不一致**。
+SRC3 = build_datadir(os.path.join(TMP, "src3"), n_ver=3)
+DST3 = os.path.join(TMP, "dst3")
+_real_copytree = shutil.copytree
+
+
+def half_copytree(s, d, *a, **k):
+    _real_copytree(s, d, *a, **k)
+    # 悄悄删掉最后一个文件，制造数量/字节都不一致
+    for base, dirs, files in os.walk(d):
+        if files:
+            os.remove(os.path.join(base, sorted(files)[-1]))
+            return
+
+
+shutil.copytree = half_copytree
+try:
+    r3 = dm.migrate_data_dir(SRC3, DST3)
+finally:
+    shutil.copytree = _real_copytree
+check("[C5] ★★校验不一致时返回失败", r3["ok"] is False, str(r3)[:200])
+check("[C5] ★★校验不一致时**没有写指针**（数据不会被指丢）",
+      paths.read_pointer() is None, str(paths.read_pointer()))
+check("[C5] ★★报错原文点明「没有写指针」", "没有写指针" in (r3.get("error") or ""),
+      str(r3.get("error"))[:120])
+check("[C5] ★★报错里列出了不一致的具体项",
+      "一致" in (r3.get("error") or "") and "→" in (r3.get("error") or ""),
+      str(r3.get("error"))[:160])
+check("[C5] ★★源目录仍完整（没被破坏）",
+      os.path.isfile(os.path.join(SRC3, "versions", "v2", "d2rloader",
+                                  "d2rloader.toml")))
+
+# =============== 汇总 ===============
+print("=" * 60)
+ok = sum(1 for _, c, _ in _results if c)
+for name, cond, detail in _results:
+    print("  %s %s%s" % ("PASS" if cond else "FAIL", name,
+                         ("  <- " + detail) if (detail and not cond) else ""))
+print("=" * 60)
+print("共 %d 项：通过 %d，失败 %d" % (len(_results), ok, len(_results) - ok))
+sys.exit(0 if ok == len(_results) else 1)

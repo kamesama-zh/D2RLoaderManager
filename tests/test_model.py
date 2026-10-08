@@ -6,11 +6,47 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from configview import config_model as cm
 
-REAL = r"H:\gamess\D2r3.29777\d2rloader\config\ruffneckk-floating-damage.toml"
+# 真实语料文件（ruffneckk 浮空伤害插件的配置，53 个条目，涵盖 bool/number/
+# array/string 各种类型与行内注释 —— 解析器的往返保真只能靠真实文件验证，
+# 自己造的样本覆盖不到这些形态）。
+#
+# ⚠️ 2026-10-06：原先硬编码到 `H:\gamess\D2r3.29777\d2rloader\config\`，那是
+# 用户真实游戏目录。用户已把该目录清空（实测 `plugins/` 0 条、`config/` 只剩
+# 3 个文件），于是这 3 个测试全部 FileNotFoundError —— 测试与用户环境耦合，
+# 别人的机器上根本跑不了。
+# 现在改指向工具自己的备份目录（同一份原件，已逐项校验：53 条目 / 类型 /
+# `normal.items` / `arr_sep` / `enabled` 上方注释文本全部与断言吻合）。
+# 语料搬走后应换成**仓库内**的固定样本，而不是任何用户目录。
+_CANDIDATES = [
+    # ① 优先：仓库内固定样本（若已存在，最稳）
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                 "tests", "samples", "ruffneckk-floating-damage.toml"),
+    # ② 回退：工具备份目录里的原件
+    os.path.join(os.environ.get("APPDATA", ""), "D2RLoader管理器",
+                 "backups", "configs", "20261005-100231", "global", "config",
+                 "ruffneckk-floating-damage.toml"),
+]
+REAL = next((p for p in _CANDIDATES if os.path.isfile(p)), _CANDIDATES[0])
+
+
+def _require_real():
+    """语料缺失时**显式失败**（不静默 return）——否则测试会假装通过。
+
+    这是本文件 2026-10-06 的教训：原先直接 `open(REAL)`抛 FileNotFoundError，
+    runner 虽能如实计为 ERROR，但换个人跑就是一片ERROR，无法区分
+    「代码坏了」和「环境没准备」。
+    """
+    if not os.path.isfile(REAL):
+        raise AssertionError(
+            "缺少真实语料文件，且未在仓库内找到固定样本：\n  " + REAL + "\n"
+            "请把 ruffneckk-floating-damage.toml 放到 tests/samples/ 下"
+            "（见 _CANDIDATES 注释）。**不要指向任何用户游戏目录** —— "
+            "用户随时会清空它，那会让本文件整体失效。")
+    return REAL
 
 
 def test_real_toml_roundtrip():
-    with open(REAL, "r", encoding="utf-8") as f:
+    with open(_require_real(), "r", encoding="utf-8") as f:
         original = f.read()
     lines, meta = cm.parse(original)
     assert meta["fmt"] == "toml", meta
@@ -19,7 +55,7 @@ def test_real_toml_roundtrip():
 
 
 def test_real_toml_types():
-    with open(REAL, "r", encoding="utf-8") as f:
+    with open(_require_real(), "r", encoding="utf-8") as f:
         lines, meta = cm.parse(f.read())
     entries = [ln for ln in lines if ln.kind == "entry"]
     assert len(entries) == 53, f"条目数: {len(entries)}"
@@ -50,7 +86,7 @@ def test_d2rloader_strings():
 
 
 def test_writeback_comment():
-    with open(REAL, "r", encoding="utf-8") as f:
+    with open(_require_real(), "r", encoding="utf-8") as f:
         original = f.read()
     lines, meta = cm.parse(original)
     idx = next(i for i, ln in enumerate(lines)

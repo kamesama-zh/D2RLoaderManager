@@ -37,6 +37,8 @@ PLUGIN_EXT = ".dll"
 CONFIG_EXTS = (".toml", ".json")
 PATCH_EXTS = (".json",)
 DEFAULT_DISABLED_DIRNAME = "disabled"
+#: 删除前把文件备份到这儿（停用插件时用，B2）。删除不可逆，得留退路。
+DEFAULT_BACKUP_DIRNAME = "backup"
 
 # 不参与编辑的固定文件名（小写比较）
 NON_EDITABLE = {"imgui.ini", "state.json", "manifest.json"}
@@ -433,8 +435,19 @@ class PluginManager:
                     best = fn          # 多个匹配取最短名
         return os.path.join(self.config_dir, best) if best else None
 
+    def match_config(self, stem):
+        """按 stem 找出 `config/` 下对应的配置文件，返回**完整路径**；找不到 None。
+
+        公开别名。`_match_config` 本身是内部方法，但插件库要按 stem 定位
+        「出厂原始配置」的来源（`api.py` 的 `/api/library/store-config`），
+        跨模块调下划线私有名不合适。自己重新实现一遍匹配规则更糟——
+        归一化、手动关联、跳过 `d2rloader.toml` 这些规则都在 `_match_config` 里，
+        复制一份必然随时间走偏。
+        """
+        return self._match_config(stem)
+
     def available_configs(self):
-        """config/ 下可编辑的配置文件（.toml ＋ .json）。"""
+        """config/ 下可编辑的配置文件（.toml ＋ .json）。**返回文件名**不是路径。"""
         return self._config_candidates()
 
     def available_patches(self):

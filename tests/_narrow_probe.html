@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- QA 临时探针（A 窄屏隐藏的行为级验证）：加载**真实** style.css，
+     搭一个 .editor-split 骨架，报告拖拽条在当前视口宽度下的 computed display。
+     用 file:// 直接加载；宽/窄两次跑对比。 -->
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="../web/static/css/style.css">
+</head><body>
+<div class="editor-split" id="split">
+  <div class="editor-side" id="side">side</div>
+  <div class="editor-resizer" id="rz"></div>
+  <div class="editor-main">main</div>
+</div>
+<div id="out">PENDING</div>
+<script>
+window.addEventListener("load", function () {
+  var rz = document.getElementById("rz");
+  var sp = document.getElementById("split");
+  document.getElementById("out").textContent =
+    "W=" + window.innerWidth +
+    "|rz.display=" + getComputedStyle(rz).display +
+    "|split.dir=" + getComputedStyle(sp).flexDirection;
+});
+</script>
+</body></html>

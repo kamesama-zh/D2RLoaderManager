@@ -49,6 +49,14 @@ const API = {
   save(id) { return this.post(`/api/tab/${id}/save`, {}); },
   saveAs(id, path) { return this.post(`/api/tab/${id}/save-as`, {path}); },
   clearCache() { return this.post("/api/cache/clear", {}); },
+  // ---- C4：临时文件（导入残留）----
+  tmpUsage() { return this.post("/api/tmp/usage", {}); },
+  cleanTmp(days) { return this.post("/api/tmp/clean?older_than_days=" + (days || 0), {}); },
+  // ---- C5：数据目录可改可迁移 ----
+  datadirUsage() { return this.get("/api/datadir/usage"); },
+  datadirCheck(path) { return this.post("/api/datadir/check", {path}); },
+  datadirMigrate(path, move) { return this.post("/api/datadir/migrate", {path, move: !!move}); },
+  datadirReset() { return this.post("/api/datadir/reset", {}); },
   writeback(id, idx, text) { return this.post(`/api/tab/${id}/writeback`, {idx, text}); },
   writebackAll(id, items) { return this.post(`/api/tab/${id}/writeback-all`, {items}); },
   closeTab(id) { return this.post(`/api/tab/${id}/force-close`, {}); },
@@ -94,6 +102,12 @@ const API = {
 
   // ---- 配置页文件清单（G3）----
   files(scope) { return this.get("/api/files" + q({scope})); },
+  // H6g：按需翻译「配置文件名 / 段名」。**前端点名要翻哪几个** ——
+  // 用户可能只想翻当前搜索框筛出来的那几项，替他翻整个范围既慢又费额度。
+  // 传进去的必须是**去扩展名**的名字（与 `/api/files` 的 name_tr 同口径）。
+  translateNames(names) {
+    return this.post("/api/files/translate-names", {names: names || []});
+  },
 
   // ---- 插件管理 ----
   getPlugins(scope) { return this.get("/api/plugins" + q({scope})); },
@@ -117,9 +131,52 @@ const API = {
   summaries(scope) { return this.get("/api/plugins/summaries" + q({scope})); },
   disableAll(scope) { return this.post("/api/plugins/disable-all" + q({scope}), {}); },
   nameOverrides() { return this.get("/api/plugins/name-overrides"); },
+  // B4：挪到插件库（安全：先入库再从使用目录移除）/ 删除（不可逆，仅删使用目录）
+  pluginToLibrary(stem, scope) {
+    return this.post("/api/plugins/to-library", {stem, scope});
+  },
+  pluginDelete(stem, scope) {
+    return this.post("/api/plugins/delete", {stem, scope});
+  },
   setPluginName(stem, text) {
     return this.post("/api/plugins/name-override", {stem, text});
   },
+
+  // ---- 插件库（勾选式；库本体与使用目录彻底分离）----
+  //注意：`libInstall` 的 value 是 **str**（"1"/"0"），不是 bool。
+  //本项目 pydantic 开了严格模式，传 bool 一律 422（项目血泪线②）。
+  getLibrary(scope) { return this.get("/api/library" + q({scope})); },
+  // A9：库条目的中文摘要（**不复用 plugins/summaries**，那个只扫使用目录）
+  libSummaries(scope) { return this.get("/api/library/summaries" + q({scope})); },
+  // B5：打开库目录（白名单：只允许工具自己的数据目录）
+  libOpenFolder() { return this.post("/api/library/open-folder", {}); },
+  // B6：导入规则模块（卡片 UI 的数据源，含每条规则的 README 出处）
+  libRules() { return this.get("/api/library/rules"); },
+  libInstall(libName, value, scope) {
+    return this.post("/api/library/install", {lib_name: libName, value, scope});
+  },
+  libBulk(enable, scope) {
+    return this.post("/api/library/bulk", {enable: !!enable, scope});
+  },
+  libMeta(body) { return this.post("/api/library/meta", body); },
+  libImport(paths, tags, enable, scope) {
+    // ★ D3：enable=true 时后端会「入库后立刻启用」（把库里那份复制到使用目录）
+    return this.post("/api/library/import",
+      {paths, tags: tags || "", enable: !!enable, scope: scope || ""});
+  },
+  // ★ F2：标签列表整表读写（标签是库的属性，存库索引里）
+  libSetTags(tags) { return this.post("/api/library/tags", {tags: tags || []}); },
+  libStoreConfig(libName, scope) {
+    return this.post("/api/library/store-config" + q({scope}), {lib_name: libName});
+  },
+  libConfigState(libName, configName, scope) {
+    return this.get("/api/library/config-state"
+      + q({lib_name: libName, config_name: configName, scope}));
+  },
+  libRestoreConfig(libName, scope) {
+    return this.post("/api/library/restore-config" + q({scope}), {lib_name: libName});
+  },
+  libRemove(libName) { return this.post("/api/library/remove", {lib_name: libName}); },
 
   // ---- 打开文件夹 / 启动（第 6 轮）----
   reveal(path) { return this.post("/api/reveal", {path}); },
@@ -136,9 +193,31 @@ const API = {
     if (Array.isArray(source)) body.sources = source; else body.source = source;
     return this.post("/api/import/analyze", body);
   },
-  uploadImport(files, scope) {
+  /**
+   * 上传待解析的包。`items` 里每个元素可以是：
+   * - 普通 `File`（旧调用：单文件 / file input）；
+   * - `{file, path}`（拖文件夹：`path` 是相对路径，如
+   *   `monsterdisplay/plugins/x.dll`）。
+   *
+   * ⚠️ 相对路径**不能**靠 `FormData.append` 的第 1 个参数（字段名）传 ——
+   * 后端用 FastAPI 的 `files: list[UploadFile] = File(...)` 按字段名绑定，
+   * 字段名必须是 `files`。也不能靠第三个参数（filename）：浏览器会剥掉
+   * 文件名里的目录部分。所以**另发一个 `rel_paths` 字段**（JSON 数组，
+   * 与 `files` 同序），服务端据此重建目录结构。
+   */
+  uploadImport(items, scope) {
     const fd = new FormData();
-    files.forEach(f => fd.append("files", f));
+    const relPaths = [];
+    (items || []).forEach(it => {
+      if (it && it.file) {
+        fd.append("files", it.file, it.file.name);
+        relPaths.push(it.path || it.file.name);
+      } else {
+        fd.append("files", it);
+        relPaths.push(it.name);
+      }
+    });
+    fd.append("rel_paths", JSON.stringify(relPaths));
     return this.post("/api/import/upload" + q({scope}), fd, true);
   },
   installImport(source, mode, inheritConfig, scope) {
@@ -304,16 +383,32 @@ async function switchScope(key) {
     App.currentScope = key;
     App.tabs.forEach(t => { t.scope = key; });
     await loadScopes();
-    await refreshCurrentPage();
+    // ★ H3：切范围必须**强制**重读（见 refreshCurrentPage 的 force 参数）
+    await refreshCurrentPage(true);
   } catch (e) { toast("切换作用范围失败：" + errText(e), "error"); }
 }
 
-async function refreshCurrentPage() {
+/**
+ * 重载当前页。
+ *
+ * `force=true`：编辑页强制重读配置文件清单。
+ *
+ * ⚠️ H3（2026-10-08）：`Editor.loadTree()` 有「已经读到列表就复用」的缓存
+ * （`editor.js` 里 `if (!force && this._tree && ...) return renderShell()`）。
+ * 切范围时**必须**传 force —— 否则复用的是**上一个范围**的文件清单，
+ * 用户切了范围、配置页却还是旧列表（实测复现的缺陷）。
+ *
+ * 只有「范围真的变了」（切范围 / 改游戏目录）才传 force；
+ * 普通导航（`switchPage`）不传，避免每次点文件都整页重建、把左侧列表
+ * 的滚动位置冲掉（H4）。
+ */
+async function refreshCurrentPage(force) {
   const p = App.currentPage;
   if (p === "plugins") await Plugins.load();
+  else if (p === "library" && window.Library) await Library.load();
   else if (p === "versions") await Versions.load();
   else if (p === "snapshots") await Snapshots.load();
-  else if (p === "editor") await Editor.loadTree();
+  else if (p === "editor") await Editor.loadTree(force);
   else if (p === "launch" && window.Launch) await Launch.load();
 }
 
@@ -322,7 +417,7 @@ async function setGameDir(gameDir) {
   App.settings = await API.getSettings();
   App.currentScope = r.current;
   await loadScopes();
-  await refreshCurrentPage();
+  await refreshCurrentPage(true);   // 换了游戏目录 = 换了范围 → 强制重读
   return r;
 }
 
@@ -340,10 +435,13 @@ function switchPage(page) {
   document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
   const el = document.getElementById("page-" + page);
   if (el) el.classList.add("active");
-  if (page === "versions" && window.Versions) Versions.load();
-  if (page === "snapshots" && window.Snapshots) Snapshots.load();
-  if (page === "editor" && window.Editor) Editor.loadTree();
-  if (page === "launch" && window.Launch) Launch.load();
+  // ★ D4（2026-10-07）：**无条件重载**当前页。
+  //   旧实现在这里逐页 if 判断，漏了 `plugins`（插件管理页），
+  //   而且 `load()` 全都没 await —— 于是刚导入/刚改完切过去，
+  //   页面还在显示旧数据，必须手动点「刷新」。
+  //   用户反馈：「点击插件管理，插件库等页面没实时刷新」。
+  //   统一走 `refreshCurrentPage()`：它**六个页面都覆盖**，且每个都 await。
+  refreshCurrentPage();
 }
 
 document.querySelectorAll(".nav-btn").forEach(btn => {
@@ -458,6 +556,30 @@ function closeModal() {
   window._modalBeforeClose = null;   // 每次关闭都清钩子，避免污染下一个弹窗
 }
 
+/**
+ * 字节数 → 人看的字符串。**不到 1 MB 给 KB，绝不显示「0.0 MB」**——
+ * 界面显示「0.0 MB」会让用户以为没东西可搬/可清（实测踩过）。
+ */
+function humanSize(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+  return (n / 1073741824).toFixed(2) + " GB";
+}
+
+/** 只有一个「知道了」按钮的完成弹窗（迁移完成那种）。 */
+function showModalDone(title, html) {
+  showModal(`
+    <div class="modal-title">${esc2(title)}</div>
+    <div class="modal-body"><div class="notice info"><div class="notice-body">${html}</div></div></div>
+    <div class="modal-footer">
+      <button class="btn primary" onclick="closeModal()">知道了</button>
+    </div>
+  `, false, true);
+  return Promise.resolve();
+}
+
 document.getElementById("modal-overlay").addEventListener("click", (e) => {
   if (e.target.id !== "modal-overlay") return;
   // 脏检查钩子：返回 false 表示「用户取消关闭」，此时不关（I1）
@@ -484,9 +606,24 @@ async function openFile(path, scope) {
   if (!path) { toast("未选择文件", "error"); return; }
   try {
     const r = await API.open(path, scope || scopeQuery());
+    // ★ 2026-10-07修的缺陷：这个文件**已经打开着** → 后端返回 reused=true。
+    //   原实现无条件 `App.tabs.set(r.tab_id, …)`，于是连点同一个文件
+    //   就在「已打开」里不断加一条一模一样的（实测连点 4 次出 4 条）。
+    //   编辑器是「一个文件一个缓冲」，两个窗口会让「保存存哪份」没有答案。
+    const known = App.tabs.get(r.tab_id);
+    if (r.reused && known) {
+      // ★ 有未保存改动时**只切过去，不覆盖** —— 覆盖等于无声抹掉你的编辑。
+      App.currentTab = r.tab_id;
+      renderTabList();
+      await selectTab(r.tab_id);
+      if (known.modified || r.modified) {
+        toast(`已切换到已打开的「${r.name}」（它有未保存的修改，没有覆盖）`, "warn");
+      }
+      return;
+    }
     App.tabs.set(r.tab_id, {
       id: r.tab_id, name: r.name, path: r.path, fmt: r.fmt, kind: r.kind,
-      scope: scope || scopeQuery(), modified: false, data: r.data,
+      scope: scope || scopeQuery(), modified: !!r.modified, data: r.data,
     });
     App.currentTab = r.tab_id;
     renderTabList();

@@ -1,0 +1,445 @@
+# -*- coding: utf-8 -*-
+"""H1–H4 回归（2026-10-08）：插件库改名 / 配置名继承 / 切范围刷新 / 滚动不归零。
+
+## 四条各自的判据
+- **H1** 插件库页要有「改名」入口，且**与插件管理页共用同一份覆盖表** ——
+  核心契约是「同一个插件在两页显示同一个名字」。这里打**真实端点**
+  （`/api/plugins/name-override` 写、`/api/library` 与 `/api/plugins` 都读），
+  证明共用的是**一份** store，而不是各存各的。
+- **H2** 库页「配置」那格要显示**插件名**（自定义名 / 翻译名口径同插件行），
+  文件名不能丢（放 `title`）。后端字段（`display_name` / `config_basename`）
+  用真实接口取；前端模板串用静态断言钉住。
+- **H3** 切作用范围 → 配置编辑页必须**强制重读**（`Editor.loadTree(force)`）。
+  根因是 `loadTree` 非 force 时复用 `this._tree`。静态断言钉调用链。
+- **H4** 点配置时 `renderTree()` 整体替换滚动容器 → `scrollTop` 归零。
+  断言 `renderTree` / `renderShell` 都保存并还原 `scrollTop`。
+
+> H3/H4 是**纯前端行为**：静态断言只能钉「调用链没被改回去」，
+> 真实效果由 `tests/e2e_ui.py`（真实 DOM）覆盖 —— 别拿静态当行为证据。
+
+## 隔离三重（项目硬约定）
+改 `DATA_DIR` 时必须同改 `SETTINGS_PATH` 与 `translator.cache_path` 并清缓存。
+"""
+import atexit
+import io
+import os
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(HERE)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from fastapi.testclient import TestClient                 # noqa: E402
+from web import api                                       # noqa: E402
+from configview import plugin_library as lib_mod          # noqa: E402
+
+_results = []
+
+
+def check(name, cond, detail=""):
+    _results.append((name, bool(cond), detail))
+
+
+ROOT = tempfile.mkdtemp(prefix="cv_hfix_")
+atexit.register(shutil.rmtree, ROOT, ignore_errors=True)
+
+
+def w(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with io.open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    return path
+
+
+# ---- 隔离三重 ----
+api.DATA_DIR = os.path.join(ROOT, "data")
+api.SETTINGS_PATH = os.path.join(api.DATA_DIR, "settings.json")
+api.TMP_UPLOAD_DIR = os.path.join(api.DATA_DIR, ".tmp_upload")
+api.TMP_IMPORT_DIR = os.path.join(api.DATA_DIR, ".tmp_import")
+api.state.translator.cache_path = os.path.join(ROOT, "cache.json")
+api.state.translator.cache = {}
+api.gameproc.is_game_running = lambda *a, **k: False
+api.gameproc.which_game_process = lambda *a, **k: ""
+
+client = TestClient(api.app, raise_server_exceptions=False)
+
+
+def build_game(tmp):
+    game = os.path.join(tmp, "game")
+    dl = os.path.join(game, "d2rloader")
+    for sub in ("plugins", "config", "patches", "logs"):
+        os.makedirs(os.path.join(dl, sub), exist_ok=True)
+    for n in ("D2RLoader.exe", "D2RCore.dll", "d2rloader.mpq"):
+        w(os.path.join(game, n), "MZ fake loader")
+    w(os.path.join(dl, "d2rloader.toml"), "[general]\n")
+    return game
+
+
+GAME = build_game(ROOT)
+api.state.settings = {**api.DEFAULT_SETTINGS, "game_dir": GAME,
+                      "current_scope": "global", "theme": "light"}
+api.state.translator.settings = api.state.settings
+api.state._pm_cache.clear()
+
+lib = lib_mod.PluginLibrary(lib_mod.library_dir(api.DATA_DIR))
+lib.ensure_dirs()
+PLUGINS_DIR = os.path.join(GAME, "d2rloader", "plugins")
+
+# ==========================================================================
+# 造一条库条目（带出厂配置，供 H2 的 config_basename 用）
+# ==========================================================================
+SRC = w(os.path.join(ROOT, "src", "d2rl-alpha.dll"), "MZ" + "A" * 64)
+r_imp = client.post("/api/library/import", json={"paths": [SRC]})
+_added = (r_imp.json() or {}).get("added") or []
+check("[H1] 起点：库里有 1 条（真实接口入库）",
+      r_imp.status_code == 200 and len(_added) == 1,
+      "%s %s" % (r_imp.status_code, r_imp.text[:120]))
+STEM = _added[0]["stem"] if _added else "d2rl-alpha"
+LIB_NAME = _added[0]["lib_name"] if _added else "d2rl-alpha.dll"
+
+# 给这条挂一份出厂配置（pkgs/<stem>/<name>.toml + 索引 config_name）
+CFG_NAME = "alpha-range.toml"
+w(os.path.join(lib.pkg_dir(STEM), CFG_NAME), "[a]\nx = 1\n")
+_idx = lib.load_index()
+for _e in _idx["entries"]:
+    if _e.get("stem") == STEM:
+        _e["config_name"] = CFG_NAME
+lib.save_index(_idx)
+
+
+def lib_entry():
+    """走真实接口取库条目（界面真正用的那个）。"""
+    d = client.get("/api/library", params={"scope": "global"}).json()
+    for e in d.get("entries", []):
+        if e.get("stem") == STEM:
+            return e
+    return None
+
+
+# ==========================================================================
+# H2（后端前提）：库条目同时给出 display_name 与 config_basename
+# ==========================================================================
+ent0 = lib_entry()
+check("[H2] 起点：库接口取到该条目",
+      bool(ent0), str(ent0)[:160])
+check("[H2] 库条目带 config_basename（H2 的 title 用它）",
+      bool(ent0) and ent0.get("config_basename") == CFG_NAME,
+      str((ent0 or {}).get("config_basename")))
+check("[H2] 库条目带 display_name（H2 的正文用它）",
+      bool(ent0) and bool(ent0.get("display_name")),
+      str((ent0 or {}).get("display_name")))
+
+# ==========================================================================
+# H1（后端契约）：覆盖表是**一份**，两页都读它
+# ==========================================================================
+NEWNAME = "我的自定义名"
+r_ov = client.post("/api/plugins/name-override",
+                   json={"stem": STEM, "text": NEWNAME})
+check("[H1] 写入覆盖表（插件管理页那个端点）200",
+      r_ov.status_code == 200
+      and (r_ov.json().get("overrides") or {}).get(STEM) == NEWNAME,
+      r_ov.text[:160])
+
+api.state._pm_cache.clear()
+ent1 = lib_entry()
+check("[H1] ★库页条目 display_name 跟着变成覆盖名（两页共用）",
+      bool(ent1) and ent1.get("display_name") == NEWNAME,
+      str((ent1 or {}).get("display_name")))
+check("[H1] ★库页条目 name_source = override",
+      bool(ent1) and ent1.get("name_source") == "override",
+      str((ent1 or {}).get("name_source")))
+
+# 让插件进入使用目录 → /api/plugins 才列得出来（证明两页读的是同一份）
+client.post("/api/library/install",
+            json={"lib_name": LIB_NAME, "value": "1", "scope": None})
+api.state._pm_cache.clear()
+d_pl = client.get("/api/plugins", params={"scope": "global"}).json()
+by_stem = {p["stem"]: p for p in d_pl.get("plugins", [])}
+pa = by_stem.get(STEM)
+check("[H1] ★插件管理页对同一 stem 显示**同一个**名字",
+      bool(pa) and pa.get("display_name") == NEWNAME,
+      str((pa or {}).get("display_name")))
+check("[H1] ★两页名源一致（都是 override）",
+      bool(pa) and pa.get("name_source") == "override"
+      and bool(ent1) and ent1.get("name_source") == "override",
+      "plugins=%s library=%s" % ((pa or {}).get("name_source"),
+                                 (ent1 or {}).get("name_source")))
+
+# 覆盖文件真的只有一份（不是两页各写各的）
+_ov_path = api._name_overrides_path()
+_ov = api.load_overrides(_ov_path)
+check("[H1] ★覆盖只落在一份 name_overrides.json 里",
+      isinstance(_ov, dict) and _ov.get(STEM) == NEWNAME,
+      "%s -> %s" % (_ov_path, _ov))
+
+# 清空 = 删除覆盖 → 两页一起回退
+client.post("/api/plugins/name-override", json={"stem": STEM, "text": ""})
+api.state._pm_cache.clear()
+ent2 = lib_entry()
+check("[H1] ★清空后库页回退自动名（name_source=auto）",
+      bool(ent2) and ent2.get("name_source") == "auto"
+      and ent2.get("display_name") != NEWNAME,
+      str((ent2 or {}).get("display_name")))
+d_pl2 = client.get("/api/plugins", params={"scope": "global"}).json()
+pa2 = {p["stem"]: p for p in d_pl2.get("plugins", [])}.get(STEM)
+check("[H1] ★清空后插件页也一起回退（两页仍一致）",
+      bool(pa2) and pa2.get("name_source") == "auto"
+      and bool(ent2) and ent2.get("name_source") == "auto",
+      "plugins=%s library=%s" % ((pa2 or {}).get("name_source"),
+                                 (ent2 or {}).get("name_source")))
+
+# ==========================================================================
+# 静态断言：前端调用链（H1 入口 / H2 模板 / H3 force / H4 滚动）
+# ==========================================================================
+def read(*parts):
+    with io.open(os.path.join(PROJECT_ROOT, "web", "static", "js", *parts),
+                 "r", encoding="utf-8") as f:
+        return f.read()
+
+
+APP_JS = read("app.js")
+EDITOR_JS = read("editor.js")
+LIBRARY_JS = read("library.js")
+PLUGINS_JS = read("plugins.js")
+
+
+def fn_body(src, header, end="\n  },"):
+    """从 `header` 截到 `end`（**纯 indexOf**：反斜杠会被正则两层转义吃掉）。"""
+    i = src.find(header)
+    if i < 0:
+        return ""
+    j = src.find(end, i)
+    return src[i:] if j < 0 else src[i:i + j]
+
+
+def fn_braces(src, header):
+    """按**花括号配对**截出顶层 `function` 的整块。
+
+    顶层函数不能用 `fn_body(.., "\\n}")` 那种「找下一个 `\\n}`」的写法：
+    `\\n}` 在函数体内（缩进的 `}` 前若恰好换行）会提前命中，实测**截不准**，
+    导致 H3 的破坏自验证**不转红**（假绿）。改成数花括号，稳。
+    本文件里这几个函数内部没有含花括号的字符串，够用。
+    """
+    i = src.find(header)
+    if i < 0:
+        return ""
+    depth = 0
+    started = False
+    for k in range(i, len(src)):
+        c = src[k]
+        if c == "{":
+            depth += 1
+            started = True
+        elif c == "}":
+            depth -= 1
+            if started and depth == 0:
+                return src[i:k + 1]
+    return src[i:]
+
+
+# ---- H3：切范围 → 强制重读 ----
+check("[H3] ★switchScope 里 refreshCurrentPage 传了 force=true",
+      "refreshCurrentPage(true)" in fn_braces(
+          APP_JS, "async function switchScope(key) {"),
+      fn_braces(APP_JS, "async function switchScope(key) {")[:200])
+check("[H3] ★refreshCurrentPage 把 force 透传给 Editor.loadTree",
+      "Editor.loadTree(force)" in fn_braces(
+          APP_JS, "async function refreshCurrentPage(force) {"),
+      fn_braces(APP_JS, "async function refreshCurrentPage(force) {")[:200])
+check("[H3] ★editor.loadTree 在非 force 时才复用缓存（force 真生效）",
+      "if (!force && this._tree" in fn_body(
+          EDITOR_JS, "async loadTree(force) {", "\n  },"),
+      fn_body(EDITOR_JS, "async loadTree(force) {", "\n  },")[:200])
+check("[H3] 换游戏目录也强制重读（同一类「范围变了」）",
+      "refreshCurrentPage(true)" in fn_braces(
+          APP_JS, "async function setGameDir(gameDir) {"),
+      "setGameDir 未强制重读")
+
+# ---- H4：滚动位置保存 / 还原 ----
+_rt = fn_body(EDITOR_JS, "renderTree() {", "\n  },")
+check("[H4] ★renderTree 重建前记住 scrollTop",
+      "const top = box.scrollTop" in _rt, _rt[:200])
+check("[H4] ★renderTree 重建后还原 scrollTop",
+      "box.scrollTop = top" in _rt, _rt[:200])
+_rs = fn_body(EDITOR_JS, "renderShell() {", "\n  },")
+check("[H4] ★renderShell 也保存并还原 scrollTop（整页重建那条路）",
+      "scrollTop" in _rs and "prevTop" in _rs
+      and "box.scrollTop = prevTop" in _rs,
+      _rs[-240:])
+
+# ---- H1：库页有改名入口，走**索引寻址** + 共用 setPluginName ----
+check("[H1] ★库页行渲染出改名按钮",
+      "Library.editNameByIndex(${i})" in LIBRARY_JS, "library.js 无改名按钮")
+check("[H1] ★库页改名走 API.setPluginName（插件管理页那个端点）",
+      "API.setPluginName(stem, text)" in fn_body(
+          LIBRARY_JS, "async saveName() {", "\n  },"),
+      fn_body(LIBRARY_JS, "async saveName() {", "\n  },")[:200])
+check("[H1] 插件管理页仍走同一个端点（回归）",
+      "API.setPluginName(p.stem, text)" in fn_body(
+          PLUGINS_JS, "async saveName() {", "\n  },")
+      or "API.setPluginName(" in PLUGINS_JS,
+      "plugins.js 未用 setPluginName")
+
+# ---- H2：配置那格显示插件名、文件名进 title ----
+_cfg = fn_body(LIBRARY_JS, "configHtml(e, cfg) {", "\n  },")
+check("[H2] ★配置正文用 display_name（继承插件名）优先于裸文件名",
+      "e.display_name || e.stem || e.config_basename" in _cfg, _cfg[:260])
+check("[H2] ★文件名没丢：config_basename 进了 title 属性",
+      "title=\"${esc2(e.config_basename" in _cfg, _cfg[:260])
+
+
+# ==========================================================================
+# H6f（2026-10-08）：配置编辑页三处 —— 左栏拖宽 / 配置名翻译 / 分组头翻译
+# ==========================================================================
+# ---- A：左栏拖宽 ----
+# 真实拖拽行为（PointerEvent 拖），静态断言只能钉「常量 + 钳制链没被改回去」。
+check("[H6f-A] 宽度记忆键/边界常量齐（键名 d2rl.editorSideWidth，范围 200–600）",
+      'SIDE_W_KEY: "d2rl.editorSideWidth"' in EDITOR_JS
+      and "SIDE_W_MIN: 200" in EDITOR_JS and "SIDE_W_MAX: 600" in EDITOR_JS,
+      "常量缺失")
+_rdw = fn_body(EDITOR_JS, "readSideWidth() {", "\n  },")
+check("[H6f-A] ★readSideWidth 非法/缺失回默认 300（不把 NaN 带进 CSS）",
+      "if (!v) v = 300" in _rdw, _rdw[:220])
+check("[H6f-A] ★readSideWidth 读回时钳制到 [MIN, MAX]",
+      "Math.max(this.SIDE_W_MIN, Math.min(this.SIDE_W_MAX, v))" in _rdw,
+      _rdw[:220])
+_bz = fn_body(EDITOR_JS, "bindResizer() {", "\n  },")
+check("[H6f-A] ★拖动时钳制在 [MIN, MAX]（拖不出范围）",
+      "Math.max(this.SIDE_W_MIN," in _bz
+      and "Math.min(this.SIDE_W_MAX, w)" in _bz, _bz[:260])
+check("[H6f-A] ★拖动期间给 body 加/去 editor-resizing（user-select:none，不刷蓝）",
+      'classList.add("editor-resizing")' in _bz
+      and 'classList.remove("editor-resizing")' in _bz, _bz[:260])
+_rz_i = _rs.find('class="editor-resizer"')
+_rz_tag = _rs[_rz_i - 5:_rs.find(">", _rz_i) + 1] if _rz_i >= 0 else ""
+check("[H6f-A] ★拖拽条是独立元素（自身无 onclick → 点它不会误触开文件）",
+      "<div" in _rz_tag and "editor-resizer" in _rz_tag
+      and "onclick" not in _rz_tag, _rz_tag[:200])
+check("[H6f-A] 打开文件仍由 .file-row 的 onclick 触发（未被拖拽条顶替）",
+      "openFromTreeByIndex(${i})" in fn_body(
+          EDITOR_JS, "treeRowsHtml() {", "\n  },"),
+      "文件行的 opener 不见了")
+check("[H6f-A] 松手把宽度写回本地（saveSideWidth）",
+      "this.saveSideWidth(" in _bz, _bz[:260])
+# ★兜底（2026-10-08）：pointerup 万一没送达（拖出窗口/切走再松手）也要收尾，
+#   否则 .editor-resizing（user-select:none）残留 → 整页选不中文字。
+check("[H6f-A] ★兜底：pointercancel 也绑收尾（触控/触笔被系统取消）",
+      'document.addEventListener("pointercancel", onUp)' in _bz, _bz[:340])
+check("[H6f-A] ★兜底：窗口 blur 也绑收尾（拖出窗口后失焦，防卡住）",
+      'window.addEventListener("blur", onUp)' in _bz, _bz[:340])
+check("[H6f-A] ★兜底收尾会**解绑** cancel/blur（不残留监听）",
+      'document.removeEventListener("pointercancel", onUp)' in _bz
+      and 'window.removeEventListener("blur", onUp)' in _bz, _bz[:340])
+check("[H6f-A] ★兜底收尾摘掉 .editor-resizing（user-select:none 不残留）",
+      'document.body.classList.remove("editor-resizing")' in _bz, _bz[:340])
+
+
+def read_css():
+    with io.open(os.path.join(PROJECT_ROOT, "web", "static", "css", "style.css"),
+                 "r", encoding="utf-8") as f:
+        return f.read()
+
+
+STYLE_CSS = read_css()
+check("[H6f-A] CSS：.editor-side 宽度由 --eside-w 驱动（不是写死 300）",
+      "flex-basis: var(--eside-w, 300px)" in STYLE_CSS
+      and "max-width: var(--eside-w, 300px)" in STYLE_CSS, "缺变量宽度")
+check("[H6f-A] CSS：.editor-resizer 存在且光标为 col-resize",
+      ".editor-resizer {" in STYLE_CSS and "col-resize" in STYLE_CSS,
+      "缺拖拽条样式")
+check("[H6f-A] CSS：拖动期间整页 user-select:none",
+      "body.editor-resizing" in STYLE_CSS and "user-select: none" in STYLE_CSS,
+      "缺禁选中规则")
+# 窄屏隐藏：`.editor-resizer { display: none; }` 必须在 900px 媒体查询**之内**。
+_mq = STYLE_CSS.find("@media (max-width: 900px)")
+check("[H6f-A] ★CSS：窄屏(<=900px)堆叠时隐藏横向拖拽条",
+      _mq >= 0
+      and ".editor-resizer { display: none; }"
+      in STYLE_CSS[_mq:_mq + 400],
+      "窄屏未隐藏拖拽条")
+
+# ---- B/C：配置名 / 分组头显示翻译（后端**只读缓存**，不联网）----
+check("[H6f-B] 后端有 _cached_name_tr 只读缓存助手",
+      hasattr(api, "_cached_name_tr"), "缺助手")
+
+# 造文件：配置名（B）两份；段名（C）一份含「命中段 + 未命中段」两份 section。
+api.state.settings["engine"] = "baidu"
+api.state.settings["target_lang"] = "zh"
+_ENG, _TGT = "baidu", "zh"
+CFG_DIR = os.path.join(GAME, "d2rloader", "config")
+NAME_FILE = w(os.path.join(CFG_DIR, "cfgtrfile.toml"), "# cfg tr\nenabled = true\n")
+MISS_FILE = w(os.path.join(CFG_DIR, "cfgtrmiss.toml"), "# miss\nenabled = true\n")
+# C 用：同一份里既有一个「缓存命中」的段、又有一个「未命中」的段 ——
+# 才能三面夹住（命中显译文 / 未命中显原名）。
+SEC_FILE = w(os.path.join(CFG_DIR, "cfgtrsec.toml"),
+             "# sec\n[sectiontr]\nkey = 1\n\n[missingsec]\nk = 2\n")
+_cfg_hit_txt, _sec_hit_txt = "配置名译文", "段名译文"
+api.state.translator.cache[
+    api.state.translator.cache_key(_ENG, _TGT, "cfgtrfile")] = _cfg_hit_txt
+api.state.translator.cache[
+    api.state.translator.cache_key(_ENG, _TGT, "sectiontr")] = _sec_hit_txt
+api.state._pm_cache.clear()
+
+_d = client.get("/api/files", params={"scope": "global"}).json()
+_by_name = {f.get("name"): f for f in _d.get("files", [])}
+f_hit = _by_name.get("cfgtrfile.toml")
+f_miss = _by_name.get("cfgtrmiss.toml")
+check("[H6f-B] 起点：/api/files 列出了这两份配置",
+      bool(f_hit) and bool(f_miss),
+      "hit=%s miss=%s" % (bool(f_hit), bool(f_miss)))
+check("[H6f-B] ★命中缓存 → name_tr 是译文（配置名显示翻译）",
+      bool(f_hit) and f_hit.get("name_tr") == _cfg_hit_txt,
+      str((f_hit or {}).get("name_tr")))
+check("[H6f-B] ★未命中 → name_tr 为空（前端回退原名，不显示空白/undefined）",
+      bool(f_miss) and (f_miss.get("name_tr") or "") == "",
+      repr((f_miss or {}).get("name_tr")))
+
+# C：分组头段名。开一份含 [sectiontr]（命中）与 [missingsec]（未命中）的 TOML。
+_r_open = client.post("/api/open", params={"path": SEC_FILE, "scope": "global"})
+_tab_id = (_r_open.json() or {}).get("tab_id")
+check("[H6f-C] 起点：/api/open 成功开了这份 TOML",
+      _r_open.status_code == 200 and bool(_tab_id), _r_open.text[:160])
+if _tab_id:
+    _td = client.get("/api/tab/%s" % _tab_id).json()
+    _groups = (_td.get("data") or {}).get("groups", [])
+    _by_sec = {g.get("section"): g for g in _groups}
+    g_hit = _by_sec.get("[sectiontr]")
+    g_miss = _by_sec.get("[missingsec]")
+    check("[H6f-C] ★命中缓存 → section_tr 是译文（分组头显示翻译）",
+          bool(g_hit) and g_hit.get("section_tr") == _sec_hit_txt,
+          str((g_hit or {}).get("section_tr")))
+    check("[H6f-C] ★未命中 → section_tr 为空（前端回退原名段名）",
+          bool(g_miss) and (g_miss.get("section_tr") or "") == "",
+          repr((g_miss or {}).get("section_tr")))
+    # 前端口径：section_tr 为空时用原标题，且原标题进 title（不丢）。
+    _rg = fn_body(EDITOR_JS, "renderGroups(data) {", "\n  },")
+    check("[H6f-C] ★前端：section_tr 命中用译文、否则回退原名",
+          "group.section_tr && String(group.section_tr).trim()" in _rg
+          and "? group.section_tr : sectionName" in _rg, _rg[:300])
+    check("[H6f-C] ★前端：真实段名进 title（不丢）",
+          'title="${esc2(sectionName)}"' in _rg, _rg[:300])
+    try:
+        client.post("/api/tab/%s/force-close" % _tab_id)
+    except Exception:
+        pass
+
+# B 前端口径：name_tr 命中用译文、否则回退原名；真实文件名进 title。
+_tr_rows = fn_body(EDITOR_JS, "treeRowsHtml() {", "\n  },")
+check("[H6f-B] ★前端：name_tr 命中用译文、否则回退原名",
+      "f.name_tr && String(f.name_tr).trim()" in _tr_rows
+      and "? f.name_tr : f.name" in _tr_rows, _tr_rows[:320])
+check("[H6f-B] ★前端：真实文件名进 title（不丢）",
+      'title="${esc2(f.name)}"' in _tr_rows, _tr_rows[:320])
+
+
+# =============== 汇总 ===============
+ok = sum(1 for _, c, _ in _results if c)
+bad = [r for r in _results if not r[1]]
+for name, cond, detail in _results:
+    print("  %s %s%s" % ("PASS" if cond else "FAIL", name,
+                         ("  -> " + detail) if (detail and not cond) else ""))
+print("\n共 %d 项：通过 %d，失败 %d" % (len(_results), ok, len(bad)))
+sys.exit(1 if bad else 0)

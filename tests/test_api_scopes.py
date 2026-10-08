@@ -101,6 +101,11 @@ def main():
     # import 时用真实 CACHE_PATH 构造的 —— 不改就会把用户真实缓存清空（已踩到）。
     api.state.translator.cache_path = os.path.join(tmp, "translate_cache.json")
     api.state.translator.cache = {}
+    # ★ 免得环境里游戏/loader 恰好在跑导致写操作全被 409 拦下
+    #   （实测 2026-10-07：建档被拦 → packs 为空 → IndexError 崩）。
+    #   `_running_guard` 调 `which_game_process()`，打桩要打在它上面。
+    api.gameproc.is_game_running = lambda *a, **k: False
+    api.gameproc.which_game_process = lambda *a, **k: ""
     client = TestClient(api.app)
 
     try:

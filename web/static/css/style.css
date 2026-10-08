@@ -287,6 +287,28 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 
 .toolbar .search-box input::placeholder { color: var(--text-muted); }
 
+/* ===================================================================
+   按钮体系（2026-10-08 统一）
+
+   全站只允许这 5 个变体，新按钮一律从这里取，不要另起名字：
+
+   | class| 用途 | 例子 |
+   |---|---|---|
+   | `.btn` | 默认（次要动作） | 取消 / 关闭 / 刷新 / 打开文件夹 |
+   | `.btn.primary` | 主操作（**每个工具条最多一个**） | 保存 / 导入进库 / 添加插件 |
+   | `.btn.danger` | 破坏性且不可逆 | 覆盖 / 删除 / 移除 |
+   | `.btn.sm` | 小号（行内、密集处） | 编辑器里每个选项的「译」 |
+   | `.btn-icon` | 纯图标（无文字） | ✎ 🗑 📥 📝 |
+
+   `.menu-btn` / `.nav-btn` / `.swatch-btn` 不属于这一套：它们是菜单项、
+   导航项、取色块，形状与交互都不同，混进来只会让所有东西都长得一样。
+
+   ⚠️ `.btn.sm` 原来在两处（L290 与 L784）各定义一次，`padding` 一个
+   `4px 10px` 一个 `1px 7px` —— 后者覆盖前者，同一个 class 在页面上下半
+   呈现两种尺寸（用户 2026-10-08 反馈「按钮样式东一个西一个」）。
+   现在**只有下面这一处**定义 `.btn.sm`，取值与原先生效的那份一致
+   （`1px 7px`，编辑器行内的「译」按钮就是靠它才排得下）。
+   =================================================================== */
 .btn {
   padding: 6px 14px;
   border: 1px solid var(--border);
@@ -308,7 +330,7 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .btn.primary:hover { background: var(--accent-hover); }
 .btn.danger { color: var(--red); }
 .btn.danger:hover { background: var(--red-bg); }
-.btn.sm { padding: 4px 10px; font-size: 11px; }
+.btn.sm { font-size: 11px; padding: 1px 7px; }
 
 .toolbar .spacer { flex: 1; }
 
@@ -551,22 +573,68 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   margin-left: 4px;
 }
 
-.entry-actions .btn-icon {
-  width: 24px;
-  height: 24px;
-  display: flex;
+/* 纯图标按钮：全站唯一定义（按钮体系第5 个变体）。
+   ⚠️ 原来这里有**三份**几乎一样的 `.btn-icon` 规则：
+   `.entry-actions .btn-icon`（24×24 无边框）、`.plugin-row .name .btn-icon`
+   与 `.lib-row .name .btn-icon`（18px 高、有边框）。同一个 ✎ 在插件页
+   和配置卡片里长得不一样（用户 2026-10-08 反馈）。
+   现在统一成一份 `.btn-icon`：22×22、淡边框、透明底。
+   容器类（`.entry-actions` / `.name`）只负责**布局**（间距），
+   不再各自改按钮长相 —— 这是「同类操作用同一个 class」的关键。 */
+.btn-icon {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: none;
+  padding: 0;
+  border: 1px solid var(--border);
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1;
   transition: all var(--transition);
 }
+.btn-icon:hover { background: var(--bg-card-hover); color: var(--text-primary); border-color: var(--border-light); }
 
-.entry-actions .btn-icon:hover { background: var(--bg-card-hover); color: var(--text-primary); }
+.entry-actions .btn-icon { margin: 0 1px; }
+.plugin-row .name .btn-icon,
+.lib-row .name .btn-icon { margin-left: 6px; vertical-align: middle; }
+
+/* ===== 手动关联配置：可搜索的候选列表（2026-10-08 新增，替掉原生 <select>）=====
+   原生 select 没法搜索，配置一多就找不到。改成「输入框 + 过滤后的候选行」，
+   点一行即选中（选中态 .picked）。候选行用 <div> 不是 <li>：弹窗里不套
+   <ul>，避免各浏览器默认的 list-style / padding 造成左边缩进不一致。 */
+.assoc-search {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--bg-input); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 5px 10px;
+}
+.assoc-search input {
+  flex: 1; border: none; background: transparent; outline: none;
+  color: var(--text-primary); font-size: 13px; font-family: inherit;
+}
+.assoc-search input::placeholder { color: var(--text-muted); }
+.assoc-list {
+  margin-top: 6px; max-height: 220px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+}
+.assoc-opt {
+  padding: 6px 10px; font-size: 12.5px; color: var(--text-primary);
+  cursor: pointer; border-bottom: 1px solid var(--border);
+  word-break: break-all;
+}
+.assoc-opt:last-child { border-bottom: none; }
+.assoc-opt:hover { background: var(--bg-card-hover); }
+.assoc-opt.picked {
+  background: var(--accent-bg); color: var(--accent); font-weight: 600;
+}
+.assoc-empty { padding: 12px 10px; font-size: 12px; color: var(--text-muted); }
 
 /* 分组底部新增 */
 .add-entry-hint {
@@ -727,12 +795,10 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   display: flex; align-items: center; justify-content: space-between;
   gap: 6px;
 }
-.btn-mini {
-  font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
-  background: var(--bg-card); color: var(--text-secondary);
-  border: 1px solid var(--border); line-height: 1.5;
-}
-.btn-mini:hover { background: var(--bg-card-hover); color: var(--text-primary); }
+/* ⚠️ `.btn-mini` 已删除（2026-10-08）：它是第 6 个按钮变体，全仓只用了
+   1 处（侧栏「＋ 打开」），样式与 `.btn.sm` 几乎一样，只是 padding 大1px。
+   同一件事（小号按钮）有两个 class，正是「按钮长得不一样」的来源之一。
+   那一个按钮已改用 `.btn.sm`。新按钮别再引入 mini / tiny / little 之类。 */
 
 .sidebar-footer { display: flex; flex-direction: column; gap: 8px; }
 .settings-btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
@@ -781,7 +847,8 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .num-hint { display: none; font-size: 11px; color: var(--red); }
 .entry-key-row { display: flex; align-items: center; gap: 6px; }
 .entry-comment { display: flex; align-items: flex-start; gap: 6px; }
-.btn.sm { font-size: 11px; padding: 1px 7px; }
+/* ⚠️ 这里原来还有第二处 `.btn.sm`（与按钮体系那段重复定义）。
+   已删除 —— 唯一定义在文件上方的按钮体系里。留两处必然漂移成两种尺寸。 */
 
 /* ===== 调色盘（应用内，不依赖系统对话框） ===== */
 .palette {
@@ -1328,13 +1395,8 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
    批次 A 已引入、此前没有样式的类（补齐）
    =================================================================== */
 .plugin-notices { display: flex; flex-direction: column; gap: 6px; }
-.plugin-row .name .btn-icon {
-  margin-left: 6px; padding: 0 5px; height: 18px; line-height: 18px;
-  font-size: 11px; border-radius: var(--radius-sm); cursor: pointer;
-  background: transparent; border: 1px solid var(--border);
-  color: var(--text-secondary); font-family: inherit;
-}
-.plugin-row .name .btn-icon:hover { background: var(--bg-card-hover); color: var(--text-primary); }
+/* `.plugin-row .name .btn-icon` 的样式已并入按钮体系的统一 `.btn-icon`
+   （见文件上方），这里只留 `.src` / `.stem-hint` 这类纯文字样式。 */
 .plugin-row .name .src { font-size: 11px; color: var(--text-muted); font-weight: 400; }
 .stem-hint.src { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
 
@@ -1384,3 +1446,277 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 }
 .toml-input:focus { border-color: var(--accent); }
 
+/* ===================================================================
+   插件库页（第 3 节第 4/5/6/7/10/11/12/13 条的界面）
+   全部用 CSS 变量，亮/暗主题自动都可用。
+   =================================================================== */
+.lib-filterbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+.lib-filterbar .spacer { flex: 1; }
+.lib-filter-label { font-size: 11px; color: var(--text-muted); }
+.lib-filterbar .chk { font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+
+.lib-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.lib-chip {
+  display: inline-block;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+  transition: all var(--transition);
+}
+.lib-chip:hover { border-color: var(--border-light); color: var(--text-primary); }
+.lib-chip.on {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+}
+.lib-chip.works.on { background: var(--green-bg); border-color: var(--green); color: var(--green); }
+.lib-chip.broken.on { background: var(--red-bg); border-color: var(--red); color: var(--red); }
+.lib-chip.unknown.on { background: var(--yellow-bg); border-color: var(--yellow); color: var(--yellow); }
+
+.lib-group .group-header { user-select: none; }
+.lib-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  transition: all var(--transition);
+}
+.lib-row:hover { border-color: var(--border-light); background: var(--bg-card-hover); }
+.lib-row.off { opacity: 0.62; }
+.lib-row .switch { margin-top: 2px; }
+.lib-row .info { flex: 1; min-width: 0; }
+.lib-row .name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-weight: 500;
+  font-size: 13px;
+}
+/* `.lib-row .name .btn-icon` 的样式同样并入统一 `.btn-icon`（见文件上方）。 */
+
+/* 三态标记：三者在颜色与符号上都必须能一眼分开 */
+.lib-state {
+  display: inline-block;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.lib-state.works   { background: var(--green-bg);  color: var(--green);  border-color: var(--green); }
+.lib-state.broken  { background: var(--red-bg);    color: var(--red);    border-color: var(--red); }
+.lib-state.unknown { background: var(--yellow-bg); color: var(--yellow); border-color: var(--yellow); }
+
+.lib-warn {
+  font-size: 11px; padding: 1px 6px; border-radius: var(--radius-sm);
+  background: var(--red-bg); color: var(--red); border: 1px solid var(--red);
+}
+
+.lib-dims { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; }
+.lib-dim { font-size: 11.5px; color: var(--text-secondary); }
+.lib-dim.empty { color: var(--text-muted); }
+.lib-dim .src {
+  margin-left: 4px; font-size: 10px; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 4px;
+}
+
+.lib-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px; align-items: center; }
+.lib-tag {
+  font-size: 11px; padding: 1px 8px; border-radius: 999px;
+  background: var(--accent-bg); color: var(--accent);
+  border: 1px solid var(--accent); cursor: pointer;
+}
+.lib-tag:hover { filter: brightness(1.15); }
+.lib-tag-add {
+  font-size: 11px; color: var(--text-muted); cursor: pointer;
+  border: 1px dashed var(--border); border-radius: 999px; padding: 1px 8px;
+}
+.lib-tag-add:hover { color: var(--accent); border-color: var(--accent); }
+
+/* H2（2026-10-08）：配置行原来是一串内联元素挤在一起（用户反馈"太挤"）。
+   改成 flex + 换行 + 间距：小标签 / 配置名 / 改动状态 / 操作，彼此留白、
+   放不下自动换行；长名字截断，别把后面的链接挤没。 */
+.lib-config {
+  margin-top: 6px; font-size: 11.5px; color: var(--text-secondary);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+}
+.lib-cfg-label {
+  font-size: 10.5px; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 0 5px; line-height: 1.5; flex: 0 0 auto;
+}
+.lib-cfgname {
+  font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);
+  max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lib-changed {
+  font-size: 11px; padding: 1px 7px; border-radius: var(--radius-sm);
+  border: 1px solid transparent; flex: 0 0 auto;
+}
+.lib-changed.yes { background: var(--orange-bg); color: var(--orange); border-color: var(--orange); }
+.lib-changed.no  { background: var(--green-bg);  color: var(--green);  border-color: var(--green); }
+.lib-changed.unknown { background: var(--bg-inset); color: var(--text-muted); border-color: var(--border); }
+.lib-link {
+  font-size: 11.5px; color: var(--accent);
+  cursor: pointer; text-decoration: underline;
+}
+.lib-link:hover { color: var(--accent-hover); }
+.lib-meta { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+
+/* ---- 库条目上的中文摘要（A9）----
+   点「翻译摘要」后出现在名字下面。摘要可能很长，所以限一行、
+   鼠标悬停看全文（title 属性在 JS 里设了）。 */
+.lib-summary {
+  font-size: 11.5px; color: var(--text-secondary); margin-top: 3px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ---- 导入规则卡片（B6）----
+   规则是只读的：界面上只能看，不能改。要支持新的导入方式 =
+   让 AI 读技能生成新模块丢进 configview/rules/。所以样式强调
+   「可读」而不是「可编辑」—— 没有 hover 变色、没有指针手势。 */
+.lib-rule-card {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-inset); padding: 10px 12px; margin-bottom: 10px;
+}
+.lib-rule-card.bad { border-color: var(--red); }
+.lib-rule-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.lib-rule-name { font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
+.lib-rule-prio, .lib-rule-file {
+  font-size: 10.5px; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: 10px; padding: 1px 7px;
+}
+.lib-rule-desc { font-size: 11.5px; color: var(--text-secondary); margin-top: 4px; }
+.lib-rule-list { margin-top: 7px; }
+.lib-rule-item {
+  border-top: 1px dashed var(--border); padding: 6px 0 5px; font-size: 11.5px;
+}
+.lib-rule-item:first-child { border-top: none; }
+.lib-rule-kind {
+  display: inline-block; min-width: 58px; font-size: 10.5px;
+  padding: 1px 6px; border-radius: 8px; margin-right: 6px;
+  background: var(--bg-panel); color: var(--text-secondary);
+}
+.lib-rule-kind.primary { background: var(--accent-bg); color: var(--accent); }
+.lib-rule-kind.attached { background: var(--bg-inset); color: var(--text-secondary); }
+.lib-rule-target { color: var(--accent); margin-right: 6px; }
+.lib-rule-match, .lib-rule-shape {
+  font-size: 10.5px; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; margin-right: 5px;
+}
+/* 出处是「AI 读错README」的护栏，所以给足视觉权重 */
+.lib-rule-evidence {
+  font-size: 11px; color: var(--text-secondary); margin-top: 4px;
+  padding-left: 8px; border-left: 2px solid var(--border);
+  line-height: 1.7; word-break: break-all;
+}
+.lib-rule-evidence b { color: var(--text-primary); margin-right: 5px; }
+.lib-rule-note { font-size: 10.5px; color: var(--text-muted); margin-top: 4px; }
+
+/* ---- 配置编辑页：文件列表常驻左侧（B7，2026-10-07）----
+   旧实现是「打开一个配置 → 整页 innerHTML 被顶掉 → 文件列表再也回不来」。
+   现在改成左右分栏：左侧列表常驻（切换配置只重画高亮，不换内容），
+   右侧显示当前打开的配置。 */
+.editor-split {
+  display: flex; gap: 10px; align-items: stretch;
+  flex: 1 1 auto; min-height: 0; padding: 0 12px 12px;
+}
+.editor-side {
+  /* A（2026-10-08）：宽度由 `--eside-w` 驱动（默认 300），让右边缘拖拽
+     可以改它；不再写死 300。min-width 仍兜底 200（JS 也钳制到 200–600）。 */
+  flex-grow: 0; flex-shrink: 0; flex-basis: var(--eside-w, 300px);
+  max-width: var(--eside-w, 300px); min-width: 200px;
+  display: flex; flex-direction: column; min-height: 0;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-inset); padding: 8px 6px;
+}
+/* A：列表与编辑区之间的拖拽条。负外边距把它塞进 `.editor-split` 的 gap 里，
+   不额外撑宽布局；拖它改 `--eside-w`。 */
+.editor-resizer {
+  flex: 0 0 8px; margin: 0 -9px; cursor: col-resize;
+  border-radius: 4px; background: transparent; align-self: stretch;
+}
+.editor-resizer:hover { background: var(--accent-bg); }
+/* A：拖动期间禁止选中文本（否则会把整页文字刷蓝）。 */
+body.editor-resizing, body.editor-resizing * { user-select: none; }
+.editor-side .file-list-title {
+  font-size: 11px; color: var(--text-muted); padding: 2px 6px 7px;
+  border-bottom: 1px solid var(--border); margin-bottom: 6px;
+}
+/* 文件列表搜索框（2026-10-08）。
+   复用 `.search-box` 的视觉（输入框+🔍），但**不放在 .toolbar 里** ——
+   那一套的 CSS 选择器是 `.toolbar .search-box`，作用域限定在工具条，
+   侧栏里直接写 class="search-box" 不会生效。所以这里把同一套值
+   原样抄一份到 `.file-search` 下，两处共用同一批变量，改主题仍一致。 */
+.editor-side .file-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px 10px;
+  margin: 0 6px 6px;
+}
+.editor-side .file-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+}
+.editor-side .file-search input::placeholder { color: var(--text-muted); }
+/* H6g：搜索框 + 「翻译文件名」按钮同一行。
+   按钮**不塞进 `.file-search` 里** —— 那个选择器带输入框的边框与内边距，
+   塞一个按钮进去会被撑成两倍高。外面再包一层 `.file-search-row` 做横排。 */
+.editor-side .file-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 6px 6px;
+}
+.editor-side .file-search-row .file-search { flex: 1; margin: 0; }
+/* 文案里有emoji，占位比纯中文宽 —— 不许换行、不许被压扁 */
+.editor-side .file-search-row .btn { flex: 0 0 auto; white-space: nowrap; }
+.editor-side .scroll-area { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* 窄屏下改为上下堆叠，避免两边都被压扁 */
+@media (max-width: 900px) {
+  .editor-split { flex-direction: column; }
+  .editor-side { flex: 0 0 auto; max-width: none; max-height: 34vh; }
+  /* A：堆叠后是上下关系，横向拖拽条**不该出现**（也没有可拖的横向宽度）。 */
+  .editor-resizer { display: none; }
+}
+.editor-main {
+  flex: 1 1 auto; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column;
+}
+.editor-main .toolbar { padding-left: 0; padding-right: 0; }
+/* 当前打开的那一项要能一眼看出来（否则用户不知道自己在编哪个文件） */
+.file-row.active {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
+.file-row.active .fname { color: var(--accent); font-weight: 600; }

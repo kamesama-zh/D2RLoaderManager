@@ -25,6 +25,24 @@ client.log
 crash.log
 _e2e.out
 
+# ---- 2026-10-08 新增：机器特定 / 取证产物（绝不能入库）----
+# 数据目录指针：**入库会让别人 clone 后指向我这台机器的路径**
+/data_dir.txt
+# 用户真实数据目录与外部工具
+/for d2rloader/
+/mpqeditor*/
+/BUFF显示.zip
+# 取证产物（验收对比用，验完即弃）
+/_baseline_*
+/_after_*
+*.out
+*.dom
+*.log
+# 一次性脚本 / 变异测试临时目录
+/_patch2.py
+/tests/_mut_tmp_extract.py
+/backups/
+
 # ---- 编辑器 / 系统文件 ----
 .vscode/
 .idea/

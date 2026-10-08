@@ -157,6 +157,9 @@ def main():
     api.state.translator.cache = {}
     # 免得环境里游戏/loader 恰好在跑导致写操作 409（保证可复现）
     api.gameproc.is_game_running = lambda *a, **k: False
+    # ★ 也要打桩 which_game_process —— api._running_guard 调的是它，
+    #   只打 is_game_running 会漏。实测 2026-10-07：游戏在跑时 14 项假失败
+    api.gameproc.which_game_process = lambda *a, **k: ""
     client = TestClient(api.app)
 
     try:

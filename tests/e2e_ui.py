@@ -92,9 +92,64 @@ MUST = {
     "has_App": "true", "has_Plugins": "true", "has_Editor": "true",
     "has_Versions": "true", "has_Snapshots": "true", "has_Import": "true",
     "has_Settings": "true",
-    "nav_buttons": "5",
+    # 6 个：插件管理/ 插件库 / 配置编辑 / 版本管理 / 快照 / 启动
+    # （第 6 个是插件库页，本轮新增）
+    "nav_buttons": "6",
+    "has_Library": "object",
+    # 插件库页的两个核心控件：筛选条、与「全部勾上/全部取消勾选」按钮
+    # （需求稿第 3 节第 13 条）。它们缺失 = 交付没做，必须硬断言。
+    "lib_has_filterbar": "true",
+    "lib_has_bulk_btns": "true",
+    # ★ F2/F3/F4（2026-10-07）：标签自定义增删 / 已加载·未加载 / 手动标记作者
+    "f4_author_input": "true",
+    "f2_tag_bar_exists": "true",
+    "f2_manage_entry": "true",
+    # 自定义标签名可能含引号 / 反斜杠 → 必须**索引寻址**，不能塞进 onclick 属性
+    # （本项目血泪线①：esc2 不转义 \，含引号的名字会截断属性、整块点不动）
+    "f2_tags_use_index": "true",
+    "f2_tag_count_matches": "true",
+    "f3_loaded_chip": "true",
+    "f3_unloaded_chip": "true",
+    "f3_loaded_count_ok": "true",
+    "f3_unloaded_count_ok": "true",
+    # 已加载过滤后行数必须**恰好等于** stats.installed
+    # （不写"变少了"这种弱断言 —— 弱断言抓不住过滤逻辑写错）
+    "f3_loaded_filter_exact": "true",
+    "f3_cancel_restores_all": "true",
+    # 本轮新增的两个库页控件：「打开文件」入口（A1）与「翻译摘要」开关（A9）
+    # 2026-10-07：「打开文件」按钮已删（与「导入进库」重复），
+    # 但它独有的选文件夹/zip 整包能力保留在导入弹窗里。
+    "lib_open_btn_removed": "true",
+    "lib_pkg_pick_kept": "true",
+    "lib_notice_is_one_line": "true",
+    # ★ 2026-10-07：库页工具条必须**没有渲染出来的说明文字**
+    # （上一轮把 `//` 注释写在模板字符串里，整段被当正文显示）。
+    # 只有「读真实 DOM 文本」才是可靠判据 —— 静态扫描会因嵌套反引号误报。
+    "lib_toolbar_clean": "true",
+    "lib_toolbar_no_paragraph": "true",
+    "lib_has_translate_btn": "true",
+    # D4：切页必须重新拉数据（用户报「没实时刷新」）。旧实现 switchPage
+    # 漏了 plugins 页且没 await，导入完切过去还是旧数据。
+    "d4_plugins_page_has_rows": "true",
+    "d4_plugins_blanked": "true",
+    # ★关键：清空页面 DOM 后切页，必须被**重新填充**。
+    #   只查「页面上有内容」抓不住（旧 DOM 一直都在，恒绿）。
+    "d4_plugins_reloaded": "true",
+    "d4_library_reloaded": "true",
+    # A13：勾选判定必须读后端统一的 installed_state，且停用态判false。
+    # 这两条直接对应用户报的「插件管理里取消了、库页不隐藏」那个bug。
+    "lib_uses_installed_state": "true",
+    "lib_disabled_state_not_checked": "true",
+    "lib_row_shows_display_name": "true",
     "scope_has_global": "true",
-    "game_running_hidden": "true",
+    # 游戏状态横幅：原 `game_running_hidden: true` 断言「一定隐藏」，
+    # 隐含前提是「跑测试时游戏没开」——那是**环境**不是代码保证
+    #（用户一边玩 D2R 一边跑测试就稳定翻红，2026-10-06 实测）。
+    # 改成**主动把前端状态设成「在跑」再看横幅出不出来**：
+    # 不依赖游戏开没开，两种环境都真验到东西（自验证时确认有效：
+    # 把横幅改成恒隐藏 → `game_banner_shows_when_running` 精准转红）。
+    "game_banner_shows_when_running": "true",
+    "game_banner_hides_when_stopped": "true",
     "sidebar_import_btn": "true",
     "menu_version_actions": "1",
     "settings_open": "flex",
@@ -108,10 +163,26 @@ MUST = {
     "snap_api_keys": "1",
     "snap_api_scope_plugins": "true",
     "dropzone": "true",
+    # D3：导入弹窗必须有「导入进库并安装」/「仅导入进库」两个按钮
+    # （原实现只有「安装」= 直接复制到使用目录，完全绕过插件库）。
+    # 读真实 DOM 的按钮文本 —— 方法存在但按钮没渲染出来的话用户照样点不到。
+    "imp_has_to_library": "true",
+    "imp_has_to_library_only": "true",
+    "imp_lib_and_install_btn": "true",
+    "imp_lib_only_btn": "true",
     "css_dropzone_dashed": "dashed",
     "css_mini_table_collapse": "collapse",
     "css_chip_radius": "20px",
     "css_notice_border": "3px",
+    # B7（2026-10-07）：配置编辑页的文件列表必须**常驻**。
+    # 旧实现整页 innerHTML 被顶掉 → 打开配置后列表消失、再也回不来。
+    "b7_split_exists": "true",
+    "b7_side_visible": "true",   # ★必须查可见性：display:none 时元素仍"存在"
+    "b7_main_has_editor": "true",
+    # ★ 2026-10-07：连点 12 次同一个配置，「已打开」仍只应有一条。
+    # 真点 DOM（`openFile`）而不是直接调函数 —— 后端去重 + 前端复用都要验。
+    "dedup_same_id": "true",
+    "b7_side_stays_after_switch": "true",
     "tab_id_present": "true",
     "done": "1",
     # ---- 第 6 轮新增（H1–H8）----
@@ -210,6 +281,132 @@ MUST = {
     "i6_ok_btn2": "true",
     "i6_confirm_closes": "true",          # 答「确定」→ 标签真被关掉
     "i6_backend_closed": "true",          # 后端侧也真关了（不是只删前端 Map）
+    # ---- 2026-10-08：E1 出厂配置的**界面文案** ----
+    # 缺口由来：原先 300+ 项 DOM 断言里**一条都没断 E1 的界面文案**，
+    # 全靠读代码确认 `configHtml()` 分支是对的。接口层 `factory_config_exists`
+    # 只说明后端算对了，界面照样可能分支判断反了而显示错 —— 那时全部绿。
+    # 所以这里断的是**界面上那一行的真实文本**，不是内部字段。
+    "e1_imported": "true",
+    # 后端前提（不成立时下面的 DOM 断言会空转，所以先单独报出来）
+    "e1_backend_has_cfg": "true",
+    "e1_backend_no_cfg": "true",
+    "e1_cfg_in_pkgs": "true",        # 配置真的在 pkgs/<stem>/（用户截图那条布局）
+    "e1_cfg_row_found": "true",
+    "e1_nocfg_row_found": "true",
+    # ★ 核心：有配置的行不许出现「库里没存出厂配置」，且要显示配置名
+    "e1_cfg_col_not_says_missing": "true",
+    "e1_cfg_col_shows_name": "true",
+    "e1_cfg_col_shows_basename_class": "true",
+    # ★ H2（2026-10-08）：配置那格显示的是**插件名**，文件名挪进 `.lib-cfgname`
+    #   的 `title` 属性（不能丢）。`e1_cfg_col_shows_name` 已随 H2 改写为
+    #   「正文含 display_name / stem」，这里补一条 title 断，覆盖不减。
+    "e1_cfg_col_title_has_basename": "true",
+    "e1_cfg_col_offers_restore": "true",
+    "e1_cfg_col_not_offers_store": "true",
+    # ★ 反向夹住：真没配置的那条**必须**说「没存」+ 给「存入当前配置」。
+    #   没有这几条，上面那些在「整个判断反过来」时会一起绿。
+    "e1_nocfg_col_says_missing": "true",
+    "e1_nocfg_col_offers_store": "true",
+    "e1_nocfg_col_not_offers_restore": "true",
+    "e1_only_nocfg_says_missing": "true",
+    "e1_list_text_has_pkg_cfg_name": "true",
+    "e1_no_tpl_comment": "true",
+    # ---- 2026-10-08：E2 配置编辑页文件列表搜索 ----
+    # 判据全读**真实 DOM**：搜索框存在、过滤后行数变少且不为 0、
+    # 搜不到时显示「没有匹配的文件」而不是空白、清空后回到全部。
+    # ⚠️ `e2_rows_before` 只作参考不硬断：文件数由**沙盒里造了几个配置**
+    #   决定（`build_sandbox()` 造 4 个），把它写死成真机上的数字会假失败。
+    "e2_has_file_search": "true",
+    "e2_filter_narrows": "true",
+    "e2_filter_keeps_target": "true",
+    "e2_nomatch_shows_msg": "true",
+    "e2_cleared_restores_all": "true",
+    # ★ 模板串里的 `//` 注释会被整段当正文渲染（本项目已犯两次）。
+    # **静态扫描不可靠**（嵌套 `${}` 里的反引号会让配对错位、误报几十处），
+    # 唯一可靠判据是读真实 DOM 的 textContent —— 就是这两条。
+    # ⚠️ 占位文字在 `placeholder` **属性**里（input 不产生文本节点），
+    #   所以「属性对不对」与「有没有渲染出注释」必须分成两条断，
+    #   混成一条会让它恒绿。
+    "e2_search_placeholder_ok": "true",
+    "e2_no_tpl_comment": "true",
+    # ---- 2026-10-08：E3「手动关联配置文件」可搜索 ----
+    "e3_modal_open": "true",
+    "e3_has_search": "true",
+    "e3_has_list": "true",
+    "e3_no_native_select": "true",   # 原生 select 没法搜索，必须已换掉
+    "e3_opts_eq_cfgs": "true",       # 候选行数 == 接口给的配置数
+    "e3_filter_narrows": "true",
+    # ★ 核心契约：搜索并选中之后，提交的值**逐字符**是候选清单里的原文
+    "e3_picked_is_legal_filename": "true",
+    "e3_picked_marks_row": "true",
+    "e3_nomatch_text": "true",
+    "e3_nomatch_not_blank": "true",
+    "e3_no_tpl_comment": "true",
+    # ---- 2026-10-08：本轮 H1–H4（界面行为，全读真实 DOM）----
+    # H1：插件库每行要有「改名」入口，且弹窗点名与插件管理页**共用同一份**
+    #     覆盖表（不许新开存储）。
+    "hh1_lib_rename_btn": "true",
+    "hh1_rename_modal": "true",
+    "hh1_rename_uses_shared": "true",
+    # H3：切作用范围后配置编辑页要刷新（label 必须变，不能还是旧范围）。
+    "hh3_has_other_scope": "true",
+    "hh3_scope_switch_editor_refresh": "true",
+    # H4：点配置后左侧列表滚动位置要保留；`hh4_scrollable` 是**前提**
+    #     （不溢出 = 断言空转，必须先证「真能滚」）。
+    "hh4_scrollable": "true",
+    "hh4_scroll_kept": "true",
+    # ---- 2026-10-08：H6d「写回保护」真断言（从真实段搬到沙盒段）----
+    # 旧实现取 `.entry-card` 里第一个 `.btn-icon` 当写回按钮，且依赖真实段
+    # 当前标签恰好是 TOML —— 实测第二个文件是 JSON → 无写回按钮 → 整条**空转**
+    # （`writeback_guard` 键根本产不出来）。现在前置态在沙盒里完全控制：
+    # `writeback_is_toml` / `writeback_btn_found` 是**前提**（不成立则下条空转，
+    # 所以也必须硬断），`writeback_guard` 是本条真正的结论。
+    "writeback_is_toml": "true",
+    "writeback_btn_found": "true",
+    "writeback_guard": "true",
+    # ---- 2026-10-08：H6e「数组落库」+ bool 落库回读修正（死断言处理）----
+    # array_committed 原挂在真实段、被 `if (inp)` 守卫，而真实段那个标签是 JSON
+    # （无数组）→ `array_inputs=0` → 整条空转。已搬沙盒（H6e）：开一份含数组的
+    # TOML，`array_input_found` 是**前提**（不成立则结论空转），`array_committed` 是结论。
+    "array_input_found": "true",
+    "array_committed": "true",
+    # bool_committed 原先**没进 MUST** → 恒 false 也不报红。且它回读用
+    # `e.idx===idx0` 匹配，而 JSON 条目的 idx 前端（normalize 唯一序号）与后端
+    # （jsonconf._entry 的 len(path)）不是同一套 → 永远匹配不到。已改成 JSON 用
+    # `path`、TOML 用 `idx` 匹配。`bool_commit_found` 是**前提**。
+    "bool_commit_found": "true",
+    "bool_committed": "true",
+    # ---- 2026-10-08：H6f 配置编辑页三处（A 拖宽 / B 配置名翻译 / C 分组头翻译）----
+    # A：`side_resizer_exists` 是**前提**（没有拖拽条则下面几条拖动断言全空转）；
+    #    `side_drag_no_open` 断「拖动不误触开文件」；两条钳制是硬边界（像素常量）；
+    #    `side_width_remembered` 断「重画骨架从本地读回、不丢」。
+    "side_resizer_exists": "true",
+    "side_drag_no_open": "true",
+    "side_clamp_max": "600px",
+    "side_clamp_min": "200px",
+    "side_width_remembered": "true",
+    # B：命中→译文、未命中→原名、真实文件名进 title（三面夹住，缺一不可）。
+    "cfg_name_tr_hit": "true",
+    "cfg_name_tr_miss_orig": "true",
+    "cfg_name_title_keeps_real": "true",
+    # C：分组头口径 —— B 段是「命中→译文、未命中→原名」，
+    # 但分组头**多了一条 H6g 路径**：打开配置时未命中的段名会被**主动翻**，
+    # 所以它不再是「原名」。这里两条各断一件事（详见 _e2e.html 的注释）：
+    #   grp_name_tr_hit               → 命中缓存 → 直接显示译文（没去翻）
+    #   grp_name_tr_active_on_demand  → 未命中 → 被主动翻 → 显示译文（H6g 新行为）
+    #   grp_name_title_keeps_real_on_demand → 翻完了原段名仍在 title 里
+    # ⚠️ 原来的 `grp_name_tr_miss_orig`（「未命中→原名」）**已删除**：
+    #    H6g 之后它必然红，且把它改成「原名或译文」就是永远绿、没有意义。
+    #    它断言的那个能力（未命中回退原名）仍然存在，只是**只在翻不出来时**
+    #    发生 —— 由沙盒桩的白名单外名字覆盖（见沙盒段 `_STUB_ALLOW`）。
+    "grp_name_tr_hit": "true",
+    "grp_name_tr_active_on_demand": "true",
+    "grp_name_title_keeps_real_on_demand": "true",
+    # 「翻不出来 → 回退原名」：旧那条断的是同一个能力，但触发条件从
+    # 「未命中缓存」变成了「翻了但没结果」。用白名单外的 `[d2rcore.automap]`
+    # 断这个分支 —— 它和 ②（有译文）是两条不同的路，不是重复断言。
+    "grp_name_tr_untranslated_falls_back": "true",
+    "grp_name_title_keeps_real": "true",
 }
 
 # 只要求「不是空/不是异常」的断言
@@ -222,14 +419,37 @@ NONEMPTY = [
 # 只填过旧设置 d2r_root 的机器上，模组范围曾经完全不被发现。
 MIN = {
     "settings_scope_rows": 3,       # 真实目录下应发现 全局 + 两个模组
-    "plugin_rows": 10,
-    "file_rows": 10,
+    # ---- 以下四项的前提在 2026-10-06「选项 B 迁移」后已经变了----
+    # 迁移把插件从 `plugins/` 顶层移进了 `%APPDATA%` 的库里（需求稿
+    # 第 0.9 节），所以顶层 `.dll` 数量现在是 **0**，不是原来的 33。
+    # 原来的 `plugin_rows: 10` / `h4_disabled_count: 30` 是在断言
+    # 「插件躺在使用目录里」这个**已经不成立**的前提，照抄会变成
+    # 一大批假失败（实测：照抄旧值→ 102 项失败）。
+    # 现在改为断言「插件在**库**里」，那才是当前架构下的真东西。
+    "lib_rows": 1,
+    # ---- 以下四项的前提也一起变了（同一次迁移）----
+    # 迁移把每个插件的 `config/*.toml` 也搬进了库里（需求稿第 0.9 节的
+    # 「库本体与使用目录彻底分离」）。实测迁移后真实 `config/` 目录里
+    # **只剩 3 个文件**：`d2rloader.toml` / `debugsettings.json` / `imgui.ini`
+    # —— 原来那30+ 个插件配置全不在了。
+    # 所以「文件列表 ≥10 行」「配置卡片 ≥1」这些旧值，是在断言
+    # 「插件配置躺在使用目录里」这个**已经不成立**的前提，
+    # 照抄就是假失败。当前只剩 `d2rloader.toml` 一个真配置，
+    # 因此下限按它给：≥1 行文件、≥1 张卡片。
+    "file_rows": 1,
+    "dedup_tabs_after_12": 1,# 连点 12 次后已打开**仍是 1 条**
+    "b7_side_list": 1,             # 左侧文件列表非空（常驻）
+    "b7_active_marked": 1,         # 当前打开的那一项要高亮
     "cards": 1,
     "json_cards": 1,
     "mod_cfg_cards": 1,
     "versions_src_items": 4,        # A1 的四个来源都要显示
     "versions_mod_table_rows": 2,   # A6 模组版本表（模组范围被发现才非空）
-    "snap_modal_scopes": 3,
+    # 「建档弹窗要列出全部作用范围」：断言 ≥1 即可。原来写 3 是因为
+    # 真实环境恰好有 3 个（全局 + Eastern_Sun + NewWang）—— 但这是
+    # **用户装了几个模组**决定的，不是代码保证。用户少装一个就是假失败。
+    # 真正该硬断言的是「有范围可列」，数量由环境决定。
+    "snap_modal_scopes": 1,
     "pack_modal_scopes": 3,
     # ---- 第 6 轮新增 ----
     # 注意：这里只要求「至少 1 份」，不写死 2 —— 档案数是**用户环境**决定的，
@@ -237,7 +457,6 @@ MIN = {
     # 「每一份都点到了」由 MUST 的 h2_pack_detail_all_ok（h2Ok === 卡片数）保证。
     "h2_packs_checked": 1,
     "h3_author_sources_n": 1,       # 送翻译的原文列表必须非空（否则 H3 断言空转）
-    "h4_disabled_count": 30,        # 沙盒全关后 disabled 计数（沙盒有 34 个）
     "h5_scroll_top": 400,           # 点第 30 个开关后 scrollTop 必须 ≥400
     "h6_toml_diff": 1,              # 改一项后只允许 1 行不同
     # ---- 第 8 轮 ----
@@ -268,6 +487,10 @@ NEW_KEYS = [
     "h1_weird_actual",
     "h1_search_toggle_got", "h1_search_config_got",
     "h2_packs_checked", "h2_packs_detailed_ok", "h2_bad_pack_found",
+    # ---- 插件库页（本轮新增；写操作在沙盒段，这里只挂只读的几条）----
+    "lib_rows", "lib_entries_n", "lib_preset_tags", "lib_state_chips",
+    "lib_state_badge_classes", "lib_dim_count", "lib_filter_narrows",
+    "lib_filter_before", "lib_filter_after", "lib_filter_restored",
     "h3_override_display", "h3_override_source", "h3_author_sources_n",
     "h3_author_sources",
     "h4_folder_plugin", "h4_folder_config", "h4_folder_versions",
@@ -289,6 +512,37 @@ NEW_KEYS = [
     "i5_after_none", "i5_baseline_saved",
     # ---- 第 9 轮 ----
     "i6_confirm_msg",
+    # ---- 2026-10-08：E2/E3 搜索 ----
+    # 这几条打印出来是为了**报告里能看到实际数字**：过滤前后各剩几行、
+    # 选中后提交的是哪个文件名。只断 true/false 看不出到底筛成了啥。
+    "e2_rows_before", "e2_filtered_rows", "e2_nomatch_rows",
+    "e2_search_textcontent",
+    # E1：把界面上**真实显示的那行文本**打出来。报告里要能一眼看出
+    # 界面到底写了什么（而不是只知道 true/false）。
+    "e1_cfg_col_text", "e1_nocfg_col_text", "e1_cfg_name_from_backend",
+    "e1_rows_with_config_col", "e1_said_missing_cnt",
+    "e3_cfg_list_n", "e3_opts_all", "e3_filtered_opts", "e3_picked_value",
+    "lib_has_filterbar", "lib_has_bulk_btns", "lib_meta_modal_open",
+    "lib_meta_has_state_sel", "lib_back_to_plugins_ok",
+    # ★ F2/F3/F4（2026-10-07）：标签自定义 + 已加载/未加载 + 手动标记作者
+    "f4_author_input", "f2_tag_bar_exists", "f2_manage_entry",
+    "f2_tags_use_index", "f2_tag_count", "f2_tag_count_matches",
+    "f2_api_tags_n", "f3_loaded_chip", "f3_unloaded_chip",
+    "f3_loaded_count_ok", "f3_unloaded_count_ok",
+    "f3_rows_all", "f3_rows_loaded", "f3_loaded_filter_exact",
+    "f3_cancel_restores_all",
+    # ---- 2026-10-08：本轮 H1–H4 的实际取值 ----
+    "hh3_scope_label_before", "hh3_scope_label_after", "hh3_scope_options",
+    "hh4_set_readback", "hh4_scroll_top",
+    # ---- H6d：写回保护真断言的实际取值（kind 打出来，报告里能一眼看到开的是啥）----
+    "writeback_open_kind",
+    # ---- H6e：数组落库（打出来能看到开的是哪种配置）----
+    "array_open_kind",
+    # ---- H6f：配置编辑页三处（A 拖后实际像素/本地记忆值；B·C 界面实际渲染文本）----
+    # 打出来报告里能一眼看到：拖完宽度是多少、记忆值对不对、命中项显示的到底是不是译文。
+    "side_drag_width", "side_drag_stored",
+    "cfg_name_hit_text", "cfg_name_miss_text",
+    "grp_name_hit_text", "grp_name_miss_text",
 ]
 
 
@@ -376,6 +630,16 @@ def build_sandbox():
     # 另一个边界：含空格 / CJK / # / % 的配置名
     _w(os.path.join(g, "config", "zzz 空格#1%.toml"), "# weird\nenabled = true\n")
 
+    # ---- 本轮 H4（2026-10-08）：配置编辑页左侧列表要能滚动 ----
+    # 只有上面那几行时，`#editor-file-list` 不溢出、`scrollTop` 恒 0，
+    # 「点配置后滚动位置保留」这条断言会**空转**（恒绿，测不到东西）。
+    # 造 30 份配置把列表撑出滚动条 —— 断言才真验到 `renderTree()` 有没有
+    # 保存/还原 `scrollTop`。文件名刻意用统一前缀 `extra-`，与既有
+    # `e2`（搜索过滤）的取材不冲突：过滤任一片段都仍然 `0 < 命中 < 总数`。
+    for _i in range(30):
+        _w(os.path.join(g, "config", "extra-%02d.toml" % _i),
+           "# extra %d\nenabled = true\n" % _i)
+
     # plugins/：>=30 个插件（H5 需要点第 30 行）
     for i in range(32):
         _wb(os.path.join(g, "plugins", "d2rl-tester-p%02d.dll" % i), b"MZ tester")
@@ -407,6 +671,28 @@ def build_sandbox():
         "display_item_levels = false\n")
     h6copy = os.path.join(tmp, "h6_copy.toml")
     _w(h6copy, h6_text)
+
+    # ---- 2026-10-08 E1：造一个「整包」，配置名与插件名**不同** ----
+    # 为什么必须是「整包」而不是单个 dll：用户截图那条
+    # （`ruffneckk-floating-damage.toml` 在 `pkgs/<stem>/` 里）走的是
+    # **导入整包**那条路 —— `_import_one_package()` 把配置当附属物
+    # 一起 copy 进 `pkgs/<stem>/`，并把 `config_name` 记成**纯文件名**。
+    # 只导单个 dll 的话 `config_name` 是 None，压根进不了这条分支，
+    # 断言会空转（恒绿）—— 这正是本项目「全绿不等于测到」的一类。
+    # 配置名刻意与插件名不同（A7 的真实形态：AutoGoldPickup.dll 配的是
+    # gold-pickup-range.toml），顺带验证界面显示的是**配置名**不是插件名。
+    e1_pkg = os.path.join(tmp, "e1_pkg")
+    _wb(os.path.join(e1_pkg, "d2rl-floating-dmg.dll"), b"MZ e1 fixture dll")
+    _w(os.path.join(e1_pkg, "floating-dmg-range.toml"),
+       "# E1 出厂原始\n[dmg]\nvalue = 42\n")
+    # 第二个包：**故意不带配置** —— 用来断界面的另一条分支
+    # （该显示「库里没存出厂配置」+「存入当前配置」）。
+    # 只造「有配置」的包的话，「有就显示名」这条断言在判断反了的时候
+    # 仍可能绿（因为永远走同一分支）；两个包一起才把分支夹住。
+    e1_pkg_nocfg = os.path.join(tmp, "e1_pkg_nocfg")
+    _wb(os.path.join(e1_pkg_nocfg, "d2rl-nocfg.dll"), b"MZ e1 nocfg dll")
+    _w(os.path.join(e1_pkg_nocfg, "README.txt"),
+       "plugins\nd2rloader\\plugins\\d2rl-nocfg.dll\n")
 
     # ---- 第 8 轮 I5：Mods\ 下的模组目录 ----
     # Alpha：有 d2rloader\（has_scope=True → 选中它会联动切换侧栏作用范围）
@@ -447,6 +733,8 @@ def build_sandbox():
             "h6copy": h6copy, "h6_orig": h6_text,
             "zip_path": zip_path, "toml_orig": toml_text, "epack": epack,
             "init_sha": init_sha,
+            # 2026-10-08 E1：整包 fixture（带配置 / 不带配置各一个）
+            "e1_pkg": e1_pkg, "e1_pkg_nocfg": e1_pkg_nocfg,
             # I5 的 diff 基线：由浏览器在改写**之前**另存到此路径（见 _e2e.html）。
             # 不能用 toml_orig —— H6b 早就改过同一份文件的另外两行了。
             "i5base": os.path.join(tmp, "i5_baseline.toml")}
@@ -549,6 +837,41 @@ def main():
         print("找不到真实数据目录：", real_data)
         return 1
 
+    # ---- 前置检查：游戏在跑就别跑（2026-10-06 补）----
+    # 后端有「游戏运行中禁止改文件」的保护（api._running_guard，返回 409）。
+    # 这道保护**是对的**（dll 被占用时写会写坏文件），但对测试是环境噪声：
+    # 实测本机正在玩 D2R 时跑本脚本，`save` 被拦 → `_e2e.html` 抛异常 →
+    # **后面 90 多项断言一条都没产出**，报出来是一百多项失败，全是假的。
+    # 这种红比不跑更糟：会把排查方向引到代码上去。
+    # 所以这里提前拦下来并说清楚，而不是让脚本吐一百个假红。
+    try:
+        from configview import gameproc
+        hit = gameproc.which_game_process()
+    except Exception as e:                      # 查不到就当没有，不因此拦住
+        print(f">> [前置检查] 查游戏进程失败（忽略）：{e}")
+        hit = None
+    if hit:
+        # 游戏在跑。默认拒绝；但**沙盒段用的是临时目录**，游戏占用的
+        # dll 在用户真实游戏目录里，两者毫不相干 → 沙盒段其实可以照跑。
+        # 所以给一条明确的出路，而不是让人干等游戏退出：
+        # 设 D2RL_E2E_STUB_RUNNING_GUARD=1 就把闸门在**沙盒段内**短路掉。
+        # 注意只短路沙盒段，真实段仍按原样（真实段是只读的，不受影响）。
+        if os.environ.get("D2RL_E2E_STUB_RUNNING_GUARD") == "1":
+            print(f">> [前置检查] 检测到 {hit} 在跑；已按 "
+                  f"D2RL_E2E_STUB_RUNNING_GUARD=1 短路沙盒段的游戏闸门。")
+        else:
+            print("=" * 64)
+            print(f"✗ 拒绝运行：检测到 {hit} 正在运行。")
+            print("  原因：后端「游戏运行中禁止改文件」的保护会拦下 save，")
+            print("        导致沙盒段一半断言拿不到数据（一百多项假失败）。")
+            print("  两个办法：")
+            print("    1) 退出游戏再跑（推荐，验的是完整链路）")
+            print("    2) 沙盒段只在临时目录、与游戏无关，可短路该闸门：")
+            print("       D2RL_E2E_STUB_RUNNING_GUARD=1 python tests/e2e_ui.py")
+            print("  这不是代码问题，是环境不满足。")
+            print("=" * 64)
+            return 2
+
     # 规则 2：翻译缓存必须一起隔离 —— state.translator 是用真实 CACHE_PATH 构造的，
     # 只改 DATA_DIR 不够，会把用户真实翻译缓存清空/污染（本项目已踩过）。
     api.state.translator.cache_path = os.path.join(
@@ -586,20 +909,70 @@ def main():
         api.state.tabs.clear()
         print(f"=== [2/2] 沙盒段（可写，临时目录）：{sb['tmp']}")
         url2 = (f"http://127.0.0.1:{port}/_e2e.html?mode=sandbox"
-                f"&h6toml={urllib.parse.quote(sb['h6copy'])}&h6bool={h6bool}"
-                f"&relzip={urllib.parse.quote(sb['zip_path'])}"
-                f"&emptypack={urllib.parse.quote(sb['epack'])}"
-                f"&i5base={urllib.parse.quote(sb['i5base'])}")
+                 f"&h6toml={urllib.parse.quote(sb['h6copy'])}&h6bool={h6bool}"
+                 f"&relzip={urllib.parse.quote(sb['zip_path'])}"
+                 f"&emptypack={urllib.parse.quote(sb['epack'])}"
+                 f"&e1pkg={urllib.parse.quote(sb['e1_pkg'])}"
+                 f"&e1pkgnocfg={urllib.parse.quote(sb['e1_pkg_nocfg'])}"
+                 f"&i5base={urllib.parse.quote(sb['i5base'])}")
         # H3「作者名不进翻译原文」要确定化：把外部翻译引擎替换成本地桩。
         # 否则本项目「不联网」的定位下 translate_batch 会失败返回空列表，
         # 断言变成空转（translated_sources 恒空 → 恒「不含作者」）。只影响沙盒段。
+        #
+        # ★ H6g（2026-10-08）：桩改成**白名单**，不再无差别翻译。
+        #   原来的 `lambda texts: {t: "中:"+t}` 是给 H3 用的「无差别」桩 ——
+        #   H6f 时代 `/api/tab` 只读缓存、从**不**主动翻，所以这个桩碰不到
+        #   分组头，断言稳定。H6g 加了「打开配置就翻段名」，桩被**主动调用**了：
+        #   未命中缓存的 `[d2rloader]` 被翻成 `中:d2rloader`，
+        #   于是「未命中 → 显示原名」那条断言必然红。
+        #   → 这不是产品缺陷，是**断言的假设过期了**（未命中不再等于"显示原名"）。
+        #   所以这里用白名单精确控制：哪些名字该被翻、哪些不该，
+        #   并在 `_e2e.html` 里**新增一条**断言把 H6g 新行为正面断进去，
+        #   而不是把原断言放松成「原名或译文」（那等于永远绿）。
+        #   白名单只认H3 的作者名 + 段名 `d2rloader`（H6g 的正面目标）。
+        # ⚠️ 插件名**别手写**：沙盒里是 `d2rl-tester-p00..p31`（32 个，`%02d`
+        #    补零）。手写几个名字会漏（H3 的 `translated_sources` 只要求非空，
+        #    漏了不会立刻红，但白名单就名不副实了）。这里按同一规则生成。
+        _STUB_ALLOW = {"d2rloader", "d2rl-tester-p00", "d2rl-onceonly-ccc",
+                       "d2rl-quote-test"}
+        _STUB_ALLOW.update("d2rl-tester-p%02d" % _i for _i in range(32))
+
+        def _stub_translate(texts, **kw):
+            """只翻白名单里的名字；其余返回空串（= 翻不出来，界面显示原名）。"""
+            return {t: ("中:" + t if t in _STUB_ALLOW else "")
+                    for t in (texts or [])}
+
         real_tb = api.state.translator.translate_batch
-        api.state.translator.translate_batch = \
-            lambda texts, **kw: {t: "中:" + t for t in texts}
+        api.state.translator.translate_batch = _stub_translate
+        # H6f：B/C 断的是「**命中缓存**→显示译文」。H6f 后端只读缓存、
+        # H6g 会主动翻，两条路都要确定化，所以这里把「该走缓存的名字」
+        # 直接塞进**内存缓存**当桩：配置名 stem `d2rl-tester-p00`、段名
+        # `general`。引擎/目标取当前 settings，键与后端调用口径一致。
+        # ⚠️ 只塞内存字典，且 `cache_path` 已指向临时目录（见上方）——
+        #    **绝不写用户真实翻译缓存文件**。
+        # ⚠️ 塞之前先清空：沙盒段可能复用上一轮留下的条目，
+        #    那样「未命中」就不是真的未命中了（第一版就踩过：上一轮
+        #    H6g 翻 `d2rloader` 留下的译文让下一轮「未命中」断言直接绿掉）。
+        api.state.translator.cache = {}
+        _t_eng = api.state.settings.get("engine", "baidu")
+        _t_tgt = api.state.settings.get("target_lang", "zh")
+        api.state.translator.cache[
+            api.state.translator.cache_key(_t_eng, _t_tgt, "d2rl-tester-p00")] \
+            = "测试零号"
+        api.state.translator.cache[
+            api.state.translator.cache_key(_t_eng, _t_tgt, "general")] = "通用"
+        # 同理短路游戏闸门（仅当显式要求时）。沙盒段写的是临时目录里的文件，
+        # 游戏占用的是用户真实游戏目录里的 dll，两者不相干→ 短路是安全的。
+        # 作用域严格限定在沙盒段：run_e2e 结束后立刻还原。
+        stub_guard = os.environ.get("D2RL_E2E_STUB_RUNNING_GUARD") == "1"
+        real_guard = api._running_guard
+        if stub_guard:
+            api._running_guard = lambda action="此操作": None
         try:
             dom2 = run_e2e(url2)
         finally:
             api.state.translator.translate_batch = real_tb
+            api._running_guard = real_guard
         res2 = parse_dom(dom2)
         if res2 is None:
             print("  ✗ 沙盒段没产出 RESULT —— 界面多半没跑起来")
@@ -622,6 +995,8 @@ def main():
 
         if "EXCEPTION" in res:
             bad.append(f"页面抛异常：{res['EXCEPTION'][:200]}")
+        if "hh_EXCEPTION" in res:
+            bad.append(f"H1–H4 段抛异常：{res['hh_EXCEPTION'][:200]}")
         for k, want in MUST.items():
             got = res.get(k)
             if got is None:

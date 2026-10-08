@@ -130,3 +130,39 @@ def find_scope(game_dir, key):
         if s.key == key:
             return s
     return None
+
+
+def dedupe_scopes(scopes):
+    """按 `path` 去重，**保留首次出现的那一个**。
+
+    为什么按path 而不是按 key：同名 key 指向不同目录才是真正的歧义
+    （`global` 既可能是新游戏目录的全局层，也可能是旧设置 `d2r_root`
+    指的另一个游戏的全局层）。按 key 去重会「碰巧」保留第一个，
+    而第一个不保证是当前游戏目录的那个。
+
+    纯函数：入参出参都不改，顺序稳定，便于单测断言。
+    """
+    seen = set()
+    out = []
+    for s in scopes or []:
+        try:
+            k = os.path.normcase(os.path.abspath(s.path))
+        except Exception:
+            k = s.path
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(s)
+    return out
+
+
+def duplicate_keys(scopes):
+    """返回出现重复的 key 集合（诊断用；正常应为空集）。
+
+    去重后仍重复的 key 意味着**同名但不同目录**——上层按 key 查找会歧义，
+    调用方应先消歧（消不掉就要报错，不能静默取第一个）。
+    """
+    from collections import Counter
+    c = Counter(s.key for s in scopes or [])
+    return {k for k, n in c.items() if n > 1}
+

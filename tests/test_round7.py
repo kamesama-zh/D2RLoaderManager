@@ -36,6 +36,11 @@ from web import api  # noqa: E402
 REAL_TOML = r"H:\gamess\D2r3.29777\d2rloader\config\d2rloader.toml"
 JS_DIR = os.path.join(_ROOT, "web", "static", "js")
 
+# ★ 免得环境里游戏/loader 恰好在跑导致写操作全被 409 拦下
+#   （实测 2026-10-07：2 项假失败全是这个）。`_running_guard` 调的是
+#   `which_game_process()`，打桩要打在它上面，只打 is_game_running 会漏。
+api.gameproc.is_game_running = lambda *a, **k: False
+api.gameproc.which_game_process = lambda *a, **k: ""
 client = TestClient(api.app)
 RESULTS = []
 

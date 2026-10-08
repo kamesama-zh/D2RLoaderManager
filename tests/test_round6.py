@@ -69,6 +69,11 @@ def main():
     api.state.translator.cache_path = os.path.join(tmp, "translate_cache.json")
     api.state.translator.cache = {}
     api.OPEN_STUB = None
+    # ★ 免得环境里游戏/loader 恰好在跑导致写操作全被 409 拦下。
+    #   `_running_guard` 调的是 `which_game_process()`，两个都要打 ——
+    #   只打 is_game_running 会漏（实测 2026-10-07：4 项假失败全是这个）。
+    api.gameproc.is_game_running = lambda *a, **k: False
+    api.gameproc.which_game_process = lambda *a, **k: ""
     client = TestClient(api.app)
 
     try:
@@ -181,9 +186,12 @@ def main():
         check("GET /api/launch 认出 exe 存在", g.get("exe_exists") is True, str(g)[:200])
         # 游戏/loader 已在运行 → launched:false 且不 Popen
         orig_run = api.gameproc.is_game_running
+        orig_which = api.gameproc.which_game_process
         orig_popen = api.subprocess.Popen
         popen_calls = {"n": 0}
         api.gameproc.is_game_running = lambda *a, **k: True
+        # ★ 同上：_running_guard 调 which_game_process，两个都要打
+        api.gameproc.which_game_process = lambda *a, **k: "d2rloader.exe"
         api.subprocess.Popen = lambda *a, **k: (popen_calls.__setitem__(
             "n", popen_calls["n"] + 1) or object())
         try:
@@ -193,6 +201,9 @@ def main():
             check("已在运行时**不启动进程**", popen_calls["n"] == 0, str(popen_calls))
         finally:
             api.gameproc.is_game_running = orig_run
+            # ★ 也要还原 which_game_process —— 漏了会让后面所有段都以为
+            #   「游戏在跑」，实测把第 10 段的 4 项断言全带崩。
+            api.gameproc.which_game_process = orig_which
             api.subprocess.Popen = orig_popen
 
         print("\n=== 8. name-override 走 /api/plugins（H3）===")

@@ -7,7 +7,9 @@
 必须显式收进来的东西，缺一个打出来的 exe 就会在实机上出问题：
 - uvicorn 的 WebSocket 实现（websockets）—— 缺了则翻译 WS 必然失效；
 - py7zr 及其运行期依赖 —— 缺了则 .7z 导入在打包态直接报错，
-  而源码运行察觉不到（PyInstaller 追踪不到 py7zr 的动态导入）。
+  而源码运行察觉不到（PyInstaller 追踪不到 py7zr 的动态导入）；
+- configview/rules/*.json —— 插件导入规则模块是**数据文件**，
+  缺了则打包态规则表为空、「导入进库」直接报错，源码态却一切正常。
 """
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
@@ -35,8 +37,15 @@ try:
 except Exception:
     pass
 
+# ---- 插件导入规则模块（数据文件，必须显式收）----
+# `configview/rules/*.json` 是**数据**，不是代码 —— PyInstaller 的静态分析
+# 看不见 `load_modules()` 用 `os.listdir` 去读它。不显式收的话打包态
+# 规则表是空的，而 `api.py` 里「规则表为空就拒绝盲导入」会让打包版的
+# 「打开文件 / 导入进库」**一直报错**（源码态却完全正常）——
+# 这就是「漏收依赖只在打包态炸」的标准案例（见文件头）。
+extra_datas.append(("configview/rules", "configview/rules"))
+
 hidden = [
-    # uvicorn + WebSocket（必须，否则翻译功能在打包态失效）
     "uvicorn.logging",
     "uvicorn.protocols",
     "uvicorn.protocols.http",

@@ -1,0 +1,27 @@
+{
+  "module": "d2rl-patches",
+  "version": 1,
+  "priority": 20,
+  "description": "patches 类插件：单个 json 进 patches/，不由 D2RLoader 加载。勾选=复制，取消=移走，与 plugins 类对称",
+  "evidence": "样本库实测 43 个包里有 12 个 README 首行是 patches，形态是单个 json（例 Disable Legacy Local Blood Censorship 只有 readme.txt + 一个 json，无 dll）",
+  "rules": [
+    {
+      "kind": "primary",
+      "match": {
+        "ext": ".json"
+      },
+      "target": "patches",
+      "role": "本体",
+      "evidence": "Disable Legacy Local Blood Censorship/readme.txt: 行 'patches' + 行 'd2rloader\\patches\\Disable Legacy Local Blood Censorship.json'"
+    },
+    {
+      "kind": "attached",
+      "match": {
+        "ext": ".json"
+      },
+      "target": "patches",
+      "role": "附属物",
+      "evidence": "Auto-Collect Player Corpse/readme.txt: 行 'patches' + 行 'd2rloader\\patches\\Auto-Collect Player Corpse.json' —— 只有 json，无 dll"
+    }
+  ]
+}

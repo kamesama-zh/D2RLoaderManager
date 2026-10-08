@@ -43,6 +43,11 @@ def check(cond, msg):
     (ok if cond else fail)(msg)
 
 
+# ★ 免得环境里游戏/loader 恰好在跑导致写操作全被 409 拦下
+#   （实测 2026-10-07：改名保留那项因 409 拿不到文件而崩）。
+#   `_running_guard` 调 `which_game_process()`，打桩要打在它上面。
+api.gameproc.is_game_running = lambda *a, **k: False
+api.gameproc.which_game_process = lambda *a, **k: ""
 client = TestClient(api.app)
 TMP = tempfile.mkdtemp(prefix="cvfix_")
 
@@ -462,7 +467,10 @@ def test_has_unsaved_guard():
     work = os.path.join(TMP, "unsaved.toml")
     with open(work, "w", encoding="utf-8") as f:
         f.write("[general]\nenabled = true\n")
-    tid, tab = api.state.open_tab(work)
+    # open_tab 返回三元组 (tab_id, tab, reused) —— 第三个是 2026-10-07 新增的
+    # 「这个文件是不是本来就开着」。这里显式传 reuse=False，因为这条断言
+    # 要的就是**新建**一个干净 tab 来测 has_unsaved。
+    tid, tab, _reused = api.state.open_tab(work, reuse=False)
     tab.modified = False
     check(na.has_unsaved() is False, "[11] 无未保存修改时 has_unsaved=False")
     tab.modified = True

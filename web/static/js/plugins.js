@@ -192,6 +192,13 @@ const Plugins = {
           <div class="info">
             <div class="name">${esc2(title)} ${authorHtml}
               <button class="btn-icon" title="重命名" onclick="Plugins.editNameByIndex(${i})">✎</button>
+              <!-- B4：挪到插件库（安全）与 删除（不可逆）—— 两个语义完全不同的
+                   操作，所以分成两个按钮，绝不合并成一个「删除」：
+                   「挪回库」先入库存一份原件；「删除」只删使用目录。 -->
+              <button class="btn-icon" title="挪到插件库（先在库里存一份原件，再从使用目录移走）"
+                      onclick="Plugins.toLibraryByIndex(${i})">📥</button>
+              <button class="btn-icon" title="从使用目录删除（库里没有原件就找不回来了）"
+                      onclick="Plugins.deleteByIndex(${i})">🗑</button>
             </div>
             <div class="stem-hint src">文件名：${esc2(p.name)}</div>
             <div class="summary">${esc2(p.summary || "")}</div>
@@ -303,27 +310,39 @@ const Plugins = {
     await window.openFile(p.config_path, scopeQuery());
   },
 
-  /** H1：按下标发起手动关联（stem 不进内联事件属性）。 */
+  /** H1：按下标发起手动关联（stem 不进内联事件属性）。
+   *
+   *  2026-10-08：原来是原生 `<select>`，配置一多就没法找（用户反馈）。
+   *  换成「输入框 + 过滤后的候选列表」：
+   *  - `assocPickByIndex(i)` 传**下标**，候选名从 `this._assocList[i]` 取，
+   *    文件名绝不进内联事件属性（含反斜杠的会被 JS 吃掉，plugins.js 的 H1）。
+   *  - 最终提交的值仍是**列表里那份文件名原文**，后端契约
+   *    `set_config_map(scope_key, stem, config_name)` 一个字没改。
+   */
   async associateByIndex(i) {
     const p = (this.plugins || [])[i];
     if (!p) return;
     this._pendingAssocIndex = i;
     try {
       const data = await API.getConfigs(scopeQuery());
-      const configs = data.configs || [];
+      this._assocList = data.configs || [];
       showModal(`
         <div class="modal-title">手动关联配置文件</div>
         <div class="modal-body">
           <div class="modal-field">
             <label>选择配置文件</label>
-            <select id="assoc-select" style="width:100%">
-              ${configs.map(c => `<option value="${esc2(c)}">${esc2(c)}</option>`).join("")
-                || '<option value="">（该范围下没有配置文件）</option>'}
-            </select>
+            <div class="assoc-search">
+              <span>🔍</span>
+              <input type="text" id="assoc-search" autocomplete="off"
+                     placeholder="输入配置名过滤..." value="">
+            </div>
+            <div class="assoc-list" id="assoc-list"></div>
+            <div class="modal-hint" id="assoc-picked-hint">点下面的文件名即可选中。</div>
           </div>
           <div class="modal-hint">
             正在关联「${esc2(p.display_name || p.name)}」；关联表按作用范围分开保存：
             这里选的是「${esc2(currentScopeObj()?.label || "-")}」范围内的配置。
+            <br>共 ${this._assocList.length} 个可关联的配置。
           </div>
         </div>
         <div class="modal-footer">
@@ -331,21 +350,150 @@ const Plugins = {
           <button class="btn primary" onclick="Plugins.doAssociate()">确定</button>
         </div>
       `);
+      this.renderAssocList();
+      const si = document.getElementById("assoc-search");
+      si?.addEventListener("input", () => this.renderAssocList());
     } catch (e) { toast("加载配置列表失败：" + errText(e), "error"); }
+  },
+
+  /** 按输入框内容过滤候选配置。**纯函数**：空串=不过滤（返回全部）。 */
+  filterAssoc(kw) {
+    const list = this._assocList || [];
+    const k = (kw || "").trim().toLowerCase();
+    if (!k) return list;
+    return list.filter(c => String(c).toLowerCase().includes(k));
+  },
+
+  /** 重画候选列表。搜不到时显示「无匹配」而不是空白（空白像页面坏了）。 */
+  renderAssocList() {
+    const box = document.getElementById("assoc-list");
+    if (!box) return;
+    const kw = (document.getElementById("assoc-search")?.value || "");
+    const all = this._assocList || [];
+    const list = this.filterAssoc(kw);
+    this._assocShown = list;
+    if (!list.length) {
+      box.innerHTML = `<div class="assoc-empty">${
+        all.length ? `没有匹配「${esc2(kw)}」的配置` : "该范围下没有配置文件"}</div>`;
+      return;
+    }
+    box.innerHTML = list.map((c, i) =>
+      `<div class="assoc-opt" data-name="${esc2(c)}"
+            onclick="Plugins.assocPickByIndex(${i})">${esc2(c)}</div>`).join("");
+  },
+
+  /** 选中候选。下标寻址，文件名不进内联事件属性（H1）。 */
+  assocPickByIndex(i) {
+    const c = (this._assocShown || [])[i];
+    if (!c) return;
+    // 选中的文件名写进一个隐藏 input，作为提交时的真值来源。
+    // 不直接读输入框：输入框里可能还留着用户的过滤词（不是文件名）。
+    let hidden = document.getElementById("assoc-picked");
+    if (!hidden) {
+      hidden = document.createElement("input");
+      hidden.type = "hidden";
+      hidden.id = "assoc-picked";
+      document.body.appendChild(hidden);
+    }
+    hidden.value = c;
+    document.querySelectorAll("#assoc-list .assoc-opt").forEach(el =>
+      el.classList.toggle("picked", el.getAttribute("data-name") === c));
+    const hint = document.getElementById("assoc-picked-hint");
+    if (hint) hint.textContent = "已选：" + c;
+  },
+
+  /**
+   * 决定「提交哪个文件名」。**纯函数**，便于确定化验证。
+   *
+   * 返回 `{config, why}`：`config` 非空才可提交；`why` 是拒绝原因，
+   * 一律给**中文、能看懂**的话（它会直接 toast 给用户）。
+   *
+   * ★ 契约（2026-10-08）：返回值必须**逐字符等于候选清单里的某一项**。
+   * 后端 `set_config_map(scope_key, stem, config_name)` 一个字没改，
+   * 所以「合法性」只能在这里保证 —— 搜索过滤之后提交的值仍然是
+   * 一个真实的配置文件名，不会把用户的过滤词当文件名写进去。
+   */
+  resolveAssocValue(picked, typed, all) {
+    const list = all || [];
+    if (!list.length) return {config: "", why: "该范围下没有可关联的配置"};
+    const p = (picked || "").trim();
+    const t = (typed || "").trim();
+    if (p && list.indexOf(p) >= 0) return {config: p, why: ""};
+    if (!p && t && list.indexOf(t) >= 0) return {config: t, why: ""};
+    // 拒绝原因要说清「为什么不算文件名」，不能只说「无效」
+    if (!p && !t) return {config: "", why: "还没有选中任何配置"};
+    if (!p) return {config: "", why: `「${t}」不是可关联的文件名，请从下方列表里点一个`};
+    return {config: "", why: "选中的配置已不在列表里，请重新选"};
   },
 
   async doAssociate() {
     const i = this._pendingAssocIndex;
     const p = (this.plugins || [])[i];
-    const sel = document.getElementById("assoc-select");
-    const config = sel && sel.value;
+    const picked = document.getElementById("assoc-picked")?.value || "";
+    const typed = document.getElementById("assoc-search")?.value || "";
+    const r = this.resolveAssocValue(picked, typed, this._assocList);
     closeModal();
-    if (!config || !p) return;
+    const junk = document.getElementById("assoc-picked");
+    if (junk) junk.remove();
+    this._assocList = [];
+    this._assocShown = [];
+    if (!r.config || !p) {
+      toast("未提交：" + r.why, "error");
+      return;
+    }
     try {
-      await API.associate(p.stem, config, scopeQuery());
+      await API.associate(p.stem, r.config, scopeQuery());
       await this.reload();
       toast("已关联", "ok");
     } catch (e) { toast("关联失败：" + errText(e), "error"); }
+  },
+
+  /** B4：挪到插件库 —— **安全操作**：先在库里存一份原件（含 mpq 等附属物），
+   *  再从使用目录移走。库里有了原件，随时能再启用。
+   *  与 `deleteByIndex` 的区别是不可逆 —— 所以分成两个按钮，不合并。 */
+  async toLibraryByIndex(i) {
+    const p = (this.plugins || [])[i];
+    if (!p) return;
+    const ok = await confirmDialog("挪到插件库",
+      `把「${esc2(p.display_name || p.stem)}」收进插件库：<br><br>`
+      + `· 先在库里存一份<b>原件</b>（含同名 .mpq 等附属物）<br>`
+      + `· 再从使用目录移除它<br><br>`
+      + `库里有原件，所以随时能再启用。确定？`);
+    if (!ok) return;
+    try {
+      const r = await API.pluginToLibrary(p.stem, scopeQuery());
+      const n = (r.actions || []).length;
+      toast(r.existed_in_lib
+        ? `已收进插件库（库里原本就有这条），并从使用目录移走了 ${n} 个文件`
+        : `已收进插件库（这是库里第一次有它），并从使用目录移走了 ${n} 个文件`,
+        "ok");
+      await this.reload();
+    } catch (e) {
+      toast("挪到插件库失败：" + errText(e), "error");
+    }
+  },
+
+  /** B4：从使用目录删除 —— **不可逆**。
+   *  只删使用目录；如果库里没有原件，删了就找不回来（后端会如实告知
+   *  `in_library=false`，这里据此把话说清楚，让用户自己决定）。 */
+  async deleteByIndex(i) {
+    const p = (this.plugins || [])[i];
+    if (!p) return;
+    const ok = await confirmDialog("删除插件（不可逆）",
+      `从使用目录删除「${esc2(p.display_name || p.stem)}」及其附属文件：<br><br>`
+      + `· 删除前会备份到 <code>plugins\\backup\\</code><br>`
+      + `· <b>插件库里如果原件，删了就找不回来了</b><br><br>`
+      + `只是不想加载它的话，用左边的开关<b>关闭</b>就行 —— 关闭是安全的。确定删除？`);
+    if (!ok) return;
+    try {
+      const r = await API.pluginDelete(p.stem, scopeQuery());
+      const n = (r.actions || []).length;
+      if (r.warning) toast(r.warning, "error");
+      else toast(`已从使用目录删除 ${n} 个文件（备份在 plugins\\backup\\）`, "ok");
+      await this.reload();
+    } catch (e) {
+      toast("删除失败：" + errText(e), "error");
+    }
   },
 
   /** H3：重命名插件（人工覆盖，键用 stem）。 */
@@ -520,6 +668,41 @@ const Settings = {
         </div>
         <div class="modal-hint" id="set-datadir"></div>
         <hr class="modal-hr">
+        <!-- ★ C4/C5（2026-10-07）：数据目录可改可迁移 + 临时文件清理。
+             实测数据目录已到 1.1 GB（versions 561M + backups 447M）全在 C 盘，
+             加上 .tmp_upload 里 56 MB 导入残留 —— 这些必须让用户能自己处理。 -->
+        <div class="modal-field">
+          <label>数据目录（档案 / 快照 / 备份 / 插件库）</label>
+          <div class="field-row">
+            <input type="text" id="set-datadir-path" placeholder="留空 = 用默认位置（%APPDATA%\\D2RLoader管理器）">
+            <button class="btn" onclick="Settings.browseDataDir()">浏览…</button>
+          </div>
+          <div class="modal-hint" id="set-datadir-hint"></div>
+          <div id="set-datadir-usage" class="scope-preview"></div>
+          <div class="field-row" style="margin-top:6px">
+            <button class="btn" onclick="Settings.checkDataDir()">检查</button>
+            <button class="btn primary" onclick="Settings.migrateDataDir()">迁移到新位置</button>
+            <button class="btn" onclick="Settings.resetDataDir()">恢复默认位置</button>
+          </div>
+          <div class="modal-hint">
+            改路径会<b>把已产生的档案、快照、备份、插件库一起搬过去</b>：
+            先复制 → 校验文件数与大小 → 才切换。<b>旧目录不会删</b>，
+            会改名成 <code>*.migrated-时间戳</code> 留着，确认没问题后你自己删。
+            搬完<b>要重启工具</b>才生效。
+          </div>
+        </div>
+        <div class="modal-field">
+          <label>导入临时文件（可清理）</label>
+          <div class="field-row">
+            <input type="text" id="set-tmp-usage" readonly>
+            <button class="btn" onclick="Settings.cleanTmp()">立即清理</button>
+          </div>
+          <div class="modal-hint">
+            导入 dll / zip 时会在这里留一份副本，导入完就没人删了 —— 纯垃圾。
+            工具启动时也会自动清 7 天前的残留。
+          </div>
+        </div>
+        <hr class="modal-hr">
         <div class="modal-field">
           <label>翻译缓存（C2）</label>
           <div class="field-row">
@@ -561,6 +744,8 @@ const Settings = {
         "数据目录：" + (meta.data_dir || "未知") +
         (meta.frozen ? "（打包运行时设置保存在此，不会随程序关闭丢失）" : "");
       this.renderCacheCount(meta.cache_count || 0);
+      this.loadDataDirInfo();
+      this.loadTmpUsage();
       document.getElementById("set-baidu-secret").placeholder =
         s.baidu_secret_masked ? "已保存（" + s.baidu_secret_masked + "），留空表示不修改" : "未设置";
       document.getElementById("set-ai-key").placeholder =
@@ -604,6 +789,143 @@ const Settings = {
       this.renderCacheCount(App.meta.cache_count || 0);
       toast(`已清空翻译缓存（删掉 ${r.cleared} 条）`, "ok");
     } catch (e) { toast("清空缓存失败：" + errText(e), "error"); }
+  },
+
+  // ---------- C5：数据目录（可改 + 可迁移）----------
+  /** 拉当前占用并显示。设置弹窗打开时调一次。 */
+  async loadDataDirInfo() {
+    const box = document.getElementById("set-datadir-usage");
+    const hint = document.getElementById("set-datadir-hint");
+    const inp = document.getElementById("set-datadir-path");
+    if (!box) return;
+    try {
+      const u = await API.datadirUsage();
+      if (!inp.value) inp.value = u.is_custom ? u.data_dir : "";
+      const meta = App.meta || {};
+      if (hint) {
+        hint.innerHTML = u.is_custom
+          ? `当前用<b>自定义位置</b>：<code>${esc2(u.data_dir)}</code><br>
+             切回默认：默认位置是 <code>${esc2(meta.data_dir_default || "未知的")}</code>。`
+          : `当前用<b>默认位置</b> <code>${esc2(u.data_dir)}</code>。
+             改到别的盘可以腾出 C 盘空间。`;
+      }
+      const top = (u.items || []).filter(i => i.bytes > 0).slice(0, 6);
+      box.innerHTML =
+        `<div style="font-size:11.5px;color:var(--text-secondary)">
+           共 <b>${esc2(u.total_human || "?")}</b>，逐项：
+         </div>` +
+        top.map(i => `<div style="font-size:11.5px">
+            <code>${esc2(i.name)}</code>
+            <span style="color:var(--text-muted)">${esc2(humanSize(i.bytes))}</span>
+          </div>`).join("");
+    } catch (e) {
+      box.innerHTML = `<div style="font-size:11.5px;color:var(--red)">读占用失败：${esc2(errText(e))}</div>`;
+    }
+  },
+
+  async browseDataDir() {
+    const r = await Bridge.call("pick_folder");
+    if (!r || !r.path) return;
+    const inp = document.getElementById("set-datadir-path");
+    if (inp) inp.value = r.path;
+    this.checkDataDir();
+  },
+
+  /** 只检查不搬。列出将要搬什么、有多大。 */
+  async checkDataDir() {
+    const inp = document.getElementById("set-datadir-path");
+    const box = document.getElementById("set-datadir-usage");
+    const path = (inp && inp.value || "").trim();
+    if (!path) { toast("请先填新路径", "error"); return; }
+    if (box) box.innerHTML = `<div class="loading-state"><div class="spinner"></div></div>`;
+    try {
+      const r = await API.datadirCheck(path);
+      const plan = r.plan || [];
+      box.innerHTML =
+        `<div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:4px">
+           将搬 <b>${esc2(r.total_human || "?")}</b>（${plan.length} 项）：
+         </div>` +
+        plan.map(p => `<div style="font-size:11.5px">
+            <code>${esc2(p.name)}</code>
+            <span style="color:var(--text-muted)">${esc2(humanSize(p.bytes))}</span>
+          </div>`).join("");
+      this._ddPlan = r;
+    } catch (e) {
+      box.innerHTML = `<div style="font-size:11.5px;color:var(--red)">${esc2(errText(e))}</div>`;
+      this._ddPlan = null;
+    }
+  },
+
+  /** 真搬。二次确认里必须写明「旧目录不删」与「要重启」。 */
+  async migrateDataDir() {
+    const inp = document.getElementById("set-datadir-path");
+    const path = (inp && inp.value || "").trim();
+    if (!path) { toast("请先填新路径", "error"); return; }
+    const plan = this._ddPlan;
+    if (!plan) {
+      if (!await confirmDialog("还没检查",
+          "建议先点「检查」看看会搬什么。确定直接搬？")) return;
+    } else {
+      const okGo = await confirmDialog("确认迁移数据目录",
+        `将把 <b>${esc2(plan.total_human || "?")}</b> 搬到：<br>
+         <code>${esc2(path)}</code><br><br>
+         流程是「复制 → 校验文件数与大小 → 才切换」。<br>
+         <b>旧目录不会删</b>，会改名成 <code>*.migrated-时间戳</code> 留在原地。<br>
+         搬完需要<b>重启工具</b>才生效。`);
+      if (!okGo) return;
+    }
+    try {
+      const r = await API.datadirMigrate(path, false);
+      const kept = r.old_kept
+        ? `<br>旧目录已改名保留在：<br><code>${esc2(r.old_kept)}</code><br>
+           确认新位置一切正常后，你可以手动删掉它。`
+        : "";
+      await showModalDone("迁移完成",
+        `已搬 <b>${esc2(r.total_human || "?")}</b>（${r.moved.length} 项），校验通过。${kept}
+         <br><br><b>请重启工具</b>让新路径生效。`);
+      this._ddPlan = null;
+      if (inp) inp.value = path;
+    } catch (e) { toast("迁移失败：" + errText(e), "error"); }
+  },
+
+  async resetDataDir() {
+    if (!await confirmDialog("恢复默认位置",
+        "这会清掉「自定义数据目录」这个设置，<b>不会搬动任何文件</b>。<br><br>之后可以再手动把默认位置填进上面的输入框搬回去（有校验和回滚）。确定？")) return;
+    try {
+      const r = await API.datadirReset();
+      toast("已切回默认位置，重启后生效", "ok");
+      const inp = document.getElementById("set-datadir-path");
+      if (inp) inp.value = "";
+      this.loadDataDirInfo();
+      return r;
+    } catch (e) { toast("操作失败：" + errText(e), "error"); }
+  },
+
+  // ---------- C4：临时文件 ----------
+  async loadTmpUsage() {
+    const inp = document.getElementById("set-tmp-usage");
+    if (!inp) return;
+    try {
+      const r = await API.tmpUsage();
+      // ★ 残留文件数 = **所有**临时目录之和（后端把每个目录都列成一个对象，
+      //   含 zip 解压残留 extract）。**不要**只加 upload+import —— 那样会出现
+      //   「total_bytes 有值、残留数却更小」的错位。按对象自动汇总，后端加目录也不用改这里。
+      const n = Object.keys(r).reduce((s, k) =>
+        s + ((r[k] && typeof r[k] === "object" && "files" in r[k]) ? r[k].files : 0), 0);
+      inp.value = n ? `${humanSize(r.total_bytes)}（${n} 个残留文件）` : "干净，没有残留";
+    } catch (e) {
+      inp.value = "读取失败：" + errText(e);
+    }
+  },
+
+  async cleanTmp() {
+    try {
+      const r = await API.cleanTmp(0);
+      toast(r.removed
+        ? `已清理 ${r.removed} 项，释放 ${humanSize(r.freed_bytes)}`
+        : "没有需要清理的临时文件", "ok");
+      this.loadTmpUsage();
+    } catch (e) { toast("清理失败：" + errText(e), "error"); }
   },
 
   /** 填完目录立刻探测能看到哪些范围，让用户存盘前就知道结果。 */

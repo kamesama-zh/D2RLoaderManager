@@ -30,9 +30,11 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from typing import Optional
 
 from fastapi import (
@@ -42,6 +44,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.formparsers import MultiPartException
 
 # 支持包内相对导入与直接运行两种模式
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,16 +53,22 @@ if _PARENT not in __import__("sys").path:
     __import__("sys").path.insert(0, _PARENT)
 
 from configview import config_model as cm  # noqa: E402
+from configview import datadir_migrate  # noqa: E402
 from configview import gameproc  # noqa: E402
 from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
 from configview import paths as app_paths  # noqa: E402
+from configview import plugin_library as lib_mod  # noqa: E402
+from configview import plugin_package  # noqa: E402
 from configview import plugin_manager  # noqa: E402
+from configview import plugin_observe as observe  # noqa: E402
+from configview import plugin_rules  # noqa: E402
 from configview import scopes as scope_mod  # noqa: E402
 from configview import statepack  # noqa: E402
 from configview import versioning  # noqa: E402
 from configview.plugin_manager import (  # noqa: E402
-    PluginConflictError, PluginLockedError, PluginManager, author_split,
+    DEFAULT_BACKUP_DIRNAME, PluginConflictError, PluginLockedError,
+    PluginManager, author_split,
     detect_authors, load_overrides, normalize_name, save_overrides,
 )
 from configview.translator import EngineError, Translator  # noqa: E402
@@ -75,6 +84,36 @@ CLIENT_LOG = app_paths.data_path("client.log")
 TMP_UPLOAD_DIR = os.path.join(DATA_DIR, ".tmp_upload")
 TMP_IMPORT_DIR = os.path.join(DATA_DIR, ".tmp_import")
 STATIC_DIR = os.path.join(_HERE, "static")
+
+#: 导入规则模块目录（需求确认稿第 8 节 A11）。**同目录即自动加载**，
+#: 所以「支持新的导入方式」= 往这里丢一个 JSON，不需要改代码。
+#: 用 `__file__` 反推而不是写死绝对路径 —— 打包成 onefile 后源码在
+#: `_MEIPASS` 里，写死路径会找不到（项目铁律：不许写死 `_MEIPASS`）。
+PLUGIN_RULES_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "configview", "rules")
+
+#: zip 解压的临时根目录（导入完立即清理，不留垃圾）
+TMP_EXTRACT_DIR = os.path.join(tempfile.gettempdir(), "d2rl_lib_extract")
+
+#: 临时目录的展示标签（顺序与 `_tmp_clean_dirs()` 一一对应）。
+TMP_CLEAN_LABELS = ("upload", "import", "extract")
+
+
+def _tmp_clean_dirs():
+    """全部需要清理/统计的临时目录 —— **单一来源**。
+
+    清理（`_cleanup_tmp` / 启动自检 / `/api/tmp/clean`）与统计
+    （`/api/tmp/usage`）都必须遍历这里，避免「清单各写一份」而漏目录。
+
+    曾漏 `TMP_EXTRACT_DIR`（zip 解压残留）：启动自检只清 `.tmp_upload`
+    / `.tmp_import`，解压残留不在清理范围 → 长期累积（QA 实测残留 59 分钟）。
+
+    ⚠️ 必须是**函数**而不是模块级元组：测试会在运行时改写
+    `api.TMP_UPLOAD_DIR` 等全局做隔离，元组会把旧值**冻住** → 隔离失效。
+    """
+    return (TMP_UPLOAD_DIR, TMP_IMPORT_DIR, TMP_EXTRACT_DIR)
+
 
 DEFAULT_SETTINGS = {
     "engine": "baidu",
@@ -131,10 +170,25 @@ def _in_whitelist(path, roots):
 
 
 def _reveal_roots():
-    """「打开文件夹」允许的目录根：数据目录 + 游戏目录（哪个为空就跳过）。"""
+    """「打开文件夹」允许的目录根：数据目录 + 游戏目录 + **所有在用范围目录**。
+
+    ⚠️ 早期版本只放行 `game_root()` 一个根（B3 修复）。这在
+    `game_dir` 与 `d2r_root` 指向不同游戏目录时会漏：
+    旧 `d2r_root` 那个范围虽然出现在列表里，但它的目录不在白名单，
+    点「打开当前文件夹」就会被自己的接口拒绝
+    （实测报「路径不在允许的目录范围内」）。
+
+    现在把 `scope_list()` 里的**每一个**范围目录都纳入 ——
+    界面上能选的范围就应该能打开，这两者必须一致。
+    """
     roots = []
     try:
-        dd = app_paths.data_dir()
+        # 用模块常量 DATA_DIR 而不是 `app_paths.data_dir()`：
+        # 本模块其余 20 处调用点（快照/版本/档案/缓存清理）全部以 DATA_DIR 为准，
+        # 这里另起一个来源会出现「白名单放行的是 A 目录、实际操作的是 B 目录」。
+        # 打包态两者值相同；源码态 / 单测里 DATA_DIR 可被重定向到沙盒，
+        # 用常量才能保证隔离生效（否则测试会碰真实 %APPDATA%）。
+        dd = DATA_DIR
         if dd:
             roots.append(dd)
     except Exception:
@@ -145,7 +199,25 @@ def _reveal_roots():
             roots.append(g)
     except Exception:
         pass
-    return roots
+    try:
+        lst, _ = state.scope_list()
+        for s in lst:
+            if s.path:
+                roots.append(s.path)
+    except Exception:
+        pass
+    # 归一化去重，避免同一个目录重复进白名单
+    out, seen = [], set()
+    for r in roots:
+        try:
+            k = os.path.normcase(os.path.abspath(r))
+        except (ValueError, OSError):
+            k = str(r).lower()
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(r)
+    return out
 
 
 def _global_d2rloader_toml(game_dir):
@@ -199,10 +271,48 @@ def _save_json(path, data):
         return False
 
 
+def _tmp_age_days(p):
+    """这个临时项「有多旧」（天）。文件看自己的 mtime；**目录看里面最新的文件**。
+
+    ⚠️ 两个坑（2026-10-07 实测踩的）：
+    1. 不能直接用目录自己的 mtime：往目录里写文件会**刷新目录 mtime**。
+       一个「9 天前就下载完、之后没人动过」的目录，只要之后往里放过东西
+       又删掉，目录 mtime 就变成「刚刚」—— 结果是**整个目录永远清不掉**。
+    2. 也不能拿 `max(目录 mtime, 内层 mtime)`：目录 mtime 本身就是「刚刚」，
+       max 永远等于它，等于没修。要**只用内层**，目录为空时才回退目录自己。
+
+    ★ 定义在 `_cleanup_tmp` **之前**：`_cleanup_tmp` 在 `AppState()` 实例化
+    （模块导入期）就会被调用，届时本函数必须已存在（否则 NameError）。
+    """
+    try:
+        if not os.path.isdir(p):
+            return (time.time() - os.stat(p).st_mtime) / 86400.0
+        newest = None
+        for base, _d, files in os.walk(p):
+            for fn in files:
+                try:
+                    m = os.stat(os.path.join(base, fn)).st_mtime
+                except OSError:
+                    continue
+                if newest is None or m > newest:
+                    newest = m
+        # 空目录：没有内层可参考，就用自己的 mtime
+        if newest is None:
+            newest = os.stat(p).st_mtime
+        return (time.time() - newest) / 86400.0
+    except OSError:
+        return 0.0
+
+
 def _cleanup_tmp(days=1):
-    """清掉超过 `days` 天的上传/导入临时文件（避免数据目录里越积越多）。"""
-    cut = time.time() - days * 86400
-    for d in (TMP_UPLOAD_DIR, TMP_IMPORT_DIR):
+    """清掉超过 `days` 天的上传/导入/解压临时文件（避免越积越多）。
+
+    遍历 `_tmp_clean_dirs()`（单一来源）—— 与启动自检、`/api/tmp/clean`
+    **同一份清单、同一过期口径**：都用 `_tmp_age_days`（目录看**内层最新
+    文件**）。原实现用裸 `os.path.getmtime`：目录 mtime 会被「往里写过东西」
+    刷新 → 旧目录永远清不掉（本项目已把这条教训写在 `_tmp_age_days` 的注释里）。
+    """
+    for d in _tmp_clean_dirs():
         if not os.path.isdir(d):
             continue
         try:
@@ -212,9 +322,12 @@ def _cleanup_tmp(days=1):
         for n in names:
             p = os.path.join(d, n)
             try:
-                if os.path.getmtime(p) < cut:
-                    shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) \
-                        else os.remove(p)
+                if _tmp_age_days(p) <= days:
+                    continue
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    os.remove(p)
             except OSError:
                 pass
 
@@ -348,6 +461,40 @@ def push_undo(tab):
     return True
 
 
+def _same_path(a, b):
+    """两个路径是否指向同一目录（Windows 下大小写不敏感）。
+
+    纯函数，可单测。`normcase` 在 Windows 上会lower + 斜杠归一。
+    """
+    if not a or not b:
+        return False
+    try:
+        return os.path.normcase(os.path.abspath(a)) == \
+            os.path.normcase(os.path.abspath(b))
+    except (ValueError, OSError):
+        return str(a).lower() == str(b).lower()
+
+
+def _unique_key(legacy, taken):
+    """给 legacy 范围换一个不与 `taken` 冲突的 key（B1 修复用）。
+
+    同名但不同目录的范围共存在列表里会让「按 key 查找」歧义
+    （前端 `currentScopeObj()` 与后端 `find_scope()` 都是第一个命中就返回）。
+    所以给跨游戏目录的 legacy 加后缀区分，让 key 在列表内唯一。
+    """
+    used = {s.key for s in taken}
+    if legacy.key not in used:
+        return legacy.key
+    base = "%s@%s" % (legacy.key, os.path.basename(
+        os.path.dirname(os.path.abspath(legacy.path))) or "other")
+    if base not in used:
+        return base
+    i = 2
+    while "%s#%d" % (base, i) in used:
+        i += 1
+    return "%s#%d" % (base, i)
+
+
 def _legacy_scope(path):
     """把旧设置里直接填的「范围目录」包成一个 Scope（向后兼容）。
 
@@ -384,6 +531,8 @@ class AppState:
         self.tabs = {}
         self._lock = threading.Lock()
         self._pm_cache = {}
+        # 最近一次 find_scope 遇到的同名 key 歧义（B2 诊断；正常恒为 None）
+        self.last_scope_ambiguity = None
         _cleanup_tmp()
 
     # ---------- 作用范围 ----------
@@ -396,25 +545,56 @@ class AppState:
         **不能只看 `game_dir`** —— 老用户升级上来只有 `d2r_root`，
         那样界面上就只剩「全局」一个范围，模组、A6 版本表、模组层快照全都不见了
         （真实 DOM 的 UI E2E 实测踩到）。
+
+        ⚠️ **但 legacy 范围只在「归一化后与 game_dir 同源」时才允许插入**
+        （B1修复）。`game_dir` 与 `d2r_root` 可以指向**两个不同的游戏目录**
+        （实测：game_dir=Diablo3.3、d2r_root=D2r3.29777）。此时若仍把 legacy
+        插进来，会造出**两个 key='global' 的范围**，而 `find_scope()`、
+        前端 `currentScopeObj()` 都是「按 key 第一个命中就返回」→
+        全部操作打到旧目录上：插件列表空、「打开文件夹」被白名单拒绝
+        （白名单只放行 game_root()=game_dir 那一个）。
         """
         raw = self.settings.get("game_dir") or self.settings.get("d2r_root") or ""
         game = scope_mod.normalize_game_dir(raw)
         out = list(scope_mod.discover(game)) if game else []
         legacy = _legacy_scope(self.settings.get("d2r_root") or "")
         if legacy and not any(
-                os.path.abspath(s.path) == os.path.abspath(legacy.path) for s in out):
-            out.insert(0, legacy)
+                _same_path(s.path, legacy.path) for s in out):
+            # 与 game_dir 不同源 → 这是一个**另一个游戏目录**的范围。
+            # 仍然保留（用户可能确实想看它），但不能挤在前面抢走
+            # 同名 key 的查找结果：插到末尾并改key，避免与全局层撞车。
+            legacy.key = _unique_key(legacy, out)
+            out.append(legacy)
+        out = scope_mod.dedupe_scopes(out)
         return out, game
 
     def find_scope(self, key=None):
-        """按 key 找范围；key 为空时用当前选中范围（再退回第一个）。"""
+        """按 key 找范围；key 为空时用当前选中范围（再退回第一个）。
+
+        ⚠️ **同名 key 必须唯一**（B2 修复）。`scope_list()` 已保证列表内
+        key 唯一（跨游戏目录的 legacy 会被 `_unique_key` 改名 + 去重）。
+        这里仍做一次防御性检查：万一将来新增代码路径破坏了唯一性，
+        **宁可回退到第一个范围，也不要静默返回一个用户没选中的目录** ——
+        实测正是「静默取第一个」导致插件列表空、「打开文件夹」被白名单拒绝，
+        而界面完全看不出选错了。
+        """
         lst, game = self.scope_list()
         if not lst:
+            self.last_scope_ambiguity = None
             return None, lst, game
         want = key or self.settings.get("current_scope") or ""
-        for s in lst:
-            if s.key == want:
-                return s, lst, game
+        hits = [s for s in lst if s.key == want]
+        if len(hits) == 1:
+            self.last_scope_ambiguity = None
+            return hits[0], lst, game
+        if len(hits) > 1:
+            # 消歧失败：只可能来自同一 key 指向不同目录。
+            # 记一笔到诊断字段，让前端能提示「设置里有重复范围」而不是
+            # 默默展示一个错误的目录。
+            self.last_scope_ambiguity = {
+                "key": want,
+                "paths": [s.path for s in hits],
+            }
         return lst[0], lst, game
 
     def game_root(self):
@@ -474,8 +654,46 @@ class AppState:
 
     # ---------- 标签页 ----------
 
-    def open_tab(self, path, scope_key=None):
-        """按扩展名分派：`.json` → JsonTab（定点改写），其余 → TOML 行模型。"""
+    def find_tab_by_path(self, path, scope_key=None):
+        """找出已经打开的、指向**同一文件**的标签页。
+
+        2026-10-07 修的缺陷：原来每次打开都 `uuid.uuid4()` 新建一个 tab，
+        于是**重复点同一个配置文件会不断增加「已打开」条目**
+        （用户实测：连点 4 次出现 4 条一模一样的）。
+        编辑器是「一个文件一个编辑缓冲」的东西，同一个文件开两个窗口
+        只会让「保存到底存哪份」变得没有答案。
+
+        比较用 `os.path.normcase` + `normpath`：Windows 上路径大小写与
+        斜杠写法都可能不同，`C:\\A\\B.toml` 与 `c:/a/b.toml` 指的是同一个文件。
+        """
+        try:
+            want = os.path.normcase(os.path.normpath(os.path.abspath(path)))
+        except (OSError, ValueError):
+            want = ""
+        with self._lock:
+            for tid, t in self.tabs.items():
+                tp = getattr(t, "path", "") or ""
+                try:
+                    same = os.path.normcase(
+                        os.path.normpath(os.path.abspath(tp))) == want
+                except (OSError, ValueError):
+                    same = False
+                if same and (scope_key is None
+                             or getattr(t, "scope_key", None) == scope_key):
+                    return tid, t
+        return None, None
+
+    def open_tab(self, path, scope_key=None, reuse=True):
+        """按扩展名分派：`.json` → JsonTab（定点改写），其余 → TOML 行模型。
+
+        `reuse=True`（默认）：若这个文件**已经打开着**，直接返回那个 tab
+        而不是新建 —— 修掉「重复点同一个文件产生多条已打开」。
+        前端拿到 `reused=true` 后会切过去，不会覆盖你正在编辑的内容。
+        """
+        if reuse:
+            tid, existing = self.find_tab_by_path(path, scope_key)
+            if tid is not None:
+                return tid, existing, True
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             text = f.read()
         if path.lower().endswith(".json"):
@@ -494,7 +712,7 @@ class AppState:
         tab_id = uuid.uuid4().hex[:12]
         with self._lock:
             self.tabs[tab_id] = tab
-        return tab_id, tab
+        return tab_id, tab, False
 
     def close_tab(self, tab_id):
         with self._lock:
@@ -643,6 +861,72 @@ class NameOverrideReq(BaseModel):
     text: str = ""
 
 
+# ---------- 插件库 ----------
+
+class LibInstallReq(BaseModel):
+    """勾选/取消勾选一个插件。
+
+    `value` 是 **str**（`"1"` / `"0"` / `"true"` / `"on"`），不是bool。
+
+    这么定是因为本项目的 pydantic 开了**严格模式**（实测 `v: str` 收到
+    `1` / `True` 一律拒绝，不会强转）。这正是项目血泪线第②条要的效果：
+    **前端传错类型时立刻 422失败，而不是悄悄转成`"True"` 再去猜**。
+    真要判定的各种写法交给 `_as_bool()`，它认得 `1/0`、`true/false`、
+    `on/off`、`yes/no`、`是/否`。
+    """
+    lib_name: str
+    value: str = ""            # "1" / "0" / "true" / "false" / "on"
+    scope: Optional[str] = None
+
+
+class LibBulkReq(BaseModel):
+    """全部勾上 / 全部取消勾上。"""
+    enable: bool
+    scope: Optional[str] = None
+
+
+class LibMetaReq(BaseModel):
+    """改一个条目的元数据（标签 / 状态 / 三个版本维度）。
+
+    字段一律用 str：前端传布尔或数字会被 pydantic 强转或报 422，
+    而内联事件最容易犯这个错（踩过：`/api/tab/{id}/update` 传 JS 布尔 → 全失败）。
+    """
+    lib_name: str
+    tags: Optional[str] = None            # 逗号分隔的标签串
+    manual_state: Optional[str] = None    # works | broken | unknown | ""（清空）
+    game_build: Optional[str] = None
+    loader_version: Optional[str] = None
+    mod_scope: Optional[str] = None
+    # ★ F4（2026-10-07）：手动标记作者。自动识别（`detect_authors`）认不出来时，
+    #   条目会归到「未知作者」（用户截图里是 30 个）。空串 = 清空回自动识别。
+    author: Optional[str] = None
+
+
+class LibImportReq(BaseModel):
+    paths: list
+    tags: Optional[str] = None
+    # ★ D3（2026-10-07）：「导入进库**并启用**」——
+    #   入库后把刚进来的那几份从库复制到使用目录（库是唯一本体）。
+    #   不传或false = 只入库、不启用（与原行为一致）。
+    enable: bool = False
+    scope: Optional[str] = None
+
+
+class LibNameReq(BaseModel):
+    """按 stem 指名一个插件（B4 的「挪到插件库」/「删除」用）。
+
+    传 **stem** 而不是文件名 —— 使用目录里同 stem 可能有 `.dll` 与
+    无后缀两份，按 stem 才能一次指全（这是 B3 实测踩过的形态）。
+
+    `scope` 从请求体收（前端 POST 的 JSON 里带），不放 query ——
+    保持与其它 `/api/plugins/*` 端点一致。
+    """
+    stem: str
+    scope: Optional[str] = None
+
+
+
+
 class RenamePackReq(BaseModel):
     path: str
     label: str
@@ -665,6 +949,55 @@ class ModReq(BaseModel):
 app = FastAPI(title="D2RLoader管理器 API")
 
 
+@app.on_event("startup")
+async def _startup_autoclean_tmp():
+    """启动时自动清 7 天前的临时残留（C4）。
+
+    实测 `.tmp_upload` 曾堆到 56 MB —— 导入早就完成，副本没人删。
+    **只清 7 天前的**：正在导入的文件刚落下不到 7 天，不能碰。
+
+    遍历 `_tmp_clean_dirs()`（单一来源）：与 `_cleanup_tmp` **同一份清单**。
+    ★ 2026-10-08 修复：原清单漏了 `TMP_EXTRACT_DIR`（zip 解压残留）→
+    长期累积（QA 实测 59 分钟前的残留目录）。现三处清理同源，不再漂移。
+
+    失败只记 `client.log`，绝不阻断启动。
+    """
+    try:
+        removed = freed = 0
+        for root in _tmp_clean_dirs():
+            if not os.path.isdir(root):
+                continue
+            for name in os.listdir(root):
+                p = os.path.join(root, name)
+                try:
+                    if _tmp_age_days(p) < 7:
+                        continue
+                    sz = _dir_size(p)
+                    if os.path.isdir(p) and not os.path.islink(p):
+                        shutil.rmtree(p)
+                    else:
+                        os.remove(p)
+                    removed += 1
+                    freed += sz
+                except OSError:
+                    pass
+        if removed:
+            with open(CLIENT_LOG, "a", encoding="utf-8") as f:
+                f.write("[%s] 启动自检：清理导入临时残留 %d 项，释放 %d 字节\n"
+                        % (time.strftime("%Y-%m-%d %H:%M:%S"), removed, freed))
+    except Exception as e:
+        # ⚠️ 别静默 `pass` —— 那会让「自检没生效」变成一个查不出原因的问题
+        #   （实测踩过：`io` 没导入导致 NameError，被 pass 吃掉，
+        #   表现是「启动自检悄悄不清理」，没有任何线索）。
+        #   自检失败不影响启动，但必须留下痕迹。
+        try:
+            with open(CLIENT_LOG, "a", encoding="utf-8") as f:
+                f.write("[%s] 启动自检失败（不影响启动）：%r\n"
+                        % (time.strftime("%Y-%m-%d %H:%M:%S"), e))
+        except OSError:
+            pass
+
+
 # ---- 请求体校验失败：转成可读中文 ----
 # FastAPI 默认返回 {"detail":[{"type","loc","msg","input"}]}，前端拿到的是一串对象，
 # 直接拼接只会显示 "[object Object]"，真实原因整个被吞掉（第 7 轮实测：
@@ -677,6 +1010,7 @@ _FIELD_LABELS = {
     "stem": "插件标识", "text": "文本", "name": "名称", "key": "键名",
     "comment": "注释", "mode": "模式", "source": "来源", "sources": "来源",
     "config_name": "配置文件名", "url": "地址", "fmt": "格式",
+    "names": "名字清单", "texts": "文本清单",
 }
 _VALIDATION_MSG = {
     "missing": "缺少必填项",
@@ -711,10 +1045,863 @@ async def _on_validation_error(request: Request, exc: RequestValidationError):
 
 
 def _running_guard(action="此操作"):
-    """E7 游戏运行保护：游戏在跑时不许改文件（dll 被占用会写坏）。"""
-    if gameproc.is_game_running():
+    """E7 游戏运行保护：游戏在跑时不许改文件（dll 被占用会写坏）。
+
+    默认查 D2R.exe + D2RLoader.exe 两个名字 —— 实测游戏在跑时进程是
+    D2RLoader.exe，只查 D2R 会漏掉，这道闸门等于形同虚设。
+    """
+    hit = gameproc.which_game_process()
+    if hit:
         raise HTTPException(
-            409, f"检测到游戏正在运行，{action}已阻止。请先退出游戏再试。")
+            409, f"检测到 {hit} 正在运行，{action}已阻止。请先退出游戏再试。")
+
+
+def _as_bool(v, default=False):
+    """把前端传来的字符串判定成bool。
+
+    接受 `1/0`、`true/false`、`on/off`、`yes/no`、中文`是/否`。
+    认不出来时返回 `default` 而不是抛错 —— 界面上的勾选框只有两种状态，
+    解析不出来说明前端传了别的东西，不该让整个操作 500。
+    """
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    s = str(v).strip().lower()
+    if s in ("1", "true", "on", "yes", "是", "y"):
+        return True
+    if s in ("0", "false", "off", "no", "否", "n", ""):
+        return False
+    return default
+
+
+def _library():
+    """取当前数据目录下的库实例（不创建目录，列表接口不该有副作用）。"""
+    return lib_mod.PluginLibrary(lib_mod.library_dir(DATA_DIR))
+
+
+def _lib_scope_paths(scope):
+    """取某个 scope 的 (plugins_dir, logs_dir)。
+
+    没有配置游戏目录时返回 (None, None) —— 调用方据此回 400，
+    不在这里抛，避免每个端点各写一遍。
+    """
+    pm = state.get_pm(scope)
+    if pm is None:
+        return None, None
+    plugins_dir = pm.plugins_dir
+    logs_dir = os.path.join(pm.root, "logs")
+    return plugins_dir, logs_dir
+
+
+def _lib_installed_state(installed):
+    """`installed` 字段有两种形态，都要认（实测踩过：形态不一致导致
+    「文件真落盘了、界面却显示未勾选」）。
+
+    - `sync_scope()` 写的是 `{enabled: 文件名}` / `{disabled: 文件名}`
+      —— 描述的是**使用目录里的实际形态**（同 stem 可能有多个文件形态）
+    - `set_installed()` 写的是 `{state: "enabled"|"disabled"}`
+      —— 描述的是**本次操作的结果**
+
+    `{"enabled": ...}` 优先于 `state`：它来自实际扫描，更可信。
+    """
+    if not isinstance(installed, dict) or not installed:
+        return "none"
+    if installed.get("enabled"):
+        return "enabled"
+    if installed.get("state") in ("enabled", "disabled"):
+        return installed["state"]
+    if installed.get("disabled"):
+        return "disabled"
+    return "none"
+
+
+#: D2RLoader 插件的 dll 常用 `d2rl-` 前缀，但**写日志时往往不带**
+#: （实测：`d2rl-item-quality-backgrounds.dll` 的日志叫
+#:  `item-quality-backgrounds.log`，少了前缀）。所以匹配要去掉前缀再试。
+_LOG_PREFIX_CANDIDATES = ("d2rl-", "d2r-")
+
+
+def _resolve_log_name(logs_dir, entry):
+    """找出这个插件在 `logs/` 里真实对应的日志文件名。
+
+    2026-10-07 修的缺陷：原来直接拼 `stem + ".log"`，**找不到就读 0 条记录**
+    → 三态恒为「还不知道」。实测 `d2rl-item-quality-backgrounds` 的日志
+    叫 `item-quality-backgrounds.log`（少了 `d2rl-` 前缀），而它的日志里
+    明明有一条 `[ERROR] safety-check patch failed` 可以判出「不能用」。
+
+    依次尝试（命中即返回，顺序即优先级）：
+      1. `plugin_id.log`      —— 日志名与插件 id 一致（最常见）
+      2. `stem.log`           —— 与 dll 同名
+      3. 去前缀的 `<stem>.log` —— `d2rl-x` → `x.log`（实测的真实情况）
+      4. 模糊匹配 `*<stem 去前缀>*.log` —— 兜底，但**必须唯一命中**才认
+
+    找不到就返回第 1 条的猜测值（保持旧行为，让界面显示「暂无该插件的运行日志」）。
+    """
+    stem = (entry.get("stem") or "").strip()
+    pid = (entry.get("plugin_id") or "").strip()
+    if not logs_dir or not os.path.isdir(logs_dir):
+        return "%s.log" % (pid or stem)
+    guess = "%s.log" % (pid or stem)
+    if not stem and not pid:
+        return guess
+
+    cands = []
+    if pid:
+        cands.append("%s.log" % pid)
+    cands.append("%s.log" % stem)
+    bare = stem
+    for pre in _LOG_PREFIX_CANDIDATES:
+        if bare.lower().startswith(pre):
+            bare = bare[len(pre):]
+            break
+    if bare and bare != stem:
+        cands.append("%s.log" % bare)
+    for c in cands:
+        if os.path.isfile(os.path.join(logs_dir, c)):
+            return c
+
+    # 模糊兜底：只认**唯一**命中 —— 多个候选时宁可不猜（猜错会张冠李戴）
+    if bare:
+        try:
+            hits = [f for f in os.listdir(logs_dir)
+                    if f.lower().endswith(".log") and bare.lower() in f.lower()]
+        except OSError:
+            hits = []
+        if len(hits) == 1:
+            return hits[0]
+    return guess
+
+
+def _dir_size(path):
+    """目录递归占用的字节数。文件不存在或读不到时返回 0（不抛）。"""
+    total = 0
+    if not path or not os.path.exists(path):
+        return 0
+    if os.path.isfile(path):
+        try:
+            return os.path.getsize(path)
+        except OSError:
+            return 0
+    for base, _dirs, files in os.walk(path):
+        for fn in files:
+            try:
+                total += os.path.getsize(os.path.join(base, fn))
+            except OSError:
+                pass
+    return total
+
+
+def _lib_view(entries, logs_dir):
+    """把库条目 + 日志观测合成界面要的形状。
+
+    三维度与状态的取值规则全在 `observe.merge_manual()` 里：
+    **手动填的优先于日志读出来的**，且每一项都带 `_source` 标明来源。
+
+    `installed_state` 是**后端统一判定**的装入态（`enabled` / `disabled` /
+    `none`）。前端只准读这个字段，**不许自己再去猜 `installed` 的两种形态**
+    —— 那是 2026-10-07 修掉的缺陷（`sync_scope` 写 `{enabled: 文件名}`、
+    `set_installed` 写 `{state: "enabled"}`，前端只认后者 → 文件真落盘了
+    界面却显示未勾选）。
+    """
+    out = []
+    for e in entries:
+        item = dict(e)
+        log_name = _resolve_log_name(logs_dir, e)
+        obs = observe.observed_dimensions(logs_dir, log_name)
+        merged = observe.merge_manual(e, obs)
+        item.update(merged)
+        item["log_name"] = log_name
+        item["has_log"] = bool(obs.get("runs"))
+        item["last_records"] = obs.get("records", [])[-4:]
+        # ★ 统一的装入态：后端说了算，前端只读它（A13 的关键字段）
+        item["installed_state"] = _lib_installed_state(item.get("installed"))
+        out.append(item)
+    return out
+
+
+@app.get("/api/library/summaries")
+async def library_summaries(scope: Optional[str] = None):
+    """库条目的中文摘要（A9）。
+
+    **不复用 `/api/plugins/summaries`**：那个端点扫的是使用目录
+    （`pm.scan()`），库里没装进使用目录的条目根本扫不到 ——
+    复用它会让「库里有但没装的插件」永远拿不到摘要。
+
+    沿用同样的口径与缓存：只送「名字部分」进翻译、作者名不进
+    （H3 的要求），命中缓存即时返回。
+    """
+    lib = _library()
+    entries = lib.list_entries(None)
+    overrides = load_overrides(_name_overrides_path())
+    items = []
+    for e in entries:
+        stem = e.get("stem") or ""
+        # override 命中的直接用自己的名字，不进翻译
+        items.append((stem, None if stem in overrides else stem))
+    texts = [src for _, src in items if src]
+    out = {}
+    if texts:
+        try:
+            results = state.translator.translate_batch(texts)
+        except EngineError:
+            results = {}
+        for stem, src in items:
+            out[stem] = stem if src is None else (results.get(src) or "")
+    return {"summaries": out}
+
+
+@app.get("/api/library/rules")
+async def library_rules():
+    """导入规则模块列表（B6 的卡片 UI 数据源）。
+
+    每个模块一张卡、每条规则一条，**并带上 README 原文出处** ——
+    出处是必填项（`validate_module` 会拒收没有出处的模块），
+    所以界面上一眼能看到「这条规则凭什么这么判」，而不是凭空生效。
+    """
+    res = plugin_rules.load_modules(PLUGIN_RULES_DIR)
+    modules = []
+    for m in res["modules"]:
+        modules.append({
+            "module": m["module"],
+            "version": m["version"],
+            "priority": m["priority"],
+            "description": m.get("description", ""),
+            "evidence": m.get("evidence", ""),
+            "file": m.get("file"),
+            "merged_from": m.get("merged_from", []),
+            "rules": [{"kind": r.get("kind"), "target": r.get("target"),
+                       "role": r.get("role", ""),
+                       "match": r.get("match") or {},
+                       "shape": r.get("shape"),
+                       "note": r.get("note", ""),
+                       "evidence": r.get("evidence", "")}
+                      for r in m["rules"]],
+        })
+    return {"ok": True, "modules": modules,
+            "skipped": res["skipped"],
+            "dir": PLUGIN_RULES_DIR,
+            "target_names": {
+                "plugins": "使用目录的 plugins\\（dll 放这儿）",
+                "config": "使用目录的 config\\（配置放这儿）",
+                "patches": "使用目录的 patches\\（补丁 json 放这儿）",
+                "data": "游戏根目录的 data\\（游戏数据表，不在 d2rloader 里）",
+            }}
+
+
+@app.post("/api/library/open-folder")
+async def library_open_folder():
+    """在资源管理器里打开库的目录（B5）。
+
+    只允许打开**库自己的目录**（白名单），不接受任意路径 ——
+    这是个"打开目录"的入口，让它能打开任意路径等于开了个文件浏览器。
+    """
+    lib = _library()
+    target = lib.dir
+    if not os.path.isdir(target):
+        raise HTTPException(404, "库目录还不存在：%s" % target)
+    _reveal_whitelist_check(target)
+    try:
+        if sys.platform == "win32":
+            os.startfile(target)  # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", target])
+        else:
+            subprocess.Popen(["xdg-open", target])
+    except OSError as e:
+        raise HTTPException(500, "打开目录失败：%s" % e)
+    return {"ok": True, "path": target}
+
+
+def _reveal_whitelist_check(target):
+    """只放行工具自己的数据目录（与 `/api/reveal` 同一口径的安全约束）。
+
+    ⚠️ 基线用**本模块的 `DATA_DIR`**，不另调 `app_paths.data_dir()` 重算 ——
+    两者在正常运行下一致，但一旦 `DATA_DIR` 被改（测试沙盒 / 便携模式 /
+    打包后的路径重定向），拿另一个来源去比就会**误拦合法的库目录**。
+    实测踩过：测试里把 `api.DATA_DIR` 指到临时目录后，这里直接报
+    「只允许打开工具自己的数据目录」，打不开库了。
+    """
+    base = os.path.normcase(os.path.abspath(DATA_DIR))
+    tgt = os.path.normcase(os.path.abspath(target))
+    if tgt != base and not tgt.startswith(base + os.sep):
+        raise HTTPException(403, "只允许打开工具自己的数据目录")
+
+
+@app.get("/api/library")
+async def library_list(scope: Optional[str] = None):
+    """插件库列表：条目 + 三维度 + 三态 + 按作者分组。"""
+    lib = _library()
+    plugins_dir, logs_dir = _lib_scope_paths(scope)
+    # 有使用目录时先对齐现状（用户可能手工改过目录），只观察不移动。
+    entries = lib.list_entries(plugins_dir if plugins_dir else None)
+    items = _lib_view(entries, logs_dir)
+    # A9：把**插件管理页那套展示名**补上，两页才显示同一个名字。
+    # `display_name` 与 `name_source` 的口径完全沿用 `/api/plugins`：
+    #   overrides 里手工改过的优先（name_source=override），
+    #   否则用 `作者_去前缀后的名字`（name_source=auto）。
+    # 不另发明一套命名逻辑 —— 否则两页永远对不上。
+    overrides = load_overrides(_name_overrides_path())
+    for it in items:
+        stem = it.get("stem") or ""
+        if stem in overrides:
+            it["display_name"] = overrides[stem]
+            it["name_source"] = "override"
+        else:
+            it["display_name"] = stem or it.get("lib_name") or ""
+            it["name_source"] = "auto"
+    groups = lib.group_by_author(items)
+    idx = lib.load_index()
+    return {
+        "ok": True,
+        "lib_dir": lib.dir,
+        "configured": plugins_dir is not None,
+        "scope": state.get_scope(scope).to_dict() if state.get_scope(scope) else None,
+        "entries": items,
+        "groups": groups,
+        # ★ F2（2026-10-07）：标签改为**用户可增删** → 以索引里的为准。
+        #   `tags` 是权威字段；`preset_tags` 保留为**兼容别名**（旧前端/旧断言在用），
+        #   两者同值。新代码一律用 `tags`。
+        "tags": lib.get_tags(),
+        "preset_tags": lib.get_tags(),
+        # F2：内置默认值，「恢复默认标签」按钮用（不写盘，只是给界面一个参照）
+        "default_tags": list(lib_mod.PRESET_TAGS),
+        "scope_summary": observe.summarize_scope_log(logs_dir) if logs_dir else None,
+        "stats": {
+            "total": len(items),
+            "works": sum(1 for x in items if x["state"] == lib_mod.ST_WORKS),
+            "broken": sum(1 for x in items if x["state"] == lib_mod.ST_BROKEN),
+            "unknown": sum(1 for x in items if x["state"] == lib_mod.ST_UNKNOWN),
+            "installed": sum(1 for x in items
+                             if _lib_installed_state(x.get("installed"))
+                             == "enabled"),
+            # ★ F3：未加载 = 没装到使用目录（disabled 或 none 都算）
+            "not_installed": sum(1 for x in items
+                                 if _lib_installed_state(x.get("installed"))
+                                 != "enabled"),
+        },
+        "index_version": idx.get("version"),
+    }
+
+
+class LibTagsReq(BaseModel):
+    """整表替换标签列表。空列表是合法值（用户可以故意清空）。"""
+    tags: list = []
+
+
+@app.post("/api/library/install")
+async def library_install(req: LibInstallReq):
+    """勾选 = 复制到使用目录；取消勾选 = 移到 `plugins/disabled/`。
+
+    **库本体永远不动**（`set_installed` 内部保证）。
+
+    勾选时顺带做第 11 条：`config/` 里没这份配置就从库恢复一份出厂原始版
+    （`set_installed` 只在**缺失**时恢复，已有配置绝不覆盖）。
+    """
+    _running_guard("切换插件启停")
+    pm = state.get_pm(req.scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    lib = _library()
+    want = _as_bool(req.value, default=True)
+    r = lib.set_installed(req.lib_name, want, pm.plugins_dir,
+                          config_dir=pm.config_dir)
+    if not r.get("ok"):
+        raise HTTPException(404, r.get("error") or "操作失败")
+    return {"ok": True, "enabled": want, "actions": r.get("actions", []),
+            "lib_intact": os.path.isfile(lib.lib_path(req.lib_name))}
+
+
+@app.post("/api/library/bulk")
+async def library_bulk(req: LibBulkReq):
+    """全部勾上 / 全部取消勾上（第 3 节第 13 条）。
+
+    逐个走 `set_installed`，**任何一个失败都不吞掉** —— 汇总返回，
+    界面上要能看出「哪几个没成功、为什么」。
+    """
+    _running_guard("批量切换插件启停")
+    pm = state.get_pm(req.scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    lib = _library()
+    idx = lib.load_index()
+    done, failed = [], []
+    for e in idx["entries"]:
+        name = e.get("lib_name")
+        if not name:
+            continue
+        try:
+            r = lib.set_installed(name, req.enable, pm.plugins_dir,
+                                  config_dir=pm.config_dir)
+        except Exception as ex:            # 单个失败不能中断整批
+            failed.append({"lib_name": name, "error": "%s: %s"
+                           % (type(ex).__name__, ex)})
+            continue
+        if r.get("ok"):
+            done.append(name)
+        else:
+            failed.append({"lib_name": name,
+                           "error": r.get("error") or "未知原因"})
+    return {"ok": not failed, "enabled": req.enable,
+            "done": done, "done_count": len(done), "failed": failed,
+            "total": len(idx["entries"])}
+
+
+@app.post("/api/library/meta")
+async def library_meta(req: LibMetaReq):
+    """改标签 / 状态 / 三个版本维度 / **作者**。传空串 = 清空该项。"""
+    lib = _library()
+    idx = lib.load_index()
+    e = lib.find_entry(idx, req.lib_name)
+    if e is None:
+        raise HTTPException(404, "库里没有这个插件：%s" % req.lib_name)
+    if req.tags is not None:
+        raw = req.tags.replace("，", ",")
+        e["tags"] = [t.strip() for t in raw.split(",") if t.strip()]
+    if req.manual_state is not None:
+        v = (req.manual_state or "").strip()
+        if v and v not in (lib_mod.ST_WORKS, lib_mod.ST_BROKEN, lib_mod.ST_UNKNOWN):
+            raise HTTPException(400, "状态只能是能用 / 不能用 / 还不知道")
+        e["manual_state"] = v or None
+    for field in ("game_build", "loader_version", "mod_scope", "author"):
+        val = getattr(req, field)
+        if val is not None:
+            e[field] = val.strip()
+    lib.save_index(idx)
+    e2 = lib.find_entry(lib.load_index(), req.lib_name)
+    return {"ok": True, "entry": e2}
+
+
+@app.get("/api/library/tags")
+async def library_tags_get():
+    """读标签列表（没设置过时返回内置默认）。"""
+    lib = _library()
+    return {"ok": True, "tags": lib.get_tags()}
+
+
+@app.post("/api/library/tags")
+async def library_tags_set(req: LibTagsReq):
+    """整表替换标签列表。**空列表是合法值**（用户可以故意全删光）。
+
+    只存标签本身，**不校验标签是否被使用** —— 删掉一个正在用的标签时，
+    条目上那份标签仍留着（只是筛选栏里不再列它）。
+    这是有意的：改筛选栏不该顺手改用户条目的数据。
+    """
+    lib = _library()
+    tags = lib.set_tags(req.tags)
+    return {"ok": True, "tags": tags}
+
+
+@app.post("/api/library/import")
+async def library_import(req: LibImportReq):
+    """把文件 / 文件夹 / zip 收进库。**默认不启用**（第 3 节第 12 条）。
+
+    ## A12（2026-10-07 修的真实 bug）
+
+    旧实现只接受**单个 dll 文件**：
+
+    - `valid = [p for p in paths if os.path.isfile(p)]` ——
+      **文件夹直接被判无效** → 报 400「没有有效的插件文件」，用户看到的就是
+      「导入的插件没有实际进入插件库」；
+    - 接口**从头到尾没有解压逻辑** → zip 也不支持；
+    - `import_file()` 只 `copy2` 一个 dll → mpq / README / 配置文件全丢在原地。
+
+    现在按 `plugin_package.scan_package()` 的归组结果入库：
+    文件夹与 zip 都支持，附属物跟着本体一起进库，README 作为说明存下。
+
+    同名不同版本并存：撞名时自动加 ` (2)` 后缀，不覆盖。
+    """
+    paths = [p for p in (req.paths or []) if p]
+    if not paths:
+        raise HTTPException(400, "没有选择任何文件")
+    lib = _library()
+    lib.ensure_dirs()
+    tags = [t.strip() for t in (req.tags or "").split(",") if t.strip()]
+
+    # ★★ 规则表是导入的**前置条件**，必须**先验**它（2026-10-07 自验证发现）。
+    #   顺序错了的后果：规则表为空时，路径校验会先抛「路径不存在」，
+    #   于是打包态规则表缺失这个缺陷**完全被掩盖** —— 实测把 spec 里的
+    #   `configview/rules` 去掉重新打包，打包态导入照样「正常」返回 400，
+    #   验收脚本 78 项全绿，**一条都没抓到**。
+    #   现在先查规则表，缺它就直接报错，且报的是**真实原因**。
+    _rules = plugin_rules.load_modules(PLUGIN_RULES_DIR)
+    rules = _rules["rules"]
+    if not rules:
+        raise HTTPException(
+            500, "导入规则表是空的 —— 没有任何规则可匹配，拒绝盲导入。"
+                 "这是打包漏收数据文件造成的，请重新打包"
+                 "（spec 里要带 configview/rules）。"
+                 "已加载模块：%s；被跳过：%s"
+                 % ([m["module"] for m in _rules["modules"]],
+                    _rules["skipped"][:3]))
+
+    # ★ 路径不存在要**如实报错**，不能静默跳过（静默跳过会让用户以为导入成功
+    #   但库里什么都没有 —— 这正是 A12「导入没实际进库」那种现象的翻版）。
+    missing = [p for p in paths if not os.path.exists(p)]
+    if missing and len(missing) == len(paths):
+        raise HTTPException(
+            400, "这些路径不存在：%s" % "、".join(os.path.basename(m)
+                                                 for m in missing[:5]))
+    if missing:
+        # 一部分存在一部分不存在：只导入存在的，如实报出哪些没找到
+        paths = [p for p in paths if os.path.exists(p)]
+
+    # ---- zip 先解到临时目录（zip 不是文件夹，原逻辑会当无效路径）----
+    tmp_dirs = []
+    added, failed, notes = [], [], []
+    try:
+        for src in paths:
+            if os.path.isfile(src) and src.lower().endswith(".zip"):
+                try:
+                    tmp_dirs.append(_extract_zip(src))
+                except Exception as ex:
+                    failed.append({"path": os.path.basename(src),
+                                   "error": "解压失败：%s: %s"
+                                            % (type(ex).__name__, ex)})
+
+        # ★ zip 已解压到 tmp_dirs，**原 zip 文件必须从扫描目标里排除**。
+        #   否则 zip 自己会走「单文件」分支被当成插件导入 ——
+        #   实测踩过：导入一个包得到 2 条，多出来那条是 zip 本身（`pkg.dll`）。
+        zip_paths = {os.path.normcase(os.path.abspath(p)) for p in paths
+                     if p.lower().endswith(".zip")}
+        scan_targets = [(p, p) for p in paths
+                        if (os.path.isdir(p)
+                            or (os.path.isfile(p)
+                                and os.path.normcase(os.path.abspath(p))
+                                not in zip_paths))]
+        scan_targets += [(d, os.path.basename(d.rstrip(os.sep))) for d in tmp_dirs]
+
+        for target, label in scan_targets:
+            if os.path.isdir(target):
+                res = plugin_package.scan_package(target, rules)
+                for pkg in res["packages"]:
+                    if pkg["kind"] != plugin_rules.KIND_PRIMARY:
+                        continue
+                    try:
+                        e = _import_one_package(lib, target, pkg, tags)
+                        added.append({"lib_name": e["lib_name"],
+                                      "pkg_dir": e.get("pkg_dir"),
+                                      "stem": e["stem"],
+                                      "sha256": e["sha256"],
+                                      "size": e["size"],
+                                      "target": pkg["target"],
+                                      "extras": len(pkg["items"]) - 1,
+                                      "readme": pkg["readme"]})
+                    except Exception as ex:
+                        failed.append({"path": label,
+                                       "error": "%s: %s"
+                                                % (type(ex).__name__, ex)})
+                for u in res["unmatched"]:
+                    notes.append("未识别：%s（%s）" % (u["name"], u["reason"]))
+                for pkg in res["packages"]:
+                    for u in pkg["unmatched"]:
+                        notes.append("未识别：%s（%s）" % (u["name"], u["reason"]))
+            else:
+                # 单个 dll / json 文件：走原有单文件路径
+                try:
+                    e = lib.import_file(target, tags=tags)
+                    added.append({"lib_name": e["lib_name"],
+                                  "pkg_dir": e.get("pkg_dir"),
+                                  "sha256": e["sha256"],
+                                  "size": e["size"], "stem": pkg_stem(target),
+                                  "target": "plugins", "extras": 0,
+                                  "readme": None})
+                except Exception as ex:
+                    failed.append({"path": os.path.basename(target),
+                                   "error": "%s: %s" % (type(ex).__name__, ex)})
+    finally:
+        for d in tmp_dirs:
+            shutil.rmtree(d, ignore_errors=True)
+
+    # ---- D3：入库后启用（把库里那份复制到使用目录）----
+    # 库里是唯一本体，所以启用走 `set_installed` —— 它负责把整个
+    # `pkgs/<stem>/` 的内容（dll + mpq 目录）一起复制到使用目录。
+    # ★ 只对**入库成功**的条目做；失败项不启用（否则库里没有却被标记启用）。
+    enabled = []
+    if req.enable and added:
+        pm = state.get_pm(req.scope)
+        if pm is None:
+            notes.append("入库成功，但未启用：未配置 D2RLoader 目录")
+        else:
+            lib = _library()
+            for a in added:
+                try:
+                    r = lib.set_installed(a["lib_name"], True, pm.plugins_dir,
+                                          config_dir=pm.config_dir)
+                    if r.get("ok"):
+                        enabled.append({"lib_name": a["lib_name"],
+                                        "actions": r.get("actions") or []})
+                    else:
+                        failed.append({"path": a["lib_name"],
+                                       "error": "入库成功但启用失败：%s"
+                                                % (r.get("error") or "未知原因")})
+                except Exception as ex:
+                    failed.append({"path": a["lib_name"],
+                                   "error": "启用失败：%s: %s"
+                                            % (type(ex).__name__, ex)})
+
+    return {"ok": not failed, "added": added, "failed": failed,
+            "notes": notes, "enabled": enabled}
+
+
+def pkg_stem(path):
+    """单文件入库时用的词干（去扩展名）。"""
+    return os.path.splitext(os.path.basename(path))[0]
+
+
+def _safe_extract_dir(base, member):
+    """算出成员在 `base` 下的安全落盘路径，**拒绝越界的成员**。
+
+    防Zip Slip：包里可能有 `../../evil.dll` 这种成员名，直接拼路径会写到
+    目标目录外面去。复用 `importer.is_suspicious_member()` 的判定口径。
+    """
+    parts = [p for p in member.replace("\\", "/").split("/") if p]
+    if not parts:
+        return None
+    if any(p == ".." for p in parts) or member.startswith("/") \
+            or (len(member) > 1 and member[1] == ":"):
+        return None
+    fp = os.path.normpath(os.path.join(base, *parts))
+    if not fp.startswith(os.path.normpath(base) + os.sep):
+        return None
+    return fp
+
+
+def _extract_zip(zip_path):
+    """把 zip 解到临时目录，返回解压后的根目录。调用方负责清理。"""
+    tag = uuid.uuid4().hex[:8]
+    dest = os.path.join(TMP_EXTRACT_DIR, tag)
+    os.makedirs(dest, exist_ok=True)
+    with zipfile.ZipFile(zip_path) as z:
+        for member in z.namelist():
+            if member.endswith("/"):
+                continue
+            if importer.is_suspicious_member(member):
+                continue
+            fp = _safe_extract_dir(dest, member)
+            if fp is None:
+                continue
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            try:
+                with z.open(member) as src, open(fp, "wb") as out:
+                    shutil.copyfileobj(src, out)
+            except (OSError, zipfile.BadZipFile):
+                # 单个成员解不出来就跳过，不要整包失败
+                continue
+    return dest
+
+
+def _import_one_package(lib, pkg_dir, pkg, tags):
+    """把一个归组好的包收进库：本体入库 + 附属物跟着入库。
+
+    本体按 `import_file()` 的既有做法存成 `lib_name`；
+    **附属物存进 `payload/<stem>/` 旁边的 `extras/`，并把清单记进条目**，
+    勾选时 `_move_extras()` 才知道要搬哪些。
+    """
+    # 先按单文件方式收本体（复用既有逻辑：撞名加后缀、算 sha256）
+    primary = None
+    for it in pkg["items"]:
+        if it.get("kind") == plugin_rules.KIND_PRIMARY or \
+                (pkg["kind"] == plugin_rules.KIND_PRIMARY
+                 and primary is None and it["target"] == pkg["target"]):
+            primary = it
+            break
+    if primary is None:
+        raise ValueError("包里没有本体文件")
+    entry = lib.import_file(primary["path"],
+                            name_hint=os.path.splitext(primary["name"])[0],
+                            tags=tags)
+    stem = entry["stem"]
+
+    # 附属物（mpq / txt / 额外 dll / README）跟着入库
+    extras = [it for it in pkg["items"] if it is not primary]
+    readme_src = pkg.get("readme_path")
+    if readme_src and os.path.isfile(readme_src):
+        extras = extras + [{"name": os.path.basename(readme_src),
+                            "path": readme_src, "shape": "file",
+                            "target": "_doc", "role": "说明文档",
+                            "size": _safe_size(readme_src)}]
+    if extras:
+        # ★★ 2026-10-07 修的缺陷：附属物原来存进**独立的 `extras/<stem>/`**，
+        #   而本体在 `pkgs/<stem>/` —— 于是「一个插件的文件」被拆到**两个目录**，
+        #   用户在库里只能看到 dll，看不到 mpq（实测 `BUFF显示.zip`：
+        #   `extras/d2rl-buff-panel/d2rl-buff-panel.mpq` + `pkgs/d2rl-buff-panel/*.dll`）。
+        #   这违背了 B1「一个插件一个文件夹，打开就能看清它有哪些文件」的约定。
+        #   改成：**附属物落到 `pkgs/<stem>/` 里，与本体同放**。
+        pkg_dir = lib.pkg_dir(stem)
+        os.makedirs(pkg_dir, exist_ok=True)
+        manifest = []
+        for it in extras:
+            dst = os.path.join(pkg_dir, it["name"])
+            try:
+                if os.path.isdir(it["path"]):
+                    if os.path.isdir(dst):
+                        shutil.rmtree(dst, ignore_errors=True)
+                    shutil.copytree(it["path"], dst)
+                else:
+                    shutil.copy2(it["path"], dst)
+                manifest.append({"name": it["name"], "shape": it["shape"],
+                                 "target": it["target"], "role": it["role"],
+                                 "size": it["size"]})
+            except OSError as ex:
+                manifest.append({"name": it["name"], "shape": it["shape"],
+                                 "target": it["target"], "role": it["role"],
+                                 "error": str(ex)})
+        idx = lib.load_index()
+        ent = lib.find_entry(idx, entry["lib_name"])
+        if ent is not None:
+            ent["extras"] = manifest
+            ent["target"] = pkg["target"]
+            ent["readme"] = pkg["readme"]
+            ent["readme_text"] = pkg["readme_text"]
+            ent["config_name"] = _pick_config_name(pkg)
+            lib.save_index(idx)
+    else:
+        idx = lib.load_index()
+        ent = lib.find_entry(idx, entry["lib_name"])
+        if ent is not None:
+            ent["extras"] = []
+            ent["target"] = pkg["target"]
+            ent["readme"] = pkg["readme"]
+            ent["readme_text"] = pkg["readme_text"]
+            ent["config_name"] = _pick_config_name(pkg)
+            lib.save_index(idx)
+    return entry
+
+
+def _safe_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
+def _pick_config_name(pkg):
+    """包里那个配置文件叫什么（**独立命名，不假设与插件同名**）。
+
+    实测：`AutoGoldPickup.dll` 配的是 `gold-pickup-range.toml`（A7）。
+    """
+    for it in pkg["items"]:
+        if it.get("target") == "config":
+            return it["name"]
+    return None
+
+
+@app.post("/api/library/store-config")
+async def library_store_config(req: LibMetaReq, scope: Optional[str] = None):
+    """把使用目录里的配置存成「出厂原始版」进库（第 3 节第 10 条）。"""
+    lib = _library()
+    _, logs_dir = _lib_scope_paths(scope)
+    pm = state.get_pm(scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    idx = lib.load_index()
+    e = lib.find_entry(idx, req.lib_name)
+    if e is None:
+        raise HTTPException(404, "库里没有这个插件：%s" % req.lib_name)
+    # 找该 stem 对应的配置文件。**必须用 `pm.match_config(stem)` 而不是自己遍历
+    # `available_configs()`** —— 后者返回的是**文件名**（不是完整路径），
+    # 当成路径用会永远找不到；而且 `match_config` 已经处理了手动关联、
+    # `normalize_name` 归一、多个匹配取最短名、跳过 d2rloader.toml 这些规则。
+    src = pm.match_config(e.get("stem") or "")
+    if not src or not os.path.isfile(src):
+        raise HTTPException(404, "使用目录里找不到这个插件的配置文件")
+    rel = lib.store_factory_config(req.lib_name, src)
+    if not rel:
+        raise HTTPException(400, "存不进库（源文件不存在）")
+    return {"ok": True, "config_name": rel, "source": os.path.basename(src)}
+
+
+@app.get("/api/library/config-state")
+async def library_config_state(lib_name: str, config_name: str,
+                               scope: Optional[str] = None):
+    """判断「这份配置被用户改过没有」（第 3 节第 10 条）。
+
+    用现成的 `statepack.baseline_values()`：拿基线与当前那份逐键比对。
+    比不出来（没基线 / 解析失败）返回 `unknown` 而不是「未改动」——
+    「不知道有没有改」和「确认没改」不是一回事。
+    """
+    lib = _library()
+    idx = lib.load_index()
+    e = lib.find_entry(idx, lib_name)
+    if e is None:
+        raise HTTPException(404, "库里没有这个插件：%s" % lib_name)
+    pm = state.get_pm(scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    cur = os.path.join(pm.config_dir, config_name) \
+        if hasattr(pm, "config_dir") else None
+    cur = cur or os.path.join(pm.root, "config", config_name)
+    if not os.path.isfile(cur):
+        return {"ok": True, "changed": None, "reason": "使用目录里没有这份配置",
+                "keys_total": 0, "keys_changed": 0}
+    s = state.get_scope(scope)
+    scope_key = s.key if s else "global"
+    base = statepack.baseline_values(DATA_DIR, scope_key, config_name)
+    if base is None:
+        return {"ok": True, "changed": None, "reason": "没有可比对的出厂基线",
+                "keys_total": 0, "keys_changed": 0}
+    from configview import config_model as _cm
+    from configview import jsonconf as _jc
+    try:
+        text = open(cur, "r", encoding="utf-8").read()
+        if cur.lower().endswith(".json"):
+            doc = _jc.parse(text, cur)
+            vals = {}
+            for g in _jc.to_editor(doc)["groups"]:
+                for en in g["entries"]:
+                    vals[".".join(str(x) for x in en["path"])] = en["value"]
+        else:
+            lines, _ = _cm.parse(text)
+            vals = {ln.key: ln.value for ln in lines if ln.kind == "entry"}
+    except Exception as ex:
+        return {"ok": True, "changed": None,
+                "reason": "当前配置解析失败：%s" % ex,
+                "keys_total": 0, "keys_changed": 0}
+    keys = set(base) | set(vals)
+    diff = [k for k in keys if str(base.get(k, "")) != str(vals.get(k, ""))]
+    return {"ok": True, "changed": bool(diff),
+            "keys_total": len(keys), "keys_changed": len(diff),
+            "changed_keys": sorted(diff)[:20]}
+
+
+@app.post("/api/library/restore-config")
+async def library_restore_config(req: LibMetaReq, scope: Optional[str] = None):
+    """从库的出厂原始版恢复一份配置到使用目录（第 3 节第 11 条）。"""
+    _running_guard("恢复出厂配置")
+    lib = _library()
+    idx = lib.load_index()
+    e = lib.find_entry(idx, req.lib_name)
+    if e is None:
+        raise HTTPException(404, "库里没有这个插件：%s" % req.lib_name)
+    src = lib.factory_config_path(e)
+    if not src:
+        raise HTTPException(404, "库里没有这个插件的出厂配置")
+    pm = state.get_pm(scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    # 用 `factory_config_name()`（源配置真实名）而不是 `basename(src)`：
+    # 库里那份可能因同名被加过 ` (2)` 后缀，恢复成 `xxx (2).toml`
+    # D2RLoader 认不出来，等于没恢复。
+    name = lib.factory_config_name(e) or os.path.basename(src)
+    dst_dir = os.path.join(pm.root, "config")
+    os.makedirs(dst_dir, exist_ok=True)
+    dst = os.path.join(dst_dir, name)
+    shutil.copy2(src, dst)
+    return {"ok": True, "restored": name, "path": dst}
+
+
+@app.post("/api/library/remove")
+async def library_remove(req: LibMetaReq):
+    """从库里移除一个插件。**唯一不可逆的操作** —— 先备份再删。"""
+    _running_guard("从库里移除插件")
+    lib = _library()
+    bak = os.path.join(DATA_DIR, "backups", "library-removed")
+    r = lib.remove(req.lib_name, to_backup_dir=bak)
+    if not r.get("ok"):
+        raise HTTPException(404, r.get("error") or "移除失败")
+    return {"ok": True, "removed": r.get("removed"), "backup": r.get("backup")}
+
 
 
 # ==================== 配置文件编辑 ====================
@@ -724,21 +1911,33 @@ async def open_file(path: str, scope: Optional[str] = None):
     if not os.path.isfile(path):
         raise HTTPException(404, f"文件不存在: {path}")
     try:
-        tab_id, tab = state.open_tab(path, scope)
+        tab_id, tab, reused = state.open_tab(path, scope)
     except jsonconf.JsonParseError as e:
         raise HTTPException(400, f"JSON 语法错误：{e}")
     except Exception as e:
         raise HTTPException(500, f"{type(e).__name__}: {e}")
+    # ★ `reused=true` = 这个文件本来就开着，直接切过去而不是新建。
+    #   带着 `modified` 一起返回，前端才知道「你有未保存的编辑」并提示，
+    #   **不覆盖**你正在编辑的内容。
     return {"tab_id": tab_id, "path": path, "name": os.path.basename(path),
-            "fmt": tab.fmt, "kind": tab.kind, "data": tab.data()}
+            "fmt": tab.fmt, "kind": tab.kind, "data": tab.data(),
+            "reused": reused, "modified": tab.modified}
 
 
 @app.get("/api/tab/{tab_id}")
 async def get_tab(tab_id: str):
     tab = state.tab(tab_id)
+    data = tab.data()
+    # H6f：分组头（插件名/段名）译文（缓存内）。TOML 段名形如 `[a.b]`，
+    # 翻译输入取**去掉方括号**的内层名字；JSON 分组名原样（多半未命中→原名）。
+    for g in (data.get("groups") or []):
+        sec = (g.get("section") or "").strip()
+        inner = (sec[1:-1]
+                 if len(sec) >= 2 and sec[0] == "[" and sec[-1] == "]" else sec)
+        g["section_tr"] = _cached_name_tr(inner)
     return {"path": tab.path, "name": os.path.basename(tab.path),
             "fmt": tab.fmt, "kind": tab.kind, "modified": tab.modified,
-            "data": tab.data()}
+            "data": data}
 
 
 @app.post("/api/tab/{tab_id}/update")
@@ -988,6 +2187,68 @@ async def force_close_tab(tab_id: str):
     return {"ok": True}
 
 
+@app.post("/api/tmp/clean")
+async def clean_tmp(older_than_days: int = 0):
+    """清理临时目录（`.tmp_upload` / `.tmp_import` / zip 解压残留）。
+
+    2026-10-07 用户反馈：数据目录已经 1.1 GB，其中 `.tmp_upload` 堆了
+    56 MB —— 那是历次「上传 dll / zip 导入」留下的**副本**，导入早就完成了，
+    文件却没人删。`versions` 561 MB + `backups` 447 MB 之外，这是纯垃圾。
+
+    `older_than_days=0` 表示**全清**（设置页按钮走这条）；大于 0 时只删
+    超过该天数的（启动自检走这条，避免删掉正在导入的文件）。
+
+    遍历 `_tmp_clean_dirs()`（单一来源）：三处清理**同一份清单**，
+    与 `/api/tmp/usage` 的统计口径也一致。目录名写死在 `_tmp_clean_dirs()`
+    里，**不接受任何外部传入的路径** —— 绝不碰库本体与档案。
+    """
+    days = max(0, int(older_than_days or 0))
+    removed, freed, kept = 0, 0, 0
+    for root in _tmp_clean_dirs():
+        if not os.path.isdir(root):
+            continue
+        for name in os.listdir(root):
+            p = os.path.join(root, name)
+            # 用 `_tmp_age_days`（目录取内层最新文件）而不是 `st.st_mtime` ——
+            # 目录 mtime 会被写入刷新，会导致旧目录永远清不掉。
+            if days and _tmp_age_days(p) < days:
+                kept += 1
+                continue
+            try:
+                if os.path.isdir(p) and not os.path.islink(p):
+                    freed += _dir_size(p)
+                    shutil.rmtree(p)
+                else:
+                    freed += os.path.getsize(p)
+                    os.remove(p)
+                removed += 1
+            except OSError:
+                # 删不掉就跳过，不让一次清理失败整个接口报错
+                kept += 1
+    return {"ok": True, "removed": removed, "kept": kept,
+            "freed_bytes": freed,
+            "freed_mb": round(freed / 1048576.0, 1)}
+
+
+@app.post("/api/tmp/usage")
+async def tmp_usage():
+    """每个临时目录各占多少（设置页显示「可清理」多少）。
+
+    遍历 `_tmp_clean_dirs()`（单一来源）—— 统计口径与三处清理口径一致，
+    不会再出现「清得掉但统计里看不见」或反过来的错位。
+    """
+    out = {}
+    for label, root in zip(TMP_CLEAN_LABELS, _tmp_clean_dirs()):
+        out[label] = {
+            "path": root,
+            "files": len(os.listdir(root)) if os.path.isdir(root) else 0,
+            "bytes": _dir_size(root) if os.path.isdir(root) else 0,
+        }
+    out["total_bytes"] = sum(v["bytes"] for v in out.values())
+    out["total_mb"] = round(out["total_bytes"] / 1048576.0, 1)
+    return out
+
+
 @app.post("/api/cache/clear")
 async def clear_cache():
     """工具菜单 / 设置页：清空翻译缓存（下轮翻译重新请求引擎）。
@@ -995,12 +2256,21 @@ async def clear_cache():
     `cleared` 取**内存缓存的条数**（也就是界面显示的那个数），磁盘文件只作兜底 ——
     曾经数的是磁盘文件，于是界面上写着「缓存 2 条」、点清空却提示「删掉 0 条」，
     用户会以为没清掉。
+
+    ⚠️ 兜底那次读盘必须走 `state.translator.cache_path`，**不能读模块级
+    `CACHE_PATH` 常量**：写盘走的是 translator 实例的 `cache_path`，读盘却读常量
+    → **读写不同源**。平时看不出问题（两者同值），但测试为了隔离会把
+    `translator.cache_path` 指向临时目录、而常量还指着**用户真实缓存**，
+    于是「清空」会去数（读）用户真实数据并把它当"清掉 N 条"报出来 ——
+    断言数字随用户数据飘，且属于「本项目不该有的读用户真实数据」那一类。
+    （2026-10-08 定位；当天同一条线上还发生过一次"拿测试里的假数据
+    当成用户真实数据"的误判，两者是同一类问题。）
     """
     cleared = 0
     try:
         cleared = len(state.translator.cache or {})
         if not cleared:
-            cache = _load_json(CACHE_PATH, {})
+            cache = _load_json(state.translator.cache_path, {})
             cleared = len(cache) if isinstance(cache, dict) else 0
         state.translator.clear_cache()
         return {"ok": True, "cleared": cleared,
@@ -1785,17 +3055,191 @@ def _add_with_mode(pm, paths, mode):
     return result, conflicts, candidates
 
 
-async def _save_uploads(files):
-    """把上传文件落到临时目录，返回 (本地路径列表, 临时目录)。"""
-    os.makedirs(TMP_UPLOAD_DIR, exist_ok=True)
+#: 上传上限（**服务端也要守**）：前端 `import.js` 的 MAX_DROP_FILES/BYTES
+#: 只是「浏览器里提前拦」，服务端不能信任客户端 —— 直接 POST 也一样要拒。
+#: 与前端取同一口径（10000 文件 / 1 GB），超限**说清数值**，不静默失败。
+MAX_UPLOAD_FILES = 10000
+MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
+
+#: ★ 关键：Starlette 的 `MultiPartParser` 默认 `max_files=1000`、`max_fields=1000`、
+#: `max_part_size=1MB`。也就是说**框架本身**会在 1000 个文件处先抛
+#: `MultiPartException`，我们的 `MAX_UPLOAD_FILES=10000` 根本**到不了**
+#: （`File(...)` 走的就是这条路）。于是 `/api/import/upload` 必须**自己解析表单**
+#: 并显式抬这两个闸门：
+#:   - `max_files`：抬到上限 + 余量（`MAX_UPLOAD_FILES+100`），让「第 10001 个」
+#:     能进到我们的计数逻辑里，被**我们自己**用中文说明清楚数值后拒绝 ——
+#:     而不是让框架用英文 "Maximum number of files is 1000" 拦下（用户看不懂、
+#:     也与前端上限不一致）。
+#:   - `max_part_size`：只作用于**非文件 part**（看 `on_part_data`：`file is None`
+#:     才校验）。`rel_paths` 是**一个**非文件字段，值为「与 files 同序的相对路径
+#:     JSON」，10000 条路径 JSON 会**远超 1 MB**，不清就抛
+#:     "Part exceeded maximum size of 1024KB."。所以把它抬到能装下最坏情况。
+#: 注意：文件本身会 spool 到磁盘 (`SpooledTemporaryFile`)，其**大小不受**
+#: `max_part_size` 约束；我们的字节闸门在 `_save_uploads` 里（1 GB）。
+MAX_UPLOAD_RELPART_BYTES = 16 * 1024 * 1024   # rel_paths JSON 的 part 上限
+
+
+def _safe_upload_relpath(raw):
+    """把上传成员名规范成**限定在临时目录内**的相对路径（用 `/` 分隔）。
+
+    返回 `None` 表示非法 —— 调用方**必须拒绝整个请求**，不能静默改成
+    basename（静默兜底会让「拖一个带 `..` 的目录」看起来成功，实际落点
+    与用户预期不符）。
+
+    拒绝：绝对路径（`/` 开头）、盘符（`C:`）、UNC（`\\\\server`）、
+    任何一段是 `..`、含 NUL 字符。
+
+    与 `_safe_extract_dir`（zip Slip 防护）口径一致 —— 拖文件夹与解压 zip
+    是同一种「不可信成员名」，不能用两套标准。
+    """
+    s = str(raw if raw is not None else "").replace("\\", "/").strip()
+    if not s:
+        return None
+    if s.startswith("/") or (len(s) >= 2 and s[1] == ":"):
+        return None
+    parts = [p for p in s.split("/") if p not in ("", ".")]
+    if not parts:
+        return None
+    for p in parts:
+        if p == ".." or "\x00" in p:
+            return None
+    return "/".join(parts)
+
+
+async def _save_uploads(files, rel_paths=None):
+    """把上传文件落到**本次请求专属**的临时子目录，返回 (本地路径列表, 本次目录)。
+
+    `rel_paths` 与 `files` 同序，是每个文件要落的**相对路径**；不传时退回
+    「用文件名」。传了相对路径时按它**重建目录结构**（拖文件夹用）。
+
+    ## 为什么每次请求一个唯一子目录（2026-10-08）
+
+    `TMP_UPLOAD_DIR` 是按**天**清理的。如果所有请求都直接落在它下面，
+    真实场景会出错：用户拖文件夹 → 解析失败 → **改了文件夹内容**（删了几个文件）
+    → 再拖一次 —— 第二次解析时**上一次多出来的文件还在**，会被打进同一个包，
+    静默给出与当前输入不符的结果（与 G3「导入 0 个」同一类：静默错）。
+
+    每次请求一个 `<TMP_UPLOAD_DIR>/upload_<uuid>/` 后，解析结果**一定**对应
+    这一次的输入。子目录仍按天整体清理（`_cleanup_tmp` / 启动自清都按目录 rmtree）。
+
+    先整体校验再落盘：任何一个成员名非法 → 整个请求 400，不写半个文件，
+    并清掉刚建的空目录。
+    """
+    tag = uuid.uuid4().hex[:12]
+    base = os.path.join(TMP_UPLOAD_DIR, "upload_%s" % tag)
+    os.makedirs(base, exist_ok=True)
+    if rel_paths is not None and len(rel_paths) != len(files):
+        rel_paths = None      # 数量对不上 → 退回文件名，不用错位的数据
+    # ★ 服务端上限（前端也有一份，但服务端不能信任客户端）：超了直接拒，说清数值。
+    if len(files) > MAX_UPLOAD_FILES:
+        shutil.rmtree(base, ignore_errors=True)
+        raise HTTPException(
+            400, "上传文件太多：本次 %d 个，超过上限 %d 个。请把文件夹压缩成 .zip 再传。"
+                 % (len(files), MAX_UPLOAD_FILES))
+    plans = []
+    for i, uf in enumerate(files):
+        raw = (rel_paths[i] if rel_paths else None) or uf.filename or "upload.bin"
+        safe = _safe_upload_relpath(raw)
+        if safe is None:
+            shutil.rmtree(base, ignore_errors=True)
+            raise HTTPException(
+                400, "上传的文件名非法（疑似路径穿越，已拒绝）：%s" % raw)
+        plans.append((uf, safe))
     saved = []
-    for uf in files:
-        name = os.path.basename(uf.filename or "upload.bin")   # 防路径穿越
-        dest = os.path.join(TMP_UPLOAD_DIR, name)
+    total = 0
+    for uf, safe in plans:
+        dest = os.path.join(base, *safe.split("/"))
+        parent = os.path.dirname(dest)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        # 分块写：单个大文件（比如一个几百 MB 的 .mpq）也不整个读进内存，
+        # 峰值内存 = 1 MB 一块，与总大小无关 —— 于是 1 GB 上限不受内存拖累。
         with open(dest, "wb") as f:
-            f.write(await uf.read())
+            while True:
+                chunk = await uf.read(1 << 20)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    shutil.rmtree(base, ignore_errors=True)
+                    raise HTTPException(
+                        400, "上传内容太大：已超过上限 %d MB。请压缩成 .zip 再传。"
+                             % (MAX_UPLOAD_BYTES >> 20))
+                f.write(chunk)
         saved.append(dest)
-    return saved, TMP_UPLOAD_DIR
+    return saved, base
+
+
+def _parse_rel_paths(raw, count):
+    """解析前端 `rel_paths` 字段（JSON 数组）。非法 / 数量对不上 → None。"""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, list) or len(data) != count:
+        return None
+    return ["" if x is None else str(x) for x in data]
+
+
+def _zip_tree(src_dir, out_dir=None):
+    """把一个目录**临时打成 zip**（保留相对结构），返回 zip 路径。
+
+    用途：拖文件夹时，把它整棵树当成一个包解析。走 zip 是为了与「拖 zip」
+    复用**完全同一条**解析链路（`importer.analyze`），避免出现
+    「同一个包，拖 zip 认得、拖文件夹认不得」的两套行为。
+
+    `out_dir` 默认落在 `TMP_UPLOAD_DIR`；传入本次请求目录时，zip 与输入同处
+    一个目录，随它一起被按天清理。
+    """
+    dest_dir = out_dir or TMP_UPLOAD_DIR
+    os.makedirs(dest_dir, exist_ok=True)
+    zp = os.path.join(dest_dir, "_tree_%s.zip" % uuid.uuid4().hex[:8])
+    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
+        for dp, _dn, fns in os.walk(src_dir):
+            for fn in fns:
+                full = os.path.join(dp, fn)
+                z.write(full, os.path.relpath(full, src_dir))
+    return zp
+
+
+def _import_upload_tree(saved, scope_key, base_dir):
+    """把上传的**文件夹树**当成整包解析，返回 `{ok, scope, plans}`。
+
+    原实现把上传的每个文件各当一包解析，于是拖一个文件夹会得到一堆
+    「单文件」碎片 plan。这里按上传的**顶层条目**（相对 `base_dir`）分组：
+    目录 → 临时打包成 zip 再解析；文件 → 直接解析。
+    """
+    s = state.get_scope(scope_key)
+    roots = []
+    seen = set()
+    for p in saved:
+        try:
+            rel = os.path.relpath(p, base_dir)
+        except ValueError:
+            rel = os.path.basename(p)
+        top = rel.replace("\\", "/").split("/")[0]
+        if top and top not in seen:
+            seen.add(top)
+            roots.append(os.path.join(base_dir, top))
+    results = []
+    for root in roots:
+        try:
+            target = _zip_tree(root, base_dir) if os.path.isdir(root) else root
+        except OSError as e:
+            results.append({"source": root, "kind": "dir",
+                            "error": "打包文件夹失败：%s" % e})
+            continue
+        try:
+            results.append(_enrich_plan(importer.analyze(target, s), s))
+        except importer.PackageError as e:
+            results.append({"source": target, "error": str(e)})
+        except Exception as e:
+            results.append({"source": target,
+                            "error": "%s: %s" % (type(e).__name__, e)})
+    return {"ok": True, "scope": s.to_dict() if s else None, "plans": results}
+
 
 
 def _cleanup(paths):
@@ -1815,11 +3259,13 @@ async def add_plugins(scope: Optional[str] = None, mode: str = "probe",
         raise HTTPException(400, "未配置 D2RLoader 目录")
     if mode != "probe":
         _running_guard("添加插件")
-    saved, _ = await _save_uploads(files)
+    saved, base = await _save_uploads(files)
     try:
         result, conflicts, candidates = _add_with_mode(pm, saved, mode)
     finally:
+        # 本次请求目录整目录清掉（`_save_uploads` 现在是每请求一个唯一子目录）
         _cleanup(saved)
+        shutil.rmtree(base, ignore_errors=True)
     return {"ok": True, "mode": mode, "result": result,
             "conflicts": conflicts, "candidates": candidates}
 
@@ -1889,13 +3335,157 @@ async def list_configs(scope: Optional[str] = None):
 
 @app.post("/api/plugins/associate")
 async def associate_config(req: AssociateReq):
-    """手动关联插件与配置文件（按范围存）。"""
+    """手动关联插件与配置文件（按范围存）。
+
+    ⚠️ **`config_name` 必须逐字符等于该范围 `config/` 下的真实文件名**
+    （2026-10-08 补校验）。改前这里对 `req.config_name` 不做任何检查，
+    写进关联表的可以是任意字符串 —— 包括 `../../evil.toml` 这种
+    带路径分隔符的。`PluginManager._match_config()` 会拿它
+    `os.path.join(config_dir, manual)` 去开文件，于是「关联」变成了
+    「读config/ 之外的任意路径」。
+
+    界面侧（`Plugins.resolveAssocValue()`）已经保证只提交候选清单里的
+    原名，但**前端校验不是防线** —— 后端必须自己再拒一次。
+    报错说清是哪一层不匹配，用户才知道该改什么。
+    """
     s, _, _ = state.find_scope(req.scope)
     if s is None:
         raise HTTPException(400, "尚未配置游戏目录")
-    state.set_config_map(s.key, req.stem, req.config_name)
+    name = (req.config_name or "").strip()
+    if not name:
+        raise HTTPException(400, "还没选配置文件")
+    if name != os.path.basename(name) or os.path.isabs(name):
+        # 纯文件名就是 `basename` 自己。含分隔符 / 是绝对路径 → 一律拒绝。
+        raise HTTPException(
+            400, "配置名必须是纯文件名（不能带目录），收到的是：%s" % name)
+    pm = state.get_pm(req.scope)
+    if pm is not None:
+        try:
+            available = pm.available_configs()
+        except OSError:
+            available = []
+        if name not in available:
+            raise HTTPException(
+                404, "该范围下没有这份配置文件：%s（现有 %d 个）"
+                      % (name, len(available)))
+    state.set_config_map(s.key, req.stem, name)
     state.save()
     return {"ok": True, "scope": s.key}
+
+
+@app.post("/api/plugins/to-library")
+async def plugin_to_library(req: LibNameReq, scope: Optional[str] = None):
+    """把使用目录里的某个插件**收进库**（B4 的「挪到插件库」）。
+
+    与「删除」的区别，这也是用户 2026-10-07 要求分清的两个操作：
+
+    - **挪回库 = 安全**：先在库里存一份（含 mpq / README 等附属物），
+      再从使用目录移除。库里有原件，随时能再启用。
+    - **删除 = 不可逆**：只从使用目录删掉这个插件，库里**没有**的话
+      就等于彻底没了（所以要先查库里有没有）。
+
+    返回 `{ok, lib_name, existed_in_lib}`，`existed_in_lib=False` 时
+    界面应提示"这个插件库里本来没有，收进去的是使用目录这份"。
+    """
+    _running_guard("挪到插件库")
+    pm = state.get_pm(req.scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    lib = _library()
+    lib.ensure_dirs()
+
+    # 在使用目录里找这个 stem 的所有文件（dll + 同名 mpq 目录/文件）
+    found = {}
+    for fn in os.listdir(pm.plugins_dir):
+        if os.path.splitext(fn)[0] != req.stem:
+            continue
+        found[fn] = os.path.join(pm.plugins_dir, fn)
+    if not found:
+        raise HTTPException(404, "使用目录里没有这个插件：%s" % req.stem)
+
+    dll = None
+    for fn, p in found.items():
+        if fn.lower().endswith(".dll"):
+            dll = p
+            break
+    if dll is None:
+        raise HTTPException(
+            400, "使用目录里只找到停用态的副本（没有 .dll），"
+                 "先启用它再挪回库：%s" % req.stem)
+
+    # 库里已有？那就是重复收，如实报告而不是悄悄再加一条
+    idx0 = lib.load_index()
+    existed = any(
+        os.path.splitext(e.get("lib_name") or "")[0] == req.stem
+        for e in idx0["entries"])
+
+    extras = []
+    for fn, p in found.items():
+        if p == dll:
+            continue
+        extras.append({"name": fn, "path": p,
+                       "shape": "dir" if os.path.isdir(p) else "file",
+                       "target": "plugins", "role": "附属物"})
+    entry = lib.import_file(dll, name_hint=req.stem, extras=extras)
+
+    # 从使用目录移除（先备份）—— 入库成功后才做，避免"库没存上、用的也没了"
+    bkp = os.path.join(pm.plugins_dir, DEFAULT_BACKUP_DIRNAME)
+    acts = lib._remove_from_scope(entry, pm.plugins_dir, bkp)
+    return {"ok": True, "lib_name": entry["lib_name"],
+            "pkg_dir": entry.get("pkg_dir"),
+            "existed_in_lib": existed, "actions": acts}
+
+
+@app.post("/api/plugins/delete")
+async def plugin_delete(req: LibNameReq, scope: Optional[str] = None):
+    """从使用目录**删除**某个插件（B4 的「删除」，不可逆）。
+
+    ⚠️ 与「挪到插件库」的区别就在这里：**这个操作不保证库里有原件**。
+    所以先查库：库里没有时要如实说"库里没有原件，删了就找不回来了"，
+    让用户自己决定，而不是替他判断。
+
+    删除前一定备份到 `plugins/backup/`。
+    """
+    _running_guard("删除插件")
+    pm = state.get_pm(req.scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    lib = _library()
+    idx = lib.load_index()
+    in_lib = None
+    for e in idx["entries"]:
+        if os.path.splitext(e.get("lib_name") or "")[0] == req.stem:
+            in_lib = e
+            break
+    bkp = os.path.join(pm.plugins_dir, DEFAULT_BACKUP_DIRNAME)
+    acts = lib._remove_from_scope(
+        {"stem": req.stem, "lib_name": req.stem + ".dll"}, pm.plugins_dir, bkp)
+    if not acts:
+        raise HTTPException(404, "使用目录里没有这个插件：%s" % req.stem)
+    return {"ok": True, "actions": acts,
+            "in_library": bool(in_lib),
+            "warning": "" if in_lib else
+                       "库里没有这个插件的原件 —— 删了就找不回来了"
+                       "（已备份到 plugins\\backup\\%s）" % DEFAULT_BACKUP_DIRNAME}
+
+
+def _cached_name_tr(text):
+    """名字的**缓存内**中文翻译（只看缓存，绝不触发网络翻译）。
+
+    用途（H6f）：配置编辑页左侧「配置名」与右侧分组头「插件名」要显示译文，
+    但列表可能上百项 —— 逐项联网翻会卡住界面（团队要求「有缓存直接显示、
+    未命中显示原名、不要转圈等待」）。所以这里只读 `Translator.cached()`
+    （命中即返回、未命中返回空串），由调用方回退成原名。缓存由既有的
+    「翻译摘要」/ 编辑器翻译流程填充，**不新增翻译通道**。
+    """
+    if not text:
+        return ""
+    eng = state.settings.get("engine", "baidu")
+    tgt = state.settings.get("target_lang", "zh")
+    try:
+        return state.translator.cached(eng, tgt, text) or ""
+    except Exception:
+        return ""
 
 
 @app.get("/api/files")
@@ -1911,8 +3501,150 @@ async def list_scope_files(scope: Optional[str] = None):
         d.setdefault("scope_key", s.key)
         d.setdefault("scope_label", s.label)
         d["exists"] = os.path.isfile(d.get("path") or "")
+        # H6f：配置名译文（缓存内）。输入取**去扩展名的名字** —— 扩展名是结构
+        # 信息不是名字，且插件名的缓存键也不带扩展名，去掉扩展名才可能命中。
+        d["name_tr"] = _cached_name_tr(
+            os.path.splitext(d.get("name") or "")[0])
         out.append(d)
     return {"configured": True, "scope": s.to_dict(), "files": out}
+
+
+# ==================== 按需翻译（名字 / 段名） ====================
+# 用户要的是「**想翻的时候点一下**」，所以这里补上"主动翻译"的入口。
+# 前面 H6f 的两处（`name_tr` / `section_tr`）都**只读缓存**、不主动翻，
+# 未翻过的仍显示英文名 —— 这两个端点负责把它们真正翻出来。
+
+# 单次最多翻多少个名字。百来条配置一次翻完会让用户等很久（百度引擎还有
+# 0.7s/条的QPS 限制），翻到一半失败等于白等。上限明确写出来，
+# 前端据此提示"请先用搜索框缩小范围"，而不是静默截断。
+MAX_TRANSLATE_NAMES = 200
+
+
+class TranslateNamesReq(BaseModel):
+    """按需翻译的入参：**前端点名要翻哪几个**。
+
+    ⚠️ 刻意**不接受"把整个范围都翻一遍"**，也不收 `scope`：
+    后端自己去遍历文件等于替用户决定翻多少（可能 101 个文件 = 几分钟），
+    而用户往往只想翻当前搜索框筛出来的那几项。
+    翻哪些、翻的是哪个范围的文件，都由前端说了算 ——
+    所以这里**没有 `scope`**：收到也是白收（缓存键是 md5(引擎|目标|原文)，
+    与范围无关），留个用不上的参数只会让人以为它有用。
+    """
+    names: list = []
+
+
+def _normalize_translate_names(raw):
+    """清洗待翻名单：去空白、丢空项、**丢非字符串**、去重（保序）。
+
+    返回 (干净名单, 被丢掉的条数)。去重是因为同名文件可能在多个范围里
+    各出现一次（列表里就是重复行），重复翻只是白等引擎。
+
+    ⚠️ **非字符串一律丢**，不做 `str()` 强转：前端 `names` 传进来
+    `[123]` 时，`str(123)`会造出一个「名字叫123」的缓存键 —— 用户清单里
+    根本没这个文件，译文回写到 `names_tr` 也永远没人读，是纯脏数据。
+    丢掉并计入 `dropped`，让前端能如实报「合并/忽略了 N 个」。
+    """
+    out, seen = [], set()
+    dropped = 0
+    for item in (raw or []):
+        if not isinstance(item, str):
+            dropped += 1
+            continue
+        s = item.strip()
+        if not s or s in seen:
+            dropped += 1
+            continue
+        seen.add(s)
+        out.append(s)
+    return out, dropped
+
+
+def _persist_translations(translator, engine, target, results):
+    """把翻译结果**逐条写回缓存**（`put_cache`）。
+
+    ★ 这一步不能省，也不能只靠 `translate_batch` 内部那一次：
+      ① 引擎中途报错时它抛异常，调用方拿不到返回值 → 已经翻好的那几条
+         会留在缓存里却没人记，统计与展示对不上；
+      ② 「调了翻译就等于存了」是个假设 —— 换引擎实现后这假设随时不成立，
+         届时这次翻的结果下次就没了，等于白翻。
+    这里显式再写一遍，**幂等**：命中缓存就跳过，不重复写盘。
+    """
+    for text, res in (results or {}).items():
+        if not text or not str(res or "").strip():
+            continue
+        if translator.cached(engine, target, text) is None:
+            translator.put_cache(engine, target, text, res)
+
+
+def _collect_cached(translator, engine, target, names):
+    """从缓存里取这些名字的译文，返回 {名字: 译文}（未命中的不出现）。"""
+    out = {}
+    for n in names:
+        hit = translator.cached(engine, target, n)
+        if hit is not None:
+            out[n] = hit
+    return out
+
+
+@app.post("/api/files/translate-names")
+async def translate_file_names(req: TranslateNamesReq):
+    """把「配置文件名 / 段名」翻成中文并**写回缓存**（H6g 的按需翻译入口）。
+
+    与两个 summaries 端点的区别：那两个只翻**插件名**、且由后端自己遍历；
+    这个**由前端点名**（用户只想翻当前筛选出的那几项），且覆盖配置名与段名。
+
+    ⚠️ 翻译输入的口径必须与 `_cached_name_tr` **完全一致**：
+    文件名传**去扩展名**的名字、段名传**去掉方括号**的内层名字 ——
+    否则翻完写进缓存的键与 `/api/files`、`/api/tab` 读的键对不上，
+    界面上还是英文名（看着像"翻了但没反应"）。
+
+    失败**不阻断**（团队定的默认）：引擎不可用时如实返回 `error`，
+    界面照常显示原名，不弹一个挡路的红框。
+    """
+    names, dropped = _normalize_translate_names(req.names)
+    if not names:
+        raise HTTPException(400, "没有要翻译的名字（names 为空或全是空白）")
+    if len(names) > MAX_TRANSLATE_NAMES:
+        raise HTTPException(
+            400,"一次最多翻译 %d 个名字，收到 %d 个 —— "
+                "请先用搜索框筛出要翻的那几项" % (MAX_TRANSLATE_NAMES, len(names)))
+
+    eng = state.settings.get("engine", "baidu")
+    tgt = state.settings.get("target_lang", "zh")
+    tr = state.translator
+
+    # 已有缓存的直接算 skipped，不送引擎（省时间也省额度）
+    pending, skipped, cached = [], 0, {}
+    for n in names:
+        hit = tr.cached(eng, tgt, n)
+        if hit is not None:
+            skipped += 1
+            cached[n] = hit
+        else:
+            pending.append(n)
+
+    translated = 0
+    error = ""
+    if pending:
+        try:
+            # 网络 IO 阻塞 → 丢线程池，别卡住事件循环（与/ws/translate 同做法）
+            results = await asyncio.to_thread(tr.translate_batch, pending)
+        except EngineError as e:
+            # 引擎故障：translate_batch 会抛，但**已完成的条目已入缓存**。
+            # 下面统一按缓存报数 —— 不谎报"翻好了几个"，也不漏掉已成的。
+            results = {}
+            error = str(e) or "翻译引擎未配置或不可达"
+        except Exception as e:
+            results = {}
+            error = "%s: %s" % (type(e).__name__, e)
+        _persist_translations(tr, eng, tgt, results)
+        # 真实译文一律**从缓存读**（引擎中途失败时 results 里可能有键缺值，
+        # 而已完成的条目已经在缓存里了 —— 读缓存才是既成事实）
+        cached.update(_collect_cached(tr, eng, tgt, pending))
+        translated = sum(1 for n in pending if n in cached)
+
+    return {"ok": not error, "translated": translated, "skipped": skipped,
+            "dropped": dropped, "error": error, "names_tr": cached}
 
 
 # ==================== 设置 ====================
@@ -2032,14 +3764,67 @@ async def import_analyze(req: AnalyzeReq):
     return {"ok": True, "scope": s.to_dict() if s else None, "plans": results}
 
 
+async def _read_upload_form(request):
+    """手动解析 multipart 表单，绕过 Starlette 默认的 1000 文件闸门。
+
+    返回 `(files, rel_paths)`：
+      - `files`：只保留**真正的文件 part**（有 filename 的）；
+      - `rel_paths`：前端那份「与 files 同序的相对路径 JSON」原文（可能为 None）。
+
+    ## 为什么必须手动解析（2026-10-08 实测）
+
+    `files: list[UploadFile] = File(...)` 底层是 Starlette `MultiPartParser`，
+    其 `max_files` 默认 **1000**。做 10000 边界验证时命中过：
+        `10000 -> 400 "Too many files. Maximum number of files is 1000."`
+    也就是说**上限根本到不了**，用户看到的是英文、且与前端 10000 口径不符。
+    这里抬 `max_files` + `max_part_size`（见上方常量注释），把「超限判断」的
+    主动权拿回 `_save_uploads`。框架自身若仍抛 `MultiPartException`（比如
+    传了 10101 个），翻成人话 400，不把英文原文漏给用户。
+    """
+    try:
+        form = await request.form(
+            max_files=MAX_UPLOAD_FILES + 100,
+            max_part_size=MAX_UPLOAD_RELPART_BYTES,
+        )
+    except MultiPartException as e:
+        raise HTTPException(
+            400, "上传内容无法解析（文件过多或格式异常）：%s" % e.message)
+    except HTTPException:
+        # Starlette `Request._get_form` 会把自身的 `MultiPartException`
+        # 就地翻成 `HTTPException(400, <英文原文>)`（scope 里有 "app" 时），
+        # 于是拦不到上面那条 —— 这里再兜一层，统一成中文口径，
+        # 不漏英文给用户、也不与前端 10000 的说法打架。
+        raise HTTPException(
+            400, "上传内容无法解析（文件过多或格式异常），已拒绝。"
+                 "若为文件夹请压缩成 .zip 再传。")
+    raw = form.getlist("files")
+    files = [f for f in raw if getattr(f, "filename", None)]
+    rel_paths = form.get("rel_paths")
+    return files, (rel_paths if isinstance(rel_paths, str) else None)
+
+
 @app.post("/api/import/upload")
-async def import_upload(scope: Optional[str] = None,
-                        files: list[UploadFile] = File(...)):
+async def import_upload(request: Request, scope: Optional[str] = None):
     """B2 包内容解析（上传版）：把拖进窗口的文件存到临时目录后解析。
 
     返回的 `source` 是临时文件的绝对路径，可直接拿去调 `/api/import/install`。
+
+    拖**文件夹**时前端会带上 `rel_paths`（与 `files` 同序的相对路径），
+    含目录分隔符时按「整棵树 = 一个包」解析（详见 `_import_upload_tree`）。
+
+    ⚠️ **不用** `files: list[UploadFile] = File(...)`：那条路被 Starlette 的
+    `max_files=1000` 死死卡住，我们 10000 的上限永远到不了。改为手动解析表单
+    并抬闸门（见 `_read_upload_form`），这样「第 10001 个」才会落到**我们**的
+    计数逻辑里、用中文说清数值后拒绝。
     """
-    saved, _ = await _save_uploads(files)
+    files, rel_paths = await _read_upload_form(request)
+    if not files:
+        raise HTTPException(400, "没有收到文件")
+    rel = _parse_rel_paths(rel_paths, len(files))
+    saved, base = await _save_uploads(files, rel)
+    if rel and any("/" in p for p in rel):
+        # ★ 拖入文件夹：整棵树当一个包（否则会得到一堆「单文件」碎片 plan）
+        return _import_upload_tree(saved, scope, base)
     s, results = _analyze_many(saved, scope)
     return {"ok": True, "scope": s.to_dict() if s else None, "plans": results}
 
@@ -2214,7 +3999,82 @@ async def meta():
             "backups": statepack.backups_dir(DATA_DIR),
             "baselines": statepack.baselines_dir(DATA_DIR),
         },
+        # ★ C5：数据目录可改可迁移 —— 界面靠这两个字段显示当前用的是哪个。
+        "data_dir_custom": bool(app_paths.read_pointer()),
+        "data_dir_default": app_paths.default_data_dir(),
+        "data_dir_pointer": app_paths.pointer_path(),
     }
+
+
+# ==================== 数据目录迁移（C5）====================
+
+
+class DataDirReq(BaseModel):
+    path: str = ""
+    move: bool = False
+
+
+@app.get("/api/datadir/usage")
+async def datadir_usage():
+    """当前数据目录里每样东西各占多少 —— 设置页显示给用户看。"""
+    items = []
+    total = 0
+    try:
+        names = sorted(os.listdir(DATA_DIR))
+    except OSError:
+        names = []
+    for name in names:
+        p = os.path.join(DATA_DIR, name)
+        sz = _dir_size(p)
+        cnt = len(os.listdir(p)) if os.path.isdir(p) else 1
+        items.append({"name": name, "bytes": sz, "entries": cnt,
+                      "is_dir": os.path.isdir(p)})
+        total += sz
+    items.sort(key=lambda x: x["bytes"], reverse=True)
+    return {"ok": True, "data_dir": DATA_DIR, "items": items,
+            "total_bytes": total, "total_mb": round(total / 1048576.0, 1),
+            "total_human": datadir_migrate._human_size(total),
+            "is_custom": bool(app_paths.read_pointer())}
+
+
+@app.post("/api/datadir/check")
+async def datadir_check(req: DataDirReq):
+    """只检查可行性，一个字节都不动（用户点「检查」时走这条）。"""
+    ok, problems = datadir_migrate.check_target(DATA_DIR, req.path)
+    if not ok:
+        return {"ok": False, "error": "；".join(problems), "problems": problems}
+    plan = datadir_migrate.migrate_data_dir(DATA_DIR, req.path, dry_run=True)
+    return {"ok": True, "plan": plan.get("plan", []),
+            "total_files": plan.get("total_files", 0),
+            "total_bytes": plan.get("total_bytes", 0),
+            "total_human": plan.get("total_human", "")}
+
+
+@app.post("/api/datadir/migrate")
+async def datadir_migrate_endpoint(req: DataDirReq):
+    """把数据目录搬到新位置。**需要重启才生效**（路径在进程启动时就定死了）。
+
+    搬完旧目录是**改名保留**成 `*.migrated-<时间戳>`，不删。
+    """
+    if which_game_process():
+        raise HTTPException(409, "游戏正在运行：请先退出游戏再迁移数据目录")
+    r = datadir_migrate.migrate_data_dir(DATA_DIR, req.path, move=req.move)
+    if not r.get("ok"):
+        raise HTTPException(400, r.get("error") or "迁移失败")
+    r["need_restart"] = True
+    r["current_still"] = DATA_DIR
+    return r
+
+
+@app.post("/api/datadir/reset")
+async def datadir_reset():
+    """取消自定义路径，回到默认位置（**不搬文件**，只是清指针）。
+
+    搬回去请用「迁移」把默认位置填成新路径 —— 那样才有校验和回滚。
+    """
+    app_paths.write_pointer(None)
+    return {"ok": True, "data_dir": app_paths.data_dir(),
+            "note": "已切回默认位置。本次运行仍用旧目录，**重启后生效**。"}
 
 
 # ==================== 翻译 WebSocket ====================

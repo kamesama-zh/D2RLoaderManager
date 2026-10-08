@@ -1,0 +1,31 @@
+{
+  "module": "d2rl-standard",
+  "version": 1,
+  "priority": 10,
+  "description": "标准 D2RLoader 插件包：dll 进 plugins/，同名 mpq 跟随，配置独立命名进 config/",
+  "evidence": "样本库实测 43 个包，29 个 README 是纯路径清单格式，首行类别 plugins/patches + 每行一个目标路径",
+  "rules": [
+    {
+      "kind": "primary",
+      "match": {"ext": ".dll"},
+      "target": "plugins",
+      "role": "本体",
+      "evidence": "AutoGoldPickup/readme.txt: 行 'plugins' + 行 'd2rloader\\plugins\\AutoGoldPickup.dll'"
+    },
+    {
+      "kind": "attached",
+      "match": {"ext": ".mpq", "same_stem": true},
+      "target": "plugins",
+      "role": "附属物",
+      "shape": ["file", "dir"],
+      "evidence": "各稀有度不同背景色_D2RL1.3.0.zip/README.txt 第 2 步: 'Copy d2rl-item-quality-backgrounds.dll and the d2rl-item-quality-backgrounds.mpq folder into: <game>\\d2rloader\\plugins\\'"
+    },
+    {
+      "kind": "config",
+      "match": {"ext": ".toml"},
+      "target": "config",
+      "role": "配置",
+      "evidence": "AutoGoldPickup/readme.txt: 行 'd2rloader\\config\\gold-pickup-range.toml' —— 注意配置名与插件名不同名（gold-pickup-range ≠ AutoGoldPickup）"
+    }
+  ]
+}
