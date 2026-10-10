@@ -632,6 +632,112 @@ class PluginManager:
                 out["plugin_ids"].append(pid)
         return out
 
+    # ---------- 失效引用的修复（问题 3，2026-10-11）----------
+
+    def remove_dangling(self, kind, name, backup_dir=None):
+        """把一条**失效引用**从配置里去掉。
+
+        `kind`:
+          · ``"order"``   —— `name` 是 load_order 里的一个插件名
+          · ``"binding"`` —— `name` 是 `input-bindings.toml` 里的完整键
+            （形如 ``<plugin-id>/<action>``）
+
+        返回 `{"ok", "backed_up", "path", "error"}`。
+        ⚠️ **只删用户点名的那一条**，不做「一键全清」—— 全清是不可逆的
+           批量操作，万一名单算错用户没法挽回。
+        """
+        if kind == "order":
+            return self._remove_from_load_order(name, backup_dir)
+        if kind == "binding":
+            return self._remove_binding(name, backup_dir)
+        return {"ok": False, "error": "未知的失效引用类型：%s" % kind}
+
+    def _backup_file(self, path, backup_dir):
+        """复制一份到 backup_dir。**失败要抛出来**（不能让调用方以为有备份）。"""
+        if not backup_dir:
+            return None
+        os.makedirs(backup_dir, exist_ok=True)
+        dst = os.path.join(backup_dir, os.path.basename(path))
+        n = 1
+        while os.path.exists(dst):
+            base, ext = os.path.splitext(os.path.basename(path))
+            dst = os.path.join(backup_dir, "%s (%d)%s" % (base, n, ext))
+            n += 1
+        shutil.copy2(path, dst)
+        return dst
+
+    def _remove_from_load_order(self, name, backup_dir):
+        values, path, err = self.read_load_order()
+        if err:
+            return {"ok": False, "error": err}
+        if values is None:
+            return {"ok": False,
+                    "error": "d2rloader.toml 里没有 load_order 这一行，无需处理"}
+        if name not in values:
+            return {"ok": False, "error": "load_order 里已经没有 %s 了" % name}
+        try:
+            text = open(path, "r", encoding="utf-8", errors="replace").read()
+        except OSError as e:
+            return {"ok": False, "error": "读取失败：%s" % e}
+
+        m = re.search(r"^(\s*load_order\s*=\s*\[)(.*?)(\])",
+                      text, re.S | re.M)
+        if not m:
+            return {"ok": False, "error": "在文件里找不到 load_order 这一行"}
+        inner = m.group(2)
+        # 只删**恰好等于**目标名的那一项（引号成对），不做子串替换 ——
+        # 子串匹配会把 "ModA" 里的 ModA2 一起改掉。
+        new_inner, n = re.subn(
+            r'["\']%s["\']\s*,?\s*' % re.escape(name), "", inner, count=1)
+        if n == 0:
+            return {"ok": False,
+                    "error": "没能定位到 %s 这一项（文件格式可能不是数组）" % name}
+
+        backup = None
+        try:
+            backup = self._backup_file(path, backup_dir)
+        except OSError as e:
+            return {"ok": False,
+                    "error": "备份失败，已放弃修改：%s" % e}
+        new_text = text[:m.start(2)] + new_inner + text[m.end(2):]
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(new_text)
+        except OSError as e:
+            return {"ok": False, "error": "写入失败：%s" % e}
+        return {"ok": True, "path": path, "backed_up": backup,
+                "removed": name}
+
+    def _remove_binding(self, key, backup_dir):
+        p = os.path.join(self.config_dir, "input-bindings.toml")
+        if not os.path.isfile(p):
+            return {"ok": False, "error": "没有 input-bindings.toml，无需处理"}
+        try:
+            text = open(p, "r", encoding="utf-8", errors="replace").read()
+        except OSError as e:
+            return {"ok": False, "error": "读取失败：%s" % e}
+        # 两种写法都认：`bindings."<key>" = …`（点号形式）与 `"<key>" = …`（表内形式）
+        pat = re.compile(
+            r'^[ \t]*(?:bindings\s*\.\s*)?"%s"[ \t]*=.*$' % re.escape(key),
+            re.M)
+        if not pat.search(text):
+            return {"ok": False, "error": "input-bindings.toml 里已经没有 %s 了" % key}
+        backup = None
+        try:
+            backup = self._backup_file(p, backup_dir)
+        except OSError as e:
+            return {"ok": False,
+                    "error": "备份失败，已放弃修改：%s" % e}
+        new_text, n = pat.subn("", text)
+        if n == 0:
+            return {"ok": False, "error": "没有删掉任何行，请检查文件格式"}
+        try:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(new_text)
+        except OSError as e:
+            return {"ok": False, "error": "写入失败：%s" % e}
+        return {"ok": True, "path": p, "backed_up": backup, "removed": key}
+
     # ---------- 启停 ----------
 
     def _pair(self, stem):

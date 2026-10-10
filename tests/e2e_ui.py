@@ -389,7 +389,10 @@ MUST = {
     "side_resizer_exists": "true",
     "side_drag_no_open": "true",
     "side_clamp_max": "600px",
-    "side_clamp_min": "200px",
+    # 2026-10-11（问题 2）：下限由 200 抬到 240 —— 200px 装不下
+    # 「开关 + 名称 + 四个 26px 行内按钮」，按钮会被挤到换行（用户截图）。
+    # 这条断的是「拖到最左会夹到**下限**」，下限值本身可变，意图不变。
+    "side_clamp_min": "240px",
     "side_width_remembered": "true",
     # B：命中→译文、未命中→原名、真实文件名进 title（三面夹住，缺一不可）。
     "cfg_name_tr_hit": "true",
@@ -495,6 +498,38 @@ MUST = {
     "r2_file_list_exists": "true",
     "r2_scroll_kept": "true",
     "r2_file_opened": "true",
+    # ---- 问题 1（2026-10-11）：侧栏垂直拖拽 ----
+    "p1_vresizer_exists": "true",
+    "p1_vresizer_role": "separator",
+    "p1_vresizer_focusable": "0",
+    "p1_vresizer_drag_works": "true",
+    "p1_vresizer_clamped": "true",
+    # ★ 这两条必须拖到区间**外**才测得出来（只挪 60px 是恒绿断言）
+    "p1_vresizer_clamp_floor": "true",
+    "p1_vresizer_clamp_ceiling": "true",
+    # 拖完后 body 上的 user-select:none 必须摘掉，否则整页选不中文字
+    "p1_resizer_unbound": "true",
+    "p1_vresizer_dblclick_reset": "true",
+    # ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----
+    "p2_tip_module_loaded": "true",
+    "p2_side_act_has_dattip": "true",
+    "p2_side_act_clickable": "true",
+    "p2_tip_in_viewport": "true",
+    "p2_tip_not_cover_pointer": "true",
+    # 浮层比视口还大时坐标也不能是负数（覆盖「贴边钳制」兜底分支）
+    "p2_tip_clamped_when_huge": "true",
+    "p2_tip_pointer_events_none": "none",
+    "p2_tip_hides": "true",
+    # ---- 问题 3（2026-10-11）：失效引用提示可折叠 + 有修复动作 ----
+    "p3_default_collapsed": "true",
+    "p3_collapsed_is_one_line": "true",
+    "p3_rows_per_item": "3",
+    "p3_has_locate_btn": "true",
+    "p3_has_remove_btn": "true",
+    "p3_index_addressing": "true",
+    "p3_muted_is_minimal": "true",
+    "p3_unmute_exists": "true",
+    "p3_collapsed_takes_one_line": "true",
     # ---- 需求 5：标签类数组编辑器（2026-10-11）----
     "tag_editor_has_add_box": "true",
     "tag_added_to_backend": "true",

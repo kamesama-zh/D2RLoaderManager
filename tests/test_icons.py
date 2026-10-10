@@ -45,7 +45,20 @@ for d in (JS, HTML):
         if n:
             hits.append("%s(%d)" % (os.path.basename(p), n))
 if hits:
+    # 补充定位：这一条**每轮都会咬人**（实测连咬 3 次，全是新写注释里的
+    # `⚠️` / `★️`（码点写法））。所以把文件名 + 出现次数之外，再告诉它是哪一行 ——
+    # 否则只能全文件 grep 一遍才发现「又是个注释」。
     bad.append("还有 U+FE0F（会渲染成彩色 emoji）：%s" % "、".join(hits))
+    for _p in files:
+        try:
+            for _i, _ln in enumerate(
+                    io.open(_p, encoding="utf-8").read().split("\n"), 1):
+                if "️" in _ln:   # 用码点，别在抓它的代码里再写一个字面量
+                    bad.append("    %s:%d  ← 多半是**注释**里的警告符/星号，"
+                               "去掉 FE0F 即可（写成 \"注意：\" / \"★\"）"
+                               % (os.path.basename(_p), _i))
+        except OSError:
+            pass
 else:
     ok.append("全站没有 U+FE0F（⚠ ★ 等按单色字形渲染）")
 

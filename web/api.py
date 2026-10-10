@@ -3113,6 +3113,36 @@ async def toggle_plugin(req: ToggleReq):
     return {"ok": True, "result": r}
 
 
+class DanglingFixReq(BaseModel):
+    """移除一条失效引用（问题 3，2026-10-11）。
+
+    `kind`: "order"（load_order 里的一项）| "binding"（input-bindings 里的键）
+    ⚠️ **只处理点名的那一条**，不提供「一键全清」——
+       批量不可逆操作一旦名单算错，用户没法挽回。
+    """
+    kind: str
+    name: str
+    scope: Optional[str] = None
+
+
+@app.post("/api/plugins/dangling/fix")
+async def fix_dangling_ref(req: DanglingFixReq):
+    """把一条失效引用从配置里去掉（改前自动备份）。
+
+    失败一律**如实回报原因**（不假装成功）：找不到、没这一行、
+    备份失败（此时**不碰原文件**）、写入失败。
+    """
+    pm = state.get_pm(req.scope)
+    if pm is None:
+        raise HTTPException(400, "未配置 D2RLoader 目录")
+    _running_guard("修改配置")
+    bak = os.path.join(DATA_DIR, "backups", "dangling")
+    r = pm.remove_dangling(req.kind, req.name, backup_dir=bak)
+    if not r.get("ok"):
+        raise HTTPException(400, r.get("error") or "处理失败")
+    return r
+
+
 @app.post("/api/plugins/enable-all")
 async def enable_all_plugins(scope: Optional[str] = None):
     pm = state.get_pm(scope)

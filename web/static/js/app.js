@@ -116,6 +116,12 @@ const API = {
       {name, enable, scope, on_conflict: onConflict || "ask"});
   },
   enableAll(scope) { return this.post("/api/plugins/enable-all" + q({scope}), {}); },
+  /** 移除一条失效引用（问题 3，2026-10-11）。
+   *  `kind`: "order" | "binding"；后端会**先备份**再改，失败如实报错。
+   *  注意：不提供「一键全清」—— 批量不可逆操作名单算错就没法挽回了。 */
+  fixDangling(kind, name, scope) {
+    return this.post("/api/plugins/dangling/fix", {kind, name, scope});
+  },
   addPlugins(files, mode, scope) {
     const fd = new FormData();
     files.forEach(f => fd.append("files", f));

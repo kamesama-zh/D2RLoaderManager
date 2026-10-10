@@ -23,6 +23,7 @@
 import atexit
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -309,10 +310,25 @@ check("[H2] ★文件名没丢：config_basename 进了 title 属性",
 # ==========================================================================
 # ---- A：左栏拖宽 ----
 # 真实拖拽行为（PointerEvent 拖），静态断言只能钉「常量 + 钳制链没被改回去」。
-check("[H6f-A] 宽度记忆键/边界常量齐（键名 d2rl.editorSideWidth，范围 200–600）",
+# ★ 2026-10-11（问题 2「插件窗口过小」）：下限由 200 抬到 240 ——
+#   200px 装不下「开关 + 名称 + 四个 26px 行内按钮」，按钮会被挤到换行。
+#   **意图没变**（边界常量必须存在、且下限不许低于「装得下一行」）。
+#   所以这里不断言字面 200，而是断「下限 >= 240 且 <= 400」——
+#   守卫比原来更严：既能挡住下限被改小，也能挡住它被抬到没意义。
+def _side_min():
+    m = re.search(r"SIDE_W_MIN:\s*(\d+)", EDITOR_JS)
+    return int(m.group(1)) if m else -1
+
+def _side_max():
+    m = re.search(r"SIDE_W_MAX:\s*(\d+)", EDITOR_JS)
+    return int(m.group(1)) if m else -1
+
+check("[H6f-A] 宽度记忆键/边界常量齐"
+      "（键名 d2rl.editorSideWidth，下限 >=240 装得下一行、上限 600）",
       'SIDE_W_KEY: "d2rl.editorSideWidth"' in EDITOR_JS
-      and "SIDE_W_MIN: 200" in EDITOR_JS and "SIDE_W_MAX: 600" in EDITOR_JS,
-      "常量缺失")
+      and 240 <= _side_min() <= 400
+      and _side_max() == 600,
+      "常量缺失（下限=%s 上限=%s）" % (_side_min(), _side_max()))
 _rdw = fn_braces(EDITOR_JS, "readSideWidth() {")
 check("[H6f-A] ★readSideWidth 非法/缺失回默认 300（不把 NaN 带进 CSS）",
       "if (!v) v = 300" in _rdw, _rdw[:220])
@@ -328,6 +344,73 @@ check("[H6f-A] ★上限函数仍以 SIDE_W_MAX 封顶（钳制没被放松）",
       "SIDE_W_MAX" in _capf and "SIDE_W_MAIN_MIN" in _capf, _capf[:260])
 check("[H6f-A] ★窄窗时上限会跟着窗口收窄（给主区留够地方）",
       "innerWidth" in _capf and "SIDE_W_MAIN_MIN" in _capf, _capf[:260])
+# ---- 问题 2（2026-10-11）：tooltip 的视口避让 ----
+# ⚠️ 本文件的 ROOT 是**测试沙盒**（tempfile.mkdtemp），项目根是
+#    PROJECT_ROOT —— 读项目文件必须用后者，否则会去沙盒里找而报 FileNotFound。
+_TIP_JS = io.open(os.path.join(PROJECT_ROOT, "web", "static", "js",
+                               "tooltip.js"), encoding="utf-8").read()
+_TIP_CSS = io.open(os.path.join(PROJECT_ROOT, "web", "static", "css",
+                                "tooltip.css"), encoding="utf-8").read()
+
+
+def _fn_braces_tip(src, sig):
+    i = src.index(sig)
+    j = src.index("{", i)
+    depth = 0
+    for k in range(j, len(src)):
+        if src[k] == "{":
+            depth += 1
+        elif src[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[i:k + 1]
+    return src[i:]
+
+
+_place = _fn_braces_tip(_TIP_JS, "function place(")
+
+# ★ 这里断「三段都在」而不是「行为」—— 行为已由 DOM E2E 的
+#   p2_tip_in_viewport 覆盖。原因是算出来的：place() 里三段避让
+#   **互为兜底** —— 删掉右翻面后 left = VW + 4，贴边钳制的 Math.min
+#   立刻把它拉回视口内，结果完全一样。所以「删单段要能打红」
+#   在数学上做不到。这里断**结构**，防止将来有人「简化」掉某一段
+#   而无人察觉。
+check("[问题2] ★tooltip 有右翻面（指针靠右时翻到左侧）",
+      "if (left + r.width + M > vw) left = x - GAP - r.width;" in _place,
+      _place[:400])
+check("[问题2] ★tooltip 有下翻面（指针靠下时翻到上方）",
+      "if (top + r.height + M > vh) top = y - GAP - r.height;" in _place,
+      _place[:400])
+check("[问题2] ★tooltip 有贴边钳制（兜底：越界时拉回视口）",
+      "left = Math.max(M, Math.min(left, vw - r.width - M));" in _place
+      and "top = Math.max(M, Math.min(top, vh - r.height - M));" in _place,
+      _place[:400])
+check("[问题2] ★tooltip 不吃掉点击（pointer-events:none）",
+      "pointer-events: none;" in _TIP_CSS, "tooltip.css")
+check("[问题2] ★tooltip 有显示延迟（扫过一排按钮时不该闪）",
+      "const DELAY = 350;" in _TIP_JS, "显式值，不靠猜")
+# 顶层 const 不会自动挂到 window —— 不显式挂的话页面与 E2E 都拿不到
+check("[问题2] ★TIP 显式挂到 window（顶层 const 不会自动挂）",
+      "window.TIP = TIP;" in _TIP_JS, "window.TIP = TIP 缺失")
+
+# ---- 问题 1（2026-10-11）：侧栏垂直方向也要可拖拽 ----
+# 垂直拖拽必须有：记忆键、下限、**随窗口收缩的上限**（矮窗不能让插件段占满）、
+# 以及 pointercancel / blur 兜底（少了任一条都会留下拖不动的残留态）。
+check("[问题1] 垂直拖拽的常量齐（记忆键 + 上下限）",
+      'SIDE_H_KEY: "d2rl.editorPlugHeight"' in EDITOR_JS
+      and "SIDE_H_MIN: 72" in EDITOR_JS
+      and "SIDE_H_MAX_RATIO: 0.7" in EDITOR_JS, "常量缺失")
+_bvr = fn_braces(EDITOR_JS, "bindSideVResizer() {")
+check("[问题1] ★垂直拖拽高度被钳制在 [MIN, 视口上限]（拖不出范围）",
+      "this.SIDE_H_MIN" in _bvr and "this.plugHeightCap()" in _bvr, _bvr[:260])
+check("[问题1] ★拖拽中禁选文本，pointercancel / blur 都兜底解绑",
+      "editor-resizing" in _bvr
+      and 'removeEventListener("pointercancel", onUp)' in _bvr
+      and 'addEventListener("blur", onUp)' in _bvr, _bvr[:400])
+check("[问题1] ★读回高度要钳制（非法记忆值不能直接进 CSS）",
+      "Math.max(this.SIDE_H_MIN" in fn_braces(EDITOR_JS, "readPlugHeight() {"),
+      fn_braces(EDITOR_JS, "readPlugHeight() {")[:220])
+
 _bz = fn_braces(EDITOR_JS, "bindResizer() {")
 check("[H6f-A] ★拖动时钳制在 [MIN, 当前上限]（拖不出范围）",
       "Math.max(this.SIDE_W_MIN," in _bz

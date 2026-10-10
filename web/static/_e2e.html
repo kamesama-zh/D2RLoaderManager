@@ -2342,6 +2342,241 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ---- 问题 1（2026-10-11）：侧栏垂直方向可拖拽 ----
+    try {
+      const vr = d.getElementById("side-vresizer");
+      const blk = d.querySelector(".side-plugins");
+      push("p1_vresizer_exists", !!vr && !!blk);
+      if (vr && blk) {
+        // 前置：拖拽条有 separator 语义且可聚焦（键盘用户也能用）
+        push("p1_vresizer_role", vr.getAttribute("role") || "(无)");
+        push("p1_vresizer_focusable", vr.getAttribute("tabindex") || "(无)");
+        // 真的拖一次：高度必须变，且**落在钳制范围内**
+        const before = parseFloat(blk.style.maxHeight) || 0;
+        const r0 = vr.getBoundingClientRect();
+        const b0 = blk.getBoundingClientRect();
+        const evOpt = {bubbles: true, cancelable: true, pointerId: 1};
+        vr.dispatchEvent(new w.PointerEvent("pointerdown",
+          Object.assign({clientX: r0.left + 4, clientY: r0.top + 4}, evOpt)));
+        d.dispatchEvent(new w.PointerEvent("pointermove",
+          Object.assign({clientX: r0.left + 4, clientY: r0.top + 60}, evOpt)));
+        d.dispatchEvent(new w.PointerEvent("pointerup", evOpt));
+        await sleep(150);
+        const after = parseFloat(blk.style.maxHeight) || 0;
+        push("p1_vresizer_drag_works", after !== before,
+              before + " -> " + after);
+        // ★ 钳制必须**拖到区间外**才测得出来。
+        //   只往下挪 60px 的话那个高度本来就在合法区间里，把钳制整个删掉
+        //   这条断言也照样通过 —— 反向验证实测过，是条恒绿断言。
+        //   现在先往**上**猛拖（试图缩到 72 以下），再往**下**猛拖
+        //   （试图吃掉整个侧栏），两个极端各断一次。
+        const sideH = (d.getElementById("editor-side") || {clientHeight: 0}).clientHeight;
+        const dragTo = (dy) => {
+          vr.dispatchEvent(new w.PointerEvent("pointerdown",
+            Object.assign({clientX: r0.left + 4, clientY: r0.top + 4}, evOpt)));
+          d.dispatchEvent(new w.PointerEvent("pointermove",
+            Object.assign({clientX: r0.left + 4, clientY: r0.top + dy}, evOpt)));
+          d.dispatchEvent(new w.PointerEvent("pointerup", evOpt));
+        };
+        // 猛往上拖 → 必须夹在 SIDE_H_MIN(72)
+        dragTo(-900);
+        await sleep(150);
+        const atMin = parseFloat(blk.style.maxHeight) || 0;
+        push("p1_vresizer_clamp_floor", Math.abs(atMin - 72) <= 1,
+              "猛往上拖后高度=" + atMin + "（应夹在 72）");
+        // 猛往下拖 → 必须夹在侧栏的 70%
+        dragTo(5000);
+        await sleep(150);
+        const atMax = parseFloat(blk.style.maxHeight) || 0;
+        push("p1_vresizer_clamp_ceiling",
+              sideH > 0 && atMax <= sideH * 0.7 + 1 && atMax >= 72,
+              "猛往下拖后高度=" + atMax + " sideH=" + sideH
+              + "（应 <= " + Math.round(sideH * 0.7) + "）");
+        // 合起来：任一时刻都不越界（保留这条作为整体判定）
+        push("p1_vresizer_clamped",
+              after >= 72 && (sideH <= 0 || after <= sideH * 0.7 + 1),
+              "after=" + after + " sideH=" + sideH);
+        push("p1_resizer_unbound",
+              !d.body.classList.contains("editor-resizing"),
+              "拖完后 body 上的禁选态必须摘掉，否则整页选不中文字");
+        // 双击回默认
+        vr.dispatchEvent(new w.MouseEvent("dblclick", {bubbles: true}));
+        await sleep(150);
+        const back = parseFloat(blk.style.maxHeight) || 0;
+        push("p1_vresizer_dblclick_reset",
+              back !== after && back >= 72 && back <= 300, String(back));
+      }
+    } catch (e) {
+      push("p1_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----
+    try {
+      push("p2_tip_module_loaded", typeof w.TIP === "object" && !!w.TIP);
+      const btn = d.querySelector("#side-plug-list .side-act");
+      push("p2_side_act_has_dattip", !!(btn && btn.getAttribute("data-tip")),
+            btn ? (btn.getAttribute("data-tip") || "").slice(0, 30) : "(无按钮)");
+      // 按钮热区：视觉尺寸 26px，::before 热区再外扩 4px
+      if (btn) {
+        const r = btn.getBoundingClientRect();
+        push("p2_side_act_clickable", r.width >= 24 && r.height >= 24,
+              Math.round(r.width) + "x" + Math.round(r.height));
+      }
+      if (w.TIP) {
+        // 关键：tooltip 必须**完整落在视口内**（原生 title 会被裁掉）
+        const VW = w.innerWidth, VH = w.innerHeight;
+        /* ★ place() 只摆位置、**不填内容**（内容是 mouseover 时从 data-tip
+           读的）。不先填内容的话浮层只有 18×10，怎么摆都不越界 ——
+           「翻面」「钳制」这些分支根本走不到，断言会**恒绿**
+           （探针实测过：视口 1400×900、浮层 18×10）。所以先喂一段够长的文字，
+           让它成为真实尺寸的浮层再量。 */
+        const _feed = d.querySelector(".tip") || (function () {
+          w.TIP.place(VW - 4, VH - 4);
+          return d.querySelector(".tip");
+        })();
+        if (_feed) {
+          _feed.textContent = "这是一段用于把提示撑到真实宽度的较长说明文字，"
+            + "用来验证浮层在视口边缘会不会被裁掉、会不会压住指针";
+          _feed.classList.add("show");
+        }
+        // 故意放在右下角 —— 那里最容易越界
+        /* ★ 这里刻意放在**右下角**：那里最容易越界。
+           真正让它避开指针的是 place() 里「右边放不下 → 翻到指针左侧」
+           这条**翻面**逻辑；末尾的「贴边钳制」只是兜底。
+           （反向验证实测：删掉钳制而留着翻面，这条断言照样绿。）
+           所以下面几处指针位置全在角落，专门压翻面那条路径。 */
+        const CORNERS = [[VW - 6, VH - 6], [6, VH - 6],
+                         [VW - 6, 6], [6, 6],
+                         [Math.round(VW / 2), VH - 4],
+                         [VW - 4, Math.round(VH / 2)]];
+        let allIn = true, allClear = true, detail = "";
+        for (const c of CORNERS) {
+          w.TIP.place(c[0], c[1]);
+          await sleep(60);
+          const b0 = d.querySelector(".tip");
+          // 位置摆好后再确认一次尺寸：浮层必须真的有内容可量
+          if (b0 && b0.getBoundingClientRect().width < 60) {
+            allIn = false;
+            detail += " 浮层无内容@" + c.join(",")
+                    + "(宽 " + Math.round(b0.getBoundingClientRect().width) + "px)";
+          }
+          if (!b0) { allIn = false; detail += " 无浮层"; continue; }
+          const r = b0.getBoundingClientRect();
+          if (!(r.left >= 0 && r.top >= 0
+                && r.right <= VW + 1 && r.bottom <= VH + 1)) {
+            allIn = false;
+            detail += " 越界@" + c.join(",") + "→" + Math.round(r.left) + ","
+                    + Math.round(r.top) + "," + Math.round(r.right) + ","
+                    + Math.round(r.bottom);
+          }
+          // 提示不能压住指针所在位置
+          if (r.left <= c[0] && r.right >= c[0]
+              && r.top <= c[1] && r.bottom >= c[1]) {
+            allClear = false;
+            detail += " 压住指针@" + c.join(",");
+          }
+        }
+        push("p2_tip_in_viewport", allIn, detail || "六个角落位置全部完整可见");
+        push("p2_tip_not_cover_pointer", allClear, detail || "六个角落都不压指针");
+        // 兜底分支：浮层比视口还大时，坐标也必须合法（不能是负数）
+        const box0 = d.querySelector(".tip");
+        if (box0) {
+          // 同理：先把内容撑开，再改成超宽 —— 否则量到的还是 18px 空盒子
+          box0.textContent = "超宽浮层内容".repeat(60);
+          box0.style.maxWidth = (VW + 400) + "px";
+          w.TIP.place(VW - 4, VH - 4);
+          await sleep(60);
+          const rr = box0.getBoundingClientRect();
+          push("p2_tip_clamped_when_huge",
+                rr.left >= 0 && rr.top >= 0, "left=" + Math.round(rr.left)
+                + " top=" + Math.round(rr.top) + "（不能为负）");
+          box0.style.maxWidth = "";
+        } else {
+          push("p2_tip_clamped_when_huge", false, "浮层没生成");
+        }
+        const box = d.querySelector(".tip");
+        if (box) {
+          push("p2_tip_pointer_events_none",
+                w.getComputedStyle(box).pointerEvents,
+                "浮层不能吃掉点击");
+        } else {
+          push("p2_tip_in_viewport", false, "浮层没生成");
+          push("p2_tip_not_cover_pointer", false, "浮层没生成");
+          push("p2_tip_clamped_when_huge", false, "浮层没生成");
+          push("p2_tip_pointer_events_none", false, "浮层没生成");
+        }
+        w.TIP.hide();
+        await sleep(80);
+        push("p2_tip_hides", !w.TIP.isOn(), "hide() 后应不可见");
+      }
+    } catch (e) {
+      push("p2_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 问题 3（2026-10-11）：失效引用提示可折叠 + 有修复动作 ----
+    try {
+      // 用**假数据**驱动渲染：不依赖沙盒里真的恰好有失效引用
+      const fake = {dangling: {load_order: {dangling: ["GoneMod", "ModA"],
+        file: "d2rloader.toml"},
+        bindings: {dangling: ["gone-plugin/act"], file: "input-bindings.toml"}}};
+      /* ★ 断「默认值」就必须**走默认那条路径**：先把两个字段删掉（undefined），
+         让 renderNotices 自己用 `_noticeRead(key, false)` 取默认。
+         之前这里先赋了 false，等于把待测行为绕过去了 —— 改坏默认值也不红。 */
+      w.Plugins.noticeMuted = undefined;
+      w.Plugins.noticeOpen = undefined;
+      try { w.localStorage.removeItem("d2rl.notice.open");
+            w.localStorage.removeItem("d2rl.notice.muted"); } catch (e) {}
+      const htmlFold = w.Plugins.renderNotices(fake);
+      push("p3_default_collapsed", /notice-collapsed/.test(htmlFold)
+            && !/notice-row/.test(htmlFold),
+            "默认必须折叠且不逐条渲染（noticeOpen=" +
+            w.Plugins.noticeOpen + "）");
+      push("p3_collapsed_is_one_line", /notice-sum/.test(htmlFold)
+            && !/<br/.test(htmlFold), "折叠态不许有多行");
+      // 展开后：逐条 + 两个动作
+      w.Plugins.noticeOpen = true;
+      const htmlOpen = w.Plugins.renderNotices(fake);
+      const nRow = (htmlOpen.match(/class="notice-row"/g) || []).length;
+      push("p3_rows_per_item", nRow, "3 条失效引用 → " + nRow + " 行");
+      // ★ 断「每一条都配了可点的按钮」，而不是「HTML 里出现过这个词」。
+      //   只查字符串的话，把按钮 class 改掉它照样绿（实测踩过）。
+      const nDanger = (htmlOpen.match(/class="btn tiny danger"/g) || []).length;
+      const nLocate = (htmlOpen.match(/openDanglingFileByIndex/g) || []).length;
+      push("p3_has_locate_btn", nLocate === nRow,
+            "定位按钮 " + nLocate + " 个 / 条目 " + nRow + " 条");
+      push("p3_has_remove_btn", nDanger === nRow,
+            "移除按钮 " + nDanger + " 个 / 条目 " + nRow + " 条");
+      // 索引寻址：onclick 里只许出现 int 下标，不许出现条目名字符串
+      push("p3_index_addressing",
+            !/openDanglingFileByIndex\(["']/.test(htmlOpen)
+            && !/removeDanglingByIndex\(["']/.test(htmlOpen),
+            "事件里只能传 int 下标（条目名可能含引号/反斜杠）");
+      // 隐藏后应只剩一个恢复入口
+      w.Plugins.noticeMuted = true;
+      const htmlMuted = w.Plugins.renderNotices(fake);
+      push("p3_muted_is_minimal",
+            /已隐藏/.test(htmlMuted) && !/notice-row/.test(htmlMuted)
+            && htmlMuted.length < 260, "len=" + htmlMuted.length);
+      // 恢复入口必须在
+      push("p3_unmute_exists", /unmuteNotices/.test(htmlMuted));
+      // 折叠态真的**不占额外高度**：容器高度应约等于一行
+      w.Plugins.noticeMuted = false;
+      w.Plugins.noticeOpen = false;
+      const host = d.getElementById("plug-notices");
+      if (host) {
+        host.innerHTML = w.Plugins.renderNotices(fake);
+        await sleep(120);
+        const h = host.getBoundingClientRect().height;
+        push("p3_collapsed_takes_one_line", h > 0 && h <= 44,
+              "折叠后高度 " + Math.round(h) + "px（应 <=44）");
+      } else {
+        push("p3_collapsed_takes_one_line", false, "找不到挂载点");
+      }
+      w.Plugins.noticeOpen = false;
+    } catch (e) {
+      push("p3_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     // ---- H7：亮/暗主题切换 + 重载保持（放在最后，因为会重载 iframe）----
     w.switchPage("plugins");
     await sleep(300);

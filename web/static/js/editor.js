@@ -169,6 +169,12 @@ const Editor = {
         <div class="editor-side" id="editor-side" style="--eside-w:${sideW}px">
           ${this.sidePluginsHtml()}
           <div class="side-sep"></div>
+          <!-- ★ 问题 1（2026-10-11「布局比例失衡」）：插件段与文件段之间
+               原来是写死的 .side-plugins{max-height:38%}，用户没法按需分配。
+               现在加一条**水平拖拽条**，与右侧那条竖直的同理。 -->
+          <div class="side-vresizer" id="side-vresizer" role="separator"
+               aria-orientation="horizontal" tabindex="0"
+               title="上下拖动调整插件区高度（双击恢复默认）"></div>
           ${this.sideFilesHtml()}
           <div id="side-unc"></div>
         </div>
@@ -177,10 +183,15 @@ const Editor = {
         <div class="editor-main" id="editor-main">${this._rightHtml || ""}</div>
       </div>`;
     this.bindFileSearch();
+    // 问题 1：把记忆的插件段高度套上去（要在 loadSidePlugins 之前，
+    // 否则插件列表先按 38% 渲染出来，再被改高度会闪一下）
+    const pblk = page.querySelector(".side-plugins");
+    if (pblk) pblk.style.maxHeight = this.readPlugHeight() + "px";
     // ★ 需求 4：左栏并入插件段与未归类段（配置编辑侧边栏 + 插件管理侧边栏合并）
     this.loadSidePlugins();
     this.loadSideUnclassified();
     this.bindResizer();
+    this.bindSideVResizer();
     const box = document.getElementById("editor-file-list");
     if (box) this.restoreScroll(box, prevTop);   // H4：还原滚动位置（已加固）
 
@@ -234,12 +245,24 @@ const Editor = {
   // 语义明确。列表的**左边缘**是面板与页面留白之间的外边，拖它没有可调目标
   // （左边没有别的东西可伸缩），所以不做，也没有横向拖拽条。
   SIDE_W_KEY: "d2rl.editorSideWidth",
-  SIDE_W_MIN: 200,
+  /* ★ 问题 2（2026-10-11）：200px 装不下「开关 + 名称 + 四个 26px 按钮」，
+     名称会被压到只剩几个字、按钮被迫换行。现在抬到 240 —— 这是「名称至少
+     能看清 + 按钮不换行」的实际下限。旧记忆值（200）会被自动钳上来，
+     不用清 localStorage。 */
+  SIDE_W_MIN: 240,
   SIDE_W_MAX: 600,
   /** 主区最少要留这么宽（窄窗下侧栏不能再抢地了）。
    *  ★ 2026-10-10（UI 报告 P1「--eside-w 窄窗压主区」）：以前上限死守 600px，
    *    901px 宽的窗口上侧栏占 600 → 主区只剩约 93px，编辑区被挤成一条缝。 */
   SIDE_W_MAIN_MIN: 320,
+
+  /* ---- 侧栏垂直方向（问题 1，2026-10-11）----
+   * 插件段高度的**记忆键**与钳制范围。百分比好记但在不同窗口高度下含义不同，
+   * 所以存**像素**、用时再换算成 max-height，两种写法都对。 */
+  SIDE_H_KEY: "d2rl.editorPlugHeight",
+  SIDE_H_MIN: 72,      /* 至少留得下一行插件 + 标题 */
+  SIDE_H_MAX_RATIO: 0.7,   /* 最多占侧栏 70%，下面文件列表不能被挤没 */
+  SIDE_H_DEFAULT: 220,
 
   /** 侧栏宽度上限 = min(600, 视口宽 − 主区下限 − 拖拽条与边距)。
    *  窗口窄时自动收窄，**不必**用户手动去拖。 */
@@ -262,6 +285,84 @@ const Editor = {
   /** 记到本地（下一句就重开也保得住）。 */
   saveSideWidth(w) {
     try { localStorage.setItem(this.SIDE_W_KEY, String(w)); } catch (e) {}
+  },
+
+  /** 插件段高度的**当前上限**：侧栏高度的 70%（矮窗自动收窄）。 */
+  plugHeightCap() {
+    const side = document.getElementById("editor-side");
+    const h = (side && side.clientHeight) || 0;
+    if (!h) return this.SIDE_H_MAX_RATIO * 800;
+    return Math.max(this.SIDE_H_MIN, Math.round(h * this.SIDE_H_MAX_RATIO));
+  },
+
+  /** 读回插件段高度：非法/缺失 → 默认 220px，并**钳制**到 [MIN, 上限]。 */
+  readPlugHeight() {
+    let v = 0;
+    try { v = parseInt(localStorage.getItem(this.SIDE_H_KEY), 10); } catch (e) {}
+    if (!v) v = this.SIDE_H_DEFAULT;
+    return Math.max(this.SIDE_H_MIN, Math.min(this.plugHeightCap(), v));
+  },
+
+  savePlugHeight(h) {
+    try { localStorage.setItem(this.SIDE_H_KEY, String(h)); } catch (e) {}
+  },
+
+  /**
+   * 绑插件段下方那条**水平**拖拽条。每次 renderShell 都要重绑。
+   *
+   * 与 bindResizer() 同构，差别只在轴向：
+   *   · 拖拽量 = `指针 Y − 插件段顶边`（右边缘那条是 `X − 侧栏左边`）
+   *   · 写进 `--eplug-h`，CSS 用它当 `.side-plugins` 的 max-height
+   *   · 双击 → 恢复默认（SIDE_H_DEFAULT），标题里已写明
+   *   · ↑↓ 方向键微调 24px（无障碍：拖拽对键盘用户不可用）
+   * 兜底与右侧那条一致：pointercancel / 窗口 blur 都走 onUp。
+   */
+  bindSideVResizer() {
+    const rz = document.getElementById("side-vresizer");
+    const plug = document.getElementById("side-plug-list");
+    const block = document.querySelector(".side-plugins");
+    if (!rz || !block) return;
+    const clamp = (h) => Math.max(this.SIDE_H_MIN,
+                                  Math.min(this.plugHeightCap(), h));
+    const onMove = (ev) => {
+      const h = ev.clientY - block.getBoundingClientRect().top;
+      block.style.maxHeight = clamp(h) + "px";
+    };
+    const onUp = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
+      document.body.classList.remove("editor-resizing");
+      const h = parseFloat(block.style.maxHeight);
+      this.savePlugHeight(Math.round(isNaN(h) ? this.readPlugHeight() : h));
+    };
+    rz.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      document.body.classList.add("editor-resizing");
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+      document.addEventListener("pointercancel", onUp);
+      window.addEventListener("blur", onUp);
+    });
+    // 双击恢复默认比例
+    rz.addEventListener("dblclick", () => {
+      block.style.maxHeight = clamp(this.SIDE_H_DEFAULT) + "px";
+      this.savePlugHeight(this.SIDE_H_DEFAULT);
+    });
+    // 键盘：↑↓ 微调（拖拽对键盘用户不可用，得给条路）
+    rz.addEventListener("keydown", (ev) => {
+      const step = ev.shiftKey ? 64 : 24;
+      let cur = parseFloat(block.style.maxHeight) || this.readPlugHeight();
+      if (ev.key === "ArrowUp") cur -= step;
+      else if (ev.key === "ArrowDown") cur += step;
+      else return;
+      ev.preventDefault();
+      block.style.maxHeight = clamp(cur) + "px";
+      this.savePlugHeight(Math.round(clamp(cur)));
+    });
+    // 侧栏本身还在时（插件段被清空也别抛）
+    if (plug) plug.dataset.bound = "1";
   },
 
   /** 绑右边缘拖拽。**每次 renderShell 都要重绑**（整页 innerHTML 被换掉了）。
@@ -610,15 +711,20 @@ const Editor = {
               onkeydown="if(event.key===' '||event.key==='Enter')Editor.sideTogglePlugin(${i})"
               ><span class="knob"></span></span>
         <span class="side-name" title="${esc2(p.path || p.name || "")}"
+              data-tip="${esc2(p.path || p.name || "")}（点开看详情）"
               onclick="Editor.sideOpenPlugin(${i})">${esc2(
           p.display_name || p.name)}</span>
         <button class="side-act" title="改名"
+                data-tip="改显示名称（不影响 dll 文件名）"
                 onclick="Plugins.editNameByIndex(${i})">${icon("pencil")}</button>
         <button class="side-act" title="关联配置文件"
+                data-tip="把这个插件和某个配置文件绑定（加载/停用时一并处理）"
                 onclick="Plugins.associateByIndex(${i})">${icon("link")}</button>
         <button class="side-act" title="挪到插件库（先在库里存一份原件）"
+                data-tip="收进插件库：先把原件存一份到库里，再从使用目录移除"
                 onclick="Plugins.toLibraryByIndex(${i})">${icon("inbox")}</button>
         <button class="side-act danger" title="从使用目录删除（不可逆）"
+                data-tip="从使用目录彻底删除（不可逆，建议先「挪到插件库」留个底）"
                 onclick="Plugins.deleteByIndex(${i})">${icon("trash")}</button>
       </div>`).join("");
   },

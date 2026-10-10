@@ -1,0 +1,31 @@
+/* ===== 自建 tooltip（问题 2，2026-10-11）=====
+   以前全靠原生 `title` 属性。原生提示由**浏览器**绘制，我们无法控制：
+     · 出现在指针的固定方位 → 正好压住指针下的按钮，用户看不到自己在点哪个；
+     · 贴近视口边缘时被**裁掉**（左栏挤窄时最明显，截图里就是这个现象）。
+   现在改成自建浮层：
+     · 位置自己在 JS 里算（见 app.js 的 `TIP`）——优先避开指针，四周放不下就翻面；
+     · `position: fixed` + 视口内钳制 → 任何情况下都不会被裁；
+     · 内容走 `data-tip`，与 `title` 并存时**以 data-tip 为准**（title 留作可访问性）。
+
+   用法（不改任何现有调用点）：
+     <button data-tip="删除这一项">…</button>
+   留 `title` 的老代码继续能用，只是会优先显示 data-tip 的内容。 */
+
+.tip {
+  position: fixed;
+  z-index: 9999;
+  max-width: 280px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  pointer-events: none;      /* 别挡住下面的按钮 —— 悬浮提示不该吃掉点击 */
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+.tip.show { opacity: 1; }
+/* 箭头不用 —— 浮层贴边翻面时箭头会指错方向，反而误导。 */

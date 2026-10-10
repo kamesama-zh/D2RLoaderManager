@@ -2126,16 +2126,97 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
 
 /* ===== 左栏插件行的行内操作 + 通知带（2026-10-11 需求 3）===== */
 .side-plug { flex-wrap: wrap; }
+/* ★ 问题 2（2026-10-11「插件窗口过小，按钮被压缩得极小」）：
+   原来只有 20×20 —— 窄侧栏下四个按钮挤在一起，点不准（用户截图）。
+   现在放大到 26×26，并加**透明外扩热区**：按钮在视觉上仍是紧凑的，
+   但可点范围比视觉大（padding 撑开不占布局，因为用负 margin 抵消）。 */
 .side-act {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 20px;
+  width: 26px; height: 26px;
   border: none; background: none; cursor: pointer;
   color: var(--text-muted); border-radius: var(--radius-xs);
   padding: 0; flex-shrink: 0;
+  position: relative;
+/* 热区向四周各外扩 4px：视觉尺寸不变，但指头不必精确点中 */
+  ::before {
+    content: ""; position: absolute;
+    top: -4px; right: -4px; bottom: -4px; left: -4px;
+  }
 }
 .side-act:hover { color: var(--accent); background: var(--accent-bg); }
 .side-act.danger:hover { color: var(--red); background: var(--red-bg); }
-.side-act .ico { width: 12px; height: 12px; vertical-align: 0; }
+.side-act .ico { width: 13px; height: 13px; vertical-align: 0; }
+/* 窄侧栏时按钮**换行到第二行**，而不是把四个挤扁 */
+.side-plug { flex-wrap: wrap; row-gap: var(--space-1); }
 .plug-notices { flex-shrink: 0; }
 .plug-notices:empty { display: none; }
 .plug-notices .notice { margin: var(--space-2) var(--space-4) 0; }
+
+/* ===== 问题 1（2026-10-11）：侧栏垂直方向可拖拽 =====
+   插件段与文件段之间加一条水平拖拽条，高度写进 `.side-plugins` 的
+   max-height 并记忆到 localStorage。下面这个 38% 只是**首屏默认**，
+   renderShell 里会立刻被 Editor.readPlugHeight() 的记忆值覆盖。 */
+.side-plugins { overflow-y: auto; }        /* 拖矮了插件列表自己滚，不撑破布局 */
+.side-vresizer {
+  flex: 0 0 8px;
+  margin: 0 calc(-1 * var(--space-1));
+  cursor: row-resize;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+.side-vresizer:hover,
+.side-vresizer:focus-visible { background: var(--accent-bg); }
+
+/* ===== 失效引用提示重设计（问题 3，2026-10-11）=====
+   原样式：一整块 warn 通知顶在页面上方，十几行高，把插件/配置列表挤下去。
+   现在：**默认折叠成一行**（.notice-collapsed），展开才占地方。
+   折叠态用 flex 容器而不是 block，保证高度就是内容高度（不多占像素）。 */
+.plug-notices, .plugin-notices { display: flex; flex-direction: column; gap: var(--space-1); }
+.notice-collapsed {
+  display: flex; align-items: center; gap: var(--space-1);
+  padding: 0 var(--space-2);
+  min-height: 30px;
+}
+.notice-sum {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 0; border: none; background: none; cursor: pointer;
+  font-size: var(--fs-caption); color: var(--text-primary); text-align: left;
+}
+.notice-sum:hover { color: var(--accent); }
+.notice-dot {
+  width: 7px; height: 7px; border-radius: var(--radius-pill);
+  background: var(--orange); flex-shrink: 0;
+}
+.notice-act-txt { margin-left: auto; font-size: var(--fs-micro); color: var(--text-muted); }
+.notice-sum:hover .notice-act-txt { color: var(--accent); }
+.notice-x {
+  flex-shrink: 0; width: 20px; height: 20px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; background: none; cursor: pointer;
+  color: var(--text-muted); border-radius: var(--radius-xs);
+}
+.notice-x:hover { color: var(--red); background: var(--red-bg); }
+.notice-x .ico { width: 12px; height: 12px; vertical-align: 0; }
+.notice-head { display: flex; align-items: center; gap: var(--space-2); }
+.notice-head .notice-title { flex: 1; margin-bottom: 0; }
+.notice-rows { margin-top: var(--space-1); }
+/* 每条失效引用一行：序号 + 说明 + 两个动作 */
+.notice-row {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 0;
+  font-size: var(--fs-caption); color: var(--text-secondary);
+}
+.notice-idx {
+  flex-shrink: 0; width: 18px; height: 18px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--fs-micro);
+  background: var(--bg-inset); border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+}
+.notice-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.btn.tiny.danger:hover { color: var(--red); border-color: var(--red); }
+/* 两条纯信息通知改用 details/summary —— 天然折叠，且不占展开时的空白 */
+.notice > summary { cursor: pointer; font-size: var(--fs-caption);
+  color: var(--text-secondary); }

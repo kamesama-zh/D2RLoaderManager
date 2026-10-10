@@ -114,35 +114,178 @@ const Plugins = {
   },
 
   /** A12 悬空引用 + load_order + 非插件文件，都要如实列出来，不能静默。 */
+  /**
+   * 失效引用等通知（问题 3 重设计，2026-10-11）。
+   *
+   * 折叠策略：`Plugins.noticeOpen`（是否展开）、`Plugins.noticeMuted`
+   * （是否永久隐藏）都存在 localStorage —— 提醒只在**首次**出现时占地方，
+   * 用户处理完 / 主动关掉之后就不再打扰。
+   *
+   * 数据存 `Plugins._dangling`，事件只传 int 下标：
+   * 条目名（插件名、binding 键）可能含 `'` `\`，进内联属性会**截断属性**
+   * → 整块点不动（本项目已犯过）。
+   */
+  _noticeKey(k) { return "d2rl.notice." + k; },
+  _noticeRead(k, dflt) {
+    let v = null;
+    try { v = localStorage.getItem(this._noticeKey(k)); } catch (e) {}
+    if (v === null) return dflt;
+    return v === "1";
+  },
+  _noticeWrite(k, val) {
+    try { localStorage.setItem(this._noticeKey(k), val ? "1" : "0"); } catch (e) {}
+  },
+
+  /** 展开 / 折叠 / 隐藏（三个入口，绑到摘要行与 × 上）。 */
+  toggleNotices(force) {
+    if (force === true) {
+      this.noticeOpen = true;
+    } else if (force === false) {
+      this.noticeOpen = false;
+    } else {
+      this.noticeOpen = !this.noticeOpen;
+    }
+    this._noticeWrite("open", this.noticeOpen);
+    this.refreshNotices();
+  },
+  muteNotices() {
+    this.noticeMuted = true;
+    this._noticeWrite("muted", true);
+    this.refreshNotices();
+  },
+  unmuteNotices() {
+    this.noticeMuted = false;
+    this._noticeWrite("muted", false);
+    this.noticeOpen = true;
+    this._noticeWrite("open", true);
+    this.refreshNotices();
+  },
+  /** 把当前通知重新画一遍（两个页面各有一个挂载点，挨个找）。 */
+  refreshNotices() {
+    const html = this.renderNotices(this._noticeData || {});
+    ["#plug-notices", "#page-plugins .plugin-notices"].forEach((sel) => {
+      const el = document.querySelector(sel);
+      if (el) el.innerHTML = html;
+    });
+  },
+
+  /**
+   * 移除一条失效引用。**二次确认** —— 这是不可逆的改配置操作。
+   * 失败把后端给的原因原样说出来（含「备份失败」这类必须让用户知道的）。
+   */
+  async removeDanglingByIndex(idx) {
+    const it = (this._dangling || [])[idx];
+    if (!it) return;
+    const okGo = await confirmDialog("确认移除这条失效引用",
+      `将从配置里删除 <b>${esc2(it.label)}</b>。
+       <br><br>改前会自动<b>备份原文件</b>到备份目录，随时可还原。
+       <br><br>确定要移除吗？`);
+    if (!okGo) return;
+    try {
+      const r = await API.fixDangling(it.kind, it.name, scopeQuery());
+      toast(r.backed_up
+        ? `已移除；原文件已备份到 ${esc2(r.backed_up)}`
+        : `已移除 ${esc2(it.name)}`, "ok");
+      await this.reload();
+    } catch (e) {
+      toast("移除失败：" + errText(e), "error");
+    }
+  },
+
+  /** 「定位」：打开对应配置文件。跳转由编辑器按路径打开完成。 */
+  openDanglingFileByIndex(idx) {
+    const it = (this._dangling || [])[idx];
+    if (!it || !it.file) { toast("找不到这个配置文件", "error"); return; }
+    try {
+      openFile(it.file);
+    } catch (e) {
+      toast("打开失败：" + errText(e), "error");
+    }
+  },
+
   renderNotices(data) {
+    this._noticeData = data || {};
+    if (this.noticeMuted === undefined) this.noticeMuted = this._noticeRead("muted", false);
+    if (this.noticeOpen === undefined) this.noticeOpen = this._noticeRead("open", false);
+    // 数据落一份，供事件按下标取（不再往 onclick 里塞字符串）
+    this._dangling = [];
+    for (const k in this._dangling) delete this._dangling[k];
+
     let html = "";
-    const d = data.dangling || {};
+    const d = (data && data.dangling) || {};
     const order = (d.load_order && d.load_order.dangling) || [];
     const binds = (d.bindings && d.bindings.dangling) || [];
-    if (order.length || binds.length) {
-      const items = [];
-      order.forEach(x => items.push(`<code>load_order</code> 里的 <b>${esc2(x)}</b>（该插件当前不在本范围）`));
-      binds.forEach(x => items.push(`按键绑定 <code>${esc2(x)}</code>（游戏里对应按键会失效）`));
-      html += `
-        <div class="notice warn">
-          <div class="notice-title">⚠ 发现 ${items.length} 处失效引用</div>
-          <div class="notice-body">${items.map(t => "• " + t).join("<br>")}</div>
-          <div class="notice-hint">通常发生在「插件被删掉/切走了，但配置里还引用着它」。装回该插件即可；确认不需要则忽略。</div>
+    // 失效项对应的配置文件，供「定位」用
+    const tomlFile = (d.load_order && d.load_order.file) || "";
+    const bindFile = (d.bindings && d.bindings.file) || "input-bindings.toml";
+
+    order.forEach((x) => {
+      this._dangling.push({ kind: "order", name: x, file: tomlFile,
+        label: `load_order 里的 ${x}（该插件当前不在本范围）` });
+    });
+    binds.forEach((x) => {
+      this._dangling.push({ kind: "binding", name: x, file: bindFile,
+        label: `按键绑定 ${x}（游戏里对应按键会失效）` });
+    });
+
+    const n = this._dangling.length;
+    if (n) {
+      if (this.noticeMuted) {
+        // 已隐藏：只留一个极窄的「恢复」入口，不占地方
+        html += `<div class="notice notice-collapsed">
+          <button class="notice-sum" onclick="Plugins.unmuteNotices()">
+            <span class="notice-dot"></span>${n} 处失效引用（已隐藏）
+            <span class="notice-act-txt">点此恢复</span>
+          </button></div>`;
+      } else if (!this.noticeOpen) {
+        // 默认折叠：只有一行摘要
+        html += `<div class="notice notice-collapsed">
+          <button class="notice-sum" onclick="Plugins.toggleNotices()">
+            <span class="notice-dot"></span>发现 ${n} 处失效引用
+            <span class="notice-act-txt">点此查看并修复</span>
+          </button>
+          <button class="notice-x" title="本次不再提醒（可从上面摘要恢复）"
+            onclick="Plugins.muteNotices()">${icon("close")}</button></div>`;
+      } else {
+        // 展开：每条一行 + 两个动作
+        const rows = this._dangling.map((it, i) => `
+          <div class="notice-row">
+            <span class="notice-idx">${i + 1}</span>
+            <span class="notice-txt">${esc2(it.label)}</span>
+            <button class="btn tiny" title="打开 ${esc2(it.file || "配置")}"
+              onclick="Plugins.openDanglingFileByIndex(${i})">定位</button>
+            <button class="btn tiny danger" title="从配置里移除这一条（会先备份）"
+              onclick="Plugins.removeDanglingByIndex(${i})">移除</button>
+          </div>`).join("");
+        html += `<div class="notice notice-open">
+          <div class="notice-head">
+            <span class="notice-title">发现 ${n} 处失效引用</span>
+            <button class="btn tiny" onclick="Plugins.toggleNotices(false)">收起</button>
+            <button class="notice-x" title="本次不再提醒"
+              onclick="Plugins.muteNotices()">${icon("close")}</button>
+          </div>
+          <div class="notice-rows">${rows}</div>
+          <div class="notice-hint">失效引用 = 插件被删掉或切到别的范围，但配置里还引用着它。
+            不想再用这个插件就点「移除」（会自动备份）；想留着就先放着，不影响运行。</div>
         </div>`;
+      }
     }
-    const lo = data.load_order || {};
+
+    // —— 以下两条是纯信息，本来就短，保持原样但也走折叠壳 ——
+    const lo = (data && data.load_order) || {};
     if (lo.set) {
-      html += `<div class="notice info">
-        <div class="notice-title">插件加载顺序已设置（${lo.set.length} 项）</div>
+      html += `<details class="notice notice-info">
+        <summary>插件加载顺序已设置（${lo.set.length} 项）</summary>
         <div class="notice-body">${lo.set.map(x => esc2(x)).join(" → ")}</div>
         <div class="notice-hint">来源：d2rloader.toml 的 <code>load_order</code></div>
-      </div>`;
+      </details>`;
     }
-    if ((data.extra_files || []).length) {
-      html += `<div class="notice">
-        <div class="notice-title">plugins/ 下 ${data.extra_files.length} 个非插件文件（原样保留，不会被启停影响）</div>
+    if (((data && data.extra_files) || []).length) {
+      html += `<details class="notice notice-info">
+        <summary>plugins/ 下 ${data.extra_files.length} 个非插件文件
+          （原样保留，不会被启停影响）</summary>
         <div class="notice-body">${data.extra_files.map(f => esc2(f.name)).join("、")}</div>
-      </div>`;
+      </details>`;
     }
     return html;
   },

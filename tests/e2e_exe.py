@@ -8,6 +8,7 @@
 运行：.venv/Scripts/python.exe tests/e2e_exe.py
 """
 import json
+import io
 import os
 import subprocess
 import sys
@@ -402,6 +403,60 @@ def main():
     check(not (_rules.get("skipped") or []),
           "[9] 打包态没有模块被跳过（非法/漏收会进 skipped）：%s"
           % str(_rules.get("skipped"))[:120])
+    # ---- 2026-10-11 三项界面优化的打包态在场检查 ----
+    # ⚠️ 静态资源漏收**只在打包态暴露**（源码运行测不出来）。
+    #   本轮新增了 tooltip.js / tooltip.css 两个文件，必须逐个查在不在包里。
+    _tip_js = ""
+    _tip_css = ""
+    _idx = ""
+    for _u in ("/js/tooltip.js", "/css/tooltip.css", "/index.html"):
+        try:
+            _t = get(port, _u)
+        except Exception as e:                       # noqa: BLE001
+            _t = "ERR:%s" % e
+        if _u.endswith("tooltip.js"):
+            _tip_js = _t
+        elif _u.endswith("tooltip.css"):
+            _tip_css = _t
+        else:
+            _idx = _t
+    check("TIP = (() => {" in _tip_js and "function place(" in _tip_js,
+          "[10] tooltip.js 进了包且有 place()（避让逻辑在）")
+    check("window.TIP = TIP;" in _tip_js,
+          "[10] tooltip.js 里 TIP 显式挂到 window（漏了页面就拿不到）")
+    check("pointer-events: none;" in _tip_css and ".tip.show" in _tip_css,
+          "[10] tooltip.css 进了包（含 pointer-events 与显隐）")
+    check("/js/tooltip.js" in _idx and "/css/tooltip.css" in _idx,
+          "[10] index.html 引用了 tooltip 资源（引用与文件必须成对）")
+    check("side-vresizer" in editor_js2 and "bindSideVResizer" in editor_js2,
+          "[10] 问题1 侧栏垂直拖拽进了包")
+    check("SIDE_H_KEY" in editor_js2 and "plugHeightCap" in editor_js2,
+          "[10] 问题1 垂直拖拽的高度钳制进了包")
+    check('data-tip="改显示名称' in editor_js2,
+          "[10] 问题2 行内按钮带了 data-tip（自建提示才有内容）")
+    check("min_size=(1024, 680)" in io.open(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "..", "web", "app.py"), encoding="utf-8").read(),
+          "[10] 问题2 窗口最小尺寸 1024x680（源码侧；exe 生效）")
+    check("notice-collapsed" in plugins_js2 and "removeDanglingByIndex" in plugins_js2,
+          "[10] 问题3 通知带折叠 + 移除动作进了包")
+    check("openDanglingFileByIndex" in plugins_js2,
+          "[10] 问题3 每条失效引用有定位动作进了包")
+    check("/api/plugins/dangling/fix" in io.open(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "..", "web", "api.py"), encoding="utf-8").read(),
+          "[10] 问题3 移除失效引用的端点存在（源码侧）")
+    # ★ 端点在**打包态真的能调**，而且「参数不对要被拒」——
+    #   这正是它的兜底语义：前端已弹过二次确认，接口层不能只靠界面自觉。
+    # 少传 kind/name 必然被拒（pydantic 校验在**这一层**就会挡住），
+    # 也就是说这条端点不是「随便 POST 一下就会改配置」。
+    _bad = post_json(port, "/api/plugins/dangling/fix", {})
+    try:
+        _bd = json.loads(_bad)
+    except ValueError:
+        _bd = {"raw": _bad[:120]}
+    check(_bd.get("ok") is not True,
+          "[10] 问题3 移除端点在打包态可调，缺参数被拒：%s" % str(_bd)[:110])
 
     # 前端修复必须已进包
     app_js = get(port, "/js/app.js")
