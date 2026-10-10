@@ -54,15 +54,27 @@
 把「没测过」显示成「不能用」会让用户误删插件，是不可逆的破坏。
 """
 import errno
+import hashlib
+import io
 import json
 import os
 import re
 import shutil
+import time
+import zipfile
+import tempfile
 
-from .plugin_manager import (DEFAULT_BACKUP_DIRNAME,
-                             DEFAULT_DISABLED_DIRNAME, PLUGIN_EXT,
-                             author_split, detect_authors, is_plugin_file,
-                             normalize_name)
+# ⚠️ 安装目标常量（TARGET_* / DATA_EXCEL_RELDIR）**定义在 plugin_manager 里**，
+#    这里只是引入再用。路径常量只留一份，避免「改了存没改读」（本项目已踩过两次）。
+from .plugin_manager import (DATA_EXCEL_RELDIR, DEFAULT_BACKUP_DIRNAME,
+                             DEFAULT_DISABLED_DIRNAME, INSTALL_TARGETS,
+                             MANUAL_TARGETS, PLUGIN_EXT, TARGET_CONFIG,
+                             TARGET_DATA, TARGET_DOC, TARGET_PATCHES,
+                             TARGET_PLUGINS, author_split, detect_authors,
+                             is_plugin_file, normalize_name)
+
+# 安装清单文件名前缀（放在库目录里，**不进游戏目录**——见 _manifest_path 注释）
+MANIFEST_SUBDIR = "install-manifests"
 
 # 适配状态三态
 ST_WORKS = "works"
@@ -161,6 +173,58 @@ def sha256_of(path):
     except OSError:
         return None
     return h.hexdigest()
+
+
+def find_in_package(source, member_name):
+    """在源包（目录 / zip / 7z）里找出一个成员。
+
+    返回 `(文件路径, 临时目录)`；找不到返回 `(None, None)`。
+    zip/7z 里的成员会**解压到临时目录**，调用方负责清理。
+    """
+    if not source or not os.path.exists(source):
+        return None, None
+    base = os.path.basename(member_name)
+    if os.path.isdir(source):
+        for dp, _, fn in os.walk(source):
+            if base in fn:
+                return os.path.join(dp, base), None
+        return None, None
+    tmp = tempfile.mkdtemp(prefix="assign_")
+    ext = (os.path.splitext(source)[1] or "").lower()
+    try:
+        if ext == ".zip":
+            with zipfile.ZipFile(source) as zf:
+                for n in zf.namelist():
+                    if os.path.basename(n) == base:
+                        out = os.path.join(tmp, base)
+                        with open(out, "wb") as f:
+                            f.write(zf.read(n))
+                        return out, tmp
+        elif ext == ".7z":
+            import py7zr
+            with py7zr.SevenZipFile(source, "r") as z:
+                for n in z.getnames():
+                    if os.path.basename(n) == base:
+                        out = os.path.join(tmp, base)
+                        with open(out, "wb") as f:
+                            f.write(z.read([n])[n])
+                        return out, tmp
+    except (OSError, ValueError, KeyError, RuntimeError) as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return None, None
+    shutil.rmtree(tmp, ignore_errors=True)
+    return None, None
+
+
+def _variant_same(lib, entry, path):
+    """使用目录里那份与库中原版是否同内容（给 note 文案用）。"""
+    try:
+        orig = lib.lib_path(entry["lib_name"], entry)
+        return (os.path.isfile(orig)
+                and os.path.isfile(path)
+                and sha256_of(path) == sha256_of(orig))
+    except OSError:
+        return False
 
 
 class PluginLibrary:
@@ -400,6 +464,288 @@ class PluginLibrary:
             return cand
         return os.path.join(self.payload_dir, lib_name)
 
+    # ---------- 未归类（2026-10-11，用户点名要）----------
+    #
+    # 导入时认不出来的文件（CMakeLists.txt / .cpp / .rc …）以前只在弹窗里
+    # 闪一下就没了 —— 用户事后想找「这个包里到底有什么没装」无从查起。
+    # 现在把它们**单独记成「未归类」条目**：按来源包分组、留着名字与原因，
+    # 供用户人工判断该归到哪个插件（需求 4 的「人工分配」是它的下一步）。
+    #
+    # ⚠️ 刻意**不放进索引的 entries**：那些条目会被当成真插件去装载/启停，
+    #   而未归类文件只是「记录」，不是一个可启用的插件。
+    UNCLASSIFIED_FILE = "unclassified.json"
+
+    def _unclassified_path(self):
+        return os.path.join(self.dir, self.UNCLASSIFIED_FILE)
+
+    def list_unclassified(self):
+        """读「未归类」记录：`{来源包: {"items":[{name,reason}], "at": ts}}`。"""
+        p = self._unclassified_path()
+        if not os.path.isfile(p):
+            return {}
+        try:
+            with io.open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except (ValueError, OSError):
+            # 记录文件坏了不能连带把库搞挂 —— 读不出来就当空
+            return {}
+
+    def add_unclassified(self, source, items, reason=""):
+        """记一批未识别文件。同名来源**合并**而不是覆盖（多次导入同包会累积）。"""
+        if not source or not items:
+            return 0
+        data = self.list_unclassified()
+        key = os.path.basename(source)
+        cur = data.get(key) or {"items": [], "at": 0}
+        seen = {i.get("name") for i in cur["items"]}
+        added = 0
+        for it in items:
+            name = it if isinstance(it, str) else (it or {}).get("name")
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            cur["items"].append({
+                "name": name,
+                "reason": reason or ("" if isinstance(it, str)
+                                     else (it or {}).get("reason", "")),
+            })
+            added += 1
+        cur["at"] = time.time()
+        cur["source"] = source
+        data[key] = cur
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            with io.open(self._unclassified_path(), "w",
+                         encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except OSError as e:
+            # 记不下来要说出来，不能闷掉（用户会以为记上了）
+            return -1
+        return added
+
+    #: 未归类文件按类型小分类（2026-10-11，需求 4「按类型做小分类归集」）。
+    #: 只看扩展名，**故意不深究** —— 目的是让同类的东西挨在一起，
+    #: 用户扫一眼就知道「这堆是源码」「那堆是构建脚本」。
+    UNCLASSIFIED_KINDS = (
+        ("source", ("cpp", "cc", "c", "h", "hpp", "rc", "py", "cs", "java")),
+        ("build", ("txt", "makefile", "cmake", "pro", "vcxproj", "sln", "def")),
+        ("doc", ("md", "rst", "nfo", "url")),
+        ("image", ("png", "jpg", "jpeg", "gif", "ico", "svg")),
+    )
+    _KIND_LABEL = {"source": "源码", "build": "构建", "doc": "文档",
+                   "image": "图片", "other": "其他"}
+
+    @classmethod
+    def classify_unclassified(cls, name):
+        """给一个未识别文件归类，返回 (类别, 中文名)。"""
+        low = str(name).lower()
+        ext = (os.path.splitext(low)[1] or "").lstrip(".")
+        for kind, exts in cls.UNCLASSIFIED_KINDS:
+            if ext in exts:
+                return kind, cls._KIND_LABEL[kind]
+        # 无扩展名的那一类（Makefile / CMakeLists.txt）
+        if low in ("makefile", "cmakelists.txt", "license"):
+            return "build", cls._KIND_LABEL["build"]
+        return "other", cls._KIND_LABEL["other"]
+
+    def unclassified_grouped(self):
+        """未归类记录按「来源包 → 类型 → 文件」分组，供界面直接渲染。
+
+        返回 `[{source, at, total, groups:[{kind, kind_label, items:[…]}]}]`；
+        没有记录时返回 `[]`（界面据此把整块藏掉）。
+        """
+        data = self.list_unclassified()
+        order = [k for k, _ in self.UNCLASSIFIED_KINDS] + ["other"]
+        out = []
+        for src_key, rec in sorted(data.items()):
+            buckets = {}
+            for it in rec.get("items", []):
+                k, label = self.classify_unclassified(it.get("name"))
+                buckets.setdefault(k, {"kind": k, "kind_label": label,
+                                       "items": []})["items"].append(it)
+            out.append({
+                "source": rec.get("source") or src_key,
+                "at": rec.get("at", 0),
+                "total": len(rec.get("items", [])),
+                "groups": [buckets[k] for k in order if k in buckets],
+            })
+        return out
+
+    def assign_unclassified(self, source, name, lib_name):
+        """把一个未识别文件**分配给某个已有插件**。
+
+        分配 = 从原包里取出该文件，**复制**进那个插件的包目录（与本体同放），
+        并从未归类记录里删掉这一条。
+        ⚠️ 复制而非移动 —— 源可能还在 zip 里，移不动；
+        ⚠️ 任何一步失败都**如实回报**，绝不「假装分配成功了」。
+        """
+        key = os.path.basename(source or "")
+        data = self.list_unclassified()
+        rec = data.get(key)
+        if not rec:
+            return {"ok": False,
+                    "error": "找不到这个包的未归类记录：%s" % key}
+        if not any(i.get("name") == name for i in rec.get("items", [])):
+            return {"ok": False, "error": "记录里没有这一项：%s" % name}
+        idx = self.load_index()
+        entry = self.find_entry(idx, lib_name)
+        if entry is None:
+            return {"ok": False, "error": "库里没有这个插件：%s" % lib_name}
+        pkg = self.entry_dir(entry)
+        if not pkg or not os.path.isdir(pkg):
+            return {"ok": False,
+                    "error": "这个插件还是旧结构（没有包目录），无法追加文件"}
+        src, tmpdir = find_in_package(source, name)
+        if not src or not os.path.isfile(src):
+            return {"ok": False,
+                    "error": "原包 %s 里已经找不到 %s 了，无法自动复制；"
+                             "可以手动把文件放进 %s"
+                             % (key, name, pkg)}
+        dst = os.path.join(pkg, os.path.basename(name))
+        try:
+            shutil.copy2(src, dst)
+        except OSError as e:
+            return {"ok": False, "error": "复制失败：%s" % e}
+        finally:
+            if tmpdir:
+                shutil.rmtree(tmpdir, ignore_errors=True)
+        rec["items"] = [i for i in rec["items"] if i.get("name") != name]
+        data[key] = rec
+        try:
+            with io.open(self._unclassified_path(), "w",
+                         encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except OSError as e:
+            return {"ok": False,
+                    "error": "文件已复制到 %s，但记录更新失败：%s" % (dst, e)}
+        return {"ok": True, "copied_to": dst, "name": os.path.basename(name),
+                "lib_name": lib_name}
+
+    def clear_unclassified(self, source=None):
+        """清掉未归类记录（`source` 给 None = 全清）。返回清掉的条目数。"""
+        data = self.list_unclassified()
+        if source is None:
+            n = sum(len(v.get("items", [])) for v in data.values())
+            data = {}
+        else:
+            key = os.path.basename(source)
+            n = len((data.get(key) or {}).get("items", []))
+            data.pop(key, None)
+        try:
+            with io.open(self._unclassified_path(), "w",
+                         encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except OSError:
+            return -1
+        return n
+
+    # ---------- 变体（2026-10-11，需求 3「插件卸载与配置版」）----------
+    #
+    # 背景：停用插件时，旧实现只把使用目录里的文件删掉（删前备份到
+    # `plugins/backup/`）。用户改过的 dll 就这么随停用一起"消失"了 ——
+    # 重新启用时只能拿回库里的**原版**，改过的东西没了。
+    #
+    # 现在**双轨**（用户 2026-10-11 拍板）：
+    #   ① 原有的归档/备份**一律保留**（回退能力不动）
+    #   ② 额外把停用当时的 dll 存进库里，标记为变体：
+    #      `used`    —— 与库中原版**内容一致**（只是恰好在用）
+    #      `modified`—— 与库中原版**不同**，即用户改过
+    #   ③ 启用时可以指定用哪个变体，也可以用默认原版。
+    #
+    # 变体文件落 `pkgs/<stem>/variants/<变体名>`，索引里记 `variants`。
+
+    VARIANTS_DIRNAME = "variants"
+
+    def variants_dir(self, entry):
+        """某个插件的变体目录。**没有 pkg_dir 的旧条目**返回 None（不支持）。"""
+        d = self.entry_dir(entry)
+        return os.path.join(d, self.VARIANTS_DIRNAME) if d else None
+
+    def list_variants(self, entry):
+        """列出某插件的变体（读索引，老索引没有该字段就当没有）。"""
+        return list((entry or {}).get("variants") or [])
+
+    def variant_path(self, entry, var):
+        """某个变体的实际文件路径（变体 id 形如 `modified`、`used`）。"""
+        vd = self.variants_dir(entry)
+        if not vd:
+            return None
+        return os.path.join(vd, os.path.basename(str(var)))
+
+    def save_variant(self, lib_name, src_path, note=None, entry=None):
+        """把 `src_path` 存成该插件的变体，返回变体信息 dict。
+
+        `kind` 由内容比对决定：
+          · 与库里本体**同内容** → `used`（只是恰好在用，没必要当成"改过的"）
+          · **不同**           → `modified`
+
+        同名变体会被新内容覆盖（用户就是要"以最新的为准"），
+        但**至少保留一个变体槽位**是硬要求：覆盖前若旧变体是 `modified`
+        而新内容又变回与原版一致，就没必要把 `modified` 标记抹掉 ——
+        所以这里只在**真的多出第三种**时才提示，不自动删除历史。
+        """
+        idx = self.load_index()
+        # ⚠️ **必须用 idx 里的那一条**，不能用调用方传进来的 entry ——
+        #   那是另一次 load_index() 得到的**另一个 dict 对象**，
+        #   往它身上写 variants 再 save_index(idx) 等于什么也没存
+        #   （实测：actions 里明明说「已存下变体」，索引里却查不到）。
+        real = self.find_entry(idx, lib_name)
+        if real is None and entry is not None:
+            # 同名多版本：按 pkg_dir 认领属于自己的那一条
+            want_pkg = entry.get("pkg_dir")
+            for cand in idx.get("entries", []):
+                if cand.get("lib_name") == lib_name and                         cand.get("pkg_dir") == want_pkg:
+                    real = cand
+                    break
+        if real is None:
+            raise FileNotFoundError("库里没有这个插件：%s" % lib_name)
+        entry = real
+        vd = self.variants_dir(entry)
+        if not vd or not os.path.isfile(src_path):
+            return None
+        os.makedirs(vd, exist_ok=True)
+
+        orig = self.lib_path(lib_name, entry)
+        try:
+            same = (os.path.isfile(orig)
+                    and sha256_of(src_path) == sha256_of(orig))
+        except OSError:
+            same = False
+        kind = "used" if same else "modified"
+        dest = os.path.join(vd, kind)
+        shutil.copy2(src_path, dest)
+
+        vs = [v for v in self.list_variants(entry) if v.get("kind") != kind]
+        vs.insert(0, {"kind": kind, "file": os.path.basename(dest),
+                      "sha256": sha256_of(dest), "size": os.path.getsize(dest),
+                      "mtime": os.path.getmtime(dest),
+                      "note": note or ("停用时的文件（与库中原版%s）"
+                                       % ("一致" if same else "不同"))})
+        entry["variants"] = vs
+        self.save_index(idx)
+        return vs[0]
+
+    def drop_variant(self, lib_name, kind, entry=None):
+        """删掉一个变体（用户不想留"修改配置版"时用）。"""
+        idx = self.load_index()
+        # 同 save_variant：一定要拿 idx 里的那一条，别改外部传进来的对象
+        entry = self.find_entry(idx, lib_name)
+        if entry is None:
+            return False
+        vs = [v for v in self.list_variants(entry) if v.get("kind") != kind]
+        if len(vs) == len(self.list_variants(entry)):
+            return False
+        entry["variants"] = vs
+        self.save_index(idx)
+        p = self.variant_path(entry, kind)
+        if p and os.path.isfile(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        return True
+
     def entry_dir(self, entry):
         """某个插件在库里的**文件夹**路径（新结构）。"""
         pkg = (entry or {}).get("pkg_dir")
@@ -407,9 +753,35 @@ class PluginLibrary:
             return os.path.join(self.pkgs_dir, pkg)
         return None
 
+    def _primary_dir(self, entry, target_dirs=None, plugins_dir=None,
+                     config_dir=None):
+        """A3：本体该装到哪个目录 —— **看规则判的 target，不写死 plugins**。
+
+        本体**不一定是 dll**。规则表会判：
+
+        - `.dll`                                    → `plugins`
+        - 跟着 readme 写着 `patches` 的 `.json`      → `patches`
+        - 数据表 `.txt`（单文件包时也可能当本体）     → `data`
+
+        ⚠️ 旧实现一律 `os.path.join(plugins_dir, lib_name)`，实测后果：
+        `Disable Legacy Local Blood Censorship.json` 被放进 `plugins\\`，
+        **内存补丁永远不会被加载** —— 而它自己的 readme 第一行就写着
+        `patches`，官方 `patches\\readme.txt` 也写着
+        「Patch files must use the `.json` extension」。
+
+        返回目标目录；**该目标在本层没有配置时返回 `None`**（调用方如实报
+        「未放置」，不偷偷改地方）。
+        """
+        td = dict(target_dirs or {})
+        if plugins_dir:
+            td.setdefault(TARGET_PLUGINS, plugins_dir)
+        if config_dir:
+            td.setdefault(TARGET_CONFIG, config_dir)
+        return td.get((entry or {}).get("target") or TARGET_PLUGINS)
+
     # ---------- 与使用目录对齐 ----------
 
-    def sync_scope(self, plugins_dir):
+    def sync_scope(self, plugins_dir, target_dirs=None):
         """把某个使用目录的现状回写到索引（`installed` 字段）。
 
         只观察、不移动任何文件。用户手工改过目录后调一下，界面就对得上
@@ -450,6 +822,17 @@ class PluginLibrary:
         for e in idx["entries"]:
             stem = e.get("stem")
             e["installed"] = present.get(stem, {})
+            # ★ A3：本体不是 dll 时，它装在自己那个目标目录里，`plugins\`
+            #   里压根没有 —— 只扫 plugins 的话，内存补丁类插件装好之后
+            #   界面**永远显示未启用**（实测：`Disable Legacy Local Blood
+            #   Censorship.json` 装进 patches\，库页仍显示没勾）。
+            #   只补这一类（target ≠ plugins），dll 那套判定不动。
+            if not e["installed"] and \
+                    (e.get("target") or TARGET_PLUGINS) != TARGET_PLUGINS:
+                d = self._primary_dir(e, target_dirs, plugins_dir)
+                nm = e.get("lib_name") or ""
+                if d and nm and os.path.isfile(os.path.join(d, nm)):
+                    e["installed"] = {"enabled": nm}
         self.save_index(idx)
         return idx
 
@@ -472,8 +855,19 @@ class PluginLibrary:
         return "copy"
 
     def set_installed(self, lib_name, want_enabled, plugins_dir,
-                      move_extras=True, config_dir=None):
-        """把库里的某个插件在指定使用目录里设为启用 / 停用。
+                      move_extras=True, config_dir=None, target_dirs=None,
+                      variant=None):
+        r"""把库里的某个插件在指定使用目录里设为启用 / 停用。
+
+        `target_dirs` —— A1：各安装目标的真实目录，形如
+        `{"plugins": ..., "config": ..., "patches": ..., "data": ...}`。
+        不传就只有 `plugins`（外加 `config_dir`），其余目标会如实报
+        「未放置」，**不会偷偷塞回 `plugins\`**。
+
+        A2：启用时把「每个文件放到了哪」记进安装清单，停用时**照清单逐个
+        回收**。旧实现按「文件名去掉后缀 == 插件 stem」来找要删的文件，
+        而配置名常常跟插件名不同（`d2rl-gold-pet.dll` ↔ `gold-pet.toml`），
+        于是永远对不上号 —— 这就是「停用后 config/ 里留一堆垃圾」的根因。
 
         ## B2（2026-10-07）：语义从「改名」改成「复制 / 删除」
 
@@ -505,6 +899,17 @@ class PluginLibrary:
                     "actions": []}
         stem = entry.get("stem") or os.path.splitext(lib_name)[0]
         src = self.lib_path(entry["lib_name"], entry)
+        # ★ 2026-10-11（需求 3）：`variant` 让用户选择「用修改过的 dll」
+        #   还是「用库里的默认版本」。不传就是默认原版（老行为不变）。
+        used_variant = None
+        if variant:
+            vp = self.variant_path(entry, variant)
+            if not (vp and os.path.isfile(vp)):
+                return {"ok": False,
+                        "error": "变体不存在或已被删除：%s" % variant,
+                        "actions": []}
+            src = vp
+            used_variant = variant
         if not os.path.isfile(src):
             return {"ok": False,
                     "error": "库本体文件缺失：%s" % src, "actions": []}
@@ -529,20 +934,51 @@ class PluginLibrary:
                                     "action": "已从 disabled/ 移除旧副本"})
                 except OSError:
                     pass
-            dst = os.path.join(plugins_dir, entry["lib_name"])
+            # ★ A3：本体**不一定进 plugins** —— 内存补丁去 patches\，
+            #   数据表去 data\。写死 plugins 会让这类插件装上也不生效。
+            prim_target = entry.get("target") or TARGET_PLUGINS
+            # ★ 本体本身就是数据表时同样**不自动落盘**（理由同上：数据表是
+            #   改表不是换表）。报清楚该放哪，让人手工放。
+            if prim_target in MANUAL_TARGETS:
+                _where = (target_dirs or {}).get(prim_target)
+                return {"ok": False,
+                        "error": "这个包的本体是 %s 类文件，不自动覆盖："
+                                 "请人工核对后放到 %s"
+                                 % (prim_target,
+                                    _where or "（本层没找到 mpq 覆盖目录，给不出落点）"),
+                        "actions": actions}
+            prim_dir = self._primary_dir(entry, target_dirs, plugins_dir,
+                                         config_dir)
+            if not prim_dir:
+                return {"ok": False,
+                        "error": "本体的目标目录 %s 在本层没有配置，拒绝安装"
+                                 "（装错目录等于没装）" % prim_target,
+                        "actions": actions}
+            try:
+                os.makedirs(prim_dir, exist_ok=True)
+            except OSError as ex:
+                return {"ok": False,
+                        "error": "目标目录 %s 建不了：%s" % (prim_target, ex),
+                        "actions": actions}
+            dst = os.path.join(prim_dir, entry["lib_name"])
             if os.path.isfile(dst):
                 actions.append({"file": entry["lib_name"],
                                 "action": "已存在，跳过"})
             else:
-                dst = unique_path(plugins_dir, entry["lib_name"])
+                dst = unique_path(prim_dir, entry["lib_name"])
                 # 库本体是「原件」，启用是**复制**不是移动 ——
                 # 移动会把库掏空，下次启用就没得复制了。
                 shutil.copy2(src, dst)
                 actions.append({"file": os.path.basename(dst),
-                                "action": "已复制到使用目录"})
-            # ★ B1：把库里那个**文件夹里的全部文件**一起复制过去
-            #   （dll 之外还有 mpq / README / 出厂配置）。
-            actions += self._copy_pkg_extras(entry, plugins_dir)
+                                "action": "已复制到 %s\\" % prim_target})
+            # 本体也要进清单，否则停用时只回收附属物、把本体漏掉。
+            placed = [{"target": prim_target,
+                       "name": os.path.basename(dst)}]
+            # ★ B1：把库里那个**文件夹里的其余文件**按规则送到各自目标
+            #   （mpq / 配置 / patches / txt 数据表）。
+            a2, p2 = self._copy_pkg_extras(entry, plugins_dir, target_dirs)
+            actions += a2
+            placed += p2
             if move_extras:
                 actions += self._move_extras(
                     stem, plugins_dir, disabled_dir, enable=True,
@@ -551,7 +987,52 @@ class PluginLibrary:
             a = self._restore_factory_config(entry, config_dir)
             if a:
                 actions.append(a)
+                placed.append({"target": TARGET_CONFIG,
+                               "name": a.get("file")})
+            # A2：记账。停用就照这张清单回收，不再靠「名字对不对得上」猜。
+            self._manifest_set(plugins_dir, entry["lib_name"], placed)
+            if used_variant:
+                actions.append({"file": entry["lib_name"],
+                                "action": "用的是%s版本" % (
+                                    "修改配置版" if used_variant == "modified"
+                                    else used_variant)})
         else:
+            # ★ 2026-10-11（需求 3「插件卸载与配置版」）：停用**之前**先把
+            #   使用目录里那份 dll 存进库当变体 —— 它可能是用户改过的，
+            #   停用后原文件就被回收了，不存就再也拿不回来。
+            #   ⚠️ 只在本体确实存在于使用目录时才有东西可存；
+            #   ⚠️ 存档失败**不阻断停用**（停用本身还有备份兜底），
+            #   但要在 actions 里如实说出来，不能闷掉。
+            saved_var = None
+            try:
+                _cur = os.path.join(plugins_dir, entry["lib_name"])
+                if os.path.isfile(_cur):
+                    saved_var = self.save_variant(
+                        entry["lib_name"], _cur, entry=entry,
+                        note="停用时保存（与库中原版%s）"
+                             % ("一致" if _variant_same(self, entry, _cur)
+                                else "不同 —— 这是改过的版本"))
+            except Exception as e:      # noqa: BLE001 —— 存档失败不许挡住停用
+                saved_var = {"error": str(e)}
+            if saved_var:
+                actions.append({
+                    "file": entry["lib_name"],
+                    "action": ("已把停用前的文件存进库：%s"
+                               % saved_var.get("kind"))
+                    if not isinstance(saved_var, dict) or "kind" in saved_var
+                    else "保存变体失败：%s（不影响停用）"
+                         % saved_var.get("error")})
+
+            # A2：先照安装清单回收（能覆盖「配置名 ≠ 插件名」的情况）。
+            td = dict(target_dirs or {})
+            td.setdefault(TARGET_PLUGINS, plugins_dir)
+            if config_dir:
+                td.setdefault(TARGET_CONFIG, config_dir)
+            man = self._manifest_load(plugins_dir)
+            rec = man.get(lib_name)
+            if rec:
+                actions += self._reclaim_by_manifest(
+                    rec.get("files") or [], td, backup_dir)
             if not os.path.isdir(plugins_dir):
                 return {"ok": False,
                         "error": "使用目录不存在：%s" % plugins_dir,
@@ -633,6 +1114,146 @@ class PluginLibrary:
         except OSError:
             return None
 
+    # ---------- A2：安装清单 ----------
+
+    def _manifest_path(self, plugins_dir):
+        r"""安装清单的路径。
+
+        ⚠️ **刻意放在库目录里，不放在使用目录里。** 放进
+        `<范围>\d2rloader\` 会被本工具自己的「快照 / 版本档案」当成
+        D2RLoader 文件一起打包还原，把档案弄脏（与翻译缓存不进
+        `d2rloader\` 是同一个理由）。
+
+        按使用目录的绝对路径取 sha1 前 16 位做文件名 —— 不同范围各有
+        一份清单，互不串。
+        """
+        key = hashlib.sha1(
+            os.path.normcase(os.path.abspath(plugins_dir or "")).encode("utf-8")
+        ).hexdigest()[:16]
+        return os.path.join(self.dir, MANIFEST_SUBDIR, key + ".json")
+
+    def _manifest_load(self, plugins_dir):
+        p = self._manifest_path(plugins_dir)
+        if not os.path.isfile(p):
+            return {}
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _manifest_save(self, plugins_dir, data):
+        p = self._manifest_path(plugins_dir)
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, p)
+            return True
+        except OSError:
+            return False
+
+    def _manifest_set(self, plugins_dir, lib_name, files):
+        """记下某个插件这次启用到底放了哪些文件到哪。
+
+        `files` 形如 `[{"target": "config", "name": "gold-pet.toml"}]`。
+        """
+        d = self._manifest_load(plugins_dir)
+        d[lib_name] = {"files": files}
+        return self._manifest_save(plugins_dir, d)
+
+    def _manifest_drop(self, plugins_dir, lib_name):
+        d = self._manifest_load(plugins_dir)
+        if lib_name in d:
+            d.pop(lib_name)
+            self._manifest_save(plugins_dir, d)
+        return d
+
+    def _manifest_drop_all(self, lib_name):
+        """从**所有范围**的安装清单里摘掉某个插件（`remove()` 用）。
+
+        库里都没这个插件了，清单里还留着它的记录的话，以后「停用」会照着
+        一条指向已删除插件的清单去动使用目录 —— 一并清掉。
+        返回清掉了几个范围。
+        """
+        d = os.path.join(self.dir, MANIFEST_SUBDIR)
+        if not os.path.isdir(d):
+            return 0
+        n = 0
+        for fn in os.listdir(d):
+            if not fn.endswith(".json"):
+                continue
+            p = os.path.join(d, fn)
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                continue      # 读不动的清单不碰它，别把别的范围整份弄坏
+            if not isinstance(data, dict) or lib_name not in data:
+                continue
+            data.pop(lib_name, None)
+            try:
+                tmp = p + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, p)
+                n += 1
+            except OSError:
+                continue
+        return n
+
+    def _reclaim_by_manifest(self, files, target_dirs, backup_dir):
+        r"""照安装清单把启用时放出去的文件逐个收回（A2）。
+
+        ## 为什么必须有清单
+
+        旧实现按 `os.path.splitext(名)[0] == stem` 找要删的文件。配置名
+        常跟插件名不同（`d2rl-gold-pet.dll` ↔ `gold-pet.toml`），补丁
+        `.json` 也一样 —— **永远对不上号，于是永远删不掉**，停用后使用
+        目录里留一堆没人认领的文件。清单记的是「当时真放到哪了」，
+        不靠名字猜。
+
+        ## ⚠️ `config` 目标刻意**不**回收
+
+        用户 2026-10-07 拍板（`需求确认稿-插件库.md` 9.7）：关闭插件时
+        配置留在 `config\` 不动 —— 那是调参成果，「关闭」是"不加载"，
+        不是"卸载并丢弃设置"。所以这里跳过 `config`；要连配置一起清，
+        走删库（它会备份）。
+        """
+        actions = []
+        for it in files or []:
+            tgt = it.get("target")
+            name = it.get("name")
+            if not name:
+                continue
+            if tgt == TARGET_CONFIG:
+                continue          # 见上：配置不回收
+            dst_dir = (target_dirs or {}).get(tgt)
+            if not dst_dir:
+                actions.append({"file": name,
+                                "action": "未回收：目标目录 %s 未配置" % tgt})
+                continue
+            p = os.path.join(dst_dir, name)
+            if not os.path.exists(p):
+                continue          # 已被别处清掉，不用报
+            is_dir = os.path.isdir(p)
+            bk = self._backup_file(p, backup_dir, is_dir=is_dir)
+            try:
+                if is_dir:
+                    shutil.rmtree(p)
+                else:
+                    os.remove(p)
+            except OSError as ex:
+                actions.append({"file": name, "action": "回收失败：%s" % ex})
+                continue
+            actions.append({"file": name,
+                            "action": "已从 %s\\ 收回%s"
+                                      % (tgt, "（备份到 backup/%s）" % bk
+                                         if bk else "")})
+        return actions
+
     def _remove_from_scope(self, entry, plugins_dir, backup_dir):
         """从使用目录删除这个插件的所有文件（dll + 同名 mpq + 无后缀副本）。
 
@@ -658,21 +1279,42 @@ class PluginLibrary:
                           % ("（备份到 backup/%s）" % bk if bk else "")})
         return actions
 
-    def _copy_pkg_extras(self, entry, plugins_dir):
-        """把库里那个**插件文件夹里的其余文件**一起复制到使用目录（B1）。
+    def _copy_pkg_extras(self, entry, plugins_dir, target_dirs=None):
+        r"""把库里那个**插件文件夹里的其余文件**按规则送到各自的目标目录。
 
-        dll 由`set_installed` 主流程复制（它要单独报告"已复制/已存在"），
-        这里负责其余的：mpq（文件或目录）、README 等。
+        dll 由 `set_installed` 主流程复制（它要单独报告"已复制/已存在"），
+        这里负责其余的：mpq（文件或目录）、配置、patches、txt 数据表。
 
-        目标目录按条目里记的 `target` 决定（plugins / config / patches / data），
-        **没有就退回 `plugins/`**（D2RLoader 只扫这一层）。
+        ## ⚠️ 2026-10-09 修掉的真实缺陷（A1）
+
+        旧实现 `target_root = {"plugins": plugins_dir}` 只认一个目标，
+        `config` / `patches` / `data` 全部静默退回 `plugins\`。后果不是
+        「放错位置」这么轻：
+
+        - 配置文件进 `plugins\` → D2RLoader 按 `config\<plugin-id>.toml`
+          找配置，**永远找不到**（实测真实库 21 条条目踩这条）
+        - patches 的 `.json` 进 `plugins\` → D2RLoader 只读
+          `d2rloader\patches\`，**补丁根本不会加载**
+        - 界面还打印「附属物已复制到 config」——**提示在说谎**
+
+        现在：目标目录查不到就**如实报「未放置」**，绝不偷偷塞回 `plugins\`。
+
+        ## `_doc`（README/说明）不安装
+
+        它是给人看的。旧实现会把它复制进 `plugins\`，等于往插件目录里
+        丢垃圾（实测真实库 2 条条目踩这条）。
+
+        返回 `(actions, placed)`；`placed` 供安装清单记账（A2）。
         """
         actions = []
+        placed = []
         pkg = self.entry_dir(entry)
         if not pkg or not os.path.isdir(pkg):
-            return actions
+            return actions, placed
         dll_name = entry.get("lib_name")
-        target_root = {"plugins": plugins_dir}
+        td = dict(target_dirs or {})
+        td.setdefault(TARGET_PLUGINS, plugins_dir)
+
         for it in (entry.get("extras") or []):
             name = it.get("name")
             if not name or name == dll_name:
@@ -680,24 +1322,61 @@ class PluginLibrary:
             src = os.path.join(pkg, name)
             if not os.path.exists(src):
                 continue
-            tgt_name = it.get("target") or "plugins"
-            dst_dir = target_root.get(tgt_name) or plugins_dir
-            os.makedirs(dst_dir, exist_ok=True)
+            tgt_name = it.get("target") or TARGET_PLUGINS
+
+            # 文档类：不安装。
+            if tgt_name == TARGET_DOC:
+                continue
+
+            # ★ 2026-10-09 用户拍板：`data` 目标**不自动落盘**，只报「未放置」
+            #   并把该放哪写清楚，交给人工处理。理由见 plugin_manager 的
+            #   `MANUAL_TARGETS`（数据表是改表不是换表，盲覆盖会冲掉模组数据）。
+            if tgt_name in MANUAL_TARGETS:
+                where = td.get(tgt_name)
+                actions.append({
+                    "file": name,
+                    "action": "未放置：%s 类文件不自动覆盖，需人工处理%s"
+                              % (tgt_name,
+                                 "，请自行放到 %s" % where if where
+                                 else "（本层没找到 mpq 覆盖目录，给不出落点）")})
+                continue
+
+            dst_dir = td.get(tgt_name)
+            if not dst_dir:
+                actions.append({
+                    "file": name,
+                    "action": "未放置：目标目录 %s 未配置" % tgt_name})
+                continue
+            try:
+                os.makedirs(dst_dir, exist_ok=True)
+            except OSError as ex:
+                actions.append({"file": name,
+                                "action": "目标目录 %s 建不了：%s"
+                                          % (tgt_name, ex)})
+                continue
             dst = os.path.join(dst_dir, name)
             try:
                 if os.path.isdir(src):
                     if os.path.isdir(dst):
-                        continue          # 已在，新旧一致，不动
+                        actions.append({"file": name,
+                                        "action": "已在 %s，跳过" % tgt_name})
+                        placed.append({"target": tgt_name, "name": name})
+                        continue
                     shutil.copytree(src, dst)
                 else:
                     if os.path.isfile(dst):
-                        continue          # 已在，新旧一致，不动
+                        actions.append({"file": name,
+                                        "action": "已在 %s，跳过" % tgt_name})
+                        placed.append({"target": tgt_name, "name": name})
+                        continue
                     shutil.copy2(src, dst)
-                actions.append({"file": name,
-                                "action": "附属物已复制到 %s" % tgt_name})
             except OSError as ex:
                 actions.append({"file": name, "action": "复制失败：%s" % ex})
-        return actions
+                continue
+            actions.append({"file": name,
+                            "action": "已复制到 %s\\" % tgt_name})
+            placed.append({"target": tgt_name, "name": name})
+        return actions, placed
 
     def _restore_factory_config(self, entry, config_dir):
         """使用目录缺这份配置时，从库恢复一份出厂原始版（第 11 条）。
@@ -932,10 +1611,14 @@ class PluginLibrary:
 
     # ---------- 列表 ----------
 
-    def list_entries(self, plugins_dir=None):
-        """列出全部条目，并按需对齐某个使用目录的现状。"""
+    def list_entries(self, plugins_dir=None, target_dirs=None):
+        """列出全部条目，并按需对齐某个使用目录的现状。
+
+        `target_dirs` —— A3：补丁 / 数据表类插件不在 `plugins\\` 里，
+        不传就扫不到它们，界面会显示「装了但没启用」。
+        """
         if plugins_dir:
-            idx = self.sync_scope(plugins_dir)
+            idx = self.sync_scope(plugins_dir, target_dirs=target_dirs)
         else:
             idx = self.load_index()
         out = []
@@ -979,20 +1662,46 @@ class PluginLibrary:
     def remove(self, lib_name, to_backup_dir=None):
         """从库里删除一个插件。**唯一不可逆的操作**。
 
-        指定 `to_backup_dir` 时先备份再删，让它可恢复。
+        指定 `to_backup_dir` 时先**整包**备份再删，让它可恢复。
+
+        ## ⚠️ 2026-10-09 修掉的真实缺陷（用户报的现象）
+        旧实现只删 `lib_path()` 指到的那**一个 dll 文件**，`pkgs/<stem>/`
+        整个文件夹原地留着 —— 界面上删掉了，磁盘上还剩一个文件夹
+        （多数时候是空的，里头的 mpq / README / 出厂配置全成孤儿）。
+        现在整包目录一起删；备份也是整包备份，不是只备份一个 dll。
+
+        ## A2 配套：顺手清安装清单
+        库条目没了，清单里的记录只会让以后的「停用」去动一个已经不存在的
+        插件，所以从**所有范围**的清单里一起摘掉。
         """
         idx = self.load_index()
         entry = self.find_entry(idx, lib_name)
         if entry is None:
             return {"ok": False, "error": "库里没有这个插件：%s" % lib_name}
+
+        pkg = self.entry_dir(entry)          # 新结构：整包目录（可能为 None）
         p = self.lib_path(entry["lib_name"], entry)
+
         backed = None
-        if to_backup_dir and os.path.isfile(p):
+        if to_backup_dir:
             os.makedirs(to_backup_dir, exist_ok=True)
-            backed = os.path.join(to_backup_dir, entry["lib_name"])
-            shutil.copy2(p, backed)
-        if os.path.isfile(p):
+            if pkg and os.path.isdir(pkg):
+                # 整包备份：连 mpq / README / 出厂配置一起留退路
+                dest = unique_path(to_backup_dir, os.path.basename(pkg))
+                shutil.copytree(pkg, dest)
+                backed = dest
+            elif os.path.isfile(p):
+                backed = os.path.join(to_backup_dir, entry["lib_name"])
+                shutil.copy2(p, backed)
+
+        removed_pkg = False
+        if pkg and os.path.isdir(pkg):
+            shutil.rmtree(pkg)
+            removed_pkg = True
+        elif os.path.isfile(p):
             os.remove(p)
+        # 旧结构（没有 pkg_dir，配置跟本体一起躺在库根）才需要单独删配置；
+        # 新结构下配置就在包目录里，上一步已经跟着走了。
         cfg = self.factory_config_path(entry)
         if cfg and os.path.isfile(cfg):
             os.remove(cfg)
@@ -1009,4 +1718,6 @@ class PluginLibrary:
 
         idx["entries"] = [e for e in idx["entries"] if not _same(e)]
         self.save_index(idx)
-        return {"ok": True, "removed": entry["lib_name"], "backup": backed}
+        dropped = self._manifest_drop_all(entry["lib_name"])
+        return {"ok": True, "removed": entry["lib_name"], "backup": backed,
+                "pkg_removed": removed_pkg, "manifest_scopes": dropped}

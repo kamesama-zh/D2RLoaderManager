@@ -16,13 +16,13 @@
 // useable with -direct or -mod」，且 d2rloader 官方 toml 的示例注释里就写着
 // `# Example: launch_arguments = "-w -txt"`。社区的标准做法是 **-mod 与 -txt 成对使用** ——
 // 只给 -mod 不给 -txt，模组 mpq 里的 txt 改动不会生效。
-// ⚠️ 早前这里写的是「-txt（由 loader 自行处理）故不放」，那是错的：2026-10-06 实测
+// ⚠ 早前这里写的是「-txt（由 loader 自行处理）故不放」，那是错的：2026-10-06 实测
 // `logs/d2rloader.log` 的 `D2R command line:` 里 -txt 正常出现在实际启动命令中。
 // 真正不放的只有 -mod —— 它由「启动页的模组下拉」写入，不该出现在手填参数里。
 const LAUNCH_PRESETS = [
   { id: "window",    flag: "-w",                label: "窗口化" },
   { id: "txt",       flag: "-txt",              label: "用 txt 文件",
-    hint: "让游戏读 .txt 而不是 .bin（配合 -mod / -direct）。读盘更快、模组里的 txt 改动直接生效。⚠️ 游戏更新后可能要重新提取文件，否则可能崩溃" },
+    hint: "让游戏读 .txt 而不是 .bin（配合 -mod / -direct）。读盘更快、模组里的 txt 改动直接生效。⚠ 游戏更新后可能要重新提取文件，否则可能崩溃" },
   { id: "noSound",   flag: "-ns",               label: "无声音" },
   { id: "resetMaps", flag: "-resetofflinemaps", label: "重置地图" },
   { id: "respec",    flag: "-enablerespec",     label: "重置技能点" },
@@ -51,7 +51,7 @@ const Launch = {
     } catch (e) {
       this._env = { configured: false };
       page.innerHTML = `<div class="empty-state">
-        <div class="icon">⚠️</div>
+        <div class="icon">⚠</div>
         <div class="title">读取启动环境失败</div>
         <div class="desc">${esc2(errText(e))}</div>
         <button class="btn" onclick="Launch.load()">重试</button>
@@ -148,6 +148,13 @@ const Launch = {
           title="${canLaunch ? "以游戏目录为工作目录启动 D2RLoader.exe"
                             : "找不到 D2RLoader.exe，无法启动"}"
           ${canLaunch ? "" : "disabled"}>▶ 启动游戏</button>
+        <!-- ★ 2026-10-11「关闭游戏进程」：紧邻启动按钮。
+             游戏**没在跑时禁用** —— 没有可关的东西就别给人点。
+             二次确认在 closeFlow()里弹，取消则什么都不做。 -->
+        <button class="btn danger" id="btn-close-game"
+          title="${running ? "强制结束游戏进程（未保存的进度会丢失）"
+                          : "游戏当前没有运行，无需关闭"}"
+          ${running ? "" : "disabled"}>■ 关闭游戏</button>
         <button class="btn" id="btn-refresh-launch">刷新</button>
       </div>
       <div class="scroll-area">
@@ -218,6 +225,49 @@ const Launch = {
     this.bind();
     this.renderToml();
     this.syncPresets();
+  },
+
+  /**
+   * 关闭游戏进程（2026-10-11）。
+   *
+   * 流程与「启动」对称：确认 → 执行 → 反馈 → `load()` 刷新状态。
+   * 三处防呆：
+   *   ① 二次确认框把**不可逆**说清楚（未保存进度会丢），取消就什么都不做；
+   *   ② 执行期间按钮禁用，防重复点击（重复杀进程没有意义，只会刷屏）；
+   *   ③ 结束后一定 `load()` —— 状态芯片与按钮可用性都依赖它重新算。
+   */
+  async closeFlow() {
+    const btn = document.getElementById("btn-close-game");
+    if (btn && btn.disabled) return;
+    const env = await API.getLaunch();
+    // 把**具体是哪个进程**摆出来（用户能对上自己眼前的窗口）
+    const which = env && env.game_running ? "D2R.exe"
+                : (env && env.loader_running ? "D2RLoader.exe" : "游戏进程");
+    const okGo = await confirmDialog("确认关闭游戏",
+      `即将<b>强制结束</b> <code>${esc2(which)}</code> 进程。
+       <br><br><b>风险</b>：进程会被直接终止，<b>未保存的进度 / 存档会丢失</b>，
+       且无法撤销。已保存的存档不受影响。
+       <br><br>确定要继续吗？`);
+    if (!okGo) return;                    // 取消 = 什么都不做
+    if (btn) { btn.disabled = true; btn.textContent = "正在关闭…"; }
+    try {
+      const r = await API.closeGame(true);
+      if (r.ok && (r.killed || []).length) {
+        toast(`已关闭 ${r.killed.length} 个进程：`
+              + r.killed.map(k => `${k.name}(${k.pid})`).join("、"), "ok");
+      } else if (r.ok) {
+        toast(r.reason || "游戏本来就没有在运行", "ok");
+      } else {
+        // 失败要把**原因**说出来，不能只说「失败」
+        const why = (r.failed || []).map(f => `${f.name}(${f.pid})：${f.reason}`)
+          .join("；");
+        toast("关闭失败：" + (why || r.reason || "未知原因"), "error");
+      }
+    } catch (e) {
+      toast("关闭游戏失败：" + errText(e), "error");
+    } finally {
+      await this.load();                 // 状态芯片与按钮可用性都靠它刷新
+    }
   },
 
   _statusHtml(env) {
@@ -332,7 +382,7 @@ const Launch = {
     let control;
     if (isBool) {
       // 开关：点击 → 无损写一项（只传 int 下标，无路径进内联属性）
-      // ⚠️ 第二个参数必须是**带引号的字符串字面量**：/api/tab/{id}/update 的
+      // ⚠ 第二个参数必须是**带引号的字符串字面量**：/api/tab/{id}/update 的
       //    value 契约是 str（UpdateReq.value: Optional[str]），传裸 true/false
       //    会被 Pydantic 判 422 string_type，开关全部保存失败（第 7 轮实测）。
       const next = on ? "false" : "true";
@@ -583,6 +633,8 @@ const Launch = {
   bind() {
     document.getElementById("btn-launch")
       ?.addEventListener("click", () => this.launchFlow());
+    document.getElementById("btn-close-game")
+      ?.addEventListener("click", () => this.closeFlow());
     document.getElementById("btn-refresh-launch")
       ?.addEventListener("click", () => this.load());
     document.getElementById("btn-save-args")

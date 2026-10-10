@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>D2RLoader 管理器 · 可用性与响应式审查报告</title>
+<style>
+  :root{
+    --bg:#ffffff; --panel:#f6f8fb; --panel2:#eef2f7; --ink:#1f2430; --ink2:#44506a;
+    --muted:#6b7689; --line:#dde3ec; --accent:#2f6bd6; --accent-bg:#e8f0fe;
+    --red:#c0392b; --red-bg:#fdecea; --amber:#b6791a; --amber-bg:#fdf3e0;
+    --green:#1f8a55; --green-bg:#e8f6ee; --blue:#2f6bd6; --blue-bg:#e8f0fe;
+    --radius:10px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;
+    color:var(--ink);background:var(--bg);line-height:1.6;font-size:14px;padding:0 0 60px}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  header{padding:32px 0 18px;border-bottom:2px solid var(--line)}
+  h1{font-size:24px;font-weight:700;letter-spacing:.3px}
+  .meta{color:var(--muted);font-size:12.5px;margin-top:8px}
+  .lead{margin-top:14px;font-size:14px;color:var(--ink2)}
+  .kpis{display:flex;gap:12px;flex-wrap:wrap;margin:22px 0 6px}
+  .kpi{flex:1;min-width:150px;border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;background:var(--panel)}
+  .kpi .n{font-size:28px;font-weight:800;line-height:1}
+  .kpi .l{font-size:12px;color:var(--muted);margin-top:6px}
+  .kpi.crit .n{color:var(--red)} .kpi.major .n{color:var(--amber)}
+  .kpi.minor .n{color:var(--blue)} .kpi.block .n{color:var(--ink2)}
+  section{margin-top:34px}
+  h2{font-size:18px;font-weight:700;padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:14px}
+  h2 .sub{font-size:12.5px;color:var(--muted);font-weight:400;margin-left:8px}
+  .strengths{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px}
+  .strengths li{list-style:none;padding-left:20px;position:relative;font-size:13px;color:var(--ink2)}
+  .strengths li::before{content:"✓";position:absolute;left:0;color:var(--green);font-weight:700}
+  details{border:1px solid var(--line);border-radius:var(--radius);margin-bottom:10px;background:#fff;overflow:hidden}
+  details.crit{border-left:4px solid var(--red)} details.major{border-left:4px solid var(--amber)}
+  details.minor{border-left:4px solid var(--blue)}
+  summary{padding:12px 14px;cursor:pointer;font-weight:600;font-size:13.5px;display:flex;gap:10px;align-items:baseline}
+  summary .tag{font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;white-space:nowrap}
+  .tag.vis{background:var(--blue-bg);color:var(--blue)} .tag.ux{background:var(--green-bg);color:var(--green)}
+  .tag.resp{background:#f3e8fe;color:#7b3fb0} .tag.eng{background:var(--amber-bg);color:var(--amber)}
+  .tag.crit{background:var(--red-bg);color:var(--red)} .tag.major{background:var(--amber-bg);color:var(--amber)}
+  .tag.minor{background:var(--blue-bg);color:var(--blue)}
+  .body{padding:0 14px 14px}
+  .row{display:grid;grid-template-columns:84px 1fr;gap:8px;margin-top:8px;font-size:13px}
+  .row .k{color:var(--muted);font-weight:600}
+  .row .v{color:var(--ink2)}
+  code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px;font-family:"JetBrains Mono",Consolas,monospace;color:#9a3412}
+  .minor-list{list-style:none;display:grid;gap:8px}
+  .minor-list li{padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:8px;font-size:13px}
+  .minor-list li b{color:var(--ink)} .minor-list .src{color:var(--muted);font-size:11.5px}
+  .roadmap{display:grid;gap:12px}
+  .phase{border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;background:var(--panel)}
+  .phase h3{font-size:14px;margin-bottom:6px}
+  .phase.p0{border-left:4px solid var(--red)} .phase.p1{border-left:4px solid var(--amber)} .phase.p2{border-left:4px solid var(--blue)}
+  .phase ul{margin:6px 0 0 18px;font-size:13px;color:var(--ink2)}
+  footer{margin-top:40px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:16px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>D2RLoader 管理器 · 可用性与响应式审查报告</h1>
+  <div class="meta">项目：<code>F:/AI/wkbud/ConifigStingX/web/static</code>（原生 HTML/CSS/JS，PyWebView 桌面应用）&nbsp;·&nbsp;审查日期：2026-10-08&nbsp;·&nbsp;方法：UI 设计全栈专家团三成员并行审查（frontend-design-architect / ux-ui-designer / frontend-engineer）</div>
+  <p class="lead">结论：<b>鼠标用户的核心路径完成度较高</b>（加载/空/错误三态齐全、危险操作有二次确认、错误信息可读、范围隔离有强制重读保护）。短板集中在 <b>键盘可达性与无障碍（a11y）</b>、<b>编辑器跨页丢内容</b>、<b>窗口缩放健壮性（全仓仅 1 个 900px 断点、工具栏溢出被裁）</b>，以及若干<b>亮色主题对比度</b>与<b>设计 token 不完整</b>问题。无阻断级缺陷。</p>
+</header>
+
+<div class="kpis">
+  <div class="kpi block"><div class="n">0</div><div class="l">阻断</div></div>
+  <div class="kpi crit"><div class="n">14</div><div class="l">严重</div></div>
+  <div class="kpi major"><div class="n">19</div><div class="l">一般</div></div>
+  <div class="kpi minor"><div class="n">11</div><div class="l">建议</div></div>
+</div>
+
+<section>
+  <h2>一、正面亮点（已达标项，合并自三份报告）</h2>
+  <ul class="strengths">
+    <li>双主题架构干净：<code>[data-theme="light"]</code> 只覆盖变量、零新增选择器，无主题切换失配（style.css:1365-1392）</li>
+    <li>CSS 颜色零硬编码（除 2 处逻辑色）：所有 UI chrome 颜色都走变量</li>
+    <li>按钮体系漂移已清理：<code>.btn/.primary/.danger/.sm/.btn-icon</code> 各一份，历史双定义问题已解决</li>
+    <li>主操作焦点突出：6 个页面工具条各至多一个 <code>.btn.primary</code></li>
+    <li>状态可见：每页 loading/empty/error 三态齐全且一致</li>
+    <li>错误信息可读：<code>errText()</code> 覆盖 422 数组错误、<code>humanSize()</code> 避免误导</li>
+    <li>危险操作防护到位：删除/覆盖/还原/切换均有预演清单+二次确认+自动备份</li>
+    <li>颜色非唯一信息载体：状态 chip/badge 均带文字，色弱/读屏可读</li>
+    <li>scope 切换强制重读：<code>switchScope→refreshCurrentPage(true)</code> 防旧列表缺陷</li>
+    <li>事件绑定健壮：动态数据几乎全部 int 下标寻址，路径不进 onclick</li>
+    <li>滚动位置保留：plugins/library/editor 显式保/还原 scrollTop，修复跳顶回归</li>
+    <li>局部刷新而非整页重建：保留滚动容器，避免"开配置吃整页"</li>
+    <li>模板字符串注释已移出反引号（吸取 <code>//</code> 当正文渲染教训）</li>
+    <li>编辑器分隔条 a11y：<code>role="separator" aria-orientation="vertical"</code> + 拖拽解绑兜底</li>
+    <li>工程化诊断：内置 client-log 把无控制台包体异常回传服务端落盘</li>
+  </ul>
+</section>
+
+<section>
+  <h2>二、严重级 <span class="sub">14 条 · 影响主流/无障碍用户的体验或真实功能</span></h2>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span> 开关控件非语义、键盘完全不可操作（ux A1）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v"><code>.switch</code> 为 <code>&lt;div onclick&gt;</code>：plugins.js:188、library.js:261、editor.js:576、launch.js:339；CSS 仅 <code>.switch{cursor:pointer}</code>（style.css:402-433）</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">启用/禁用插件、库勾选、布尔配置、d2rloader.toml 开关全是普通 div，无 <code>role="switch"</code>/<code>aria-checked</code>，不可 Tab 聚焦、不可 Enter/Space 切换</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">键盘与读屏用户无法操作全站最核心的开关动作（占交互大头）</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">改 <code>&lt;button role="switch" aria-checked aria-label="启用/禁用 XX"&gt;</code> 或视觉化 <code>&lt;input type=checkbox&gt;</code>，保留视觉、补语义与键盘事件</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span><span class="tag eng">工程</span> 全局无可见焦点环，键盘聚焦"隐形"（ux A2 / eng 一般-12）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v"><code>outline:none</code> 多处且无 <code>:focus-visible</code>：搜索框 style.css:285、<code>.input-num</code>:527、<code>.input-str</code>:545、<code>.modal-field</code>:717、<code>.scope-picker select</code>:921；按钮/导航只有 <code>:hover</code> 无 <code>:focus</code></span></div>
+      <div class="row"><span class="k">问题</span><span class="v">搜索框设了 <code>outline:none</code> 却无替代焦点样式；所有按钮 Tab 聚焦时无焦点环</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">键盘用户当前位置完全不可知，可用性断崖</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">全局加 <code>:focus-visible{outline:2px solid var(--accent);outline-offset:2px}</code>；搜索框/select 聚焦加边框高亮</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span><span class="tag eng">工程</span> 模态弹窗无 dialog 语义 / 无焦点陷阱 / 无 ESC 关闭（ux A3 / eng 一般-11）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">index.html:209-211（纯 div）、style.css:671-689、app.js showModal:547 / overlay 关闭:583；全局 ESC 只关菜单（app.js:701）</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">无 <code>role="dialog"/aria-modal/aria-labelledby</code>；打开不锁焦点、关闭不归还；Tab 可逃到背景；ESC 不关闭模态</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">读屏用户不被通知弹窗；键盘用户焦点乱跑、无法 ESC 取消</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">加 dialog 语义 + focus trap；ESC 关闭（确认类走取消分支）；关闭后焦点回触发元素</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span> 左栏"已打开"标签不可键盘操作，关闭键仅 hover 显形（ux A4）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">app.js renderTabList:460-476（<code>div.tab-item</code>）；style.css:232-237（<code>.tab-item .close{opacity:0}</code> 仅 hover 显形）</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">标签项 div 非 button，键盘不可聚焦/激活；内部 × 关闭键仅鼠标悬停可见，Tab 到它时仍透明</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">键盘/触屏用户难切换已开标签、且看不到可点关闭键</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">标签项改 <code>&lt;button&gt;</code>（Enter 打开）；关闭键加 <code>:focus-within .close{opacity:1}</code>；保留 Ctrl+W</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span> 编辑器页切走再切回，右侧内容变空白（ux A5）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">app.js switchPage:425→refreshCurrentPage:411（editor 只调 loadTree(false)）；editor.js renderShell:144-173 用 <code>this._rightHtml</code> 但该字段全代码未赋值</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">配置编辑页打开文件后切到别的页再切回，主区被 renderShell 重建成空白（因 _rightHtml 为空）</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">用户只是切个页面，正在看的配置内容消失，造成"内容丢了/没保存？"困惑</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">refreshCurrentPage 在 App.currentTab 存在时对 editor 顺带调 Editor.render 当前 tab；或 Editor.render 写 innerHTML 时同步存 <code>this._rightHtml</code> 供 renderShell 复用</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span> 菜单"保存"在无标签页时静默无反应（ux A6）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">app.js menuAction:707→saveCurrent:797（<code>if(!App.currentTab) return</code> 无提示）；对比"另存为"有 toast</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">顶部"文件→保存"始终可点，但无打开文件时点击无任何反馈（静默 return）</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">违反状态可见原则，用户以为程序卡死</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">无 tab 时禁用该菜单项，或点击后 toast"请先打开配置文件"</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span> "全部启用"缺二次确认，与"全部关闭"/库页 bulk 不一致（ux A7）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">plugins.js enableAll:233-240（无 confirm）；对比 disableAll:244-253（有）、library.js bulk:510-518（两种都有）</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">同页"全部关闭"有确认、"全部启用"没有，库页两者都有，三处不一致</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">操作预期不一致，轻微认知负担</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">统一策略：批量操作统一加确认，文案统一为"全部启用/全部关闭"</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span><span class="tag vis">视觉</span> 浅色主题下状态栏/范围路径次要文字对比度不足（ux A8）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">style.css:24-25 <code>--text-dim:#585b70</code>、<code>--text-muted:#6c7086</code>；用于 #statusbar、.menu-hint、.scope-note、.modal-hint；深色侧栏底 #181825</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">#585b70 在 #181825 上对比度约 2.6:1，低于 WCAG AA 4.5:1</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">状态栏次要信息、范围路径弱视用户难辨认</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">把 --text-dim 调亮（如 #7f849c 级），或对这些文本改用更亮语义色以满足 AA</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag ux">可用性</span> 游戏运行时编辑器仍"可编辑"，缺只读视觉态（ux A9）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">app.js pollGameRunning:827-836（仅状态栏 badge+toast）；editor.js toggleBool:733/commitNum:760 提交后才被后端拒绝</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">状态栏有"● 游戏运行中"，但编辑器开关/输入框仍可点可改，提交失败才报错</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">无效操作仍发生，依赖后端兜底，体验割裂</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">游戏运行时对写控件加 <code>disabled</code>/置灰 + title；或把"修改已禁用"做成更醒目的内联提示</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag vis">视觉</span> 亮色主题主按钮文字对比度不达 WCAG AA（arch S2）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">style.css:329 <code>.btn.primary{color:var(--bg-sidebar)}</code> + light 块 --accent:#3b6fd4 / --bg-sidebar:#e9ecf3</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">亮色下主按钮 = 近白文字压蓝底，对比度 ≈4.1:1，低于正文 4.5:1</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">亮色主题"保存/导入/启动"等主操作文字偏灰、可读性弱（可审计的无障碍失败）</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">引入 <code>--on-accent</code> 按主题区分：暗色 #181825（现用，8.6:1 达标）、light #ffffff（≈4.8:1 通过）；:329 改 <code>color:var(--on-accent)</code></span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag vis">视觉</span><span class="tag eng">工程</span> 未定义变量 <code>--bg-panel</code>，规则卡片 kind 徽标背景失效（arch S1 / eng 一般-13）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">style.css:1618 <code>background:var(--bg-panel)</code>；:root 与 light 块均未定义该变量；引用方 library.js:911</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">该变量仅被引用、从未定义；非 primary/attached 的 .lib-rule-kind 背景解析失败变 transparent。当前因父卡也是 --bg-inset 恰好"看起来正常"，属潜伏死引用缺陷</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">出现第三种 kind 或父卡背景变动时徽标"消失融进"背景</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">:1618 改 <code>var(--bg-inset)</code>，或在 :root 与 light 块补 <code>--bg-panel:var(--bg-inset)</code></span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag resp">响应式</span><span class="tag eng">工程</span> 唯一媒体查询只覆盖编辑页，其余 5 页窄窗无兜底（eng 严重-1）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">style.css:1706-1711（全仓唯一 <code>@media(max-width:900px)</code>，仅 .editor-split）；#content overflow:hidden（:250）</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">窗口拖到 &lt;900 且不在编辑页时，插件/库/版本/快照/启动页工具栏与卡片行在窄内容区横向溢出被裁切；无横向滚动通道（.scroll-area 仅 overflow-y）</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">非编辑页在窗口变窄时按钮/卡片被切、看不见、点不到</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">响应式覆盖全部页面：给 .toolbar 与各行加窄窗换行/溢出兜底（见下条），必要时为非编辑页也加断点</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag resp">响应式</span><span class="tag eng">工程</span> .toolbar 窄内容区不换行、无横向溢出通道，尾部按钮被裁（eng 严重-2）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">style.css:256-264（.toolbar 横排 flex，无 flex-wrap/overflow-x）；各页 shell：plugins.js:35-49、library.js:75-94、versions.js:28-35、snapshots.js:45-51、launch.js:144-152</span></div>
+      <div class="row"><span class="k">问题</span><span class="v">内容区 &lt;~520px 时工具条总宽超容器，右侧按钮（"刷新""打开当前文件夹"）被整体裁掉，无横向滚动</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">窗口拖到 ~500px 以下，工具条尾部按钮不可见/不可点</span></div>
+      <div class="row"><span class="k">建议</span><span class="v"><code>.toolbar{flex-wrap:wrap}</code> 或 <code>@media(max-width:760px){.toolbar{flex-wrap:wrap;row-gap:6px}}</code>；scope-chip max-width:42vw 保留</span></div>
+    </div>
+  </details>
+
+  <details class="crit" open>
+    <summary><span class="tag crit">严重</span><span class="tag eng">工程</span> esc2 不转义单引号，标签点击断裂 / 注入风险（eng 严重-9）</summary>
+    <div class="body">
+      <div class="row"><span class="k">位置</span><span class="v">app.js:373-377（esc2 只转义 &amp; &lt; &gt; "，不转义 ' 与 \）；library.js:282 <code>onclick="Library.setTagFilter('${esc2(t)}')"</code></span></div>
+      <div class="row"><span class="k">问题</span><span class="v">标签名是用户自由输入（library.js:667-695）。含单引号/反斜杠时内联 JS 报 SyntaxError，点击该标签静默失效——正是项目"血泪线"最警惕的脆弱点残留（其余动态值已用 int 下标寻址规避）</span></div>
+      <div class="row"><span class="k">影响</span><span class="v">点击带特殊字符的标签无反应（功能降级），且可被构造标签名干扰内联脚本解析</span></div>
+      <div class="row"><span class="k">建议</span><span class="v">推荐改为按标签下标寻址 <code>Library.setTagFilterByIndex(${i})</code>（与 setStateFilter/setLoadedFilter 一致）；或补转义 ' 与 \；或 data-tag + 事件委托</span></div>
+    </div>
+  </details>
+</section>
+
+<section>
+  <h2>三、一般级 <span class="sub">19 条 · 一致性 / 对比度 / 窄窗细节</span></h2>
+  <ul class="minor-list">
+    <li><b>暗色 --text-muted 辅助文字对比度临界</b>（arch M2 / vis）— <code>#6c7086</code> 对 #1e1e2e ≈3.36:1，低于 AA；11px 灰字偏糊。<span class="src">style.css:24，.plugin-row .meta/.scope-note/.menu-hint 等</span> 改亮一档（#7f849c）或改用 --text-secondary。</li>
+    <li><b>亮色状态色(黄/橙)小字对比度不足</b>（arch M1 / vis）— light 块 --yellow:#b8860b(≈3.25:1)、--orange:#c2701a(≈3.74:1) 低于 4.5:1；warn/补丁/改动类小字发暗。<span class="src">style.css:1380-1382，.chip.warn/.file-row .kind.patch 等</span> 亮色下配更深文字色或改"中性字+彩色徽标"。</li>
+    <li><b>圆角未全走 token</b>（arch M3 / vis）— 散落 2/3/6/10px 游离在 --radius(8/4/12) 外。<span class="src">.menu-drop:124/.pick-preview:882/进度条:765/徽标:1029 等</span> 补 --radius-xs:3px、--radius-pill:999px 或归并三档。</li>
+    <li><b>缺间距 token，密度靠零散 px</b>（arch M4 / vis）— 无 --space-*，间距取 2~26px 不同经验值，与"太挤"反馈相关。<span class="src">全局</span> 建 --space-1..6(4/8/12/16/20/24) 收敛密度。</li>
+    <li><b>图标语言不统一（SVG vs Emoji）</b>（arch M5 / vis）— 导航/主题用 2px 线框 SVG，行内操作 .btn-icon 用 Emoji（Windows 彩色、跨平台不一致），盒子尺寸 14/16/18 不一。<span class="src">index.html:170、plugins.js:194-200、editor.js:644-646、library.js:269-272</span> 操作图标也换线框 SVG 或统一尺寸。</li>
+    <li><b>菜单非标准语义（无 ARIA / 方向键）</b>（ux B3 / ux）— div+button 模拟菜单，无 role=menu/menuitem、aria-expanded，无方向键导航。<span class="src">index.html:54-92、app.js toggleMenu:692</span> 加菜单语义 + 上下方向键。</li>
+    <li><b>快捷键提示覆盖不全</b>（ux B4 / ux）— Ctrl+W 关标签、Ctrl+Z 撤销未在菜单显示 .kbd 提示。<span class="src">index.html:57-86、app.js keydown:673-685</span> 补提示或加"快捷键帮助"入口。</li>
+    <li><b>作用范围(scope)概念学习成本高，缺首次引导</b>（ux B1 / ux）— 普通用户不懂"全局/各模组隔离"，仅靠悬停 title。<span class="src">index.html:115-121</span> 首次进入给轻量引导卡片或 ⓘ 展开说明。</li>
+    <li><b>打开入口分散 / 编辑器页双工具栏</b>（ux B2 / ux）— 打开入口有 3 处；编辑器页两套 toolbar 并排易混。<span class="src">index.html:57/164、editor.js:455/61</span> 明确两套工具栏职责分区或视觉拉开层级。</li>
+    <li><b>主题切换逻辑易混（手动 ☀/🌙 vs 跟随系统）</b>（ux B5 / ux）— 菜单按钮翻转明/暗，"跟随系统"是另一套。<span class="src">index.html:95、plugins.js Settings:666</span> 在"跟随系统"旁注明关系或呈现不同态。</li>
+    <li><b>scope 错误态误判</b>（ux B6 / ux）— 接口偶发失败也显示"未配置游戏目录"并禁用。<span class="src">app.js loadScopes:343-346</span> 区分"真未配置"与"读取失败"，失败保留上次值或提示重试。</li>
+    <li><b>模态长内容依赖手动 scroll 参数</b>（ux B7 / ux）— 忘传 scroll=true 时底部按钮被顶出屏幕。<span class="src">app.js showModal:547</span> 给 .modal-box 默认 max-height+内部滚动+footer 固定，去掉对第三参依赖。</li>
+    <li><b>导入入口命名相近易误选</b>（ux B9 / ux）— "导入插件包/版本包/导入进库"名词重合。<span class="src">index.html:79/168、versions.js:31、library.js:81</span> 用更区分的命名或图标+副标题。</li>
+    <li><b>编辑器 --eside-w 窄窗压主区</b>（eng 一般-5 / resp）— 左栏宽钳制 [200,600] 不随窗口变，901px 窗口拖到 600px 时主区 ≈93px。<span class="src">editor.js:179-216</span> 上限改为 <code>min(SIDE_W_MAX, clientWidth-200-280)</code>，或 &lt;1100px 提前上下堆叠。</li>
+    <li><b>长路径/文件名截断依赖 title 兜底</b>（eng 一般-6 / resp）— .path-cell/.lib-cfgname 用 ellipsis，是否丢信息取决于调用处是否写 title。<span class="src">style.css:1210-1218/1570、versions/snapshots mini-table</span> 所有渲染处务必写 <code>title="${esc2(全路径)}"</code>。</li>
+    <li><b>内容区 overflow 长行无横向滚动</b>（eng 一般-7 / resp）— #content overflow:hidden + .scroll-area 仅 overflow-y，超长 mono 行被裁。<span class="src">style.css:250/338-342</span> 对编辑器 scroll-area/diff-list 加 overflow-x:auto 或窄窗折行，关键值补 title。</li>
+    <li><b>大列表一次性 innerHTML，无虚拟滚动</b>（eng 一般-10 / eng）— 库上千条一次拼全量、搜索每键全量重建无防抖。<span class="src">library.js:230-247、plugins.js:167</span> 搜索加 ~120ms 防抖；&gt;300 条引入虚拟滚动/分块（scrollTop 保留已正确）。</li>
+    <li><b>模态 min-width:360 窄视口溢出</b>（eng 一般-3 / resp）— 视口 &lt;360px 时弹窗宽于视口被裁。<span class="src">style.css:681-689/1263</span> 改 <code>max-width:min(600px,calc(100vw-32px))</code>、min-width 改 <code>min(360px,calc(100vw-32px))</code>。</li>
+    <li><b>模态缺 max-height 默认兜底</b>（eng 一般-4 / resp）— 基础 .modal-box 无 max-height，矮窗下被上下裁。<span class="src">style.css:681-689</span> 基础样式加 <code>max-height:calc(100vh-32px);overflow-y:auto</code>。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>四、建议级 <span class="sub">11 条 · 可纳入下一轮整理</span></h2>
+  <ul class="minor-list">
+    <li><b>重复/拆分 CSS 可合并</b>（arch A1 / vis）— <code>.plugin-row .meta</code>:373 与 :844 重复；<code>.nav-section-label</code>/<code>.sidebar-footer</code> 分段定义。<span class="src">style.css:373/844/202/794/239/803</span> 合并为单条。</li>
+    <li><b>调色盘预览 #fff 硬编码</b>（arch A2 / vis）— 用户样本取白/黄时白字不可读。<span class="src">style.css:883</span> 按样本亮度动态决定文字色。</li>
+    <li><b>字号阶梯过密</b>（arch A3 / vis）— 出现 10/10.5/11/11.5/12/12.5/13/15/26 共 9 档，0.5px 差难辨层级。<span class="src">全局</span> 收敛为 11/12/13/15（密集处允许 10.5 特例）。</li>
+    <li><b>JS 内联样式复刻既有 class</b>（arch A4 / vis）— plugins.js:814-854 多处 <code>style="font-size:11.5px;color:var(--text-secondary)"</code> 复刻 .lib-dim/.dim。<span class="src">plugins.js:814-854</span> 改用既有 class，避免内联散落。</li>
+    <li><b>术语本地化 / 解释</b>（ux C1 / ux）— loader/d2rloader.toml 等首次出现处加括号解释或术语表浮层。<span class="src">全局</span></li>
+    <li><b>状态栏"未保存/游戏运行"信息分散</b>（ux C3 / ux）— #status-modified 与 #game-running 分处两端。<span class="src">index.html:201/528</span> 游戏运行时合并提示减少视线跳跃。</li>
+    <li><b>长操作(建档/切换/还原)弹窗 loading 不可取消</b>（ux C4 / ux）— 锁屏只有关闭于完成，无进度。<span class="src">versions.js:553、snapshots.js:352、import.js:385</span> 给进度百分比或确认可否取消。</li>
+    <li><b>#menubar 极窄窗无收缩</b>（eng 建议-14 / resp）— &lt;~360px 时品牌+4 菜单互相挤压。<span class="src">index.html:51-104</span> 小断点隐藏 .menu-brand 或允许溢出滚动。</li>
+    <li><b>固定 100vh 高度策略</b>（eng 建议-8 / resp）— PyWebView 下 #app 100vh 可能留 1px 空隙。<span class="src">style.css:42/52</span> 改 <code>#app{height:100%}</code> 配合 html,body height:100%。</li>
+    <li><b>标签 × 关闭误触防护</b>（ux C5 / ux）— 关闭已有未保存确认，维持即可。<span class="src">app.js renderTabList:467</span></li>
+    <li><b>库页"导入规则"与"导入进库"同工具栏认知混合</b>（ux C6 / ux）— 查看型与操作型入口分组拉开。<span class="src">library.js:87-89</span></li>
+  </ul>
+</section>
+
+<section>
+  <h2>五、落地方优先级路线图</h2>
+  <div class="roadmap">
+    <div class="phase p0">
+      <h3>P0 · 真实功能 / 无障碍阻断（优先，成本低收益高）</h3>
+      <ul>
+        <li><b>esc2 标签点击断裂</b>（eng 严重-9）— 影响真实功能，且与既定"血泪线"约定相悖，改下标寻址即可修</li>
+        <li><b>开关语义化 + 全局 :focus-visible</b>（ux A1 / A2）→ 键盘/读屏可用性断崖</li>
+        <li><b>模态 dialog 语义 + 焦点陷阱 + ESC 关闭</b>（ux A3）→ 读屏/键盘可用</li>
+        <li><b>--bg-panel 死引用</b>（arch S1）→ 一行修复的潜伏缺陷</li>
+      </ul>
+    </div>
+    <div class="phase p1">
+      <h3>P1 · 主流用户体验与缩放健壮性</h3>
+      <ul>
+        <li>编辑器跨页丢内容（ux A5）→ <code>_rightHtml</code> 赋值或切回重渲染当前 tab</li>
+        <li>窗口缩放：.toolbar 换行 + 其余 5 页窄窗兜底（eng 严重-1/2）→ 覆盖最直观的缩放健壮性诉求</li>
+        <li>亮色主按钮/状态文字对比度（arch S2 / A8 / M1/M2）→ WCAG AA 可审计项</li>
+        <li>游戏运行只读态（ux A9）、静默保存（ux A6）、批量确认一致性（ux A7）</li>
+        <li>标签键盘可达（ux A4）、模态 min-width/max-height 兜底（eng 一般-3/4）</li>
+      </ul>
+    </div>
+    <div class="phase p2">
+      <h3>P2 · 设计语言收敛与迭代项</h3>
+      <ul>
+        <li>设计 token 补全：--on-accent / --bg-panel / 圆角 --radius-xs / 间距 --space-* / 字号阶梯（arch S2/M3/M4/A3）</li>
+        <li>图标统一（SVG 替代 Emoji）、重复 CSS 合并、内联样式收敛（arch M5/A1/A4）</li>
+        <li>范围引导、快捷键提示、菜单 ARIA、术语本地化、长操作进度（ux B1/B3/B4/C1/C4）</li>
+        <li>大列表虚拟滚动/防抖、长路径 title 兜底、100vh 策略（eng 一般-10/6/建议-8）</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer>
+  本报告由 UI 设计全栈专家团（主理人 + frontend-design-architect / ux-ui-designer / frontend-engineer）基于静态代码审查产出，未改动任何文件。所有位置标注为「文件:行号或 class」，便于开发直接定位。对比度数值为按 WCAG 相对亮度公式的近似估算，精确值可用对比度校验工具复核。
+</footer>
+</div>
+</body>
+</html>

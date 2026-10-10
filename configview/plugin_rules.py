@@ -67,6 +67,36 @@ KIND_CONFIG = "config"        # 配置：toml / json，进 config/
 KIND_DOC = "doc"              # 说明：README 等，不搬但要读
 KINDS = (KIND_PRIMARY, KIND_ATTACHED, KIND_CONFIG, KIND_DOC)
 
+# 说明文档的**已知文件名前缀**（A5，2026-10-10）
+#
+# ⚠️ 以前只认 `readme` 一个前缀，于是中文名说明**根本进不了库** —— 实测
+# `自动拾取入库插件.zip` 里的 `使用说明.md` 被判成 unmatched（`readme: null`），
+# 用户在插件库里看不到这个包的中文说明。
+#
+# 下列名字**全部有真实样本出处**（不是猜的）：
+#   readme      ← `实验用插件包\for d2rloader\*\readme.txt`（37 个包）
+#   readme-中文 ← FloatingDamage-1.5.2-esr2-ESR.zip 的 `README-中文.md`（已被前缀覆盖）
+#   使用说明    ← 自动拾取入库插件.zip `使用说明.md`、物品信息扫描导出插件.zip `使用说明.txt`
+#
+# ★ 为什么**不**改成「所有 .md/.txt 都算说明」（看着更通用，实测会错）：
+#   同批样本里 `自动填充腰带auto-belt-refill-main.zip` 带着 `CMakeLists.txt`
+#   （构建脚本），一刀切会把它当成说明；`lvlprest.txt` / `wwctc.txt` 这类
+#   **游戏数据表**也会被误吞（它们是 data 目标，不是文档）。
+#   所以宁可只认清单里的名字，认不出就如实报「未识别」。
+DOC_NAME_PREFIXES = (
+    "readme",       # README.md / readme.txt / README-中文.md
+    "使用说明",      # 使用说明.md / 使用说明.txt
+    "安装说明",
+    "使用手册",
+    "说明",         # 说明.txt / 说明文档.md
+    "读我",
+)
+
+
+def _is_doc_name(low):
+    """文件名（已转小写、含扩展名）是不是一份已知说明文档。"""
+    return any(low.startswith(p) for p in DOC_NAME_PREFIXES)
+
 # 已知的目标子目录（与 `importer.py` 的常量保持一致）
 TARGET_PLUGINS = "plugins"
 TARGET_CONFIG = "config"
@@ -140,7 +170,7 @@ def classify_file(name, is_dir=False):
     low = base.lower()
     ext = os.path.splitext(low)[1]
     stem = normalize_stem(base)
-    if low.startswith("readme"):
+    if _is_doc_name(low):
         return {"kind": KIND_DOC, "ext": ext or ".txt", "stem": stem,
                 "same_stem": False, "shape": "file"}
     if ext == ".dll":

@@ -60,7 +60,18 @@ api.gameproc.which_game_process = lambda *a, **k: ""
 class _PM:
     plugins_dir = PLUG
     config_dir = CONF
+    patches_dir = os.path.join(GAME, "patches")
     root = GAME
+
+    def target_dirs(self):
+        """A1：启用时要传各安装目标的真实目录。
+
+        ⚠️ **直接复用真实实现**，别在治具里另写一份 —— 否则治具会跟实现走偏
+        （实测：2026-10-09 加了 `target_dirs()` 之后，这个假 PM 没有该方法，
+        5 条断言全红，看着像功能坏了，其实是治具缺字段）。
+        """
+        from configview.plugin_manager import PluginManager
+        return PluginManager(self.root).target_dirs()
 
 
 api.state.get_pm = lambda scope=None: _PM()

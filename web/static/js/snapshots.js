@@ -18,7 +18,7 @@ const Snapshots = {
     if (!d) {
       page.innerHTML = `
         <div class="empty-state">
-          <div class="icon">⚠️</div>
+          <div class="icon">⚠</div>
           <div class="title">读取快照失败</div>
           <div class="desc">请确认游戏目录已配置、且程序有权限读写数据目录。</div>
           <button class="btn" onclick="Snapshots.load()">重试</button>
@@ -32,7 +32,7 @@ const Snapshots = {
     if (!this._scopes.length) {
       page.innerHTML = `
         <div class="empty-state">
-          <div class="icon">🗂️</div>
+          <div class="icon">🗂</div>
           <div class="title">未配置游戏目录</div>
           <div class="desc">在设置里填「游戏目录」后，这里可以给全局或任意模组各建快照</div>
           <button class="btn primary" onclick="Settings.open()">打开设置</button>
@@ -253,7 +253,7 @@ const Snapshots = {
     // E6 失效预警
     const vst = plan.version_status;
     const verHtml = `<div class="notice ${vst === "mismatch" ? "warn" : "info"}">
-      <div class="notice-title">${vst === "mismatch" ? "⚠️ 版本预警（E6）" : "版本检查（E6）"}</div>
+      <div class="notice-title">${vst === "mismatch" ? "⚠ 版本预警（E6）" : "版本检查（E6）"}</div>
       <div class="notice-body">${esc2(plan.version_msg || "")}</div>
       ${vst === "undeclared" ? '<div class="notice-hint">未声明版本的模组跳过此项检查 —— 这不代表兼容。</div>' : ""}
     </div>`;
@@ -261,7 +261,7 @@ const Snapshots = {
     // E4 缺失清单
     const absent = plan.absent_now || [];
     const missHtml = (plan.absent_total || 0) ? `<div class="notice warn">
-      <div class="notice-title">⚠️ 快照里有 ${plan.absent_total} 个文件现在不存在（会补回）</div>
+      <div class="notice-title">⚠ 快照里有 ${plan.absent_total} 个文件现在不存在（会补回）</div>
       <div class="notice-body diff-list">${absent.slice(0, 30).map(esc2).join("<br>")}
         ${plan.absent_total > absent.length ? `<br>…还有 ${plan.absent_total - absent.length} 项` : ""}</div>
       <div class="notice-hint">这些多半是当初启用、后来被禁用（去掉 .dll 后缀）或被删掉的插件文件。
@@ -269,7 +269,7 @@ const Snapshots = {
     </div>` : "";
 
     const warnHtml = (plan.warnings || []).length ? `<div class="notice warn">
-      <div class="notice-title">⚠️ 注意</div>
+      <div class="notice-title">⚠ 注意</div>
       <div class="notice-body">${plan.warnings.map(esc2).join("<br>")}</div>
     </div>` : "";
 
@@ -284,7 +284,7 @@ const Snapshots = {
         同时按 A3 成套切换 loader 与其余范围（高级选项）
       </label>
       <div class="modal-hint">
-        ⚠️ 默认<b>不勾选</b>：只还原本范围，<b>不动</b> loader 三件套、不动其他范围。<br>
+        ⚠ 默认<b>不勾选</b>：只还原本范围，<b>不动</b> loader 三件套、不动其他范围。<br>
         勾选后会先成套切换到你选的版本档案（含 loader 与全部范围），
         之后<b>再把本快照内容落回本范围</b>（本范围以快照为准）。
         ${packs.length ? "" : "（当前还没有任何版本档案，此选项不可用）"}
@@ -298,7 +298,7 @@ const Snapshots = {
 
     // E7 游戏运行保护
     const e7Html = plan.game_running ? `<div class="notice warn">
-      <div class="notice-title">⚠️ 检测到 D2R.exe 正在运行（E7）</div>
+      <div class="notice-title">⚠ 检测到 D2R.exe 正在运行（E7）</div>
       <div class="notice-body">为避免写坏正在被游戏读取的文件，还原已被阻止。请先完全退出游戏。</div>
     </div>` : "";
 

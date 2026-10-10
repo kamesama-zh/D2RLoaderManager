@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>D2RLoader 管理器 · 设计系统 Token 草案（终稿）</title>
+<style>
+  :root{--bg:#fff;--panel:#f6f8fb;--line:#dde3ec;--ink:#1f2430;--ink2:#44506a;--muted:#6b7689;
+    --accent:#2f6bd6;--accent-bg:#e8f0fe;--green:#1f8a55;--green-bg:#e8f6ee;--amber:#b6791a;--amber-bg:#fdf3e0;}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;
+    color:var(--ink);background:var(--bg);line-height:1.6;font-size:14px;padding:0 0 50px}
+  .wrap{max-width:1000px;margin:0 auto;padding:0 24px}
+  header{padding:30px 0 16px;border-bottom:2px solid var(--line)}
+  h1{font-size:22px;font-weight:700}
+  .meta{color:var(--muted);font-size:12.5px;margin-top:8px}
+  .lead{margin-top:12px;color:var(--ink2);font-size:13.5px}
+  .tag{font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;background:var(--accent-bg);color:var(--accent)}
+  .tag.g{background:var(--green-bg);color:var(--green)} .tag.a{background:var(--amber-bg);color:var(--amber)}
+  section{margin-top:30px}
+  h2{font-size:17px;font-weight:700;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+  th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+  th{background:var(--panel);font-weight:600}
+  code{background:#eef2f7;padding:1px 5px;border-radius:5px;font-family:"JetBrains Mono",Consolas,monospace;font-size:12px;color:#9a3412}
+  .map{display:grid;gap:8px}
+  .map .item{border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px}
+  .map .item b{color:var(--ink)}
+  .status{border:1px solid var(--line);border-left:4px solid var(--green);border-radius:8px;padding:12px 14px;background:var(--panel);font-size:13px;margin-top:10px}
+  .note{color:var(--muted);font-size:12px;margin-top:6px}
+  footer{margin-top:36px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>D2RLoader 管理器 · 设计系统 Token 草案（终稿）</h1>
+  <div class="meta">衍生交付 · 来源：UI 设计全栈专家团审查（frontend-design-architect 主笔，ux-ui-designer 交叉回检）· 状态：<span class="tag g">终稿 · 含两处精确值收尾</span></div>
+  <p class="lead">本草案是主审查报告「一般/建议」中 6 项设计语言问题的落地蓝本：<b>S1</b>(--bg-panel)、<b>S2</b>(亮色主按钮前景)、<b>A8</b>(次要文字对比度)、<b>M3</b>(圆角)、<b>M4</b>(间距)、<b>A3</b>(字号)、<b>M5</b>(图标)。经 ui-ux 对 B2/A8 回检、并对亮色 `--text-faint`/`--text-muted` 末次精确核算，已闭环分发 ui-engineer 落地。<b>未经任何文件改动。</b></p>
+</header>
+
+<section>
+  <h2>1. 色彩修复（对应 S1 / S2 / A8）</h2>
+  <table>
+    <tr><th>变量</th><th>暗色(:root)</th><th>亮色([data-theme=light])</th><th>说明</th></tr>
+    <tr><td><code>--bg-panel</code></td><td><code>var(--bg-inset)</code></td><td><code>var(--bg-inset)</code></td><td>补缺 S1：原 style.css:1618 引用但未定义，非 primary/attached 的 .lib-rule-kind 背景失效</td></tr>
+    <tr><td><code>--on-accent</code></td><td><code>#181825</code></td><td><code>#ffffff</code></td><td>补缺 S2：主按钮前景。暗色近黑(8.6:1 达标)；亮色白字压 #3b6fd4(≈4.8:1 过 AA)。替换 style.css:329 的 <code>color:var(--bg-sidebar)</code></td></tr>
+    <tr><td><code>--text-dim</code></td><td><code>#7f849c</code>(≈4.75:1)</td><td><code>#6c7086</code>(≈4.3:1, base-only)</td><td>补缺 A8：原 #585b70 在侧栏仅 ~2.63:1(连 3:1 都不达)。暗 #7f849c 过 AA；亮 #6c7086 仅用于 base/浅面，<b>压卡片面掉到 ~3.15:1 不达标</b>，需调暗(候选 #5f6677)并用项目真实浅色 base/card(#f5f6fa/#f0f2f7) 复核</td></tr>
+    <tr><td><code>--text-faint</code></td><td><code>#6c7086</code>(≈3.36:1)</td><td><code>#7c7f93</code>(≈3.5:1, base-only)</td><td>仅限大号/纯装饰文字、对比 ≥3:1；<b>不得</b>用于承载信息的细小字(A8 回检)。亮色 #7c7f93 为最浅 base 大号/装饰(原 #8b90a0≈2.8:1 未达护栏已作废)；压卡片面改 #6c6f85(双表面 ≥3:1)</td></tr>
+  </table>
+  <p class="note"><b>--text-muted 迁移策略</b>：暗色下 --text-muted 与 --text-faint 数值冗余。落地时 grep 用法——小号/承载信息文字迁 <code>--text-dim</code>、大号/纯装饰迁 <code>--text-faint</code>，审计完直接删 <code>--text-muted</code> 变量，<b>不留 deprecated 别名</b>（防盲改名把小号信息文字误带进更低对比的 faint 档，正是 A8 反对的双重弱化）。</p>
+</section>
+
+<section>
+  <h2>2. 圆角（对应 M3，归并散落 6/10/2px）</h2>
+  <table>
+    <tr><th>Token</th><th>值</th><th>映射表面层级</th><th>替换对象</th></tr>
+    <tr><td><code>--radius-lg</code></td><td>12px(现有)</td><td>页面级容器 / 模态</td><td>保持</td></tr>
+    <tr><td><code>--radius</code></td><td>8px(现有)</td><td>控件 / 行卡</td><td>保持</td></tr>
+    <tr><td><code>--radius-sm</code></td><td>4px(现有)</td><td>输入框 / 小控件</td><td>保持</td></tr>
+    <tr><td><code>--radius-xs</code></td><td><b>3px(新增)</b></td><td>徽标 / chip / 代码块</td><td>替换 :996/:1029/:1092 的 3px 散落</td></tr>
+    <tr><td><code>--radius-pill</code></td><td><b>999px(新增)</b></td><td>pill 标签</td><td>替换各处 999px（显式 token）</td></tr>
+  </table>
+  <p class="note">散落未归并项：.menu-drop:124(6px)、.pick-preview:882(6px)、进度条:765/:772(2px)、.lib-rule-prio:1607(10px) → 归入 xs/4/8 三档，圆角层级更清晰。</p>
+</section>
+
+<section>
+  <h2>3. 间距（对应 M4，4px 基线网格；B2 回检修正）</h2>
+  <table>
+    <tr><th>Token</th><th>值</th><th>用途</th></tr>
+    <tr><td><code>--space-1</code></td><td>4px</td><td>紧密内距 / 图标间隙</td></tr>
+    <tr><td><code>--space-2</code></td><td>8px</td><td>列表项纵向 / 控件间距</td></tr>
+    <tr><td><code>--space-3</code></td><td>12px</td><td>卡片内边距</td></tr>
+    <tr><td><code>--space-4</code></td><td>16px</td><td>.scroll-area 内边距统一 / 工具条横向</td></tr>
+    <tr><td><code>--space-5</code></td><td>24px</td><td>区块间距</td></tr>
+    <tr><td><code>--space-6</code></td><td>32px</td><td>页面级留白</td></tr>
+  </table>
+  <p class="note"><b>回检修正(B2)</b>：不引入全局 <code>--density</code> 乘子。B2 根因是编辑器页两套 toolbar 职责重叠(结构/信息架构问题，editor.js:455 vs :61)，主修在结构层(合并/明确两套工具栏职责)；token 仅把工具栏内边距标准化为<b>组件级子标尺</b>，而非全局乘子。替换散落 2/5/6/7/9/10/14/18/20/22/26px。</p>
+</section>
+
+<section>
+  <h2>4. 字号（对应 A3，语义角色 ≤5 档，删 0.5px 相邻档）</h2>
+  <table>
+    <tr><th>角色</th><th>值</th><th>行高</th><th>用途</th></tr>
+    <tr><td>micro</td><td>11px</td><td>1.4</td><td>元信息 / 状态（密集处唯一特例）</td></tr>
+    <tr><td>caption</td><td>12px</td><td>1.5</td><td>辅助说明 / 徽标文字</td></tr>
+    <tr><td>body</td><td>14px</td><td>1.6</td><td>正文 / 列表项（基准）</td></tr>
+    <tr><td>section</td><td>16px</td><td>1.5</td><td>区块标题</td></tr>
+    <tr><td>title</td><td>20px</td><td>1.4</td><td>页面标题</td></tr>
+  </table>
+  <p class="note">删除 10/10.5/11.5/12.5/13/15/26 等相邻 0.5px 档，层级靠"明确档位"而非"堆叠相似值"表达主次。</p>
+</section>
+
+<section>
+  <h2>5. 图标（对应 M5，与 ui-ux 共识）</h2>
+  <div class="map">
+    <div class="item"><b>统一为 2px 线框 SVG</b>：行内操作 .btn-icon 当前用 Emoji（Windows 彩色、跨平台不一致），改为与导航/主题一致的 2px stroke、viewBox 0 0 24 24。</div>
+    <div class="item"><b>固定 16px 图标盒</b>：消除 14/16/18 尺寸不一的特例（导航 18 可保留为层级例外，但操作图标统一 16）。</div>
+    <div class="item"><b>高风险操作保留文字标签</b>（ui-ux 关键共识）：删除 / 挪库 / 覆盖等破坏性操作不纯图标化，图标旁保留文字，避免纯图标误读。</div>
+  </div>
+</section>
+
+<section>
+  <h2>6. 交叉回检结论 & 落地方向</h2>
+  <div class="map">
+    <div class="item"><b>S1</b> --bg-panel → 已交 <span class="tag">ui-engineer 收口</span>（纯 CSS 低风险）</div>
+    <div class="item"><b>S2 / A8</b> --on-accent / --text-dim / --text-faint → 已交 <span class="tag">ui-engineer 收口</span>（含亮色 #7c7f93 终值、base-only 护栏）</div>
+    <div class="item"><b>M3 / M4 / M5 / A3</b> → <span class="tag g">ui-ux 回检通过</span>：圆角=嵌套层级线索、间距 4px 网格、高风险操作图标旁保留文字、字号绑角色，均认可</div>
+    <div class="item"><b>B2</b> → 回检修正：不用全局 --density，主修在编辑器双 toolbar 结构层，token 仅标准化工具栏内边距（组件级子标尺）</div>
+    <div class="item"><b>--text-muted 迁移</b>：暗色下与 --text-faint 数值冗余。落地时 grep 用法，小号/承载信息迁 --text-dim、大号/纯装饰迁 --text-faint，审计完直接删变量，不留 deprecated 别名（防盲改名把小号信息文字误带进更低对比的 faint 档）</div>
+    <div class="item"><b>回检定稿结论</b>：① B2 不靠全局乘子，token 只标准化工具栏内边距；② A8 暗色 --text-dim #7f849c(≈4.75:1)、亮色 #6c7086(≈4.3:1, base-only)，新增 --text-faint 暗 #6c7086/亮 #7c7f93(均 ≥3:1, base-only)；③ M3/M4/M5/A3 全部认可。<b>不影响主报告 0 阻断 / 14 严重判定</b>。遗留：M1 亮色黄/橙状态字(#b8860b/#c2701a ≈3.25/3.74:1)建议下轮深一档。</div>
+  </div>
+  <div class="status">本草案已交 <b>ui-ux 回检 + 末次精确核算定稿</b>，不新增严重项；主审查报告严重度统计（阻断 0 / 严重 14 / 一般 19 / 建议 11）保持不变。S1/S2/A8 代码级缺陷由 architect 同步 ui-engineer 收口，设计层 token 落地按本终稿执行。</div>
+</section>
+
+<footer>衍生交付物，仅作落地蓝本，未改动任何文件。最终以本终稿版为准。</footer>
+</div>
+</body>
+</html>

@@ -131,7 +131,7 @@ const Versions = {
           <tbody>${rows}</tbody>
         </table>
         ${bad.length ? `<div class="card-note">
-          ⚠️ 这些模组的插件 API 与实际 loader 版本不匹配，仍可能被拒绝加载
+          ⚠ 这些模组的插件 API 与实际 loader 版本不匹配，仍可能被拒绝加载
           （日志里会有 <code>plugin refused</code>）。切换版本时建议连插件一起成套切换。
         </div>` : ""}
       </div>`;
@@ -476,7 +476,7 @@ const Versions = {
     const dl = plan.dangling || {};
     const dkeys = Object.keys(dl);
     const danglingHtml = dkeys.length ? `<div class="notice warn">
-      <div class="notice-title">⚠️ 切换后会有失效引用（A12）</div>
+      <div class="notice-title">⚠ 切换后会有失效引用（A12）</div>
       <div class="notice-body">${dkeys.map(k => {
         const x = dl[k];
         if (x.error) return `• ${esc2(k)}：检查失败（${esc2(x.error)}）`;
@@ -506,7 +506,7 @@ const Versions = {
             ② 替换三件套（D2RLoader.exe / D2RCore.dll / d2rloader.mpq）与各范围的配置层（含插件）；<br>
             ③ 切换前会把将被覆盖的文件归档到 <code>backups\\</code>。
           </div>
-          ${plan.game_running ? `<div class="notice-title warn">⚠️ 检测到游戏正在运行，切换会被阻止，请先退出游戏</div>` : ""}
+          ${plan.game_running ? `<div class="notice-title warn">⚠ 检测到游戏正在运行，切换会被阻止，请先退出游戏</div>` : ""}
         </div>
         <div class="diff-total">
           合计：补回 ${lt.added || 0} · 覆盖 ${lt.changed || 0} · 移除 ${lt.removed || 0}
@@ -530,7 +530,7 @@ const Versions = {
             只换三件套，不换插件（高级选项）
           </label>
           <div class="modal-hint">
-            ⚠️ 默认<b>不勾选</b>：插件与 loader 版本强耦合（API 分代际），只换 exe 会出现
+            ⚠ 默认<b>不勾选</b>：插件与 loader 版本强耦合（API 分代际），只换 exe 会出现
             「dll 是旧版、loader 是新版」的错配，导致插件被拒绝加载。只在明确知道插件跨版本兼容时才勾。
           </div>
         </div>`}

@@ -57,19 +57,19 @@ const Editor = {
     const main = document.getElementById("editor-main");
     if (!main) { this.renderShell(); }
     const host = document.getElementById("editor-main") || main;
-    host.innerHTML = `
-      <div class="toolbar">
+    const rightHtml = `
+      <div class="toolbar toolbar-editor" title="当前配置的操作：搜索 / 撤销 / 保存 / 另存为">
         <div class="search-box">
-          <span>🔍</span>
+          ${icon("search")}
           <input type="text" id="editor-search" placeholder="搜索选项/注释/值..." value="${this.esc(this.searchFilter)}">
         </div>
         <button class="btn" onclick="undoCurrent()">↶ 撤销</button>
-        <button class="btn primary" onclick="saveCurrent()">💾 保存</button>
-        <button class="btn" onclick="saveAsCurrent()" title="另存为 (Ctrl+Shift+S)">📄 另存为</button>
+        <button class="btn primary" onclick="saveCurrent()">${icon("save")} 保存</button>
+        <button class="btn" onclick="saveAsCurrent()" title="另存为 (Ctrl+Shift+S)">${icon("file")} 另存为</button>
         <div class="spacer"></div>
         <button class="btn" id="btn-refresh-file" title="放弃界面上的改动，重新从磁盘读取">↻ 重新载入</button>
-        <button class="btn" id="btn-translate-all">🌐 翻译全部</button>
-        <button class="btn" id="btn-writeback-all">📝 写回全部</button>
+        <button class="btn" id="btn-translate-all">${icon("globe")} 翻译全部</button>
+        <button class="btn" id="btn-writeback-all">${icon("note")} 写回全部</button>
       </div>
       ${this.isJson ? `<div class="notice info">
         <div class="notice-title">JSON 配置（${esc2(tabData.name || "")}）</div>
@@ -81,6 +81,12 @@ const Editor = {
       </div>` : ""}
       <div class="scroll-area" id="editor-scroll"></div>
     `;
+    // ★ ux A5（2026-10-10）：把右侧 HTML **存下来**。
+    //   `renderShell()` 重建骨架时会用它填回 `#editor-main`；以前这里
+    //   直接写进 DOM 却不存，于是「切到别的页再切回来」右侧变空白
+    //   （当时用户会以为正在编的内容丢了）。
+    this._rightHtml = rightHtml;
+    host.innerHTML = rightHtml;
 
     // ★ B7（2026-10-07）：编辑区内容只写进**右侧**容器，左侧文件列表由
     //   `renderShell()` 常驻。切配置时列表不动 —— 这样"打开一个配置"
@@ -95,6 +101,7 @@ const Editor = {
     // H6g：段名按需翻译。**不 await** —— 首屏先按原名画出来（`renderGroups`
     // 已经跑完了），译文回来后它自己 `rerender()`。await 就会让用户干等引擎。
     this.translateSectionsOnDemand(tabData.tab_id);
+    this.applyReadonlyState();   // 直接 render 的路径也要套只读态
   },
 
   /** 配置编辑页的空态：直接列出当前范围内的可编辑文件（G3），
@@ -102,7 +109,7 @@ const Editor = {
   async loadTree(force) {
     const page = document.getElementById("page-editor");
     if (!page) return;
-    // ⚠️ B7（2026-10-07）：这里**不再因为「已经打开过配置」就 return**。
+    // ⚠ B7（2026-10-07）：这里**不再因为「已经打开过配置」就 return**。
     //   旧代码第 82 行 `if (App.currentTab && this.currentData && ...) return;`
     //   的本意是「别打断正在编辑的内容」，但实际效果是**打开一个配置后
     //   文件列表就再也回不来了**（用户 2026-10-07 反馈的现象）。
@@ -136,6 +143,8 @@ const Editor = {
     // H1：文件清单存进模块属性，内联事件只传下标（路径绝不进 onclick）
     this._tree = d.files || [];
     this._scopeLabel = sc.label || "-";
+    // ★ P1：范围 chip 会截断，光有 label 看不全 —— 存一份完整路径给 title 用
+    this._scopePath = sc.path || "";
     this.renderShell();
   },
 
@@ -157,19 +166,66 @@ const Editor = {
       ${this.toolbarHtml()}
       <div class="editor-split">
         <div class="editor-side" id="editor-side" style="--eside-w:${sideW}px">
-          <div class="file-list-title">${esc2(this._scopeLabel || "-")} 下共
-            ${(this._tree || []).length} 个可编辑文件</div>
-          ${this.fileSearchHtml()}
-          <div class="scroll-area" id="editor-file-list">${this.treeRowsHtml()}</div>
+          ${this.sidePluginsHtml()}
+          <div class="side-sep"></div>
+          ${this.sideFilesHtml()}
+          <div id="side-unc"></div>
         </div>
         <div class="editor-resizer" id="editor-resizer" role="separator"
              aria-orientation="vertical" title="拖动调整文件列表宽度"></div>
         <div class="editor-main" id="editor-main">${this._rightHtml || ""}</div>
       </div>`;
     this.bindFileSearch();
+    // ★ 需求 4：左栏并入插件段与未归类段（配置编辑侧边栏 + 插件管理侧边栏合并）
+    this.loadSidePlugins();
+    this.loadSideUnclassified();
     this.bindResizer();
     const box = document.getElementById("editor-file-list");
     if (box) box.scrollTop = prevTop;   // H4：还原滚动位置
+
+    // ★ ux A5（2026-10-10）：骨架重建完，把**正在看的那份配置**画回右侧。
+    //   光有 `_rightHtml` 只是空壳（里面的选项组是 `renderGroups()` 后来
+    //   填进 DOM 的，不在那段字符串里），所以还得再走一次 `render()`。
+    //   ⚠ 有 `currentData` 才做；`_restoring` 防止 render→renderShell→render
+    //   互相调用绕不出来。
+    if (this.currentData && this._restoring !== true) {
+      this._restoring = true;
+      try {
+        this.render(this.currentData);
+      } finally {
+        this._restoring = false;
+      }
+    }
+    this.applyReadonlyState();   // 游戏在跑时：提示条 + 选项置灰
+  },
+
+  /**
+   * 游戏运行中的**只读视觉态**（2026-10-10，UI 报告 P0）。
+   *
+   * 后端本来就会拦「游戏在跑时的写操作」（E7），但界面以前**看起来照样能改**，
+   * 用户改完存下去才被拒 —— 挫败感很强。状态可见原则：只读要是看得见的。
+   * 这里做两件事：顶部挂一条提示条 + 把选项控件置灰（不动保存按钮，
+   * 让后端那道拦截继续兜底，两层防护各司其职）。
+   */
+  applyReadonlyState() {
+    const page = document.getElementById("page-editor");
+    if (!page) return;
+    const ro = !!(window.App && App.gameRunning);
+    page.classList.toggle("readonly-in-game", ro);
+    let bar = document.getElementById("editor-readonly-bar");
+    if (ro && !bar) {
+      bar = document.createElement("div");
+      bar.id = "editor-readonly-bar";
+      bar.className = "readonly-bar";
+      bar.textContent = "游戏运行中：配置暂时只读。等游戏退出后再改，避免写坏正在使用的文件。";
+      page.insertBefore(bar, page.firstChild);
+    } else if (!ro && bar) {
+      bar.remove();
+    }
+    // 只置灰**选项区**的控件，搜索框与工具按钮不受影响（禁掉搜索很难受）
+    page.querySelectorAll("#editor-scroll input, #editor-scroll select, "
+      + "#editor-scroll textarea")
+      .forEach((el) => { el.disabled = ro; });
   },
 
   // ---- A（2026-10-08）：左侧栏可拖宽 + 本地记忆 ----
@@ -179,13 +235,27 @@ const Editor = {
   SIDE_W_KEY: "d2rl.editorSideWidth",
   SIDE_W_MIN: 200,
   SIDE_W_MAX: 600,
+  /** 主区最少要留这么宽（窄窗下侧栏不能再抢地了）。
+   *  ★ 2026-10-10（UI 报告 P1「--eside-w 窄窗压主区」）：以前上限死守 600px，
+   *    901px 宽的窗口上侧栏占 600 → 主区只剩约 93px，编辑区被挤成一条缝。 */
+  SIDE_W_MAIN_MIN: 320,
 
-  /** 读回记忆宽度：非法/缺失 → 默认 300，并**钳制**到 [MIN, MAX]。 */
+  /** 侧栏宽度上限 = min(600, 视口宽 − 主区下限 − 拖拽条与边距)。
+   *  窗口窄时自动收窄，**不必**用户手动去拖。 */
+  sideWidthCap() {
+    const w = window.innerWidth
+      || (document.documentElement && document.documentElement.clientWidth)
+      || this.SIDE_W_MAX;
+    const cap = w - this.SIDE_W_MAIN_MIN - 40;
+    return Math.max(this.SIDE_W_MIN, Math.min(this.SIDE_W_MAX, cap));
+  },
+
+  /** 读回记忆宽度：非法/缺失 → 默认 300，并**钳制**到 [MIN, 当前上限]。 */
   readSideWidth() {
     let v = 0;
     try { v = parseInt(localStorage.getItem(this.SIDE_W_KEY), 10); } catch (e) {}
     if (!v) v = 300;
-    return Math.max(this.SIDE_W_MIN, Math.min(this.SIDE_W_MAX, v));
+    return Math.max(this.SIDE_W_MIN, Math.min(this.sideWidthCap(), v));
   },
 
   /** 记到本地（下一句就重开也保得住）。 */
@@ -208,8 +278,9 @@ const Editor = {
     const rz = document.getElementById("editor-resizer");
     const side = document.getElementById("editor-side");
     if (!rz || !side) return;
+    // 拖拽上限跟窗口走（窄窗下别把主区挤没了）—— 见 sideWidthCap()
     const clamp = (w) => Math.max(this.SIDE_W_MIN,
-                                  Math.min(this.SIDE_W_MAX, w));
+                                  Math.min(this.sideWidthCap(), w));
     const onMove = (ev) => {
       const w = ev.clientX - side.getBoundingClientRect().left;
       side.style.setProperty("--eside-w", clamp(w) + "px");
@@ -242,21 +313,21 @@ const Editor = {
    * **输入即过滤**。搜索无结果时显示「没有匹配的文件」而不是空白 ——
    * 空白看起来像页面坏了。
    *
-   * ⚠️ 这段说明写在模板字符串**外面**：反引号里的 `//` 只是普通字符，
+   * ⚠ 这段说明写在模板字符串**外面**：反引号里的 `//` 只是普通字符，
    * 会被整段当正文渲染到页面上（本项目已犯过两次，用户两次截图反馈）。
    */
   fileSearchHtml() {
     return `
       <div class="file-search-row">
         <div class="search-box file-search">
-          <span>🔍</span>
+          ${icon("search")}
           <input type="text" id="editor-file-search" autocomplete="off"
                  placeholder="搜索配置文件..."
                  value="${esc2(this.fileFilter)}">
         </div>
         <button class="btn sm" id="btn-translate-names"
                 title="把当前列表里还没翻译的配置名翻成中文（只翻点得着的、缓存里没有的那些）"
-                onclick="Editor.translateNames()">🌐 翻译文件名</button>
+                onclick="Editor.translateNames()">${icon("globe")} 翻译文件名</button>
       </div>`;
   },
 
@@ -274,7 +345,7 @@ const Editor = {
 
   /** 配置文件名的**翻译输入**：去扩展名（`os.path.splitext(name)[0]`）。
    *
-   *  ⚠️ 必须与后端 `_cached_name_tr` 的输入**逐字符一致** ——
+   *  ⚠ 必须与后端 `_cached_name_tr` 的输入**逐字符一致** ——
    *    `name_tr` 读缓存用的就是这个去扩展名的名字。带扩展名去翻，
    *    写进缓存的键和读的键就是两个，界面上还是英文名，
    *    看着像"点了没反应"。这是同一个坑，别在两边各写一种算法。
@@ -334,7 +405,7 @@ const Editor = {
     } catch (e) {
       toast("翻译引擎未配置或不可达", "error");
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "🌐 翻译文件名"; }
+      if (btn) { btn.disabled = false; btn.innerHTML = `${icon("globe")} 翻译文件名`; }
     }
   },
 
@@ -453,20 +524,215 @@ const Editor = {
   },
 
   toolbarHtml() {
-    // ⚠️ 顺序必须与插件管理 / 插件库两页**一致**（2026-10-07 统一三页工具条）：
+    // ⚠ 顺序必须与插件管理 / 插件库两页**一致**（2026-10-07 统一三页工具条）：
     //   [搜索] → 主操作(primary) → 全部启用 → 全部关闭 → 打开当前文件夹
     //   → 刷新 → [各页次要] → spacer → 范围 chip
     // 本页没有批量按钮与搜索框（搜索在左侧文件列表上方），所以是
     //   主操作 → 打开当前文件夹 → 刷新 → spacer → 范围 chip
     // ★ 范围 chip 原在**最左边**，另两页在**最右边** —— 位置统一到右边。
     return `
-      <div class="toolbar">
+      <div class="toolbar" title="左栏同时管插件与配置文件，这里是页面级操作">
+        <!-- ★ 需求 4：左栏已并入**插件**，所以插件的批量操作也搬到这一页 ——
+             一处办完，不用为了「全启用」再切回插件管理页。复用 Plugins 的实现，
+             不另写一套。 -->
+        <button class="btn" onclick="Plugins.addFlow()"
+                title="添加插件到当前范围">＋ 插件</button>
+        <button class="btn" onclick="Plugins.enableAll()">全启用</button>
+        <button class="btn" onclick="Plugins.disableAll()">全关闭</button>
+        <div class="side-sep-v"></div>
         <button class="btn primary" onclick="openFileViaPicker()">打开其它文件…</button>
         <button class="btn" id="btn-open-folder-config" onclick="Editor.openFolder()">打开当前文件夹</button>
         <button class="btn" onclick="Editor.loadTree(true)">刷新</button>
         <div class="spacer"></div>
-        <span class="scope-chip">范围：${esc2(this._scopeLabel || "-")}</span>
+        <span class="scope-chip" title="${esc2(this._scopePath || this._scopeLabel || "-")}"
+          >范围：${esc2(this._scopeLabel || "-")}</span>
       </div>`;
+  },
+
+  /**
+   * 左栏「插件」段（需求 4）。
+   *
+   * 与插件管理页**同一个接口**（`API.getPlugins(scopeQuery())`）——
+   * 不另造数据源，所以两页看到的启停状态永远一致，不存在「这边关了那边还亮」。
+   * 加载失败只在本段显示错误，不影响下面的文件列表。
+   */
+  sidePluginsHtml() {
+    return `<div class="side-block side-plugins">
+      <div class="side-title">插件<span class="side-count" id="side-plug-n"></span></div>
+      <div class="side-list" id="side-plug-list">
+        <div class="side-loading">读取中…</div>
+      </div>
+    </div>`;
+  },
+
+  /** 插件段内容。行内一律用**下标寻址**（血泪线①：名字可能带引号/反斜杠）。 */
+  renderSidePlugins(plugins) {
+    this._plugRows = plugins || [];
+    const host = document.getElementById("side-plug-list");
+    const cnt = document.getElementById("side-plug-n");
+    if (!host) return;
+    if (cnt) cnt.textContent = this._plugRows.length ? String(this._plugRows.length) : "";
+    if (!this._plugRows.length) {
+      host.innerHTML = `<div class="side-empty">该范围没有插件</div>`;
+      return;
+    }
+    host.innerHTML = this._plugRows.map((p, i) => `
+      <div class="side-item side-plug${p.enabled ? " on" : ""}"
+           title="${esc2(p.path || p.name || "")}">
+        <span class="switch ${p.enabled ? "on" : ""}" role="switch"
+              tabindex="0" aria-checked="${p.enabled ? "true" : "false"}"
+              title="${p.enabled ? "点击禁用" : "点击启用"}"
+              onclick="Editor.sideTogglePlugin(${i})"
+              onkeydown="if(event.key===' '||event.key==='Enter')Editor.sideTogglePlugin(${i})"
+              ><span class="knob"></span></span>
+        <span class="side-name" title="${esc2(p.path || p.name || "")}"
+              onclick="Editor.sideOpenPlugin(${i})">${esc2(
+          p.display_name || p.name)}</span>
+      </div>`).join("");
+  },
+
+  /** 左栏「可编辑配置文件」段（就是原来的文件列表，收拢成一段）。 */
+  sideFilesHtml() {
+    return `<div class="side-block side-files">
+      <div class="file-list-title">${esc2(this._scopeLabel || "-")} 下共
+        ${(this._tree || []).length} 个可编辑文件</div>
+      ${this.fileSearchHtml()}
+      <div class="scroll-area" id="editor-file-list">${this.treeRowsHtml()}</div>
+    </div>`;
+  },
+
+  /**
+   * 「未归类」段：对**未能自动识别关联关系**的文件，按类型小分类归集，
+   * 并允许人工分配到某个插件（需求 4 后半句）。
+   *
+   * 数据来自 `GET /api/library/unclassified`（按来源包 → 类型分组）。
+   * 行内仍走**下标寻址**：文件名与来源路径都可能带引号/反斜杠。
+   */
+  async loadSideUnclassified() {
+    const host = document.getElementById("side-unc");
+    if (!host) return;
+    try {
+      const r = await API.getUnclassified();
+      this._uncData = r.groups || [];
+    } catch (e) {
+      this._uncData = [];
+      host.innerHTML = `<div class="side-block side-unc">
+        <div class="side-title">未归类</div>
+        <div class="side-empty">读取失败：${esc2(errText(e))}</div></div>`;
+      return;
+    }
+    this.renderSideUnclassified();
+  },
+
+  renderSideUnclassified() {
+    const host = document.getElementById("side-unc");
+    if (!host) return;
+    const gs = this._uncData || [];
+    if (!gs.length) { host.innerHTML = ""; return; }
+    // 分配目标 = 插件（用左栏已加载的插件列表；没加载出来时退化成全部库条目）
+    const targets = (this._plugRows || []).map(p => p.display_name || p.name);
+    const flat = [];
+    const itemHtml = (g, it) => {
+      const i = flat.length;
+      flat.push({source: g.source, name: it.name});
+      return `<span class="unc-item">
+        <span class="unc-name" title="${esc2(it.name)}">${esc2(it.name)}</span>
+        <select class="input-str unc-sel"
+          onchange="Editor.sideAssignUnc(${i}, this)">
+          <option value="">分配给…</option>
+          ${targets.map(t => `<option value="${esc2(t)}">${esc2(t)}</option>`).join("")}
+        </select>
+      </span>`;
+    };
+    this._uncFlat = flat;
+    host.innerHTML = `
+      <div class="side-block side-unc">
+        <div class="side-title">未归类<span class="side-count">${
+          gs.reduce((n, g) => n + g.total, 0)}</span></div>
+        <div class="side-hint">没能自动识别归属，可手动分配到插件</div>
+        ${gs.map(g => `
+          <div class="unc-src" title="${esc2(g.source)}">${esc2(
+            g.source)}</div>
+          ${g.groups.map(grp => `
+            <div class="unc-kind">
+              <span class="unc-kind-label">${esc2(grp.kind_label)}</span>
+              ${grp.items.map(it => itemHtml(g, it)).join("")}
+            </div>`).join("")}
+        `).join("")}
+      </div>`;
+  },
+
+  _uncAt(i) { return (this._uncFlat || [])[i] || null; },
+
+  /** 人工分配：失败必须如实说，并把下拉选回空值（别留「看着生效了」的假象）。 */
+  async sideAssignUnc(i, selEl) {
+    const it = this._uncAt(i);
+    if (!it || !selEl.value) return;
+    const target = selEl.value;
+    selEl.disabled = true;
+    try {
+      await API.assignUnclassified(it.source, it.name, target);
+      toast(`已把 ${it.name} 分配给 ${target}`, "ok");
+      await this.loadSideUnclassified();
+    } catch (e) {
+      toast("分配失败：" + errText(e), "error");
+      selEl.value = "";
+      selEl.disabled = false;
+    }
+  },
+
+  /** 左栏插件开关：与插件管理页走**同一个** API，状态天然同步。 */
+  async sideTogglePlugin(i) {
+    const p = (this._plugRows || [])[i];
+    if (!p) return;
+    try {
+      const r = await API.togglePlugin(p.name);
+      const now = !!(r && r.result && r.result.enabled !== undefined
+        ? r.result.enabled : !p.enabled);
+      await this.loadSidePlugins();
+      toast(`${p.display_name || p.name}：${now ? "已启用" : "已关闭"}`, "ok");
+    } catch (e) {
+      toast("操作失败：" + errText(e), "error");
+    }
+  },
+
+  /** 点插件名 = 右栏显示它的信息（配置文件用「打开」按钮）。 */
+  sideOpenPlugin(i) {
+    const p = (this._plugRows || [])[i];
+    if (!p) return;
+    const box = document.getElementById("editor-main");
+    if (!box) return;
+    box.innerHTML = `<div class="side-detail">
+      <div class="side-detail-title">${esc2(p.display_name || p.name)}</div>
+      <div class="side-detail-row"><span>文件</span><code>${esc2(p.name)}</code></div>
+      <div class="side-detail-row"><span>状态</span><span>${
+        p.enabled ? "已启用" : "已关闭"}</span></div>
+      ${p.version ? `<div class="side-detail-row"><span>版本</span><span>${
+        esc2(p.version)}</span></div>` : ""}
+      <div class="side-detail-actions">
+        <button class="btn sm" onclick="Editor.sideTogglePlugin(${i})">${
+          p.enabled ? "关闭" : "启用"}</button>
+        ${p.config_name ? `<button class="btn sm primary"
+          title="打开它的配置文件">打开配置</button>` : ""}
+      </div>
+      <div class="side-detail-hint">配置文件的编辑在下面「可编辑文件」段里点。</div>
+    </div>`;
+  },
+
+  async loadSidePlugins() {
+    const host = document.getElementById("side-plug-list");
+    if (!host) return;
+    try {
+      const d = await API.getPlugins(scopeQuery());
+      const list = (d && (d.plugins || d.entries)) || [];
+      this.renderSidePlugins(list);
+      // 插件就位后再渲染未归类 —— 分配下拉要用插件名做选项
+      if ((this._uncData || []).length) this.renderSideUnclassified();
+    } catch (e) {
+      this._plugRows = [];
+      host.innerHTML = `<div class="side-empty">插件读取失败：${
+        esc2(errText(e))}</div>`;
+    }
   },
 
   treeRowsHtml() {
@@ -601,7 +867,33 @@ const Editor = {
           return !isNaN(n) && n >= 0 && n <= 1;
         });
       const color = isColor ? this.itemsToColor(e.items) : null;
-      controls = `<div class="array-inputs">
+      // ★ 2026-10-11（需求 5）：「标签类」数组（成一串短文本的，如
+      //   pickup_categories = ["runes","gems",…]）原来是一排 62px 的小输入框，
+      //   项一多就挤成一团、点不准也看不清。改成**已选项 chip + 添加框**：
+      //   可点击删除、可回显、可再加 —— 每个标签都有独立的操作区。
+      const isTags = !isColor && e.items.length > 0 && e.items.every(v => {
+        const t = String(v == null ? "" : v).trim();
+        return t.length > 0 && t.length <= 24 && !/^[-+]?\d*\.?\d+$/.test(t);
+      });
+      if (isTags) {
+        controls = `<div class="tag-editor" data-idx="${e.idx}">
+          <div class="tag-list">
+            ${e.items.map((v, i) => `<span class="tag-chip" title="点铅笔改名">
+              <span class="tag-txt">${this.esc(v)}</span>
+              <button class="tag-btn" title="改名"
+                onclick="Editor.tagEdit(${e.idx}, ${i}, this)">${icon("pencil")}</button>
+              <button class="tag-btn tag-del" title="删除这一项"
+                onclick="Editor.tagRemove(${e.idx}, ${i})">${icon("close")}</button>
+            </span>`).join("")}
+          </div>
+          <div class="tag-add">
+            <input type="text" class="input-str" placeholder="输入后点「添加」"
+              onkeydown="if(event.key==='Enter')Editor.tagAdd(${e.idx}, this)">
+            <button class="btn sm" title="添加到列表"
+              onclick="Editor.tagAdd(${e.idx}, this)">添加</button>
+          </div>
+        </div>`;
+      } else controls = `<div class="array-inputs">
         ${e.items.map((v, i) => `<input type="text" class="input-num" value="${this.esc(v)}"
           oninput="Editor.arrayInput(this, ${e.idx}, ${i})"
           onblur="Editor.commitArray(${e.idx})"
@@ -641,9 +933,9 @@ const Editor = {
            <span class="json-ro" title="JSON 只支持改值；增删键请直接编辑文件">只读键名</span>
          </div>`
       : `<div class="entry-actions">
-          <button class="btn-icon" onclick="Editor.writeback(${e.idx})" title="写回选项名翻译">📝</button>
-          <button class="btn-icon" onclick="Editor.editEntry(${e.idx})" title="编辑">✏</button>
-          <button class="btn-icon" onclick="Editor.deleteEntry(${e.idx})" title="删除">🗑</button>
+          <button class="btn-icon" onclick="Editor.writeback(${e.idx})" title="写回选项名翻译">${icon("note")}</button>
+          <button class="btn-icon" onclick="Editor.editEntry(${e.idx})" title="编辑">${icon("pencil")}</button>
+          <button class="btn-icon" onclick="Editor.deleteEntry(${e.idx})" title="删除">${icon("trash")}</button>
         </div>`;
 
     return `<div class="${cardClass}${changed ? " changed" : ""}" data-idx="${e.idx}">
@@ -800,6 +1092,80 @@ const Editor = {
     if (swatch && e.items.length >= 3) swatch.style.background = this.itemsToColor(e.items);
   },
 
+  /**
+   * 标签类数组的增删改（2026-10-11，需求 5）。
+   *
+   * 三件事都走**同一个**后端通道（`API.updateEntry(…, items)`），
+   * 不另开一条路 —— 否则就会出现「chip 上改了、文件里没改」的分裂。
+   */
+  async _commitTags(idx, items) {
+    const e = this.entry(idx);
+    if (!e) return;
+    try {
+      await API.updateEntry(this.currentData.tab_id, idx, null, items);
+      e.items = items;
+      this.dirtyArrays.delete(idx);
+      this.markModified();
+      this.renderGroups(this.normalize(this.currentData.data));
+    } catch (err) {
+      toast("保存失败：" + errText(err), "error");
+      this.renderGroups(this.normalize(this.currentData.data));  // 回滚显示
+    }
+  },
+
+  /** 加一项。空值不干活；重复项提示而不是默默加两份。 */
+  async tagAdd(idx, inputEl) {
+    const box = inputEl.closest(".tag-add");
+    const raw = (box?.querySelector("input")?.value || "").trim();
+    if (!raw) { toast("先输入内容再添加", "error"); return; }
+    const e = this.entry(idx);
+    if (!e) return;
+    if (e.items.some(v => String(v).trim() === raw)) {
+      toast("已经有同名的一项了", "error");
+      return;
+    }
+    await this._commitTags(idx, e.items.concat([raw]));
+  },
+
+  /** 删一项。 */
+  async tagRemove(idx, itemIdx) {
+    const e = this.entry(idx);
+    if (!e || itemIdx < 0 || itemIdx >= e.items.length) return;
+    await this._commitTags(idx, e.items.filter((_, i) => i !== itemIdx));
+  },
+
+  /** 改名：直接把 chip 上的文字变成输入框，回车/失焦提交。 */
+  tagEdit(idx, itemIdx, btnEl) {
+    const chip = btnEl.closest(".tag-chip");
+    const txt = chip?.querySelector(".tag-txt");
+    if (!chip || !txt) return;
+    if (chip.querySelector("input")) return;          // 已经在编辑了
+    const old = txt.textContent;
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "input-str tag-edit-input";
+    inp.value = old;
+    chip.replaceChild(inp, txt);
+    inp.focus();
+    inp.select();
+    const finish = async (save) => {
+      const v = inp.value.trim();
+      const e = this.entry(idx);
+      if (save && v && v !== old && e) {
+        const items = e.items.slice();
+        items[itemIdx] = v;
+        await this._commitTags(idx, items);
+      } else {
+        this.renderGroups(this.normalize(this.currentData.data));
+      }
+    };
+    inp.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
+      if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
+    });
+    inp.addEventListener("blur", () => finish(true));
+  },
+
   async commitArray(idx) {
     const e = this.entry(idx);
     if (!e) return;
@@ -838,17 +1204,26 @@ const Editor = {
           <input type="text" id="pick-hex" class="input-str" style="width:110px"
                  value="${cur}" placeholder="#RRGGBB">
         </div>
-        <div class="pick-preview" id="pick-preview" style="background:${cur}">预览</div>
+        <div class="pick-preview" id="pick-preview"
+             style="background:${cur};color:${Editor.inkOn(cur)}">预览</div>
       </div>
       <div class="modal-footer">
         <button class="btn" onclick="closeModal()">取消</button>
         <button class="btn primary" onclick="Editor.applyColor(${idx})">应用</button>
       </div>
     `);
+    // ★ P2 A2：预览块的文字色以前**写死 #fff** —— 用户挑白/浅黄时，
+    //   「预览」两个字就白底白字看不见了。改成按底色亮度自动选黑/白。
+    const paint = (hex) => {
+      const pv = document.getElementById("pick-preview");
+      if (!pv) return;
+      pv.style.background = hex;
+      pv.style.color = Editor.inkOn(hex);
+    };
     const sync = (hex) => {
       document.getElementById("pick-hex").value = hex;
       document.getElementById("pick-custom").value = hex;
-      document.getElementById("pick-preview").style.background = hex;
+      paint(hex);
     };
     document.querySelectorAll("#palette .swatch-btn").forEach(b =>
       b.addEventListener("click", () => sync(b.dataset.color)));
@@ -856,10 +1231,33 @@ const Editor = {
     document.getElementById("pick-hex").addEventListener("input", ev => {
       const v = ev.target.value.trim();
       if (/^#[0-9a-fA-F]{6}$/.test(v)) {
-        document.getElementById("pick-preview").style.background = v;
+        paint(v);
         document.getElementById("pick-custom").value = v;
       }
     });
+  },
+
+  /**
+   * 给定底色，返回该用**深字还是浅字**（P2 A2）。
+   *
+   * 以前调色盘预览的文字色写死 `#fff` —— 用户挑白色/浅黄时，
+   * 「预览」两个字就白底白字，**直接看不见**。
+   * 用相对亮度（WCAG 那套）判断：亮底配深字、暗底配浅字。
+   * 阈值取 0.55 而不是 0.5，是让「中等亮度」也倾向深字 ——
+   * 深字配中等亮度底色的对比度普遍更好。
+   *
+   * @param {string} hex `#rgb` 或 `#rrggbb`
+   * @returns {string} `#1f2430`（深）或 `#ffffff`（浅）
+   */
+  inkOn(hex) {
+    let h = String(hex || "").trim().replace(/^#/, "");
+    if (h.length === 3) h = h.split("").map(c => c + c).join("");
+    if (!/^[0-9a-fA-F]{6}$/.test(h)) return "#1f2430";
+    const ch = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+    const lin = ch.map(c => (c <= 0.03928 ? c / 12.92
+                                  : Math.pow((c + 0.055) / 1.055, 2.4)));
+    const L = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    return L > 0.55 ? "#1f2430" : "#ffffff";
   },
 
   async applyColor(idx) {

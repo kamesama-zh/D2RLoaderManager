@@ -405,11 +405,14 @@ def _mark_conflicts(plan, scope):
 # ---------- 安装 ----------
 
 def install(plan, scope, data_dir, mode="skip", inherit_config=True,
-            on_progress=None):
+            on_progress=None, only=None):
     """按 plan 落地到一个作用范围。
 
     mode: 'skip' | 'overwrite' | 'rename'
     inherit_config: 覆盖已有配置文件时，按键名继承旧值（B5）
+    only: **只安装这些**（2026-10-11，导入勾选）。元素是包内成员名 `member`
+          （或等于 `name`，两者都接受，单文件导入时只有 name）。
+          为 None 表示全选 —— **保持旧行为**，老调用方不受影响。
 
     返回 {"ok", "plugins", "configs", "patches", "skipped", "renamed",
           "inherited", "archived", "errors"}
@@ -417,6 +420,16 @@ def install(plan, scope, data_dir, mode="skip", inherit_config=True,
     out = {"ok": False, "plugins": [], "configs": [], "patches": [],
            "skipped": [], "renamed": {}, "inherited": [], "archived": [],
            "errors": []}
+    # ★ 导入勾选：先把三个清单按勾选过滤。
+    #   ⚠️ 用 member / name **两个键都认** —— 单文件导入（dll/toml 直接拖进来）
+    #      的 plan 里 member 可能为空，而前端传的可能是 name。
+    picked = None
+    if only is not None:
+        picked = {str(x) for x in only}
+        for key in ("plugins", "configs", "patches"):
+            plan[key] = [it for it in plan[key]
+                         if it.get("member") in picked or it.get("name") in picked]
+        out["filtered_out"] = picked
     src = plan["source"]
     kind = detect_kind(src)
     is_pkg = kind in ("zip", "7z")
@@ -468,7 +481,14 @@ def install(plan, scope, data_dir, mode="skip", inherit_config=True,
                 target = os.path.join(dest_dir, name)
                 out["renamed"][p["name"]] = name
             else:
-                _archive(data_dir, "plugins", target)
+                arch = _archive(data_dir, "plugins", target)
+                if isinstance(arch, dict):
+                    out["errors"].append((name, arch["error"]))
+                elif arch:
+                    # ⚠️ 必须用 dict：`archived` 里既有元素是 {"name","keys"}，
+                    #   下游按 a["name"] 取 —— 塞裸字符串会把遍历打崩。
+                    out["archived"].append({"name": name, "path": arch,
+                                            "kind": "backup"})
         try:
             with open(target, "wb") as f:
                 f.write(data)
@@ -502,7 +522,14 @@ def install(plan, scope, data_dir, mode="skip", inherit_config=True,
             payload = new_bytes
             out["inherited"].append({"name": c["name"], **report})
             if report.get("removed"):
-                _archive(data_dir, "configs", target)
+                arch = _archive(data_dir, "configs", target)
+                if isinstance(arch, dict):
+                    out["errors"].append((name, arch["error"]))
+                elif arch:
+                    # ⚠️ 必须用 dict：`archived` 里既有元素是 {"name","keys"}，
+                    #   下游按 a["name"] 取 —— 塞裸字符串会把遍历打崩。
+                    out["archived"].append({"name": name, "path": arch,
+                                            "kind": "backup"})
                 out["archived"].append({"name": c["name"],
                                         "keys": report["removed"]})
         try:
@@ -532,7 +559,14 @@ def install(plan, scope, data_dir, mode="skip", inherit_config=True,
                 target = os.path.join(dest_dir, name)
                 out["renamed"][p["name"]] = name
             else:
-                _archive(data_dir, "patches", target)
+                arch = _archive(data_dir, "patches", target)
+                if isinstance(arch, dict):
+                    out["errors"].append((name, arch["error"]))
+                elif arch:
+                    # ⚠️ 必须用 dict：`archived` 里既有元素是 {"name","keys"}，
+                    #   下游按 a["name"] 取 —— 塞裸字符串会把遍历打崩。
+                    out["archived"].append({"name": name, "path": arch,
+                                            "kind": "backup"})
         try:
             with open(target, "wb") as f:
                 f.write(data)
@@ -559,13 +593,22 @@ def _stamp():
 
 
 def _archive(data_dir, sub, target):
-    """把将被覆盖的文件归档到 `backups/<sub>/<时间戳>/`（不删除）。"""
+    """把将被覆盖的文件归档到 `backups/<sub>/<时间戳>/`（不删除）。
+
+    ★ 2026-10-11：原来这里 `except OSError: pass`，**返回值也被丢弃** ——
+    ① 界面没法告诉用户「旧文件存到哪了」，而冲突弹窗明明承诺了会归档；
+    ② 磁盘满/权限不足时备份根本没成功，用户却以为有备份，等于没有退路。
+    现在返回归档路径（失败返回 None），由调用方写进 `out["archived"]` 或
+    `out["errors"]` —— **备份失败必须让用户看见**。
+    """
+    dst_dir = os.path.join(data_dir, "backups", sub, _stamp())
     try:
-        dst_dir = os.path.join(data_dir, "backups", sub, _stamp())
         os.makedirs(dst_dir, exist_ok=True)
-        shutil.copy2(target, os.path.join(dst_dir, os.path.basename(target)))
-    except OSError:
-        pass
+        dst = os.path.join(dst_dir, os.path.basename(target))
+        shutil.copy2(target, dst)
+        return dst
+    except OSError as e:
+        return {"error": "%s（覆盖前备份失败：%s）" % (os.path.basename(target), e)}
 
 
 # ---------- 配置继承（B5） ----------

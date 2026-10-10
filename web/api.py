@@ -57,6 +57,7 @@ from configview import datadir_migrate  # noqa: E402
 from configview import gameproc  # noqa: E402
 from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
+from configview import library_health  # noqa: E402
 from configview import paths as app_paths  # noqa: E402
 from configview import plugin_library as lib_mod  # noqa: E402
 from configview import plugin_package  # noqa: E402
@@ -824,6 +825,9 @@ class ImportReq(BaseModel):
     scope: Optional[str] = None
     mode: str = "skip"            # skip | overwrite | rename
     inherit_config: bool = True
+    #: **只安装勾选的文件**（2026-10-11，导入勾选）。
+    #: None = 全选（默认，行为与以前一致）。元素是包内成员名或目标文件名。
+    only: Optional[list] = None
 
 
 class AnalyzeReq(BaseModel):
@@ -873,7 +877,11 @@ class LibInstallReq(BaseModel):
     **前端传错类型时立刻 422失败，而不是悄悄转成`"True"` 再去猜**。
     真要判定的各种写法交给 `_as_bool()`，它认得 `1/0`、`true/false`、
     `on/off`、`yes/no`、`是/否`。
+
+    ★ 2026-10-11（需求 3）：`variant` 让启用时选版本 ——
+    `None`/"default" = 库里的默认原版（老行为）；`"modified"` = 用改过的那份。
     """
+    variant: Optional[str] = None
     lib_name: str
     value: str = ""            # "1" / "0" / "true" / "false" / "on"
     scope: Optional[str] = None
@@ -1092,6 +1100,17 @@ def _lib_scope_paths(scope):
     plugins_dir = pm.plugins_dir
     logs_dir = os.path.join(pm.root, "logs")
     return plugins_dir, logs_dir
+
+
+def _lib_scope_targets(scope):
+    """取某个 scope 的各安装目标目录（A1/A3）。
+
+    没配置游戏目录时返回 `None`（调用方据此走「只有 plugins」的旧路径）。
+    """
+    pm = state.get_pm(scope)
+    if pm is None:
+        return None
+    return pm.target_dirs()
 
 
 def _lib_installed_state(installed):
@@ -1334,7 +1353,11 @@ async def library_list(scope: Optional[str] = None):
     lib = _library()
     plugins_dir, logs_dir = _lib_scope_paths(scope)
     # 有使用目录时先对齐现状（用户可能手工改过目录），只观察不移动。
-    entries = lib.list_entries(plugins_dir if plugins_dir else None)
+    # A3：补丁/数据表类插件不在 plugins\ 里，要把各目标目录一起传进去，
+    #     否则它们装好了界面也显示「没启用」。
+    entries = lib.list_entries(plugins_dir if plugins_dir else None,
+                               target_dirs=_lib_scope_targets(scope)
+                               if plugins_dir else None)
     items = _lib_view(entries, logs_dir)
     # A9：把**插件管理页那套展示名**补上，两页才显示同一个名字。
     # `display_name` 与 `name_source` 的口径完全沿用 `/api/plugins`：
@@ -1404,12 +1427,25 @@ async def library_install(req: LibInstallReq):
         raise HTTPException(400, "未配置 D2RLoader 目录")
     lib = _library()
     want = _as_bool(req.value, default=True)
+    # A1：把各安装目标的真实目录传进去，让 mpq / 配置 / 补丁 / data 表
+    # 各自去该去的地方（不传就只有 plugins + config，其余会如实报「未放置」）。
+    # 变体只在**启用**时有意义；停用时那半边由 set_installed 自动存档。
+    use_variant = (req.variant or "").strip()
+    if use_variant in ("", "default", "none"):
+        use_variant = None
+    elif not want:
+        use_variant = None
     r = lib.set_installed(req.lib_name, want, pm.plugins_dir,
-                          config_dir=pm.config_dir)
+                          config_dir=pm.config_dir,
+                          target_dirs=pm.target_dirs(),
+                          variant=use_variant)
     if not r.get("ok"):
         raise HTTPException(404, r.get("error") or "操作失败")
+    # 回报当前有哪些变体 —— 前端要靠它显示「有修改配置版可用」
+    _e = lib.find_entry(lib.load_index(), req.lib_name) or {}
     return {"ok": True, "enabled": want, "actions": r.get("actions", []),
-            "lib_intact": os.path.isfile(lib.lib_path(req.lib_name))}
+            "variants": lib.list_variants(_e),
+            "lib_intact": os.path.isfile(lib.lib_path(req.lib_name, _e))}
 
 
 @app.post("/api/library/bulk")
@@ -1432,7 +1468,8 @@ async def library_bulk(req: LibBulkReq):
             continue
         try:
             r = lib.set_installed(name, req.enable, pm.plugins_dir,
-                                  config_dir=pm.config_dir)
+                                  config_dir=pm.config_dir,
+                                  target_dirs=pm.target_dirs())
         except Exception as ex:            # 单个失败不能中断整批
             failed.append({"lib_name": name, "error": "%s: %s"
                            % (type(ex).__name__, ex)})
@@ -1591,11 +1628,22 @@ async def library_import(req: LibImportReq):
                         failed.append({"path": label,
                                        "error": "%s: %s"
                                                 % (type(ex).__name__, ex)})
-                for u in res["unmatched"]:
-                    notes.append("未识别：%s（%s）" % (u["name"], u["reason"]))
+                # ★ 2026-10-11（用户点名要的「未归类」条目）：
+                #   未识别的文件以前只在 notes 里闪一下就没了 —— 用户事后
+                #   想查「这个包里到底有什么没装」无从查起。现在**落成记录**，
+                #   按来源包分组存进库里，界面上单列一个「未归类」条目。
+                _unmatched = list(res["unmatched"])
                 for pkg in res["packages"]:
-                    for u in pkg["unmatched"]:
-                        notes.append("未识别：%s（%s）" % (u["name"], u["reason"]))
+                    _unmatched += list(pkg["unmatched"])
+                for u in _unmatched:
+                    notes.append("未识别：%s（%s）" % (u["name"], u["reason"]))
+                if _unmatched:
+                    _n = lib.add_unclassified(target, _unmatched)
+                    if _n > 0:
+                        notes.append("已记入「未归类」%d 条" % _n)
+                    elif _n < 0:
+                        # 写盘失败要说出来，不能闷掉（否则用户以为记上了）
+                        notes.append("「未归类」记录**写入失败**，本次未记录")
             else:
                 # 单个 dll / json 文件：走原有单文件路径
                 try:
@@ -1627,7 +1675,8 @@ async def library_import(req: LibImportReq):
             for a in added:
                 try:
                     r = lib.set_installed(a["lib_name"], True, pm.plugins_dir,
-                                          config_dir=pm.config_dir)
+                                          config_dir=pm.config_dir,
+                                          target_dirs=pm.target_dirs())
                     if r.get("ok"):
                         enabled.append({"lib_name": a["lib_name"],
                                         "actions": r.get("actions") or []})
@@ -1901,6 +1950,74 @@ async def library_remove(req: LibMetaReq):
     if not r.get("ok"):
         raise HTTPException(404, r.get("error") or "移除失败")
     return {"ok": True, "removed": r.get("removed"), "backup": r.get("backup")}
+
+
+class LibHealthCleanReq(BaseModel):
+    """A4：清理**选中的**问题项。
+
+    `picks` 形如 `[{"type": "empty_dir", "key": "foo"}]`。
+    ⚠️ 后端**不信任**这份清单 —— `library_health.clean()` 会先重新扫一遍，
+    只认当前确实存在且可清理的项（界面显示的是旧的也不会误伤）。
+    """
+    picks: list = []
+
+
+class LibAssignReq(BaseModel):
+    """把一个未归类文件分配给某个插件。"""
+
+    source: str
+    name: str
+    lib_name: str
+
+
+@app.get("/api/library/unclassified")
+async def library_unclassified():
+    """未归类记录（按来源包 → 类型分组）。
+
+    需求 4：导入时认不出来的文件以前只在弹窗里闪一下就没了，
+    现在落成记录、并在库页单列一块，让用户能人工分配到某个插件。
+    """
+    lib = _library()
+    return {"ok": True, "groups": lib.unclassified_grouped()}
+
+
+@app.post("/api/library/unclassified/assign")
+async def library_unclassified_assign(req: LibAssignReq):
+    """把未归类的某个文件分配给库里的一个插件（复制进该插件的包目录）。"""
+    _running_guard("分配未归类文件")
+    lib = _library()
+    r = lib.assign_unclassified(req.source, req.name, req.lib_name)
+    if not r.get("ok"):
+        raise HTTPException(400, r.get("error") or "分配失败")
+    return r
+
+
+@app.post("/api/library/unclassified/clear")
+async def library_unclassified_clear(source: Optional[str] = None):
+    """清掉未归类记录（不带 source = 全清）。"""
+    _running_guard("清空未归类记录")
+    lib = _library()
+    n = lib.clear_unclassified(source)
+    if n < 0:
+        raise HTTPException(500, "写记录文件失败")
+    return {"ok": True, "cleared": n}
+
+
+@app.get("/api/library/health")
+async def library_health_scan():
+    """A4：扫一遍库，**只读**，把问题列出来（带路径与判据）。"""
+    lib = _library()
+    return library_health.scan(lib)
+
+
+@app.post("/api/library/health/clean")
+async def library_health_clean(req: LibHealthCleanReq):
+    """A4：把选中的问题项**移到备份目录**（不删除）。"""
+    _running_guard("清理插件库")
+    lib = _library()
+    r = library_health.clean(lib, req.picks,
+                             os.path.join(DATA_DIR, "backups"))
+    return r
 
 
 
@@ -3852,7 +3969,8 @@ async def import_install(req: ImportReq):
 
     try:
         r = importer.install(plan, s, DATA_DIR, mode=req.mode,
-                             inherit_config=req.inherit_config)
+                             inherit_config=req.inherit_config,
+                             only=req.only)
     except OSError as e:
         raise HTTPException(500, f"安装失败：{e}")
     state._pm_cache.clear()
@@ -3944,6 +4062,34 @@ def _launch_env():
 async def get_launch():
     """H6：启动页环境信息。"""
     return _launch_env()
+
+
+class CloseGameReq(BaseModel):
+    """关闭游戏进程（2026-10-11）。
+
+    `confirm` 必须为真 —— 这是**二次确认的后端兜底**：
+    前端已经弹过确认框，但接口层不能只靠界面自觉（将来若有人直接调接口，
+    或脚本误触发，没有 confirm 就会变成「一点就杀」）。
+    """
+    confirm: bool = False
+
+
+@app.post("/api/launch/close")
+async def close_game(req: CloseGameReq):
+    """结束在跑的 D2R / D2RLoader 进程（「启动游戏」的反向操作）。
+
+    ⚠️ **不可逆**：未保存的存档会丢，所以没有 `confirm=true` 就拒绝执行。
+    """
+    if not req.confirm:
+        return {"ok": False, "killed": [], "failed": [],
+                "reason": "未确认，已拒绝执行（关闭进程会丢失未保存的进度）"}
+    rep = gameproc.terminate_game_processes()
+    # 顺带刷新一下进程检测的失败原因 —— 快照失败时用户该知道为什么没关掉
+    err = gameproc.last_error()
+    if err and not rep.get("failed"):
+        rep.setdefault("reason", "")
+        rep["reason"] = (rep["reason"] + "（进程检测异常：%s）" % err).strip()
+    return rep
 
 
 @app.post("/api/launch")

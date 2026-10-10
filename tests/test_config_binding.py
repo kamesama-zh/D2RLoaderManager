@@ -895,9 +895,15 @@ def test_e4_sm_single_size():
     if not m:
         return
     decl = m.group(1)
-    check("★E4-b2 padding 是 1px 7px（与原先生效的那份一致）",
-          "padding: 1px 7px" in decl, decl.strip())
-    check("★E4-b3 font-size 是 11px", "font-size: 11px" in decl, decl.strip())
+    # ★ 2026-10-10：Token 统一后改成 token 了 ——
+    #   padding 的 7px 归并到 4px 网格的 8px（--space-2，视觉差 1px），
+    #   font-size 的 11px 换成角色 token --fs-micro（**值没变**）。
+    #   E4 要防的是「同一个 class 被定义两次、padding 打架」，
+    #   那个由下面「只有一处定义」那条守，所以这里跟着更新写法即可。
+    check("★E4-b2 padding 是 1px + 8px 档（与原先生效的那份一致，已走 token）",
+          "padding: 1px var(--space-2)" in decl, decl.strip())
+    check("★E4-b3 font-size 走 --fs-micro（=11px，值未变）",
+          "font-size: var(--fs-micro)" in decl, decl.strip())
 
 
 # ==========================================================================

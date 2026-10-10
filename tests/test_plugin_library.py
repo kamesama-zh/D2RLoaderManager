@@ -5,6 +5,7 @@
 或提前return 时不执行，会把垃圾留在磁盘上。
 """
 import atexit
+import json
 import os
 import shutil
 import sys
@@ -346,8 +347,36 @@ rr = LIB.remove(ea["lib_name"], to_backup_dir=bk)
 check("删除成功", rr["ok"], str(rr))
 check("删除后库本体文件真的没了",
       not os.path.isfile(LIB.lib_path(ea["lib_name"])))
-check("删除前已备份，可恢复", bool(rr["backup"])
-      and os.path.isfile(rr["backup"]), str(rr.get("backup")))
+# ⚠️ 2026-10-09 语义变更：备份从「只拷一个 dll」升级为「整包备份」，
+#    因为删除也从「只删一个 dll」升级为「删整个包目录」。所以这里断的是
+#    **备份目录里有 dll 也有 mpq**，不是「备份是个文件」。
+check("删除前已**整包**备份（dll 与 mpq 都在），可恢复",
+      bool(rr["backup"]) and os.path.isdir(rr["backup"])
+      and os.path.isfile(os.path.join(rr["backup"], ea["lib_name"]))
+      and os.path.isdir(os.path.join(rr["backup"], "plug-a.mpq")),
+      str(rr.get("backup")))
+# ★ 用户报的现象：「在管理器删除时还会留一个空文件夹」
+check("★ 删除后整包目录也没了（不会剩一个空文件夹）",
+      not os.path.isdir(LIB.pkg_dir("plug-a")),
+      str(LIB.pkg_dir("plug-a")))
+check("★ 删除后 pkgs/ 下没有该包的孤儿文件夹",
+      "plug-a" not in listdir_or(LIB.pkgs_dir),
+      str(listdir_or(LIB.pkgs_dir)))
+# A2 配套：库里都没了，安装清单里的记录也要一起摘掉
+_left = []
+_mdir = os.path.join(LIB.dir, "install-manifests")
+if os.path.isdir(_mdir):
+    for _fn in os.listdir(_mdir):
+        if not _fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(_mdir, _fn), encoding="utf-8") as _f:
+                _d = json.load(_f)
+        except (OSError, ValueError):
+            continue
+        if ea["lib_name"] in (_d or {}):
+            _left.append(_fn)
+check("★ 删除后安装清单里也不留该插件的记录", not _left, str(_left))
 check("删除不存在的插件返回 ok=False 而不是抛错",
       LIB.remove("不存在的.dll")["ok"] is False)
 

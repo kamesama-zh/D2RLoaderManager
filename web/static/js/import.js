@@ -142,7 +142,7 @@ const Import = {
   /**
    * 展示识别结果：哪些会装、装到哪、有没有冲突。**此步不改动任何文件**。
    *
-   * ⚠️ 第三个参数 `scroll=true` 必须有（2026-10-08 修的缺陷）：
+   * ⚠ 第三个参数 `scroll=true` 必须有（2026-10-08 修的缺陷）：
    * 一个包可能列出几十个文件，内容比屏幕还高，原来的弹窗**不滚动**，
    * 底部的「确认 / 导入进库并安装」按钮被顶到屏幕外，用户够不着。
    * `showModal` 的第三参会给 box 加 `.modal-scroll`（内容区滚动 + footer 固定）。
@@ -175,6 +175,8 @@ const Import = {
         <br>你之前直接「安装」的插件，库里没有存mpq，需要重新走一次这个按钮才补得全。
       </div>
     `, true, true);
+    // 复选框渲染完先刷一次「已选 n/N」
+    setTimeout(() => Import.refreshPickCount(), 0);
   },
 
   /** D3：先入库，再启用（库里是唯一本体）。 */
@@ -240,13 +242,22 @@ const Import = {
       </div>`;
     }
     const meta = p.metadata && p.metadata.metadata ? p.metadata.metadata : null;
+    // ★ 导入勾选（2026-10-11）：每个可安装文件前面加复选框，默认勾上。
+    //   不勾的文件**不会安装** —— 避免一个包里几十个文件一次性全灌进去。
+    //   `data-k` 用 member（包内成员名），单文件导入时退回 name。
     const list = (arr, tag) => arr.length
       ? `<div class="plan-group"><span class="pg-tag">${tag}</span>
-           ${arr.map(x => `<div class="pg-item${x.conflict ? " conflict" : ""}">
-             <span class="fname">${esc2(x.name)}</span>
+           ${arr.map((x, i) => {
+             const k = esc2(x.member || x.name);
+             return `<div class="pg-item${x.conflict ? " conflict" : ""}">
+             <label class="chk-inline"><input type="checkbox" checked
+                    data-pick="1" data-src="${esc2(p.source)}" data-k="${k}"
+                    onchange="Import.onPick(this)">
+               <span class="fname" title="${esc2(x.name)}">${esc2(x.name)}</span></label>
              ${x.conflict ? '<span class="chip-warn">同名已存在</span>' : ""}
              ${x.paired_plugin ? `<span class="pg-pair">↔ ${esc2(x.paired_plugin)}</span>` : ""}
-           </div>`).join("")}
+           </div>`;
+           }).join("")}
          </div>` : "";
     const conflicts = p.conflicts || [];
     const warn = (p.warnings || []).map(w => `<div class="plan-msg warn">${esc2(w)}</div>`).join("");
@@ -255,6 +266,9 @@ const Import = {
         ${meta ? `<span class="chip">${esc2(meta.name || "")} ${esc2(meta.modVersion || "")}</span>` : ""}
       </div>
       <div class="plan-msg">
+        <label class="chk-inline"><input type="checkbox" checked
+          onchange="Import.toggleAll(this)"> 全选</label>
+        <span id="pick-count" class="pg-pair"></span>
         识别到：插件 ${p.plugins.length} · 配置 ${p.configs.length} · 补丁 ${p.patches.length}
         ${(p.docs || []).length ? ` · 文档 ${p.docs.length}` : ""}
         ${(p.unrecognized || []).length ? ` · 未识别 ${p.unrecognized.length}` : ""}
@@ -300,14 +314,54 @@ const Import = {
     `, true);
   },
 
+  /** 收集某个包当前勾选了的文件（member 优先，退回 name）。 */
+  pickedFor(source) {
+    const box = document.getElementById("modal-box");
+    if (!box) return null;
+    const out = [];
+    box.querySelectorAll('input[data-pick][data-src="' + CSS.escape(source) + '"]')
+      .forEach(el => { if (el.checked) out.push(el.getAttribute("data-k")); });
+    return out;
+  },
+
+  /** 复选框变化时刷新计数。 */
+  onPick(el) { this.refreshPickCount(); },
+
+  /** 「全选」总开关：同时管住本包所有文件。 */
+  toggleAll(el) {
+    const box = document.getElementById("modal-box");
+    if (!box) return;
+    const src = el.closest(".plan-block")?.querySelector('input[data-pick]')?.getAttribute("data-src");
+    box.querySelectorAll('input[data-pick]' + (src ? '[data-src="' + CSS.escape(src) + '"]' : ""))
+      .forEach(x => { x.checked = el.checked; });
+    this.refreshPickCount();
+  },
+
+  refreshPickCount() {
+    const box = document.getElementById("modal-box");
+    if (!box) return;
+    const all = box.querySelectorAll("input[data-pick]");
+    const on = Array.prototype.filter.call(all, x => x.checked).length;
+    box.querySelectorAll("#pick-count").forEach(el => {
+      el.textContent = all.length ? `（已选 ${on}/${all.length}）` : "";
+    });
+  },
+
   async doInstall(mode) {
     const plans = (this.plans || []).filter(p => p.installable && !p.is_release);
+    // 全都没勾就直接拦下来 —— 不然会「什么都没装」还弹成功提示
+    const pickedAll = plans.map(p => ({p, only: this.pickedFor(p.source)}));
+    if (pickedAll.every(x => x.only && x.only.length === 0)) {
+      toast("一个文件都没勾选，无事可做", "error");
+      return;
+    }
     this.showBusy("正在安装…");
     const done = [];
     let failed = 0;
-    for (const p of plans) {
+    for (const {p, only} of pickedAll) {
       try {
-        const r = await API.installImport(p.source, mode, true, scopeQuery());
+        const r = await API.installImport(p.source, mode, true, scopeQuery(),
+                                          only && only.length ? only : null);
         done.push(r);
       } catch (e) {
         failed++;
@@ -425,7 +479,7 @@ const MAX_DROP_BYTES = 1024 * 1024 * 1024;   // 1 GB
 /**
  * 同步快照一次 `DataTransfer`。
  *
- * ⚠️ `webkitGetAsEntry()` 必须在 drop 事件回调里**同步**调用 —— 事件结束后
+ * ⚠ `webkitGetAsEntry()` 必须在 drop 事件回调里**同步**调用 —— 事件结束后
  * `dataTransfer` 会失效，异步再取只会得到 null。所以这里先把目录/文件
  * **条目对象**取出来，之后再异步读它们的内容。
  *

@@ -152,6 +152,9 @@ const API = {
   libOpenFolder() { return this.post("/api/library/open-folder", {}); },
   // B6：导入规则模块（卡片 UI 的数据源，含每条规则的 README 出处）
   libRules() { return this.get("/api/library/rules"); },
+  // A4：库健康检查。scan 是 GET（只读），clean 只把东西移到备份目录、不删除
+  libHealth() { return this.get("/api/library/health"); },
+  libHealthClean(picks) { return this.post("/api/library/health/clean", {picks}); },
   libInstall(libName, value, scope) {
     return this.post("/api/library/install", {lib_name: libName, value, scope});
   },
@@ -182,6 +185,21 @@ const API = {
   reveal(path) { return this.post("/api/reveal", {path}); },
   getLaunch() { return this.get("/api/launch"); },
   launchGame() { return this.post("/api/launch", {}); },
+  // ---- 未归类（2026-10-11，需求 4）----
+  getUnclassified() { return this.get("/api/library/unclassified"); },
+  assignUnclassified(source, name, libName) {
+    return this.post("/api/library/unclassified/assign",
+                     {source, name, lib_name: libName});
+  },
+  clearUnclassified(source) {
+    return this.post("/api/library/unclassified/clear?source="
+                     + encodeURIComponent(source || ""));
+  },
+  /** 关闭游戏进程（2026-10-11）。**必须显式传 confirm=true**，
+   *  后端没确认会直接拒绝 —— 二次确认要有后端兜底，不能只靠界面自觉。 */
+  closeGame(confirm) {
+    return this.post("/api/launch/close", {confirm: !!confirm});
+  },
 
   // ---- 模组列表 / 默认模组（第 8 轮 I5）----
   mods() { return this.get("/api/mods"); },
@@ -199,7 +217,7 @@ const API = {
    * - `{file, path}`（拖文件夹：`path` 是相对路径，如
    *   `monsterdisplay/plugins/x.dll`）。
    *
-   * ⚠️ 相对路径**不能**靠 `FormData.append` 的第 1 个参数（字段名）传 ——
+   * ⚠ 相对路径**不能**靠 `FormData.append` 的第 1 个参数（字段名）传 ——
    * 后端用 FastAPI 的 `files: list[UploadFile] = File(...)` 按字段名绑定，
    * 字段名必须是 `files`。也不能靠第三个参数（filename）：浏览器会剥掉
    * 文件名里的目录部分。所以**另发一个 `rel_paths` 字段**（JSON 数组，
@@ -220,9 +238,11 @@ const API = {
     fd.append("rel_paths", JSON.stringify(relPaths));
     return this.post("/api/import/upload" + q({scope}), fd, true);
   },
-  installImport(source, mode, inheritConfig, scope) {
+  /** @param {string[]|null} only 只装勾选的文件（null = 全选，保持旧行为） */
+  installImport(source, mode, inheritConfig, scope, only) {
     return this.post("/api/import/install",
-      {source, mode, inherit_config: !!inheritConfig, scope});
+      {source, mode, inherit_config: !!inheritConfig, scope,
+       only: only === undefined ? null : only});
   },
   importRelease(source, label, scope) {
     return this.post("/api/import/release", {source, label, scope});
@@ -321,6 +341,37 @@ const App = {
   settings: {},
   meta: {},
   scopes: [],          // 作用范围列表
+
+  /**
+   * 「作用范围」首次引导（2026-10-10，UI 报告 P1 B1）。
+   *
+   * 这个概念对没接触过的用户很难：光靠 select 上的悬停提示太弱。
+   * 做法：首次启动显示一条可关掉的说明；关掉后记进 localStorage 不再打扰，
+   * 但侧栏那个「?」按钮随时能再看 —— **引导不能是一次性的**，
+   * 半年后忘了概念还是得有个入口。
+   */
+  SCOPE_GUIDE_KEY: "d2rl.scopeGuideShown",
+  initScopeGuide() {
+    const btn = document.getElementById("scope-help");
+    const box = document.getElementById("scope-guide");
+    if (btn && btn.dataset.bound !== "1") {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", () => {
+        if (!box) return;
+        box.hidden = !box.hidden;      // 随时再看
+      });
+    }
+    if (!box) return;
+    let seen = "";
+    try { seen = localStorage.getItem(this.SCOPE_GUIDE_KEY) || ""; } catch (e) {}
+    if (!seen) box.hidden = false;      // 首次：自动展开
+  },
+  /** 关掉引导并记住。别忘了给「?」留入口。 */
+  dismissScopeGuide() {
+    const box = document.getElementById("scope-guide");
+    if (box) box.hidden = true;
+    try { localStorage.setItem(this.SCOPE_GUIDE_KEY, "1"); } catch (e) {}
+  },
   currentScope: null,  // 当前范围 key
   gameRunning: false,
 };
@@ -341,8 +392,15 @@ async function loadScopes() {
     renderScopeBar(d);
     return d;
   } catch (e) {
-    renderScopeBar({configured: false});
-    return {configured: false, scopes: []};
+    // ★ 2026-10-10（UI 报告 P1「scope 错误态误判」）：以前读失败也走
+    //   `configured:false` 那条路，于是**接口偶发失败**会被显示成
+    //   「未配置游戏目录，请去设置里填」并把下拉禁用 —— 用户白跑一趟设置，
+    //   其实配置一直都在。两种「拿不到范围」必须分开说：
+    //     · 真没配 → 提示去设置
+    //     · 读失败 → 保留**上一次的范围列表**，只提示重试
+    renderScopeBar({ error: true, scopes: App.scopes || [],
+                     current: App.currentScope });
+    return { configured: false, error: true, scopes: App.scopes || [] };
   }
 }
 
@@ -351,6 +409,26 @@ function renderScopeBar(d) {
   const note = document.getElementById("scope-note");
   if (!sel) return;
   d = d || {};
+  // —— 读失败：不是「没配置」，别把下拉禁用掉 ——
+  if (d.error) {
+    const list = d.scopes || [];
+    if (list.length) {
+      // 保留上一次的范围列表，至少还能看还能选
+      sel.disabled = false;
+      sel.innerHTML = list.map(s => {
+        const n = s.plugin_total ? ` · ${s.plugin_enabled}/${s.plugin_total} 插件` : "";
+        return `<option value="${esc2(s.scope_key)}">${esc2(s.label)}${esc2(n)}</option>`;
+      }).join("");
+      const cur = d.current || App.currentScope;
+      if (cur) sel.value = cur;
+      if (note) note.textContent = "读取范围失败，显示的是上一次的结果 —— 点「刷新」重试";
+    } else {
+      sel.innerHTML = '<option value="">读取失败</option>';
+      sel.disabled = true;
+      if (note) note.textContent = "读取作用范围失败，请点「刷新」重试";
+    }
+    return;
+  }
   if (!d.configured || !(d.scopes || []).length) {
     sel.innerHTML = '<option value="">未配置游戏目录</option>';
     sel.disabled = true;
@@ -393,7 +471,7 @@ async function switchScope(key) {
  *
  * `force=true`：编辑页强制重读配置文件清单。
  *
- * ⚠️ H3（2026-10-08）：`Editor.loadTree()` 有「已经读到列表就复用」的缓存
+ * ⚠ H3（2026-10-08）：`Editor.loadTree()` 有「已经读到列表就复用」的缓存
  * （`editor.js` 里 `if (!force && this._tree && ...) return renderShell()`）。
  * 切范围时**必须**传 force —— 否则复用的是**上一个范围**的文件清单，
  * 用户切了范围、配置页却还是旧列表（实测复现的缺陷）。
@@ -461,12 +539,23 @@ function renderTabList() {
     const item = document.createElement("div");
     item.className = "tab-item" + (tab.id === App.currentTab ? " active" : "") +
       (tab.modified ? " modified" : "");
+    // ★ ux A4（2026-10-10）：标签项以前是**纯 div**，键盘 Tab 不到、也不
+    //   能用 Enter/Space 打开；里面的 × 只在鼠标悬停时显形（键盘用户
+    //   根本看不到有这个东西）。现在补 tabindex/role + 键盘激活。
+    item.setAttribute("tabindex", "0");
+    item.setAttribute("role", "tab");
+    item.setAttribute("aria-selected", tab.id === App.currentTab ? "true" : "false");
     item.innerHTML = `
       <span class="dot"></span>
       <span class="name" title="${esc2(tab.path)}">${esc2(tab.name)}</span>
-      <button class="close">×</button>
+      <button class="close" aria-label="关闭这个标签页">×</button>
     `;
     item.addEventListener("click", () => selectTab(tab.id));
+    item.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      selectTab(tab.id);
+    });
     item.querySelector(".close").addEventListener("click", async (e) => {
       e.stopPropagation();
       await requestCloseTab(tab.id);
@@ -544,17 +633,87 @@ function updateStatus() {
 // ---- 模态弹窗 ----
 // showModal(html, wide, scroll)：第三参 scroll 为真时给 box 加 `.modal-scroll`
 // （内容区滚动 + footer 固定，I1）。未传第三参的旧调用行为不变。
+/**
+ * 弹窗打开前的触发元素 —— 关闭后把焦点**还回去**（ux A3）。
+ * 键盘用户关掉弹窗后焦点要是丢在 body 上，就得从头 Tab 一遍。
+ */
+let _modalFocusBack = null;
+
 function showModal(html, wide, scroll) {
   const box = document.getElementById("modal-box");
+  const overlay = document.getElementById("modal-overlay");
+  // ★ ux A3（2026-10-10）：补 dialog 语义。
+  //   以前整个弹窗就是个裸 div，读屏软件**不会告诉用户「弹了个窗」**，
+  //   键盘 Tab 也能跑到背景上去。现在：role=dialog + aria-modal +
+  //   用弹窗标题当可访问名（aria-labelledby）。
+  if (!_modalFocusBack && document.activeElement
+      && document.activeElement !== document.body) {
+    _modalFocusBack = document.activeElement;
+  }
   box.className = "modal-box" + (wide ? " wide" : "") + (scroll ? " modal-scroll" : "");
   box.innerHTML = html;
-  document.getElementById("modal-overlay").style.display = "flex";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  const title = box.querySelector(".modal-title");
+  if (title) {
+    if (!title.id) title.id = "modal-title-auto";
+    box.setAttribute("aria-labelledby", title.id);
+  } else {
+    box.removeAttribute("aria-labelledby");
+  }
+  // 焦点移进弹窗本身（不抢第一个输入框 —— 有些弹窗后面还有自己的
+  // `setTimeout(...focus())`，抢了会打架）。
+  if (!box.hasAttribute("tabindex")) box.setAttribute("tabindex", "-1");
+  overlay.style.display = "flex";
+  try { box.focus(); } catch (e) { /* 焦点失败不该挡住弹窗打开 */ }
 }
 
 function closeModal() {
   document.getElementById("modal-overlay").style.display = "none";
   window._modalBeforeClose = null;   // 每次关闭都清钩子，避免污染下一个弹窗
+  // 焦点归还给打开弹窗的那个元素（可能已经被重画掉了，所以要判存在）
+  const back = _modalFocusBack;
+  _modalFocusBack = null;
+  if (back && document.contains(back) && typeof back.focus === "function") {
+    try { back.focus(); } catch (e) { /* 还不了就算了，不该抛 */ }
+  }
 }
+
+/** 弹窗是不是开着（焦点陷阱与 ESC 都只在开着时生效）。 */
+function _modalOpen() {
+  const o = document.getElementById("modal-overlay");
+  return !!o && o.style.display === "flex";
+}
+
+// ★ ux A3：ESC 关闭 + Tab 焦点陷阱。
+//   ⚠ 走和「点遮罩」**同一条**路径（含 `_modalBeforeClose` 脏检查钩子），
+//   否则确认类弹窗按 ESC 会绕过"取消"分支直接关掉。
+document.addEventListener("keydown", (e) => {
+  if (!_modalOpen()) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (typeof window._modalBeforeClose === "function"
+        && !window._modalBeforeClose()) return;
+    closeModal();
+    return;
+  }
+  if (e.key !== "Tab") return;
+  const box = document.getElementById("modal-box");
+  const items = Array.prototype.filter.call(
+    box.querySelectorAll("a[href],button:not([disabled]),input:not([disabled]),"
+      + "select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])" ),
+    (el) => el.offsetParent !== null || el === box);
+  if (!items.length) { e.preventDefault(); box.focus(); return; }
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+});
 
 /**
  * 字节数 → 人看的字符串。**不到 1 MB 给 KB，绝不显示「0.0 MB」**——
@@ -586,6 +745,59 @@ document.getElementById("modal-overlay").addEventListener("click", (e) => {
   if (typeof window._modalBeforeClose === "function" && !window._modalBeforeClose()) return;
   closeModal();
 });
+
+// ---- ux A1：把「开关」补成真正可访问的开关（2026-10-10）----
+//
+// 全站的开关（插件启停 / 库勾选 / 布尔配置 / d2rloader.toml）都是
+// `<div class="switch" onclick=...>`：读屏软件读不出它是什么、当前开还是关，
+// 键盘也 Tab 不到、按不动 —— 而开关恰恰是全站交互的大头。
+//
+// 做法：视觉与 onclick 逻辑**一律不动**，只补语义与键盘：
+//   ① 给每个 `.switch` 补 `role="switch"` / `tabindex="0"` / `aria-checked`
+//   ② 用**一处委托**把 Space/Enter 映射成 click（div 天然不响应这两个键）
+// ⚠ 用 MutationObserver 自动覆盖所有重画，不去改四处渲染模板 ——
+//    漏改一处的代价是「那个页面的开关键盘又按不动」，很难发现。
+function syncSwitchA11y() {
+  document.querySelectorAll(".switch").forEach((el) => {
+    if (el.getAttribute("role") !== "switch") el.setAttribute("role", "switch");
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    el.setAttribute("aria-checked",
+                    el.classList.contains("on") ? "true" : "false");
+    const t = el.getAttribute("title");
+    if (t) el.setAttribute("aria-label", t);
+  });
+}
+
+(function initSwitchA11y() {
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== " " && e.key !== "Enter") return;
+    const el = e.target && e.target.closest
+      ? e.target.closest('[role="switch"]') : null;
+    if (!el) return;
+    e.preventDefault();          // 免得空格把整页往下滚
+    el.click();
+  });
+  const mo = new MutationObserver(() => {
+    if (mo._pending) return;
+    mo._pending = true;
+    // ⚠ 这里用**微任务**而不是 `requestAnimationFrame`：无头 Chrome 的
+    //   `--dump-dom` 模式下 rAF 可能根本不触发，观察器回调就永远卡在
+    //   「已排队」状态 —— 实测导致 E2E 里 role/tabindex 全是空。
+    //   微任务一定会跑，且同样能把一帧内的多次变更合并成一次。
+    Promise.resolve().then(() => { mo._pending = false; syncSwitchA11y(); });
+  });
+  const start = () => {
+    syncSwitchA11y();
+    mo.observe(document.body, {
+      childList: true, subtree: true,
+      attributes: true, attributeFilter: ["class"],
+    });
+  };
+  // ⚠ 只监听 class：我们自己去设 aria-* / tabindex 不会把观察器再触发一遍
+  //   （否则就是自己喂自己，死循环）。
+  if (document.body) start();
+  else document.addEventListener("DOMContentLoaded", start);
+})();
 
 function confirmDialog(title, msg) {
   return new Promise(resolve => {
@@ -684,21 +896,114 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F5" && App.currentTab) { e.preventDefault(); Editor.translateAll(); }
 });
 
+/**
+ * 搜索框防抖（UI 报告 P1「大列表：搜索每键全量重建无防抖」）。
+ *
+ * 插件库里上千条时，每敲一个字母就重建整表会明显卡（实测切换页更明显）。
+ * 120ms 是手感与性能的折中；E2E 里输入后等 250ms 才断言，不受影响。
+ */
+function debounceInput(fn, ms) {
+  const wait = ms || 120;
+  let timer = null;
+  return function (...args) {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; fn.apply(this, args); }, wait);
+  };
+}
+
 // ---- 顶部菜单栏 ----
 function closeMenus() {
   document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
 }
 
-function toggleMenu(ev, name) {
-  ev.stopPropagation();
-  const wrap = ev.currentTarget.closest(".menu");
-  const wasOpen = wrap.classList.contains("open");
+/**
+ * 开关一个下拉菜单，并维护 ARIA 状态。
+ *
+ * ★ 2026-10-10（UI 报告 P1「菜单非标准语义」）：以前纯靠 class 切换，
+ *   读屏软件不知道这是个菜单、也不知道它现在是开是关。现在：
+ *   - `aria-expanded` 跟着开合变
+ *   - 打开时把焦点移到第一项，关闭时还给触发按钮
+ *   - ↑↓ 在菜单项之间移动、Esc 关闭（原来只有 Esc）
+ *
+ * @param {Event} ev点击事件（用来 stopPropagation，不让外层的「点空白关闭」误触发）
+ * @param {string} name 菜单名（file / tools / settings）
+ * @param {boolean} force true=强制打开，false=强制关闭，undefined=切换
+ */
+function toggleMenu(ev, name, force) {
+  if (ev) ev.stopPropagation();
+  const btn = ev && ev.currentTarget;
+  const wrap = btn ? btn.closest(".menu") : document.querySelector(`.menu[data-menu="${name}"]`);
+  if (!wrap) return;
+  const willOpen = (force === undefined) ? !wrap.classList.contains("open") : !!force;
   closeMenus();
-  if (!wasOpen) wrap.classList.add("open");
+  if (!willOpen) return;
+  wrap.classList.add("open");
+  const trigger = wrap.querySelector(".menu-btn");
+  if (trigger) trigger.setAttribute("aria-expanded", "true");
+  const first = wrap.querySelector(".menu-drop button");
+  // 焦点交给第一项：键盘用户打开后直接能 ↓ 下去，不用再 Tab 一遍
+  if (first) { try { first.focus(); } catch (e) { /* 焦点失败不挡开菜单 */ } }
+}
+
+function closeMenus() {
+  document.querySelectorAll(".menu.open").forEach((m) => {
+    m.classList.remove("open");
+    const b = m.querySelector(".menu-btn");
+    if (b) b.setAttribute("aria-expanded", "false");
+  });
 }
 
 document.addEventListener("click", closeMenus);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeMenus(); return; }
+  // ↑↓ 在菜单内移动（标准菜单行为；以前只有 Esc 能关）
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const open = document.querySelector(".menu.open");
+  if (!open) return;
+  const items = Array.prototype.slice.call(open.querySelectorAll(".menu-drop button"));
+  if (!items.length) return;
+  e.preventDefault();
+  const at = items.indexOf(document.activeElement);
+  const next = e.key === "ArrowDown"
+    ? (at < 0 || at === items.length - 1 ? 0 : at + 1)
+    : (at <= 0 ? items.length - 1 : at - 1);
+  items[next].focus();
+});
+
+/**
+ * 快捷键一览（P2 B4 / P1 剩余项）。
+ *
+ * 以前只有部分菜单项挂了 `.kbd` 提示，用户要靠猜。这里给一份完整清单，
+ * **并且从真实的 keydown 处理里抄**，不是手写一份可能过期的表 ——
+ * 以后增删快捷键，这里跟着改（改完记得两边一致）。
+ */
+function showShortcuts() {
+  const rows = [
+    ["Ctrl+O", "打开配置文件"],
+    ["Ctrl+S", "保存当前配置"],
+    ["Ctrl+Shift+S", "另存为"],
+    ["Ctrl+W", "关闭当前标签"],
+    ["Ctrl+Z", "撤销上一步"],
+    ["Ctrl+F", "跳到搜索框"],
+    ["Ctrl+I", "从文件导入"],
+    ["Ctrl+,", "打开设置"],
+    ["F5", "翻译当前文件"],
+    ["Esc", "关闭弹窗 / 下拉菜单"],
+    ["↑ ↓", "在下拉菜单里移动"],
+    ["Tab", "在控件间移动（焦点有高亮）"],
+  ];
+  showModal(`
+    <div class="modal-title">快捷键</div>
+    <div class="modal-body">
+      <table class="kbd-table">
+        ${rows.map(r => `<tr><td><kbd>${esc2(r[0])}</kbd></td><td>${esc2(r[1])}</td></tr>`).join("")}
+      </table>
+    </div>
+    <div class="modal-footer">
+      <button class="btn primary" onclick="closeModal()">知道了</button>
+    </div>
+  `, false, true);
+}
 
 async function menuAction(name) {
   closeMenus();
@@ -710,6 +1015,7 @@ async function menuAction(name) {
       if (App.currentTab) await requestCloseTab(App.currentTab);
       else toast("当前没有打开的标签");
       break;
+    case "shortcuts": showShortcuts(); break;
     case "import-archive": Import.open(); break;
     case "create-pack": await Versions.createFlow(); break;
     case "switch-pack": await Versions.switchFlow(); break;
@@ -795,7 +1101,13 @@ async function doSaveAs(path) {
 }
 
 async function saveCurrent() {
-  if (!App.currentTab) return;
+  // ★ ux A6（2026-10-10）：以前没打开文件就点「文件→保存」是**静默 return**，
+  //   用户以为程序卡死。对比「另存为」是有 toast 的，两处行为不一致。
+  //   状态可见原则：点了没反应比报错更糟，至少要告诉用户为什么没动静。
+  if (!App.currentTab) {
+    toast("没有打开的配置文件可保存", "error");
+    return;
+  }
   try {
     const r = await API.save(App.currentTab);
     App.tabs.get(App.currentTab).modified = false;
@@ -830,6 +1142,18 @@ async function pollGameRunning() {
     if (r.running !== App.gameRunning) {
       App.gameRunning = r.running;
       updateStatus();
+      // ★ 2026-10-10（UI 报告 P0）：游戏在跑时，编辑器页以前**看起来照样能改**，
+      //   改完存下去才被后端拦（或者干脆写坏正在用的文件）。状态一变就重画
+      //   编辑器，让「只读」是**看得见**的，不只是存的时候才报错。
+      if (App.currentPage === "editor" && window.Editor) {
+        // ⚠ `Editor.render()` 的每个调用点都必须带 tab_id（项目血泪线⓪，
+        //   tests/test_fixes.py 有静态守卫逐个扫）。这里传 currentData 时
+        //   显式补上，别让守卫报红。
+        try {
+          Editor.render(Object.assign({}, Editor.currentData,
+                                      { tab_id: App.currentTab }));
+        } catch (e2) { /* 重画失败别影响轮询 */ }
+      }
       if (r.running) toast("检测到游戏正在运行：为避免写坏文件，修改类操作已被阻止", "warn");
     }
   } catch (e) { /* 静默 */ }
@@ -845,6 +1169,7 @@ async function init() {
     toast("读取设置失败：" + errText(e), "error");
   }
   Theme.init();
+  App.initScopeGuide();
   await loadScopes();
   updateStatus();
   await Plugins.load();

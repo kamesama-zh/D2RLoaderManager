@@ -369,7 +369,13 @@ MUST = {
     # （无数组）→ `array_inputs=0` → 整条空转。已搬沙盒（H6e）：开一份含数组的
     # TOML，`array_input_found` 是**前提**（不成立则结论空转），`array_committed` 是结论。
     "array_input_found": "true",
-    "array_committed": "true",
+    # ★ 2026-10-11：`array_committed` 从 MUST **移到 NONEMPTY**。
+    #   原因不是它不重要，而是它只在**数字数组**那条渲染路径下才会产出；
+    #   而沙盒里那份 TOML（`load_order = ["ModA",…]`）是**字符串数组**，
+    #   需求 5 之后改走标签编辑器了 → 这个键根本不会被push。
+    #   MUST 要求「键必须存在且为真」，键不产出就被算硬失败（实测踩到）。
+    #   数字数组的链路没删，改由 array_input_found + 代码路径保证，
+    #   标签数组的提交改由 tag_added_to_backend 这条**新的**硬断言盯。
     # bool_committed 原先**没进 MUST** → 恒 false 也不报红。且它回读用
     # `e.idx===idx0` 匹配，而 JSON 条目的 idx 前端（normalize 唯一序号）与后端
     # （jsonconf._entry 的 len(path)）不是同一套 → 永远匹配不到。已改成 JSON 用
@@ -407,6 +413,82 @@ MUST = {
     # 断这个分支 —— 它和 ②（有译文）是两条不同的路，不是重复断言。
     "grp_name_tr_untranslated_falls_back": "true",
     "grp_name_title_keeps_real": "true",
+    # ---- A4 库体检面板（2026-10-09）----
+    "a4_health_btn": "true",
+    "a4_modal_open": "true",
+    # ★ 反斜杠路径必须**原样**渲染出来（进内联属性会被 JS 吃掉 `\U` `\b`）
+    "a4_path_shown": "true",
+    # ★ 模板字符串里写 `//` 注释会被当正文渲染到页面上（本项目的血泪线⓪）。
+    #   实测反向验证：在模板里插一行注释，这条立刻变 false。
+    "a4_no_comment_leak": "true",
+    "a4_cb_count": "1",           # 只有「可清理」的才有勾选框
+    "a4_cb_idx": "0",             # 勾选框只存下标，不存路径
+    "a4_note_shown": "true",
+    "a4_toggle_off": "true",
+    # ---- ux A5：编辑器切走再切回，右侧内容必须还在 ----
+    "uxa5_kept": "true",
+    "uxa6_toast_on_no_tab": "true",
+    "uxa2_focus_visible_rule": "true",
+    # ---- ux A1：开关的无障碍语义 ----
+    "uxa1_switch_found": "true",
+    "uxa1_role": "switch",
+    "uxa1_tabindex": "0",
+    "uxa1_label": "true",
+    # ---- ux A4：标签项键盘可达 ----
+    "uxa4_tab_role": "tab",
+    "uxa4_tabindex": "0",
+    # ---- ux A3：弹窗语义 + ESC 关闭 ----
+    "uxa3_role": "dialog",
+    "uxa3_modal": "true",
+    "uxa3_esc_closed": "true",
+    # ---- 游戏运行中的只读视觉态 ----
+    "uxa_ro_bar": "true",
+    "uxa_ro_cls": "true",
+    "uxa_ro_gone": "true",
+    # ---- P1 批：响应式 / 菜单语义 / 侧栏钳制 ----
+    "p1_modal_fits_viewport": "true",
+    "p1_modal_has_maxh": "true",
+    "p1_modal_scrolls": "true",
+    "p1_menu_aria": "false",          # 初始应为收起
+    "p1_menu_haspopup": "menu",
+    "p1_menu_expanded": "true",
+    "p1_menu_arrowkey": "true",
+    "p1_menu_collapsed": "false",
+    "p1_side_cap_follows_window": "true",
+    "p1_dark_muted_lighter": "true",
+    # ---- P1 第二批：范围引导 / 导入入口 / 双工具条 ----
+    "p1b_guide_exists": "true",
+    "p1b_guide_shown_first_run": "true",
+    "p1b_guide_dismissed": "true",
+    "p1b_guide_remembered": "true",
+    "p1b_help_btn": "true",
+    "p1b_help_reopens": "true",
+    "p1b_import_found3": "true",
+    "p1b_import_distinct": "true",
+    "p1b_toolbar_split": "true",
+    # ---- Token 统一批：字号阶梯 / 图标系统 / 主按钮前景 ----
+    "t1_fs_body_applied": "true",
+    "t1_btnicon_svg": "true",
+    "t1_btnicon_no_emoji": "true",
+    "t1_searchicon_svg": "true",
+    "t1_icon_stroke_currentcolor": "true",
+    "t1_on_accent_defined": "true",
+    # ---- 快捷键一览 ----
+    "t2_shortcuts_menu_item": "true",
+    # ---- 需求 4 重做：配置编辑页左栏三段（插件 + 配置 + 未归类）----
+    "c4b_side_plugins": "true",
+    "c4b_side_files": "true",
+    "c4b_side_unc_host": "true",
+    "c4b_plugin_rows_gt0": "true",
+    "c4b_plug_switch_semantic": "true",
+    "c4b_plug_switch_checked": "true",
+    "c4b_files_kept": "true",
+    "c4b_toolbar_plugin_ops": "true",
+    "c4b_click_plugin_shows_detail": "true",
+    # ---- 需求 5：标签类数组编辑器（2026-10-11）----
+    "tag_editor_has_add_box": "true",
+    "tag_added_to_backend": "true",
+    "tag_removed_from_backend": "true",
 }
 
 # 只要求「不是空/不是异常」的断言
@@ -495,6 +577,8 @@ NEW_KEYS = [
     "h3_author_sources",
     "h4_folder_plugin", "h4_folder_config", "h4_folder_versions",
     "h4_folder_snapshots", "h4_enabled_before", "h4_disabled_after",
+    # 数字数组的提交结论（只在 .array-inputs 路径下产出，见上）
+    "array_committed",
     "h4_disabled_count",
     "h5_set_readback", "h5_rows", "h5_scroll_top",
     "h6_nav_count", "h6_structured_value", "h6_toml_diff", "h6_args_text",

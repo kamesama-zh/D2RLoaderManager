@@ -41,7 +41,14 @@ def check(name, cond, detail=""):
 ROOT = tempfile.mkdtemp(prefix="cv_import_")
 atexit.register(shutil.rmtree, ROOT, ignore_errors=True)
 
-SAMPLE_ZIP = os.path.join(PROJECT_ROOT, "for d2rloader", "monsterdisplay.zip")
+# ⚠️ 2026-10-09：样本早被挪进 `实验用插件包\for d2rloader\`（旧路径 `for
+#    d2rloader\` 已不存在），测试因此一直带着 FileNotFoundError 崩。
+#    ⚠️ 别再写成拼接常量后又不动它 —— 缺样本时这条测试直接 traceback，
+#    看不到任何 FAIL，容易被当成「没失败」。
+SAMPLE_ZIP = os.path.join(PROJECT_ROOT, "实验用插件包", "for d2rloader",
+                          "monsterdisplay.zip")
+if not os.path.isfile(SAMPLE_ZIP):
+    raise SystemExit("样本不存在：%s（把 实验用插件包 放回项目根）" % SAMPLE_ZIP)
 
 DLL = b"MZ" + b"\x00" * 100
 RULES = load_modules(os.path.join(PROJECT_ROOT, "configview", "rules"))["rules"]

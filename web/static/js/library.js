@@ -7,6 +7,15 @@
 //   ② `/api/library/install` 的 `value` 是 **str**（不是 bool）。
 //      本项目 pydantic 开了严格模式，传 bool 一律 422。
 //   ③局部刷新只换内层 HTML，**不替换 .scroll-area 本身**（换了 scrollTop 归零）。
+// A4：体检问题的中文名（后端给的 type 直接显示会看不懂）
+const HEALTH_LABELS = {
+  zombie: "僵尸条目",
+  duplicate: "内容重复",
+  legacy: "旧结构残留",
+  empty_dir: "空文件夹",
+  orphan: "孤儿文件夹",
+};
+
 const Library = {
   data: null,
   entries: [],       // 全部条目（含未被筛选命中的），内联事件的下标来源
@@ -45,10 +54,11 @@ const Library = {
       this.bindEvents();
       this.render();
       this.loadConfigStates();
+      this.loadUnclassified();
     } catch (e) {
       page.innerHTML = `
         <div class="empty-state">
-          <div class="icon">⚠️</div>
+          <div class="icon">⚠</div>
           <div class="title">加载失败</div>
           <div class="desc">${esc2(errText(e))}</div>
           <button class="btn" onclick="Library.load()">重试</button>
@@ -59,12 +69,12 @@ const Library = {
   /**
    * 外壳（工具栏 + 滚动区）。reload() 只更新滚动区内层，不动这个结构。
    *
-   * ⚠️ 工具条里那个「打开当前文件夹」= 打开**库自己的目录**（看原件放在哪、
+   * ⚠ 工具条里那个「打开当前文件夹」= 打开**库自己的目录**（看原件放在哪、
    * 文件夹结构）。2026-10-07 用户反馈删掉了原来的「打开文件」按钮：它和
    * 「＋ 导入进库」功能重复（两个都是选文件/文件夹往库里塞），两个入口摆
    * 在一起只会让人犹豫该点哪个。选包入库统一走「导入进库」这一个入口。
    *
-   * ⚠️ 这段说明**必须写在模板字符串外面**。第一版把它写成 `//` 注释放在
+   * ⚠ 这段说明**必须写在模板字符串外面**。第一版把它写成 `//` 注释放在
    * 反引号里，结果整段被当正文渲染到页面上（用户截图里那一大堆字）——
    * 模板字符串里的 `//` 不是注释，只是普通字符。
    */
@@ -74,11 +84,11 @@ const Library = {
     return `
       <div class="toolbar">
         <div class="search-box">
-          <span>🔍</span>
+          ${icon("search")}
           <input type="text" id="lib-search" placeholder="搜索插件 / 作者 / 标签...">
         </div>
-        <button class="btn primary" id="lib-btn-import" title="选一个插件包（文件夹 / zip / 多个 dll）收进库"
-                >＋ 导入进库</button>
+        <button class="btn primary" id="lib-btn-import" title="从本地文件 / 文件夹 / zip 选一个插件包收进库"
+                >＋ 导入到库</button>
         <button class="btn" id="lib-btn-check-all">全部启用</button>
         <button class="btn" id="lib-btn-uncheck-all">全部关闭</button>
         <button class="btn" id="lib-btn-open-dir" title="在资源管理器里打开插件库的目录"
@@ -86,6 +96,8 @@ const Library = {
         <button class="btn" id="lib-btn-refresh">刷新</button>
         <button class="btn" id="lib-btn-rules" title="查看导入规则模块（每个模块一张卡，含 README 出处）"
                 >导入规则</button>
+        <button class="btn" id="lib-btn-health" title="扫出僵尸条目、重复包、旧结构残留、空文件夹（只报告，清理也只是移到备份）"
+                >库体检</button>
         <button class="btn" id="lib-btn-translate" title="给插件名生成中文摘要（走现成的翻译缓存）">翻译摘要</button>
         <div class="spacer"></div>
         <span class="scope-chip" title="${esc2((d.scope || {}).path || "")}">
@@ -121,13 +133,14 @@ const Library = {
                 onclick="Library.setTagFilterByIndex(${i})"
                 title="${esc2(t)}">${esc2(t)}</span>`).join("")}
           <span class="lib-chip tag-manage" onclick="Library.manageTags()"
-                title="增删标签">✎ 标签</span>
+                title="增删标签">${icon("tag")} 标签</span>
         </span>
         <span class="spacer"></span>
         <label class="chk"><input type="checkbox" id="lib-group-author"
           ${this.groupMode === "author" ? "checked" : ""}>按作者分组</label>
       </div>
-      <div class="scroll-area">
+      <div class="unc-box" id="unclassified-box" hidden></div>
+        <div class="scroll-area">
         <div class="plugin-notices" id="lib-notices">${this.renderNotices()}</div>
         <div id="lib-list"></div>
         <div class="plugin-stats" id="lib-stats">${this.renderStats()}</div>
@@ -267,10 +280,10 @@ const Library = {
             ${e.lib_exists ? "" : '<span class="lib-warn" title="库本体文件不见了，勾选会失败">本体缺失</span>'}
             ${this.stateBadge(e)}
             <button class="btn-icon" title="重命名插件（与插件管理页共用同一份名字）"
-                    onclick="Library.editNameByIndex(${i})">✒</button>
-            <button class="btn-icon" title="编辑标签与版本" onclick="Library.editMetaByIndex(${i})">✎</button>
+                    onclick="Library.editNameByIndex(${i})">${icon("pencilSquare")}</button>
+            <button class="btn-icon" title="编辑标签与版本" onclick="Library.editMetaByIndex(${i})">${icon("pencil")}</button>
             <button class="btn-icon" title="从库里移除（不可逆，会先备份）"
-                    onclick="Library.removeByIndex(${i})">🗑</button>
+                    onclick="Library.removeByIndex(${i})">${icon("trash")}</button>
           </div>
           ${this.summaryHtml(e)}
           <div class="lib-dims">
@@ -409,14 +422,244 @@ const Library = {
     this.render();
   },
 
+  // ---------- A4：库健康检查（2026-10-09）----------
+
+  /**
+   * 弹出体检结果：列出僵尸条目 / 重复包 / 旧结构残留 / 空文件夹 / 孤儿文件夹。
+   *
+   * ⚠ 问题项里带**磁盘路径**（含反斜杠），所以一律**索引寻址**：勾选框只存
+   * 下标，路径只用来显示。把路径塞进 onclick 属性会被 JS 吃掉 `\U` `\b`
+   * 这类转义，整块点不动（项目血泪线①）。
+   *
+   * ⚠ 注释一律写在函数上方的 `/** *\/` 里，**不写进模板字符串内部** ——
+   * 模板字符串里的 `//` 只是普通字符，会整段被当成正文渲染到页面上。
+   */
+  async showHealth() {
+    let res;
+    try {
+      res = await API.libHealth();
+    } catch (e) {
+      toast("体检失败：" + errText(e), "error");
+      return;
+    }
+    this._health = res.issues || [];
+    const notes = res.notes || [];
+    const total = this._health.length;
+    const cleanable = this._health.filter((i) => i.cleanable).length;
+
+    const rows = this._health.map((it, idx) => {
+      const label = HEALTH_LABELS[it.type] || it.type;
+      const box = it.cleanable
+        ? `<input type="checkbox" class="health-cb" data-idx="${idx}" checked>`
+        : `<span class="health-locked" title="这类只报告、不清理">—</span>`;
+      return `
+        <div class="health-row">
+          ${box}
+          <span class="health-type">${esc2(label)}</span>
+          <span class="health-name">${esc2(it.name || "-")}</span>
+          <div class="health-reason">${esc2(it.reason || "")}</div>
+          <div class="health-path">${esc2(it.path || "")}</div>
+        </div>`;
+    }).join("");
+
+    const noteHtml = notes.length
+      ? notes.map((n) => `<div class="health-note">${esc2(n)}</div>`).join("")
+      : "";
+
+    showModal(`
+      <div class="modal-title">库体检</div>
+      <div class="modal-body">
+        <div class="modal-hint">
+          共 ${total} 项，其中 <b>${cleanable}</b> 项可清理。
+          清理 = <b>移到备份目录</b>，不是删除，随时能搬回来。
+        </div>
+        ${total ? rows : `<div class="health-empty">没发现问题。</div>`}
+        ${noteHtml}
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeModal()">关闭</button>
+        <button class="btn" onclick="Library.toggleHealthAll(false)">全不选</button>
+        <button class="btn" onclick="Library.toggleHealthAll(true)">全选可清理</button>
+        <button class="btn primary" onclick="Library.cleanHealth()">清理选中</button>
+      </div>
+    `);
+  },
+
+  toggleHealthAll(on) {
+    document.querySelectorAll(".health-cb").forEach((b) => { b.checked = !!on; });
+  },
+
+  async cleanHealth() {
+    const picks = [];
+    document.querySelectorAll(".health-cb").forEach((b) => {
+      if (!b.checked) return;
+      const it = (this._health || [])[parseInt(b.getAttribute("data-idx"), 10)];
+      if (it) picks.push({type: it.type, key: it.key});
+    });
+    if (!picks.length) {
+      toast("没有勾选任何项", "error");
+      return;
+    }
+    closeModal();
+    try {
+      const r = await API.libHealthClean(picks);
+      const n = (r.done || []).length;
+      const bad = (r.failed || []).length;
+      if (bad) {
+        toast(`清理完成 ${n} 项，${bad} 项没成功`, "error");
+      } else {
+        toast(`已清理 ${n} 项（移到备份，不是删除）`, "ok");
+      }
+      await this.load();
+    } catch (e) {
+      toast("清理失败：" + errText(e), "error");
+    }
+  },
+
   // ---------- 交互 ----------
 
+  /**
+   * 未归类区块（2026-10-11，需求 4）。
+   *
+   * 导入时认不出来的文件（CMakeLists.txt / .cpp / .rc …）以前只在导入弹窗里
+   * 闪一下就没了。这里单列一块：按**来源包 → 类型**分组，每条可以
+   * 「分配给某个插件」或「忽略」。
+   *
+   * 注意：拉取**失败**只提示、不挡住整页 —— 库本体才是主功能。
+   */
+  async loadUnclassified() {
+    const host = document.getElementById("unclassified-box");
+    if (!host) return;
+    try {
+      const r = await API.getUnclassified();
+      this.unclassified = r.groups || [];
+    } catch (e) {
+      host.innerHTML = `<div class="unc-err">未归类记录读取失败：${
+        esc2(errText(e))}</div>`;
+      return;
+    }
+    this.renderUnclassified();
+  },
+
+  renderUnclassified() {
+    const host = document.getElementById("unclassified-box");
+    if (!host) return;
+    const gs = this.unclassified || [];
+    if (!gs.length) { host.innerHTML = ""; host.hidden = true; return; }
+    host.hidden = false;
+    // 分配目标 = 库里所有条目（同名不同包按 pkg_dir 区分）
+    const lib = this.entries || [];
+    const seen = new Set();
+    const opts = lib.filter(e => {
+      const k = e.lib_name + "|" + (e.pkg_dir || "");
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    // ★ 血泪线①：来源路径与文件名**一律不进内联属性**，只存数组、
+    //   事件传 int 下标。文件名里出现 ' 或 \ 就会截断 onclick 属性。
+    const flat = [];
+    const itemHtml = (g, grp, it) => {
+      const i = flat.length;
+      flat.push({source: g.source, name: it.name});
+      return `
+        <span class="unc-item">
+          <span class="unc-name" title="${esc2(it.name)}">${esc2(it.name)}</span>
+          <select class="input-str unc-sel"
+            onchange="Library.assignUnclassified(${i}, this)">
+            <option value="">分配给…</option>
+            ${opts.map(o => `<option value="${esc2(o.lib_name)}">${
+              esc2(o.lib_name)}${o.pkg_dir
+                ? "（" + esc2(o.pkg_dir) + "）" : ""}</option>`).join("")}
+          </select>
+          <button class="tag-btn" title="不再提示这一条"
+            onclick="Library.ignoreUnclassified(${i})">${icon("close")}</button>
+        </span>`;
+    };
+    this._uncFlat = flat;
+    host.innerHTML = `
+      <div class="unc-card">
+        <div class="unc-head">
+          <span class="unc-title">未归类</span>
+          <span class="unc-sub">这些文件没能自动识别归属。确认属于哪个插件后
+            可分配过去（复制一份到该插件的包目录）。</span>
+          <div class="spacer"></div>
+          <button class="btn sm" onclick="Library.clearUnclassified()"
+                  title="清掉全部未归类记录">全部忽略</button>
+        </div>
+        ${gs.map(g => `
+          <div class="unc-src">
+            <span class="unc-src-name" title="${esc2(g.source)}">${
+              esc2(g.source)}</span>
+            <span class="chip">${g.total} 个</span>
+          </div>
+          ${g.groups.map(grp => `
+            <div class="unc-kind">
+              <span class="unc-kind-label">${esc2(grp.kind_label)}</span>
+              ${grp.items.map(it => itemHtml(g, grp, it)).join("")}
+            </div>`).join("")}
+        `).join("")}
+      </div>`;
+  },
+
+  /** 按下标取回 {source, name}（下标失效时返回 null，绝不抛）。 */
+  _uncAt(i) {
+    return (this._uncFlat || [])[i] || null;
+  },
+
+  /** 分配：下拉选了哪个就调接口；失败要如实说，别静默重绘。 */
+  async assignUnclassified(i, selEl) {
+    const it = this._uncAt(i);
+    if (!it) return;
+    const libName = selEl.value;
+    if (!libName) return;
+    selEl.disabled = true;
+    try {
+      await API.assignUnclassified(it.source, it.name, libName);
+      toast(`已把 ${it.name} 分配给 ${libName}`, "ok");
+      await this.loadUnclassified();
+    } catch (e) {
+      toast("分配失败：" + errText(e), "error");
+      selEl.value = "";// 选回去，别留一个没生效的假象
+      selEl.disabled = false;
+    }
+  },
+
+  /** 忽略单条 = 从记录里删掉（文件本身不动）。 */
+  async ignoreUnclassified(i) {
+    const it = this._uncAt(i);
+    if (!it) return;
+    try {
+      await API.clearUnclassified(it.source);
+      toast(`已忽略 ${it.name}`, "ok");
+      await this.loadUnclassified();
+    } catch (e) {
+      toast("操作失败：" + errText(e), "error");
+    }
+  },
+
+  async clearUnclassified() {
+    if (!await confirmDialog("清空未归类记录",
+        "将清掉**全部**未归类记录（文件本身不会删除，只是这份清单没了）。确定？"))
+      return;
+    try {
+      const r = await API.clearUnclassified(null);
+      toast(`已清掉 ${r.cleared || 0} 条记录`, "ok");
+      await this.loadUnclassified();
+    } catch (e) {
+      toast("清空失败：" + errText(e), "error");
+    }
+  },
+
   bindEvents() {
-    document.getElementById("lib-search")?.addEventListener("input", () => this.render());
+    // ★ 2026-10-10 P1：加防抖（库里上千条时每键重建会卡）
+    document.getElementById("lib-search")?.addEventListener("input",
+      debounceInput(() => this.render()));
     document.getElementById("lib-btn-refresh")?.addEventListener("click", () => this.load());
     document.getElementById("lib-btn-import")?.addEventListener("click", () => this.importFlow());
     document.getElementById("lib-btn-open-dir")?.addEventListener("click", () => this.openLibFolder());
     document.getElementById("lib-btn-rules")?.addEventListener("click", () => this.showRules());
+    document.getElementById("lib-btn-health")?.addEventListener("click", () => this.showHealth());
     document.getElementById("lib-btn-translate")?.addEventListener("click", () => this.loadSummaries());
     document.getElementById("lib-btn-check-all")?.addEventListener("click", () => this.bulk(true));
     document.getElementById("lib-btn-uncheck-all")?.addEventListener("click", () => this.bulk(false));
@@ -426,7 +669,7 @@ const Library = {
   /**
    * 按**下标**选标签，不按标签名传值。
    *
-   * ⚠️ 必须索引寻址（2026-10-07）：标签现在**由用户自定义**，名字里完全可能
+   * ⚠ 必须索引寻址（2026-10-07）：标签现在**由用户自定义**，名字里完全可能
    * 含单引号、反斜杠、`</span>` 这类字符。老写法
    * `onclick="...('${esc2(t)}')"` 会把它们塞进 HTML 属性里 ——
    * `esc2` 不转义 `\`，JS 会吃掉 `\U`/`\b`/`\1`；含 `'` 的标签更是直接把
@@ -508,7 +751,7 @@ const Library = {
   },
 
   async bulk(enable) {
-    // ⚠️ 文案必须与按钮**逐字一致**（2026-10-07 统一三页工具条）：
+    // ⚠ 文案必须与按钮**逐字一致**（2026-10-07 统一三页工具条）：
     // 原来按钮写「全部勾上」、插件管理页同功能写「全部启用」——
     // 同一个动作两个名字，用户要对照着猜。统一用「全部启用 / 全部关闭」。
     const verb = enable ? "全部启用" : "全部关闭";
@@ -652,7 +895,7 @@ const Library = {
   /**
    * F2：标签管理弹窗 —— 增 / 删 / 排序。
    *
-   * ⚠️ 每一行用**索引寻址**（`data-i` + 事件委托），不把标签名写进属性 ——
+   * ⚠ 每一行用**索引寻址**（`data-i` + 事件委托），不把标签名写进属性 ——
    * 用户输入的名字可能含引号/反斜杠（见 `setTagFilterByIndex` 的说明）。
    * 输入框里的当前值用 `input.value` 在保存时统一读，不依赖 DOM 属性。
    */

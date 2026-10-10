@@ -143,3 +143,170 @@ def assert_not_running(exe_name=None):
 
 class GameRunningError(RuntimeError):
     """游戏运行中，禁止写档。"""
+
+
+# ==========================================================================
+# 关闭游戏进程（2026-10-11）
+# ==========================================================================
+#
+# 「启动游戏」的反向操作。**杀伤力大**，所以：
+#   · 必须先在界面弹二次确认（前端负责，后端只提供能力 + 再校验一次）
+#   · 进程不存在不是错误 —— 直接如实报「本来就没在跑」
+#   · 失败要带**原因**（权限不足 / 进程已退出 / 快照失败），不许闷掉
+#   · 结束后**复查**一遍，避免「报告成功但进程还在」
+
+#: OpenProcess 的访问权（win32 常量）
+_PROCESS_TERMINATE = 0x0001
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_SYNCHRONIZE = 0x00100000
+#: 等多久确认进程真的退出（毫秒）。TerminateProcess 是异步的，
+#: 不等一下就会「报告成功、进程其实还在」。
+_TERMINATE_WAIT_MS = 3000
+
+
+def list_game_processes(exe_name=None):
+    """列出在跑的游戏相关进程：`[{"pid": int, "name": str}, ...]`。
+
+    与 `which_game_process` 同源（同一套 toolhelp 快照），
+    但返回**全部命中**而不是第一个 —— 关闭时要一次关干净。
+    """
+    if not sys.platform.startswith("win"):
+        return []
+    wanted = GAME_PROCESSES if exe_name is None else (exe_name,)
+    want = set((w or "").lower() for w in wanted if w)
+    if not want:
+        return []
+    global _LAST_ERROR
+    _LAST_ERROR["text"] = ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        TH32CS_SNAPPROCESS = 0x00000002
+
+        class PROCESSENTRY32(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", ctypes.c_char * 260),
+            ]
+
+        k32 = ctypes.windll.kernel32
+        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snap == -1 or snap == ctypes.c_void_p(-1).value:
+            _LAST_ERROR["text"] = "CreateToolhelp32Snapshot 返回无效句柄"
+            return []
+        out = []
+        try:
+            entry = PROCESSENTRY32()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
+            ok = k32.Process32First(snap, ctypes.byref(entry))
+            while ok:
+                name = entry.szExeFile.decode("mbcs", "replace")
+                if name.lower() in want:
+                    out.append({"pid": int(entry.th32ProcessID), "name": name})
+                ok = k32.Process32Next(snap, ctypes.byref(entry))
+        finally:
+            k32.CloseHandle(snap)
+        return out
+    except Exception as e:
+        _LAST_ERROR["text"] = "%s: %s" % (type(e).__name__, e)
+        return []
+
+
+def terminate_game_processes(exe_name=None, wait_ms=_TERMINATE_WAIT_MS):
+    """结束在跑的游戏进程。返回一份**如实**的结果报告：
+
+    ```
+    {"ok": bool,            # 全部结束掉才算 True
+     "found": [{"pid","name"}],   # 开始前在跑的
+     "killed": [{"pid","name"}],  # 确实结束的
+     "failed": [{"pid","name","reason"}],
+     "reason": str}         # 没找到进程 / 整体失败时的说明
+    ```
+
+    ⚠️ **先开后杀**：调用方（API 层）必须先确认用户已二次确认。
+    这里不做确认——它是能力层，确认是调用方的责任。
+
+    ⚠️ 结束进程是**不可逆**的：未保存的存档会丢。所以前端必须把风险说清楚。
+    """
+    found = list_game_processes(exe_name)
+    rep = {"ok": False, "found": found, "killed": [], "failed": [],
+           "reason": ""}
+    if not sys.platform.startswith("win"):
+        rep["reason"] = "只支持 Windows"
+        return rep
+    if not found:
+        #不是错误：本来就没在跑，如实说
+        rep["ok"] = True
+        rep["reason"] = "游戏本来就没有在运行"
+        return rep
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        # ⚠️⚠️ 64 位下句柄是 64 位宽，**不设 restype 会被默认按 c_int 截断**，
+        #    拿着一个错位的句柄去 TerminateProcess 可能关掉**别的进程**。
+        #    这不是理论风险 —— 这是本文件里最危险的一行。
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL,
+                                    wintypes.DWORD)
+        k32.TerminateProcess.restype = wintypes.BOOL
+        k32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        k32.WaitForSingleObject.restype = wintypes.DWORD
+        k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        k32.CloseHandle.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        k32.GetLastError.restype = wintypes.DWORD
+
+        for p in found:
+            pid, name = p["pid"], p["name"]
+            h = k32.OpenProcess(_PROCESS_TERMINATE | _PROCESS_QUERY_LIMITED_INFORMATION
+                                | _SYNCHRONIZE, False, pid)
+            if not h:
+                err = k32.GetLastError()
+                # 5 = ERROR_ACCESS_DENIED，87 = ERROR_INVALID_PARAMETER
+                why = {5: "权限不足（游戏可能以管理员身份运行）",
+                       87: "参数无效（进程可能刚好已退出）"}.get(
+                           err, "OpenProcess 失败，错误码 %d" % err)
+                rep["failed"].append({"pid": pid, "name": name, "reason": why})
+                continue
+            try:
+                if not k32.TerminateProcess(h, 1):
+                    err = k32.GetLastError()
+                    rep["failed"].append({
+                        "pid": pid, "name": name,
+                        "reason": "TerminateProcess 失败，错误码 %d" % err})
+                    continue
+                # 等它真的退干净（TerminateProcess 是异步的）
+                k32.WaitForSingleObject(h, wait_ms)
+                rep["killed"].append({"pid": pid, "name": name})
+            finally:
+                k32.CloseHandle(h)
+    except Exception as e:
+        rep["reason"] = "%s: %s" % (type(e).__name__, e)
+        rep["ok"] = bool(rep["killed"]) and not rep["failed"]
+        return rep
+
+    #复查一遍：别「报告成功、进程其实还在」（比如有守护进程把它拉起来了）
+    still = [x for x in list_game_processes(exe_name)
+             if x["pid"] in {k["pid"] for k in rep["killed"]}]
+    for x in still:
+        rep["killed"] = [k for k in rep["killed"] if k["pid"] != x["pid"]]
+        rep["failed"].append({"pid": x["pid"], "name": x["name"],
+                              "reason": "结束后仍在运行（可能被其他进程拉起）"})
+    rep["ok"] = bool(rep["killed"]) and not rep["failed"]
+    if not rep["ok"] and not rep["reason"]:
+        rep["reason"] = ("有一个游戏进程结束后仍在运行"
+                         if not rep["failed"] else
+                         "%d 个进程没能关闭" % len(rep["failed"]))
+    return rep

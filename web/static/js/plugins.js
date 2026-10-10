@@ -34,13 +34,14 @@ const Plugins = {
       page.innerHTML = `
         <div class="toolbar">
           <div class="search-box">
-            <span>🔍</span>
+            ${icon("search")}
             <input type="text" id="plugin-search" placeholder="搜索插件...">
           </div>
           <button class="btn primary" id="btn-add-plugin">＋ 添加插件</button>
           <button class="btn" id="btn-enable-all">全部启用</button>
           <button class="btn" id="btn-disable-all">全部关闭</button>
           <button class="btn" id="btn-open-folder">打开当前文件夹</button>
+          
           <button class="btn" id="btn-refresh">刷新</button>
           <div class="spacer"></div>
           <span class="scope-chip" title="${esc2(sc.path || "")}">
@@ -60,7 +61,7 @@ const Plugins = {
     } catch (e) {
       page.innerHTML = `
         <div class="empty-state">
-          <div class="icon">⚠️</div>
+          <div class="icon">⚠</div>
           <div class="title">加载失败</div>
           <div class="desc">${esc2(errText(e))}</div>
           <button class="btn" onclick="Plugins.load()">重试</button>
@@ -124,7 +125,7 @@ const Plugins = {
       binds.forEach(x => items.push(`按键绑定 <code>${esc2(x)}</code>（游戏里对应按键会失效）`));
       html += `
         <div class="notice warn">
-          <div class="notice-title">⚠️ 发现 ${items.length} 处失效引用</div>
+          <div class="notice-title">⚠ 发现 ${items.length} 处失效引用</div>
           <div class="notice-body">${items.map(t => "• " + t).join("<br>")}</div>
           <div class="notice-hint">通常发生在「插件被删掉/切走了，但配置里还引用着它」。装回该插件即可；确认不需要则忽略。</div>
         </div>`;
@@ -191,14 +192,14 @@ const Plugins = {
           </div>
           <div class="info">
             <div class="name">${esc2(title)} ${authorHtml}
-              <button class="btn-icon" title="重命名" onclick="Plugins.editNameByIndex(${i})">✎</button>
+              <button class="btn-icon" title="重命名" onclick="Plugins.editNameByIndex(${i})">${icon("pencil")}</button>
               <!-- B4：挪到插件库（安全）与 删除（不可逆）—— 两个语义完全不同的
                    操作，所以分成两个按钮，绝不合并成一个「删除」：
                    「挪回库」先入库存一份原件；「删除」只删使用目录。 -->
               <button class="btn-icon" title="挪到插件库（先在库里存一份原件，再从使用目录移走）"
-                      onclick="Plugins.toLibraryByIndex(${i})">📥</button>
+                      onclick="Plugins.toLibraryByIndex(${i})">${icon("inbox")}</button>
               <button class="btn-icon" title="从使用目录删除（库里没有原件就找不回来了）"
-                      onclick="Plugins.deleteByIndex(${i})">🗑</button>
+                      onclick="Plugins.deleteByIndex(${i})">${icon("trash")}</button>
             </div>
             <div class="stem-hint src">文件名：${esc2(p.name)}</div>
             <div class="summary">${esc2(p.summary || "")}</div>
@@ -223,21 +224,30 @@ const Plugins = {
   },
 
   bindEvents() {
-    document.getElementById("plugin-search")?.addEventListener("input", () => {
-      this.renderList(this.plugins || []);
-    });
+    // ★ 2026-10-10 P1：加防抖，别每敲一个字母就重建整张列表
+    document.getElementById("plugin-search")?.addEventListener("input",
+      debounceInput(() => { this.renderList(this.plugins || []); }));
     document.getElementById("btn-refresh")?.addEventListener("click", () => this.load());
+
     document.getElementById("btn-add-plugin")?.addEventListener("click", () => this.addFlow());
     document.getElementById("btn-open-folder")?.addEventListener("click", () => this.openFolder());
     document.getElementById("btn-disable-all")?.addEventListener("click", () => this.disableAll());
-    document.getElementById("btn-enable-all")?.addEventListener("click", async () => {
-      try {
-        const r = await API.enableAll(scopeQuery());
-        await this.reload();
-        toast(r.enabled && r.enabled.length
-          ? `已启用 ${r.enabled.length} 个插件` : "没有需要启用的插件", "ok");
-      } catch (e) { toast("操作失败：" + errText(e), "error"); }
-    });
+    document.getElementById("btn-enable-all")?.addEventListener("click", () => this.enableAll());
+  },
+
+  /** 全部启用。
+   *  ★ 2026-10-10（UI 报告 P0）：「全部启用」以前**没有二次确认**，而
+   *  「全部关闭」有 —— 两个对称操作行为不一致。一次启用几十个插件同样是
+   *  大动作（可能撞插件冲突、游戏起不来），统一补确认框。 */
+  async enableAll() {
+    if (!await confirmDialog("全部启用插件",
+        "将启用当前范围内的全部插件（改为从插件库勾选/复制）。确定？")) return;
+    try {
+      const r = await API.enableAll(scopeQuery());
+      await this.reload();
+      toast(r.enabled && r.enabled.length
+        ? `已启用 ${r.enabled.length} 个插件` : "没有需要启用的插件", "ok");
+    } catch (e) { toast("操作失败：" + errText(e), "error"); }
   },
 
   /** H4：全部关闭（与「全部启用」对称，原文件先归档到 backups/plugins）。 */
@@ -332,7 +342,7 @@ const Plugins = {
           <div class="modal-field">
             <label>选择配置文件</label>
             <div class="assoc-search">
-              <span>🔍</span>
+              ${icon("search")}
               <input type="text" id="assoc-search" autocomplete="off"
                      placeholder="输入配置名过滤..." value="">
             </div>
@@ -664,7 +674,10 @@ const Settings = {
         <div class="modal-field">
           <label>主题（H7）</label>
           <label class="chk"><input type="checkbox" id="set-theme-system"> 跟随系统（亮/暗自动匹配系统设置）</label>
-          <div class="modal-hint">亮/暗切换请用菜单栏最右的 ☀/🌙 按钮。</div>
+          <div class="modal-hint">
+            两者是<b>同一个设置</b>：勾选「跟随系统」= 亮暗由系统自动决定；
+            点菜单栏最右的按钮 = <b>手动固定</b>成亮或暗（等于取消跟随系统）。
+          </div>
         </div>
         <div class="modal-hint" id="set-datadir"></div>
         <hr class="modal-hr">

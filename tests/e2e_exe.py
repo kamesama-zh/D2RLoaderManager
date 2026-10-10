@@ -356,6 +356,53 @@ def main():
     check(f'"theme": "{theme_before}"' in raw_settings2,
           f"[6] 主题已还原为 {theme_before}")
 
+    # ---------- 本轮新增（A4 库体检 + B 的 P0）：打包态在场证明 ----------
+    # 为什么必须单独查这一段：**静态资源漏收只在打包态暴露**，源码运行永远
+    # 测不出来（项目已栽过：spec 少收 configview/rules，打包态导入全废，
+    # 而当时验收脚本 78 项全绿、一条都没抓到）。
+    app_js2 = get(port, "/js/app.js")
+    editor_js2 = get(port, "/js/editor.js")
+    library_js2 = get(port, "/js/library.js")
+    plugins_js2 = get(port, "/js/plugins.js")
+    css2 = get(port, "/css/style.css")
+
+    check("lib-btn-health" in library_js2 and "showHealth" in library_js2
+          and "HEALTH_LABELS" in library_js2,
+          "[9] A4 包内 library.js 含库体检入口（按钮 + 面板 + 中文标签）")
+    check(json.loads(get(port, "/api/library/health")).get("ok") is True,
+          "[9] A4 体检接口在打包态真的可用")
+    check("syncSwitchA11y" in app_js2
+          and 'setAttribute("role", "switch")' in app_js2,
+          "[9] ux A1 包内 app.js 含开关无障碍语义与键盘委托")
+    check('setAttribute("role", "dialog")' in app_js2
+          and 'e.key === "Escape"' in app_js2,
+          "[9] ux A3 包内 app.js 含弹窗 dialog 语义与 ESC 关闭")
+    check('setAttribute("role", "tab")' in app_js2,
+          "[9] ux A4 包内 app.js 含标签页键盘可达")
+    check("this._rightHtml = rightHtml" in editor_js2
+          and "applyReadonlyState" in editor_js2
+          and "editor-readonly-bar" in editor_js2,
+          "[9] ux A5 包内 editor.js 含右侧 HTML 留存与游戏只读态")
+    check("没有打开的配置文件可保存" in app_js2,
+          "[9] ux A6 包内 app.js 的 saveCurrent 有「无文件」提示")
+    check("全部启用插件" in plugins_js2,
+          "[9] 「全部启用」包内带二次确认")
+    check(":focus-visible" in css2 and ".readonly-bar" in css2
+          and "--text-muted: #545f6e" in css2,
+          "[9] ux A2 + 只读态样式已进包（焦点环 / 提示条 / 新对比度变量）")
+    # ⚠️ A5（中文说明文件识别）**不在这里验**：它的判定在
+    #   `plugin_rules.classify_file`（Python 模块），打包态读不出来；
+    #   能走 HTTP 的 `/api/import/analyze` 用的是 `importer.analyze`
+    #   —— **另一条链路**，拿它断言 A5 就是拿错尺子。A5 由单测 + DOM E2E 负责。
+    _rules = json.loads(get(port, "/api/library/rules"))
+    # ⚠️ 字段名是 `modules` 不是 `rules`（我第一版写成rules，于是「规则表
+    #   加载正常」被误报成 FAIL）。**拿错尺子比没尺子更坏**，先读接口再断言。
+    check(len(_rules.get("modules") or []) > 0,
+          "[9] 规则模块在打包态可加载（漏收就会空）")
+    check(not (_rules.get("skipped") or []),
+          "[9] 打包态没有模块被跳过（非法/漏收会进 skipped）：%s"
+          % str(_rules.get("skipped"))[:120])
+
     # 前端修复必须已进包
     app_js = get(port, "/js/app.js")
     check("tab_id: tabId" in app_js, "[1] 包内 app.js 含 tab_id 注入修复（P0-6）")

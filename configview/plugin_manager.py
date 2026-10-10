@@ -43,6 +43,84 @@ DEFAULT_BACKUP_DIRNAME = "backup"
 # 不参与编辑的固定文件名（小写比较）
 NON_EDITABLE = {"imgui.ini", "state.json", "manifest.json"}
 
+# ---------------------------------------------------------------------------
+# 安装目标（A1）：导入规则给每个文件判了「该去哪」，这里负责把它送到真实的目录
+#
+# 证据（本机实测 2026-10-09 + 官方 README）：
+#   * `plugins/` —— README：「`plugins/` can contain D2RLoader plugin DLLs」
+#   * `config/`  —— 范围目录下 `config\*.toml`（PluginSDK `EnsureConfig` 落点）
+#   * `patches/` —— README：「`patches/` can contain memory patch files.」
+#   * `data/`    —— ⚠️ **不在 `d2rloader\` 里面**。README：
+#       「Copy only the resources you want to override into your mod's `.mpq` folder.」
+#       「Keep this folder next to the mod's `.mpq` folder when sharing the mod.」
+#       ⇒ `d2rloader\` 与 `<mod>.mpq\` 是**同级并列**，data 覆盖文件放进
+#         `<mod>.mpq\data\global\excel\`。
+#       实测：`H:\gamess\Diablo3.3\Mods\Eastern_Sun_Resurrected\
+#              Eastern_Sun_Resurrected.mpq\data\global\excel\` 存在，53 个 txt。
+#   * `_doc`     —— 说明文件（README 等），**不安装**，只留在库里给人看。
+# ---------------------------------------------------------------------------
+TARGET_PLUGINS = "plugins"
+TARGET_CONFIG = "config"
+TARGET_PATCHES = "patches"
+TARGET_DATA = "data"
+TARGET_DOC = "_doc"
+
+#: 真正会被安装到游戏目录的目标（`_doc` 不在里面）
+INSTALL_TARGETS = (TARGET_PLUGINS, TARGET_CONFIG, TARGET_PATCHES, TARGET_DATA)
+
+#: `data` 目标在 mpq 覆盖目录下的相对子路径
+DATA_EXCEL_RELDIR = os.path.join("data", "global", "excel")
+
+#: **不自动安装**、只报「未放置」让人手工处理的目标（2026-10-09 用户拍板）
+#:
+#: 为什么 `data` 不能自动放（有实测依据，不是保守）：
+#: 这类 `.txt` 是**游戏数据表覆盖文件**，直接复制过去会**整表覆盖**模组
+#: 已有的同名表。而真实插件要求的是**改表不是换表** —— 实测
+#: `LvlPrestDifficultyFiles/readme.txt` 原文：
+#:     「you need to insert columns in lvlprest.txt
+#:       `File1<TAB>File1(N)<TAB>File1(H)`
+#:       attached TXT file is based on the 3.3casc retail file with added columns.」
+#: 也就是要**往现有表里插列**。工具盲覆盖会把模组自己的 `lvlprest.txt`
+#: （ESR 的 mpq 覆盖目录里本来就有，52 个 txt）整个换成零售版，
+#: 后果是模组数据被冲掉 —— 比不放更糟。
+#:
+#: 所以：`data` 目标照旧解析出路径（好告诉用户该放哪），但**不落盘**。
+MANUAL_TARGETS = (TARGET_DATA,)
+
+
+def find_mpq_dir(layer_dir):
+    """在该层目录里找 mpq 覆盖目录（名字以 `.mpq` 结尾的**目录**）。
+
+    返回绝对路径，找不到/有歧义则返回 `None`。
+
+    ⚠️ 2026-10-09 实测教训：**不能拿「模组文件夹名 + .mpq」硬拼**。
+    `H:\\gamess\\Diablo3.3\\Mods\\Eastern_Sun_Resurrected - 副本\\` 里的覆盖
+    目录叫 `Eastern_Sun_Resurrected.mpq` —— 跟文件夹名不一样（它是从别的
+    文件夹复制过来的）。所以只能在这一层里**找**：
+
+    1. 有跟本层同名的 `<层名>.mpq` → 用它（官方约定形态）
+    2. 否则若**恰好只有一个** `*.mpq` 目录 → 用它（复制改名过的模组）
+    3. 多个且没有同名 → 不猜，返回 `None`（宁可报「未放置」，也不放错层）
+    """
+    if not layer_dir:
+        return None
+    try:
+        names = os.listdir(layer_dir)
+    except OSError:
+        return None
+    cands = [n for n in names
+             if n.lower().endswith(".mpq")
+             and os.path.isdir(os.path.join(layer_dir, n))]
+    if not cands:
+        return None
+    mine = (os.path.basename(layer_dir) + ".mpq").lower()
+    for n in cands:
+        if n.lower() == mine:
+            return os.path.join(layer_dir, n)
+    if len(cands) == 1:
+        return os.path.join(layer_dir, cands[0])
+    return None
+
 
 class PluginLockedError(RuntimeError):
     """dll 被占用（通常是游戏运行中）。"""
@@ -295,6 +373,26 @@ class PluginManager:
         self.patches_dir = os.path.join(root, "patches")
         self.disabled_dir = os.path.join(self.plugins_dir, DEFAULT_DISABLED_DIRNAME)
         self.manual_map = dict(manual_map or {})
+
+    def target_dirs(self):
+        r"""A1：本范围各安装目标的真实目录。
+
+        返回 `{"plugins": …, "config": …, "patches": …, "data": …}`。
+
+        ⚠️ **查不到的目标不出现在结果里** —— 调用方（`plugin_library`）
+        会如实报「未放置」，绝不偷偷把文件塞回 `plugins\`。
+        全局层（vanilla）本机没有 mpq 覆盖目录 ⇒ 没有 `data` 目标。
+        """
+        root = os.path.abspath(self.root or "")
+        out = {
+            TARGET_PLUGINS: os.path.join(root, "plugins"),
+            TARGET_CONFIG: os.path.join(root, "config"),
+            TARGET_PATCHES: os.path.join(root, "patches"),
+        }
+        mpq = find_mpq_dir(os.path.dirname(root))
+        if mpq:
+            out[TARGET_DATA] = os.path.join(mpq, DATA_EXCEL_RELDIR)
+        return out
 
     @staticmethod
     def validate_root(root):

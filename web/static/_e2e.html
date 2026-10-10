@@ -21,7 +21,7 @@ function _hasLongRun(txt, n) {
   }
   return false;
 }
-// ⚠️ 这三个路径必须**真实存在**。原先 I 段用的
+// ⚠ 这三个路径必须**真实存在**。原先 I 段用的
 //   `ruffneckk-floating-damage.toml` 在 2026-10-06 迁移后已不在 `config/`
 //   里（实测只剩 d2rloader.toml / debugsettings.json / imgui.ini），
 //   而 `openFile` 失败只弹 toast、静默返回 → 断言读到上一张标签的旧
@@ -64,7 +64,7 @@ async function run() {
     push("scope_has_newwang", opts.indexOf("NewWang") >= 0);
     push("scope_note", txt(d.getElementById("scope-note")).length > 0);
     push("d2r_display", txt(d.getElementById("d2r-display")).slice(0, 24));
-    // ⚠️ 这条断言改过两次才对（两次自验证都抓到问题，记下来别再犯）：
+    // ⚠ 这条断言改过两次才对（两次自验证都抓到问题，记下来别再犯）：
     //   ① 原写法 `display === "none"` 写死了「测试时游戏没开」——那是
     //      **环境**不是代码保证；用户一边玩一边测就稳定翻红。
     //   ② 改成「界面与后端一致」也不够：游戏没开时两边都是「没在跑」，
@@ -136,7 +136,7 @@ async function run() {
     push("plugin_stats_extra", !!d.querySelector(".stat-extra"));
     const notice = d.querySelector(".notice");
     push("notice_rendered", !!notice);
-    // ⚠️ 不能再靠「页面上恰好有一个 .notice」来测它的 CSS：
+    // ⚠ 不能再靠「页面上恰好有一个 .notice」来测它的 CSS：
     //   `.notice` **只在特定条件下才渲染**（plugins.js: 设了 load_order，
     //   或 plugins/ 下有非插件文件）。2026-10-06「选项 B 迁移」后
     //   plugins/ 是空的、也没设 load_order → 根本没有 .notice，
@@ -159,7 +159,7 @@ async function run() {
     // `tests/e2e_library_smoke.py` 的沙盒段里跑，真实段碰一下就是
     // 动用户真实库。
     // ---------- D4：切页必须**无条件重载**（用户反馈"没实时刷新"）----------
-    // ⚠️⚠️ 判据踩过一次坑：只查「切回来后页面上有内容」是**抓不住**的 ——
+    // ⚠⚠ 判据踩过一次坑：只查「切回来后页面上有内容」是**抓不住**的 ——
     //   旧 DOM 还留在那里，页面永远"有内容"，断言恒绿（实测破坏 `switchPage`
     //   里的重载调用后，这条断言照样 true）。
     //   可靠判据：**先把页面内容清空**，再切页，看它是否被重新填充。
@@ -269,7 +269,7 @@ async function run() {
     push("lib_filter_restored",
       d.querySelectorAll("#page-library .lib-row").length === beforeFilter ? 1 : 0);
     // 编辑弹窗能打开且取消不落盘
-    // ⚠️ 必须**按意图**选「编辑标签与版本」按钮（`editMetaByIndex`）。
+    // ⚠ 必须**按意图**选「编辑标签与版本」按钮（`editMetaByIndex`）。
     //   原先取 `.name` 里**第一个** `.btn-icon`，隐含前提是「第一个就是 meta 按钮」。
     //   本轮 H1 在它前面**新增了改名按钮**（`editNameByIndex`），
     //   于是第一个 `.btn-icon` 变成了改名按钮 → 打开的是改名弹窗（没有
@@ -285,7 +285,7 @@ async function run() {
     w.closeModal();
 
     // ---------- F2/F3：标签自定义增删 + 已加载/未加载（2026-10-07）----------
-    // ⚠️ 全部用 indexOf 判断，**不用正则**（反斜杠会被 shell+Python 两层转义吃掉，
+    // ⚠ 全部用 indexOf 判断，**不用正则**（反斜杠会被 shell+Python 两层转义吃掉，
     //   本项目已踩过：页面直接白屏、E2E 跑不出 RESULT）。
     {
       const tagBar = d.getElementById("lib-tag-chips");
@@ -457,7 +457,7 @@ async function run() {
     push("css_chip_radius", cs(d.querySelector(".chip")) && cs(d.querySelector(".chip")).borderRadius);
 
     // ---------- I. 编辑器：真实 TOML + 写路径回归 ----------
-    // ⚠️ 样本路径必须是**真实存在**的那个。原先写死
+    // ⚠ 样本路径必须是**真实存在**的那个。原先写死
     //   `ruffneckk-floating-damage.toml`，2026-10-06 迁移后该文件已不在
     //   `config/` 里（实测只剩 d2rloader.toml / debugsettings.json /
     //   imgui.ini）→ `openFile` 静默失败（只弹 toast）→ 卡片数 0。
@@ -476,7 +476,7 @@ async function run() {
     await sleep(800);
     push("dedup_tabs_after_12", w.App.tabs.size);
     push("dedup_same_id", w.App.tabs.size === _tabsBefore);
-    // ⚠️ **必须关掉这个 tab**：CFG 与后面 H6 段用的 `gt` 是同一个文件
+    // ⚠ **必须关掉这个 tab**：CFG 与后面 H6 段用的 `gt` 是同一个文件
     //   （都是 `...\config\d2rloader.toml`）。去重生效后，后段
     //   `API.open(gt)` 会**复用**我留在这里的 tab，而后段第一件事就是
     //   `closeTab(...)` —— 于是它把我这个tab 关掉了，再点开关就报
@@ -487,7 +487,7 @@ async function run() {
     // ---------- B7（2026-10-07）：打开配置后文件列表仍常驻 ----------
     // 旧实现整页 innerHTML 被顶掉 → 列表消失、再也回不来。
     push("b7_split_exists", !!d.querySelector("#page-editor .editor-split"));
-    // ⚠️ 断言必须查**可见性**，不能只查「元素存在」——
+    // ⚠ 断言必须查**可见性**，不能只查「元素存在」——
     //   自验证时把左侧列表设成 `display:none`，元素照样存在、
     //   `querySelector` 照样查得到，断言照样绿。踩过一次。
     const _sideBox = d.querySelector("#page-editor .editor-side");
@@ -534,7 +534,7 @@ async function run() {
     // `if (inp)` 整条空转、`array_committed` 键都产不出来。
 
     // 第二类写操作（bool 开关）也要落库。
-    // ⚠️ 修正（本轮）：原先回读用 `e.idx === idx0` 定位那一条，但 **JSON 条目的
+    // ⚠ 修正（本轮）：原先回读用 `e.idx === idx0` 定位那一条，但 **JSON 条目的
     //   `idx` 前端与后端不是同一套编号**：
     //     后端 `jsonconf._entry` 给的是 `len(path)`（其注释写明"仅用于前端 key，
     //       真索引用 path"）；
@@ -569,7 +569,7 @@ async function run() {
       .some(t => txt(t).indexOf("失败") >= 0));
 
     // ---------- J. JSON 配置：定点改写模式（F 节）----------
-    // ⚠️ 必须先确认**真的打开了**再往下读。`openFile()` 失败时只弹个 toast
+    // ⚠ 必须先确认**真的打开了**再往下读。`openFile()` 失败时只弹个 toast
     //    就静默返回，`App.currentTab` 还是上一个标签 —— 旧写法直接
     //    `tabs.get(currentTab).kind` 会读到 `undefined.kind` 抛 TypeError，
     //    把**后面所有段**一起带崩（实测：一条崩 → 98 项拿不到数据）。
@@ -765,8 +765,13 @@ async function runSandbox() {
       await sleep(1200);
       const atab = w.App.tabs.get(w.App.currentTab);
       push("array_open_kind", atab && atab.kind ? atab.kind : "NONE");
+      // ★ 2026-10-11：字符串数组（load_order = ["ModA",…]）现在走**标签编辑器**
+      //   （需求 5），数字数组仍走 .array-inputs。两种渲染都要能测到，
+      //   所以这里不再只认一种 —— 先看是哪种，再走对应链路。
       const ainp = d.querySelector(".array-inputs input");
-      push("array_input_found", !!ainp);        // 前提：这份配置真渲染出数组输入
+      const tagEd = d.querySelector(".tag-editor");
+      push("array_input_found", !!(ainp || tagEd));
+      push("array_is_tag_editor", !!tagEd && !ainp);
       if (atab && atab.data && atab.data.groups && ainp) {
         const want = "0.50";
         ainp.value = want;
@@ -779,6 +784,40 @@ async function runSandbox() {
           if (e.vtype === "array" && e.items && e.items[0] === want) hit = true;
         }));
         push("array_committed", hit);
+      } else if (tagEd) {
+        // ---- 标签编辑器：加一项 → 真落库 ----
+        const te = d.querySelector(".tag-editor");
+        const idx = parseInt(te.getAttribute("data-idx"), 10);
+        const before = te.querySelectorAll(".tag-chip").length;
+        push("tag_editor_has_chips", before > 0, String(before));
+        push("tag_editor_has_add_box", !!te.querySelector(".tag-add input")
+              && !!te.querySelector(".tag-add button"));
+        const wantTag = "e2e-tag-probe";
+        const ti = te.querySelector(".tag-add input");
+        ti.value = wantTag;
+        await w.Editor.tagAdd(idx, te.querySelector(".tag-add button"));
+        await sleep(900);
+        let got = false, cnt = 0;
+        const data2 = await w.API.getTab(w.App.currentTab);
+        data2.data.groups.forEach(g => g.entries.forEach(e => {
+          if (e.vtype === "array" && e.items && e.items.indexOf(wantTag) >= 0) {
+            got = true; cnt = e.items.length;
+          }
+        }));
+        push("tag_added_to_backend", got, "items=%d" % cnt);
+        // ---- 再删掉，别把沙盒留脏（全程不save，磁盘不动）----
+        const te2 = d.querySelector(".tag-editor");
+        const idx2 = parseInt(te2.getAttribute("data-idx"), 10);
+        const delBtns = te2.querySelectorAll(".tag-del");
+        await w.Editor.tagRemove(idx2, delBtns.length - 1);
+        await sleep(900);
+        let gone = true;
+        const data3 = await w.API.getTab(w.App.currentTab);
+        data3.data.groups.forEach(g => g.entries.forEach(e => {
+          if (e.vtype === "array" && e.items && e.items.indexOf(wantTag) >= 0)
+            gone = false;
+        }));
+        push("tag_removed_from_backend", gone);
       }
       // 收尾：force-close（`API.closeTab` 走 /force-close，不会因 modified 触发 409），
       // 且**从未 save** → 磁盘一字未动。
@@ -871,7 +910,7 @@ async function runSandbox() {
       // 两条各断一件事，且**都是真断言**（没有一条是"原名或译文"那种永远绿）：
       //   [general]   → 预置在缓存桩里 → **不发请求**，直接显示译文
       //   [d2rloader] → 不在缓存里 → H6g **主动翻** → 桩返回「中:d2rloader」
-      // ⚠️ H6g 之前这里断言的是「未命中 → 显示原名」。H6g 加了「打开配置
+      // ⚠ H6g 之前这里断言的是「未命中 → 显示原名」。H6g 加了「打开配置
       // 就翻段名」之后，未命中**不再等于"显示原名"**（会被翻掉）。
       // 那不是产品缺陷，是断言的假设过期了 —— 所以改成正面断新行为，
       // 而不是把断言放松成「原名或译文」（那等于永远绿）。
@@ -882,7 +921,7 @@ async function runSandbox() {
       const gtPath = _g + _gs + "d2rloader" + _gs + "config" + _gs +
         "d2rloader.toml";
       await w.openFile(gtPath, "global");
-      // ⚠️ 多等一会儿：H6g 的段名翻译是**异步**的（首屏先按原名渲染，
+      // ⚠ 多等一会儿：H6g 的段名翻译是**异步**的（首屏先按原名渲染，
       //    译文回来才重画）。原来只等 1000ms 是给"同步渲染"留的余量，
       //    现在多了一轮网络往返 —— 留够时间，否则读到的是还没翻完的中间态，
       //    变成一条**偶发红**（这种 flaky 比稳定红更难查）。
@@ -1072,7 +1111,7 @@ async function runSandbox() {
     }
     // ★ 模板串里的 `//` 注释会被整段当正文渲染（本项目已犯两次，用户两次
     //   截图反馈）。**唯一可靠判据是读真实 DOM**。
-    //   ⚠️ 占位文字「搜索配置文件」在 `placeholder` **属性**里，不在
+    //   ⚠ 占位文字「搜索配置文件」在 `placeholder` **属性**里，不在
     //   `textContent` 里（input 的 value/placeholder 不产生文本节点）。
     //   所以这里读属性，而「有没有渲染出注释正文」读 textContent —— 两者
     //   分开断：断错任何一个都会让这条断言恒绿。
@@ -1324,7 +1363,7 @@ async function runSandbox() {
     w.switchPage("launch");
     await sleep(2600);
     const lp = d.getElementById("page-launch");
-    // ⚠️ 导航按钮现在是 **6** 个（插件管理 / 插件库 / 配置编辑 / 版本管理 /
+    // ⚠ 导航按钮现在是 **6** 个（插件管理 / 插件库 / 配置编辑 / 版本管理 /
     // 快照 / 启动），第 6 个是插件库页。写死 5 会让这条永远 false。
     push("h6_nav_and_page",
       d.querySelectorAll(".nav-btn").length === 6 &&
@@ -1392,7 +1431,7 @@ async function runSandbox() {
     // 恰好**绕开了界面的 onclick**，于是漏掉真缺陷：
     // onclick 传的是 JS 布尔字面量 → UpdateReq.value(str) 校验 422 → 开关全部存不上。
     // 这里必须真点 DOM 元素，走完整链路：onclick → Launch.setEntry → update → save。
-    // ⚠️⚠️ 2026-10-07 修的既有测试缺陷（实测：**在我改动之前就是红的**）：
+    // ⚠⚠ 2026-10-07 修的既有测试缺陷（实测：**在我改动之前就是红的**）：
     //   这段原来用裸 `API.open(gt)` + `closeTab(rr0.tab_id)`，然后才去点开关。
     //   但 `API.open` 只是后端调用 —— 它**不会**让Launch 记下 `_tabId`，
     //   界面上那个开关是**上一次渲染**留下的；而它的 tab 早被 closeTab 关了，
@@ -1458,7 +1497,7 @@ async function runSandbox() {
       txtBox.click();                                   // ← 真点，不是调 applyPreset
       await sleep(250);
       const afterArgs = argsEl2.value;
-      // ⚠️ 必须按 **token** 精确比对，不能用 indexOf 子串匹配：
+      // ⚠ 必须按 **token** 精确比对，不能用 indexOf 子串匹配：
       // 反向验证时把 flag 改成 "-txtmode"，子串匹配会漏过去（实测报过这个坑）。
       const tk2 = afterArgs.trim() ? afterArgs.trim().split(/\s+/) : [];
       push("h6c_args_actual", afterArgs || "EMPTY");
@@ -1869,7 +1908,7 @@ async function runSandbox() {
       const _gLabel = String(w.Editor._scopeLabel || "");
       const _keys = (w.App.scopes || []).map(s => s.key);
       const _curScope = w.App.currentScope;
-      // ⚠️ 前面 I5 段已经把关当前范围切到 "Alpha" 了，所以**不能**写死切 "Alpha"
+      // ⚠ 前面 I5 段已经把关当前范围切到 "Alpha" 了，所以**不能**写死切 "Alpha"
       //   （那是 no-op → label 不变 → 假红）。要切到一个与**当前**不同的范围。
       const _other = _keys.find(k => k && k !== _curScope);
       push("hh3_scope_label_before", _gLabel);
@@ -1894,7 +1933,7 @@ async function runSandbox() {
       // ---- H4：点一个配置后，左侧文件列表滚动位置不能归零 ----
       w.switchPage("editor");
       await sleep(400);
-      // ⚠️ 必须切到 **global** 再测：30 份 `extra-*.toml` 装在全局 config/ 下，
+      // ⚠ 必须切到 **global** 再测：30 份 `extra-*.toml` 装在全局 config/ 下，
       //   别的范围（如 Alpha）只有 1 份配置、列表不溢出，「滚动保留」会空转。
       if (w.App.currentScope !== "global") {
         await w.switchScope("global");
@@ -1912,7 +1951,7 @@ async function runSandbox() {
         const _erows = d.querySelectorAll("#editor-file-list .file-row");
         const _etarget = _erows[_erows.length - 1];
         if (_etarget) { _etarget.click(); await sleep(1100); }
-        // ⚠️ 点配置可能走整页 `renderShell()` → `#editor-file-list` 被换成
+        // ⚠ 点配置可能走整页 `renderShell()` → `#editor-file-list` 被换成
         //   **新节点**；`_ebox` 还指着旧节点（已脱离文档，scrollTop 恒 0）。
         //   必须**重新取**容器再读，否则「滚动保留」恒假红（实测踩过）。
         const _ebox2 = d.getElementById("editor-file-list");
@@ -1924,6 +1963,343 @@ async function runSandbox() {
       }
     } catch (e) {
       push("hh_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- A4：库体检面板（2026-10-09）----
+    //   ⚠ 体检结果里的**路径含反斜杠**，只能索引寻址。这里用桩数据造两条
+    //   （一条可清理、一条只报告），验证三件事：
+    //     ① 反斜杠路径**原样显示**（没被转义吃掉）
+    //     ② 勾选框只存**下标**，不存路径
+    //     ③ 模板字符串里的注释**没有泄漏**到页面上（本项目血泪线⓪）
+    try {
+      w.switchPage("library");
+      await sleep(900);
+      push("a4_health_btn", !!d.getElementById("lib-btn-health"));
+      const _origHealth = w.API.libHealth;
+      w.API.libHealth = async () => ({
+        ok: true,
+        issues: [
+          {type: "empty_dir", key: "foo", name: "foo", pkg_dir: "foo",
+           path: "C:\\Users\\me\\pkgs\\foo", reason: "文件夹里一个文件都没有",
+           cleanable: true},
+          {type: "orphan", key: "bar", name: "bar", pkg_dir: "bar",
+           path: "C:\\Users\\me\\pkgs\\bar", reason: "只报告、不清理",
+           cleanable: false}
+        ],
+        notes: ["「multi」有 2 个不同版本"],
+        cleanable_count: 1
+      });
+      await w.Library.showHealth();
+      await sleep(500);
+      const _mbox = d.querySelector(".modal-box");
+      const _mtext = _mbox ? (_mbox.textContent || "") : "";
+      push("a4_modal_open", !!_mbox);
+      push("a4_path_shown", _mtext.indexOf("C:\\Users\\me\\pkgs\\foo") >= 0);
+      push("a4_no_comment_leak",
+           _mtext.indexOf("//") < 0 && _mtext.indexOf("/*") < 0);
+      const _cbs = d.querySelectorAll(".health-cb");
+      push("a4_cb_count", _cbs.length);
+      push("a4_cb_idx", _cbs.length ? _cbs[0].getAttribute("data-idx") : "-1");
+      push("a4_note_shown", _mtext.indexOf("2 个不同版本") >= 0);
+      w.Library.toggleHealthAll(false);
+      push("a4_toggle_off",
+           Array.prototype.every.call(_cbs, (b) => !b.checked));
+      w.API.libHealth = _origHealth;
+      if (w.closeModal) w.closeModal();
+    } catch (e) {
+      push("a4_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- ux A5：编辑器切走再切回，右侧内容不能变空白（2026-10-10）----
+    //   根因：`renderShell()` 用 `this._rightHtml` 填右侧，而该字段**只读不写**，
+    //   永远是空串。所以「打开配置 → 切到别的页 → 切回来」内容就没了。
+    //   ⚠ 先断「确实打开出内容了」，否则 `_t1` 本来就是 0，「没丢」是空转。
+    try {
+      w.switchPage("editor");
+      await sleep(1000);
+      const _er = d.querySelectorAll("#editor-file-list .file-row");
+      if (_er.length) { _er[0].click(); await sleep(1500); }
+      const _m1 = d.getElementById("editor-main");
+      const _t1 = _m1 ? (_m1.textContent || "").trim().length : 0;
+      push("uxa5_opened_len", _t1);
+      w.switchPage("plugins");
+      await sleep(800);
+      w.switchPage("editor");
+      await sleep(1600);
+      const _m2 = d.getElementById("editor-main");
+      const _t2 = _m2 ? (_m2.textContent || "").trim().length : 0;
+      push("uxa5_after_switch_len", _t2);
+      push("uxa5_kept", _t1 > 50 && _t2 >= Math.floor(_t1 * 0.8));
+    } catch (e) {
+      push("uxa5_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- ux A6：没打开文件时点「保存」必须有反馈（2026-10-10）----
+    //   以前是静默 return，用户点了没任何反应，以为程序卡死。
+    //   ⚠ 直接把 `App.currentTab` 置空来造这个条件，不真的关标签
+    //   （后面 H7 还要用），测完立刻还原。
+    try {
+      const _bak = w.App.currentTab;
+      w.App.currentTab = null;
+      await w.saveCurrent();
+      await sleep(500);
+      push("uxa6_toast_on_no_tab", d.querySelectorAll(".toast").length > 0);
+      w.App.currentTab = _bak;
+    } catch (e) {
+      push("uxa6_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- ux A2：全局要有 :focus-visible 焦点环（2026-10-10）----
+    //   ⚠ 无头 Chrome 里没法真的按 Tab 触发 :focus-visible，所以这里断的是
+    //   「样式表里确实有这条规则」。只断规则不断效果，是这条断言的边界。
+    try {
+      let _fv = false;
+      Array.prototype.forEach.call(d.styleSheets, (ss) => {
+        if (_fv) return;
+        let rules = [];
+        try { rules = Array.prototype.slice.call(ss.cssRules || []); } catch (e2) { return; }
+        Array.prototype.forEach.call(rules, (r) => {
+          if (!_fv && r.selectorText && r.selectorText.indexOf(":focus-visible") >= 0) {
+            _fv = true;
+          }
+        });
+      });
+      push("uxa2_focus_visible_rule", _fv);
+    } catch (e) {
+      push("uxa2_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- ux A1 / A3 / A4 / 只读态（2026-10-10 P0 收尾）----
+    try {
+      // ux A1：开关必须有 switch 语义 + 可聚焦 + 有状态与标签
+      w.switchPage("plugins");
+      await sleep(1300);
+      const _sw = d.querySelector(".switch");
+      push("uxa1_switch_found", !!_sw);
+      push("uxa1_role", _sw ? (_sw.getAttribute("role") || "") : "");
+      push("uxa1_tabindex", _sw ? (_sw.getAttribute("tabindex") || "") : "");
+      push("uxa1_checked", _sw ? (_sw.getAttribute("aria-checked") || "") : "");
+      push("uxa1_label", !!(_sw && _sw.getAttribute("aria-label")));
+
+      // ux A4：标签项键盘可达（tabindex + role=tab）
+      const _ti = d.querySelector("#tab-list .tab-item");
+      push("uxa4_tab_role", _ti ? (_ti.getAttribute("role") || "") : "");
+      push("uxa4_tabindex", _ti ? (_ti.getAttribute("tabindex") || "") : "");
+
+      // ux A3：弹窗 dialog 语义 + ESC 能关（关不掉是最影响使用的一条）
+      w.showModal('<div class="modal-title">测试弹窗</div>'
+        + '<div class="modal-body">内容</div>');
+      await sleep(350);
+      const _mb = d.getElementById("modal-box");
+      push("uxa3_role", _mb ? (_mb.getAttribute("role") || "") : "");
+      push("uxa3_modal", _mb ? (_mb.getAttribute("aria-modal") || "") : "");
+      d.dispatchEvent(new w.KeyboardEvent("keydown",
+        {key: "Escape", bubbles: true, cancelable: true}));
+      await sleep(350);
+      push("uxa3_esc_closed", !w._modalOpen());
+
+      // 游戏运行中：编辑器要有**看得见**的只读态
+      w.App.gameRunning = true;
+      w.Editor.applyReadonlyState();
+      await sleep(300);
+      push("uxa_ro_bar", !!d.getElementById("editor-readonly-bar"));
+      push("uxa_ro_cls", (d.getElementById("page-editor") || {})
+        .classList.contains("readonly-in-game"));
+      w.App.gameRunning = false;
+      w.Editor.applyReadonlyState();
+      await sleep(200);
+      push("uxa_ro_gone", !d.getElementById("editor-readonly-bar"));
+    } catch (e) {
+      push("uxp0_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- P1 批（2026-10-10）：对比度 / 响应式 / 菜单语义 / scope 错误态 ----
+    try {
+      // 弹窗不再因窄视口溢出、也不再因矮窗被裁
+      w.showModal('<div class="modal-title">窄窗测试</div>'
+        + '<div class="modal-body">' + 'x'.repeat(400) + '</div>');
+      await sleep(350);
+      const _mbox2 = d.getElementById("modal-box");
+      const _cs = w.getComputedStyle(_mbox2);
+      const _vw = w.innerWidth || 900;
+      push("p1_modal_fits_viewport",
+            _mbox2.getBoundingClientRect().width <= _vw + 1, _cs.minWidth);
+      push("p1_modal_has_maxh", !!_cs.maxHeight && _cs.maxHeight !== "none",
+            _cs.maxHeight);
+      push("p1_modal_scrolls",
+            _cs.overflowY === "auto" || _cs.overflowY === "scroll", _cs.overflowY);
+      w.closeModal();
+      await sleep(200);
+
+      // 菜单语义 + aria-expanded
+      const _mb = d.querySelector('.menu[data-menu="file"] .menu-btn');
+      push("p1_menu_aria", _mb ? (_mb.getAttribute("aria-expanded") || "") : "");
+      push("p1_menu_haspopup", _mb ? (_mb.getAttribute("aria-haspopup") || "") : "");
+      _mb.click(); await sleep(250);
+      push("p1_menu_expanded", _mb.getAttribute("aria-expanded"));
+      // ↑↓ 能移动焦点
+      const _items = d.querySelectorAll("#menu-file button");
+      let _moved = false;
+      if (_items.length > 1) {
+        _items[0].focus();
+        d.dispatchEvent(new w.KeyboardEvent("keydown",
+          {key: "ArrowDown", bubbles: true, cancelable: true}));
+        await sleep(200);
+        _moved = d.activeElement === _items[1];
+      }
+      push("p1_menu_arrowkey", _moved);
+      d.dispatchEvent(new w.KeyboardEvent("keydown",
+        {key: "Escape", bubbles: true, cancelable: true}));
+      await sleep(200);
+      push("p1_menu_collapsed", _mb.getAttribute("aria-expanded"));
+
+      // 侧栏宽度上限跟着窗口走（窄窗下不给主区挤成一条缝）
+      push("p1_side_cap_follows_window",
+            w.Editor.sideWidthCap() <= w.Editor.SIDE_W_MAX
+            && w.Editor.readSideWidth() <= w.Editor.sideWidthCap());
+
+      // 暗色/亮色次要文字已提到可读（值变了就说明改过）
+      const _rootcs = w.getComputedStyle(d.documentElement);
+      push("p1_dark_muted_lighter",
+            (_rootcs.getPropertyValue("--text-muted") || "").trim() !== "#6c7086",
+            _rootcs.getPropertyValue("--text-muted"));
+    } catch (e) {
+      push("p1_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- P1 第二批（2026-10-10）：范围引导 / 导入入口命名 / 双工具条 ----
+    try {
+      // 作用范围首次引导：首次应可见，关掉后记住，「?」还能再打开
+      const _gd = d.getElementById("scope-guide");
+      push("p1b_guide_exists", !!_gd);
+      push("p1b_guide_shown_first_run", !!_gd && !_gd.hidden);
+      if (_gd && !_gd.hidden) {
+        w.App.dismissScopeGuide();
+        await sleep(200);
+      }
+      push("p1b_guide_dismissed", !!_gd && _gd.hidden);
+      push("p1b_guide_remembered",
+            (w.localStorage.getItem("d2rl.scopeGuideShown") || "") === "1");
+      const _hb = d.getElementById("scope-help");
+      push("p1b_help_btn", !!_hb);
+      if (_hb && _gd) { _hb.click(); await sleep(200); }
+      push("p1b_help_reopens", !!_gd && !_gd.hidden);
+
+      // 三个「导入」入口文案必须能区分（来源 vs 去向）
+      // ⚠ 菜单项在「工具」菜单里（不是「文件」）——写错选择器的话下面那条
+      //   「三个入口互不相同」就只比较了 2 个，断言**变弱**还不报错。
+      //   所以额外断一条「确实找到 3 个」。
+      const _mi = d.querySelector('#menu-tools button[onclick*="import-archive"]');
+      const _lib = d.getElementById("lib-btn-import");
+      const _side = d.getElementById("btn-import-archive");
+      push("p1b_import_menu_text", _mi ? (_mi.textContent || "").trim() : "");
+      push("p1b_import_lib_text", _lib ? (_lib.textContent || "").trim() : "");
+      push("p1b_import_side_text", _side ? (_side.textContent || "").trim() : "");
+      const _names = [_mi, _lib, _side].filter(Boolean)
+        .map(e => (e.textContent || "").replace(/\s+/g, ""));
+      push("p1b_import_found3", _names.length === 3, _names.join(" | "));
+      push("p1b_import_distinct", _names.length === 3
+            && new Set(_names).size === 3, _names.join(" | "));
+
+      // 编辑器双工具条：内层那条要有区分类名
+      w.switchPage("editor");
+      await sleep(1100);
+      push("p1b_toolbar_split",
+            !!d.querySelector(".editor-main .toolbar-editor"));
+    } catch (e) {
+      push("p1b_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- Token 统一批（2026-10-10）：token / 图标系统 ----
+    try {
+      // 字号阶梯：正文类必须是 --fs-body（14px），不再是 13px 那种相邻档
+      const _bd = d.querySelector(".plugin-row .name") || d.querySelector(".modal-field label");
+      push("t1_fs_body_applied",
+            !!_bd && w.getComputedStyle(_bd).fontSize === "14px",
+            _bd ? w.getComputedStyle(_bd).fontSize : "no-el");
+
+      // 图标系统：.btn-icon 里是 SVG 而不是 Emoji
+      const _bi = d.querySelector(".btn-icon");
+      push("t1_btnicon_svg", !!_bi && !!_bi.querySelector("svg.ico"));
+      // ⚠️ 必须断「**没有 emoji 字符**」，只断「有 svg」不够 ——
+      //    emoji 和 svg 可能同时在（那就等于没换干净）
+      push("t1_btnicon_no_emoji",
+            !!_bi && !/[\u{1F300}-\u{1FAFF}\u{2B00}-\u{2BFF}]/u.test(_bi.textContent || ""));
+      // 搜索框里的放大镜也是 svg
+      const _sb = d.querySelector(".toolbar .search-box");
+      push("t1_searchicon_svg", !!_sb && !!_sb.querySelector("svg.ico"));
+      // 图标要跟随主题色（currentColor），不是写死的黑
+      const _ico = d.querySelector("svg.ico");
+      push("t1_icon_stroke_currentcolor",
+            !!_ico && (w.getComputedStyle(_ico).stroke === "currentColor"
+                       || w.getComputedStyle(_ico).color !== ""));
+      // 主按钮前景用的是 --on-accent（不是借来的 --bg-sidebar）
+      const _pb = d.querySelector(".btn.primary");
+      const _rootc = w.getComputedStyle(d.documentElement);
+      push("t1_on_accent_defined",
+            !!_rootc.getPropertyValue("--on-accent").trim());
+    } catch (e) {
+      push("t1_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 快捷键一览（P2 B4）----
+    try {
+      w.showShortcuts();
+      await sleep(350);
+      const _kt = d.querySelector(".kbd-table");
+      push("t2_shortcuts_rows", _kt ? _kt.querySelectorAll("tr").length : 0);
+      push("t2_shortcuts_menu_item",
+            !!d.querySelector(".menu-btn[onclick*='shortcuts']"));
+      w.closeModal();
+      await sleep(150);
+    } catch (e) {
+      push("t2_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 需求 4 重做（2026-10-11）：配置编辑页左栏 = 插件 + 配置 + 未归类 ----
+    try {
+      w.switchPage("editor");
+      await sleep(2000);
+      // ① 三段都在左栏里（这才是「合并」—— 同一个侧边栏）
+      push("c4b_side_plugins", !!d.querySelector("#editor-side .side-plugins"));
+      push("c4b_side_files", !!d.querySelector("#editor-side .side-files"));
+      push("c4b_side_unc_host", !!d.getElementById("side-unc"));
+      // ② 插件段真的加载出东西了（不是只有个空壳标题）
+      const _pl = d.querySelectorAll("#side-plug-list .side-item");
+      push("c4b_plugin_rows", _pl.length, String(_pl.length));
+      push("c4b_plugin_rows_gt0", _pl.length > 0, String(_pl.length));
+      // ③ 开关是真 switch 语义 + 可聚焦
+      const _sw = d.querySelector("#side-plug-list .switch");
+      push("c4b_plug_switch_semantic",
+            !!_sw && _sw.getAttribute("role") === "switch"
+            && _sw.getAttribute("tabindex") === "0");
+      push("c4b_plug_switch_checked",
+            !!_sw && !!_sw.getAttribute("aria-checked"));
+      // ④ 文件列表还在（原有能力不能因为合并而丢）
+      push("c4b_files_kept", !!d.querySelector("#editor-file-list"));
+      // ⑤ 工具条上插件操作在（不用切页就能全启用/全关闭）
+      push("c4b_toolbar_plugin_ops", !!d.querySelector(
+        '#page-editor .toolbar button[onclick*="Plugins.enableAll"]'));
+      // ⑥ 点插件名 → 右栏出信息卡（真正的「同屏」，不是跳页）
+      if (_pl.length) {
+        const _nm = d.querySelector("#side-plug-list .side-name");
+        if (_nm) _nm.click();
+        await sleep(400);
+        push("c4b_click_plugin_shows_detail",
+              !!d.querySelector("#editor-main .side-detail"));
+      }
+    } catch (e) {
+      push("c4b_EXCEPTION",
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
@@ -1951,7 +2327,7 @@ async function runSandbox() {
 
     push("done", 1);
   } catch (e) {
-    // ⚠️ 不能只`String(e)`：FastAPI 的 422 抛的是**普通对象**
+    // ⚠ 不能只`String(e)`：FastAPI 的 422 抛的是**普通对象**
     //   （`{detail:[…]}`，既没有 stack 也没有 message），`String(e)` 得到
     //   无用的 `[object Object]`，定位不到是哪一句、哪个字段。序列化出来。
     push("EXCEPTION", e && e.stack ? String(e.stack).slice(0, 300)

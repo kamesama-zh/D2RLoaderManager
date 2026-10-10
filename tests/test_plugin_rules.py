@@ -14,7 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from configview.plugin_rules import (  # noqa: E402
-    KIND_ATTACHED, KIND_CONFIG, KIND_PRIMARY, MAX_DEPTH, RuleError, TARGET_DATA,
+    KIND_ATTACHED, KIND_CONFIG, KIND_DOC, KIND_PRIMARY, MAX_DEPTH, RuleError,
+    TARGET_DATA,
     TARGET_PLUGINS, classify_file, load_modules, normalize_stem, rule_for,
     validate_module,
 )
@@ -191,6 +192,50 @@ noev_rules = [r for r in rb["rules"] if not (r.get("evidence") or "").strip()]
 check("★内置每条规则都带 README 出处", not noev_rules,
       str(noev_rules[:2]))
 
+
+# =============== A5：说明文档的中文名（2026-10-10）===============
+# 起因：`自动拾取入库插件.zip` 里的 `使用说明.md` 被判成 unmatched、
+#   `readme` 为 null → **文件根本没进库**，用户在库里看不到这个包的中文说明。
+check("★ 英文 readme 仍是说明", classify_file("readme.txt")["kind"] == KIND_DOC)
+check("★ README-中文.md 仍是说明（前缀 readme）",
+      classify_file("README-中文.md")["kind"] == KIND_DOC)
+check("★ 使用说明.md 认成说明（A5 要修的正主）",
+      classify_file("使用说明.md")["kind"] == KIND_DOC,
+      str(classify_file("使用说明.md")))
+check("★ 使用说明.txt 认成说明",
+      classify_file("使用说明.txt")["kind"] == KIND_DOC)
+check("★ 说明.txt 认成说明", classify_file("说明.txt")["kind"] == KIND_DOC)
+# 反例：一刀切把 md/txt 都当说明会误吞这两类（实测样本里真有）
+check("★ CMakeLists.txt **不是**说明（构建脚本，实测样本里有）",
+      classify_file("CMakeLists.txt")["kind"] != KIND_DOC,
+      str(classify_file("CMakeLists.txt")))
+check("★ lvlprest.txt **不是**说明（是游戏数据表）",
+      classify_file("lvlprest.txt")["kind"] != KIND_DOC)
+check("★ 正常 dll / toml 没被说明规则误伤",
+      classify_file("x.dll")["kind"] == KIND_PRIMARY
+      and classify_file("gold-pet.toml")["kind"] == KIND_CONFIG)
+
+# 端到端：中文说明现在真的能成为 readme（= 会被复制进库）
+_zip_src = os.path.join(ROOT, "pkg-a5")
+os.makedirs(_zip_src, exist_ok=True)
+for _n, _b in (("d2rl-a5.dll", b"MZ" + b"\x00" * 30),
+               ("使用说明.md", "# 说明\n".encode("utf-8"))):
+    with open(os.path.join(_zip_src, _n), "wb") as _f:
+        _f.write(_b)
+try:
+    from configview import plugin_package  # noqa: E402
+
+    _rules = load_modules(os.path.join(HERE, "..", "configview", "rules"))["rules"]
+    _res = plugin_package.scan_package(_zip_src, _rules)
+    _p = (_res.get("packages") or [{}])[0]
+    check("★ 端到端：中文说明成了 readme（会进库）",
+          _p.get("readme") == "使用说明.md", str(_p.get("readme")))
+    check("★ 端到端：它不再出现在 unmatched 里",
+          not [u for u in (_p.get("unmatched") or [])
+               if u.get("name") == "使用说明.md"],
+          str([u.get("name") for u in (_p.get("unmatched") or [])]))
+except Exception as _ex:                      # 取样失败要报红，不能静默
+    check("★ 端到端：中文说明成了 readme（会进库）", False, str(_ex))
 
 # =============== 汇总 ===============
 ok = sum(1 for _, c, _ in _results if c)

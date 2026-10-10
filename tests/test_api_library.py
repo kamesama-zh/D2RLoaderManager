@@ -451,8 +451,18 @@ def main():
           os.path.isfile(os.path.join(plugins_dir, name_b)),
           str(os.listdir(plugins_dir)))
     backed = r.json().get("backup")
-    check("★删之前有备份可恢复", bool(backed) and os.path.isfile(backed),
+    # ⚠️ 2026-10-09 语义变更：备份从「一个 dll 文件」升级为「整包目录」
+    #    （删除也从「只删 dll」升级为「删整个包目录」）。所以断的是
+    #    **目录里有本体 dll**，不是「备份是个文件」。
+    check("★删之前已**整包**备份可恢复",
+          bool(backed) and os.path.isdir(backed)
+          and os.path.isfile(os.path.join(backed, name_b)),
           str(backed))
+    # ★ 用户报的现象：「在管理器删除时还会留一个空文件夹」
+    _stem = os.path.splitext(name_b)[0]
+    check("★移除后整包目录也一起删了（不会剩一个空文件夹）",
+          not os.path.isdir(os.path.join(lib.pkgs_dir, _stem)),
+          str(os.listdir(lib.pkgs_dir)))
 
     print("\n=== 19. 索引损坏时不崩，退回空列表 ===")
     w(os.path.join(lib.dir, "index.json"), "{ 这不是 json")

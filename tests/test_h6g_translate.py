@@ -508,8 +508,13 @@ check("[H6g-①] ★全部已缓存 → toast「这些名字都已有翻译」�
 check("[H6g-①] ★点击后按钮 disabled + 文案变「翻译中…」",
       "btn.disabled = true" in _fn_names and "翻译中…" in _fn_names,
       _fn_names[:400])
+# ★ 2026-10-10：图标统一后复原改成 innerHTML（要连图标一起复原，
+#   用 textContent 会把 SVG 抹掉）。**断的是「文案复原」这件事**，
+#   所以断言文字内容 + 用 innerHTML，别再钉死写法。
 check("[H6g-①] ★按钮文案用完复原（否则永远显示「翻译中…」）",
-      'btn.textContent = "🌐 翻译文件名"' in _fn_names, _fn_names[-400:])
+      "翻译文件名" in _fn_names
+      and re.search(r"btn\.innerHTML\s*=\s*`[^`]*翻译文件名", _fn_names),
+      _fn_names[-400:])
 check("[H6g-①] ★完成后 toast「已翻译 N 个」并重画列表（loadTree(true)）",
       '"已翻译 " + (r.translated || 0) + " 个"' in _fn_names
       and "this.loadTree(true)" in _fn_names, _fn_names[:600])

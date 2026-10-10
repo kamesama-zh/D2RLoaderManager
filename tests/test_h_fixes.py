@@ -206,22 +206,25 @@ LIBRARY_JS = read("library.js")
 PLUGINS_JS = read("plugins.js")
 
 
-def fn_body(src, header, end="\n  },"):
-    """从 `header` 截到 `end`（**纯 indexOf**：反斜杠会被正则两层转义吃掉）。"""
-    i = src.find(header)
-    if i < 0:
-        return ""
-    j = src.find(end, i)
-    return src[i:] if j < 0 else src[i:i + j]
-
-
 def fn_braces(src, header):
-    """按**花括号配对**截出顶层 `function` 的整块。
+    """按**花括号配对**截出 `header` 开头的那一块（含 header 本身）。
 
-    顶层函数不能用 `fn_body(.., "\\n}")` 那种「找下一个 `\\n}`」的写法：
-    `\\n}` 在函数体内（缩进的 `}` 前若恰好换行）会提前命中，实测**截不准**，
-    导致 H3 的破坏自验证**不转红**（假绿）。改成数花括号，稳。
-    本文件里这几个函数内部没有含花括号的字符串，够用。
+    为什么不用「找下一个固定结束标记」那种写法（旧的 `fn_body`）—— 两个坑：
+
+    1. **下标口径**：`src.find(end, i)` 返回的 `j` 是**绝对**下标，若拿它当长度
+       写成 `src[i:i + j]`，实际是从 `2*i` 起截 → **多截 i 个字符**（`i` 通常是
+       几千），函数**后面**的代码全被算成"函数体"，断言被稀释成
+       「整个文件里存在某串字符」。本实现只用**绝对**下标 `i` / `k`，不混用口径。
+    2. **标记脆性**：`end` 形如 `"\\n  },"` 是**固定文本**，函数体内若出现同形文本
+       （内嵌对象 / 回调）就会**提前截断** → 同样假绿。数花括号把两个问题一起绕开。
+
+    正确性依据：13 个调用点已用 **Node 分词器**（跳过字符串 / 模板串 / `${` / 注释）
+    交叉校验，截取结果全部落在方法真正的收尾 `}` 上、其后紧跟 `,`（对象字面量成员
+    的收尾）；且被断言的 30 个 needle 字面量**全部**落在本函数区间内
+    （"只因多截才找得到"的 needle = 0）→ 换用它是对断言的**纯收紧**。
+
+    已知边界：若函数体内出现**花括号不成对**的字符串字面量（如 `'{'`），数括号会失准。
+    本文件这 13 处不存在这种情况（已实测）。
     """
     i = src.find(header)
     if i < 0:
@@ -250,21 +253,21 @@ check("[H3] ★refreshCurrentPage 把 force 透传给 Editor.loadTree",
           APP_JS, "async function refreshCurrentPage(force) {"),
       fn_braces(APP_JS, "async function refreshCurrentPage(force) {")[:200])
 check("[H3] ★editor.loadTree 在非 force 时才复用缓存（force 真生效）",
-      "if (!force && this._tree" in fn_body(
-          EDITOR_JS, "async loadTree(force) {", "\n  },"),
-      fn_body(EDITOR_JS, "async loadTree(force) {", "\n  },")[:200])
+      "if (!force && this._tree" in fn_braces(
+          EDITOR_JS, "async loadTree(force) {"),
+      fn_braces(EDITOR_JS, "async loadTree(force) {")[:200])
 check("[H3] 换游戏目录也强制重读（同一类「范围变了」）",
       "refreshCurrentPage(true)" in fn_braces(
           APP_JS, "async function setGameDir(gameDir) {"),
       "setGameDir 未强制重读")
 
 # ---- H4：滚动位置保存 / 还原 ----
-_rt = fn_body(EDITOR_JS, "renderTree() {", "\n  },")
+_rt = fn_braces(EDITOR_JS, "renderTree() {")
 check("[H4] ★renderTree 重建前记住 scrollTop",
       "const top = box.scrollTop" in _rt, _rt[:200])
 check("[H4] ★renderTree 重建后还原 scrollTop",
       "box.scrollTop = top" in _rt, _rt[:200])
-_rs = fn_body(EDITOR_JS, "renderShell() {", "\n  },")
+_rs = fn_braces(EDITOR_JS, "renderShell() {")
 check("[H4] ★renderShell 也保存并还原 scrollTop（整页重建那条路）",
       "scrollTop" in _rs and "prevTop" in _rs
       and "box.scrollTop = prevTop" in _rs,
@@ -274,17 +277,17 @@ check("[H4] ★renderShell 也保存并还原 scrollTop（整页重建那条路�
 check("[H1] ★库页行渲染出改名按钮",
       "Library.editNameByIndex(${i})" in LIBRARY_JS, "library.js 无改名按钮")
 check("[H1] ★库页改名走 API.setPluginName（插件管理页那个端点）",
-      "API.setPluginName(stem, text)" in fn_body(
-          LIBRARY_JS, "async saveName() {", "\n  },"),
-      fn_body(LIBRARY_JS, "async saveName() {", "\n  },")[:200])
+      "API.setPluginName(stem, text)" in fn_braces(
+          LIBRARY_JS, "async saveName() {"),
+      fn_braces(LIBRARY_JS, "async saveName() {")[:200])
 check("[H1] 插件管理页仍走同一个端点（回归）",
-      "API.setPluginName(p.stem, text)" in fn_body(
-          PLUGINS_JS, "async saveName() {", "\n  },")
+      "API.setPluginName(p.stem, text)" in fn_braces(
+          PLUGINS_JS, "async saveName() {")
       or "API.setPluginName(" in PLUGINS_JS,
       "plugins.js 未用 setPluginName")
 
 # ---- H2：配置那格显示插件名、文件名进 title ----
-_cfg = fn_body(LIBRARY_JS, "configHtml(e, cfg) {", "\n  },")
+_cfg = fn_braces(LIBRARY_JS, "configHtml(e, cfg) {")
 check("[H2] ★配置正文用 display_name（继承插件名）优先于裸文件名",
       "e.display_name || e.stem || e.config_basename" in _cfg, _cfg[:260])
 check("[H2] ★文件名没丢：config_basename 进了 title 属性",
@@ -300,16 +303,25 @@ check("[H6f-A] 宽度记忆键/边界常量齐（键名 d2rl.editorSideWidth，�
       'SIDE_W_KEY: "d2rl.editorSideWidth"' in EDITOR_JS
       and "SIDE_W_MIN: 200" in EDITOR_JS and "SIDE_W_MAX: 600" in EDITOR_JS,
       "常量缺失")
-_rdw = fn_body(EDITOR_JS, "readSideWidth() {", "\n  },")
+_rdw = fn_braces(EDITOR_JS, "readSideWidth() {")
 check("[H6f-A] ★readSideWidth 非法/缺失回默认 300（不把 NaN 带进 CSS）",
       "if (!v) v = 300" in _rdw, _rdw[:220])
-check("[H6f-A] ★readSideWidth 读回时钳制到 [MIN, MAX]",
-      "Math.max(this.SIDE_W_MIN, Math.min(this.SIDE_W_MAX, v))" in _rdw,
+# ★ 2026-10-10：上限从「死守 SIDE_W_MAX」改成 `sideWidthCap()`
+#   （窄窗下自动收窄，免得把主区挤成一条缝 —— UI 报告 P1）。
+#   钳制**变严了没变松**：sideWidthCap() 内部仍然 min(SIDE_W_MAX, …)，
+#   所以这里跟着改断言，并**额外**给新逻辑补一条（见下面 SIDE_W_MAIN_MIN）。
+check("[H6f-A] ★readSideWidth 读回时钳制到 [MIN, 当前上限]",
+      "Math.max(this.SIDE_W_MIN, Math.min(this.sideWidthCap(), v))" in _rdw,
       _rdw[:220])
-_bz = fn_body(EDITOR_JS, "bindResizer() {", "\n  },")
-check("[H6f-A] ★拖动时钳制在 [MIN, MAX]（拖不出范围）",
+_capf = fn_braces(EDITOR_JS, "sideWidthCap() {")
+check("[H6f-A] ★上限函数仍以 SIDE_W_MAX 封顶（钳制没被放松）",
+      "SIDE_W_MAX" in _capf and "SIDE_W_MAIN_MIN" in _capf, _capf[:260])
+check("[H6f-A] ★窄窗时上限会跟着窗口收窄（给主区留够地方）",
+      "innerWidth" in _capf and "SIDE_W_MAIN_MIN" in _capf, _capf[:260])
+_bz = fn_braces(EDITOR_JS, "bindResizer() {")
+check("[H6f-A] ★拖动时钳制在 [MIN, 当前上限]（拖不出范围）",
       "Math.max(this.SIDE_W_MIN," in _bz
-      and "Math.min(this.SIDE_W_MAX, w)" in _bz, _bz[:260])
+      and "Math.min(this.sideWidthCap(), w)" in _bz, _bz[:260])
 check("[H6f-A] ★拖动期间给 body 加/去 editor-resizing（user-select:none，不刷蓝）",
       'classList.add("editor-resizing")' in _bz
       and 'classList.remove("editor-resizing")' in _bz, _bz[:260])
@@ -319,8 +331,8 @@ check("[H6f-A] ★拖拽条是独立元素（自身无 onclick → 点它不会�
       "<div" in _rz_tag and "editor-resizer" in _rz_tag
       and "onclick" not in _rz_tag, _rz_tag[:200])
 check("[H6f-A] 打开文件仍由 .file-row 的 onclick 触发（未被拖拽条顶替）",
-      "openFromTreeByIndex(${i})" in fn_body(
-          EDITOR_JS, "treeRowsHtml() {", "\n  },"),
+      "openFromTreeByIndex(${i})" in fn_braces(
+          EDITOR_JS, "treeRowsHtml() {"),
       "文件行的 opener 不见了")
 check("[H6f-A] 松手把宽度写回本地（saveSideWidth）",
       "this.saveSideWidth(" in _bz, _bz[:260])
@@ -415,7 +427,7 @@ if _tab_id:
           bool(g_miss) and (g_miss.get("section_tr") or "") == "",
           repr((g_miss or {}).get("section_tr")))
     # 前端口径：section_tr 为空时用原标题，且原标题进 title（不丢）。
-    _rg = fn_body(EDITOR_JS, "renderGroups(data) {", "\n  },")
+    _rg = fn_braces(EDITOR_JS, "renderGroups(data) {")
     check("[H6f-C] ★前端：section_tr 命中用译文、否则回退原名",
           "group.section_tr && String(group.section_tr).trim()" in _rg
           and "? group.section_tr : sectionName" in _rg, _rg[:300])
@@ -427,7 +439,7 @@ if _tab_id:
         pass
 
 # B 前端口径：name_tr 命中用译文、否则回退原名；真实文件名进 title。
-_tr_rows = fn_body(EDITOR_JS, "treeRowsHtml() {", "\n  },")
+_tr_rows = fn_braces(EDITOR_JS, "treeRowsHtml() {")
 check("[H6f-B] ★前端：name_tr 命中用译文、否则回退原名",
       "f.name_tr && String(f.name_tr).trim()" in _tr_rows
       and "? f.name_tr : f.name" in _tr_rows, _tr_rows[:320])

@@ -52,20 +52,20 @@
       <span class="menu-brand">D2RLoader管理器</span>
 
       <div class="menu" data-menu="file">
-        <button class="menu-btn" onclick="toggleMenu(event, 'file')">文件</button>
-        <div class="menu-drop" id="menu-file">
+        <button class="menu-btn" aria-haspopup="menu" aria-expanded="false" onclick="toggleMenu(event, 'file')">文件</button>
+        <div class="menu-drop" id="menu-file" role="menu">
           <button onclick="menuAction('open')">打开配置文件…<span class="kbd">Ctrl+O</span></button>
           <button onclick="menuAction('save')">保存<span class="kbd">Ctrl+S</span></button>
           <button onclick="menuAction('save-as')">另存为…<span class="kbd">Ctrl+Shift+S</span></button>
-          <button onclick="menuAction('close-tab')">关闭当前标签</button>
+          <button onclick="menuAction('close-tab')">关闭当前标签<span class="kbd">Ctrl+W</span></button>
           <div class="menu-sep"></div>
           <button onclick="menuAction('quit')">退出</button>
         </div>
       </div>
 
       <div class="menu" data-menu="version">
-        <button class="menu-btn" onclick="toggleMenu(event, 'version')">版本</button>
-        <div class="menu-drop" id="menu-version">
+        <button class="menu-btn" aria-haspopup="menu" aria-expanded="false" onclick="toggleMenu(event, 'version')">版本</button>
+        <div class="menu-drop" id="menu-version" role="menu">
           <button onclick="menuAction('create-pack')">建立当前版本档案…</button>
           <button onclick="menuAction('switch-pack')">切换版本档案…</button>
           <div class="menu-sep"></div>
@@ -74,9 +74,9 @@
       </div>
 
       <div class="menu" data-menu="tools">
-        <button class="menu-btn" onclick="toggleMenu(event, 'tools')">工具</button>
-        <div class="menu-drop" id="menu-tools">
-          <button onclick="menuAction('import-archive')">导入插件包 / 版本包…<span class="kbd">Ctrl+I</span></button>
+        <button class="menu-btn" aria-haspopup="menu" aria-expanded="false" onclick="toggleMenu(event, 'tools')">工具</button>
+        <div class="menu-drop" id="menu-tools" role="menu">
+          <button onclick="menuAction('import-archive')" title="通用入口：插件包与版本包都能导入（版本页的「导入版本包」只管版本）">从文件导入…<span class="kbd">Ctrl+I</span></button>
           <div class="menu-sep"></div>
           <button onclick="menuAction('open-d2rloader-toml')">打开 d2rloader.toml</button>
           <button onclick="menuAction('translate-all')">翻译当前文件<span class="kbd">F5</span></button>
@@ -88,7 +88,12 @@
       </div>
 
       <div class="menu">
-        <button class="menu-btn" onclick="menuAction('settings')">设置</button>
+        <button class="menu-btn" onclick="menuAction('shortcuts')"
+                title="查看全部快捷键">快捷键</button>
+      </div>
+
+      <div class="menu">
+        <button class="menu-btn" onclick="menuAction('settings')" title="快捷键 Ctrl+,">设置</button>
       </div>
 
       <span class="menu-spacer"></span>
@@ -107,7 +112,7 @@
     <!-- 左导航 -->
     <nav id="sidebar">
       <div class="sidebar-header">
-        <span class="logo">⚙</span>
+        <span class="logo"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span>
         <span class="app-title">D2RLoader管理器</span>
       </div>
 
@@ -117,7 +122,18 @@
         <select id="scope-select" title="全局 / 各模组，切换后所有列表按该范围刷新">
           <option value="">加载中…</option>
         </select>
+        <button class="scope-help" id="scope-help" type="button"
+                aria-label="这是什么？">?</button>
         <div class="scope-note" id="scope-note"></div>
+        <!-- ★ 2026-10-10（UI 报告 P1 B1）：「作用范围」概念学习成本高，
+             光靠悬停 title 太弱。加一条**可关掉、只首次出现**的引导。
+             记在 localStorage：关掉后不再打扰，也能从上面那个 ? 随时再看。 -->
+        <div class="scope-guide" id="scope-guide" hidden>
+          <b>作用范围</b>决定「这套插件 / 这份配置」作用在哪儿：
+          <b>全局</b> = 所有模组共用一套；<b>选中某个模组</b> = 只对它生效，
+          互不干扰。切换范围后，各页列表都会跟着刷新。
+          <button class="btn tiny" onclick="App.dismissScopeGuide()">知道了</button>
+        </div>
       </div>
 
       <div class="nav-items">
@@ -165,7 +181,8 @@
       </div>
       <div id="tab-list" class="tab-list"></div>
       <div class="sidebar-footer">
-        <button class="btn primary" id="btn-import-archive" title="导入插件包 / 版本包 (Ctrl+I)">📦 导入</button>
+        <button class="btn primary" id="btn-import-archive"
+                title="把插件包收进插件库 (Ctrl+I)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4"/><path d="M12 11v10"/></svg> 导入到库</button>
         <div class="root-display" id="d2r-display">未配置游戏目录</div>
         <button class="btn settings-btn" id="btn-settings" title="设置 (Ctrl+,)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -210,6 +227,7 @@
     <div id="modal-box" class="modal-box"></div>
   </div>
 
+  <script src="/js/icons.js"></script>
   <script src="/js/app.js"></script>
   <script src="/js/plugins.js"></script>
   <script src="/js/library.js"></script>
