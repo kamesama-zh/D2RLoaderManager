@@ -94,7 +94,7 @@ MUST = {
     "has_Settings": "true",
     # 6 个：插件管理/ 插件库 / 配置编辑 / 版本管理 / 快照 / 启动
     # （第 6 个是插件库页，本轮新增）
-    "nav_buttons": "6",
+    "nav_buttons": "5",
     "has_Library": "object",
     # 插件库页的两个核心控件：筛选条、与「全部勾上/全部取消勾选」按钮
     # （需求稿第 3 节第 13 条）。它们缺失 = 交付没做，必须硬断言。
@@ -480,11 +480,21 @@ MUST = {
     "c4b_side_files": "true",
     "c4b_side_unc_host": "true",
     "c4b_plugin_rows_gt0": "true",
+    # ---- 需求 3：插件管理入口废弃，但功能不缺失 ----
+    "nav_no_plugins": "true",
+    "c4b_plugin_actions_present": "true",
     "c4b_plug_switch_semantic": "true",
     "c4b_plug_switch_checked": "true",
     "c4b_files_kept": "true",
     "c4b_toolbar_plugin_ops": "true",
     "c4b_click_plugin_shows_detail": "true",
+    # ★ 数据源必须共享 Plugins.plugins —— 否则改名/关联/挪库/删除
+    #   四个按下标取数的方法全会错位（行内下标 vs 页面数组）
+    "c4b_shares_plugin_source": "true",
+    # ---- 选文件后配置列表不许跳回顶部（历史修复 H4 已加固）----
+    "r2_file_list_exists": "true",
+    "r2_scroll_kept": "true",
+    "r2_file_opened": "true",
     # ---- 需求 5：标签类数组编辑器（2026-10-11）----
     "tag_editor_has_add_box": "true",
     "tag_added_to_backend": "true",

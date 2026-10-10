@@ -164,6 +164,7 @@ const Editor = {
     const sideW = this.readSideWidth();
     page.innerHTML = `
       ${this.toolbarHtml()}
+      <div class="plug-notices" id="plug-notices"></div>
       <div class="editor-split">
         <div class="editor-side" id="editor-side" style="--eside-w:${sideW}px">
           ${this.sidePluginsHtml()}
@@ -181,7 +182,7 @@ const Editor = {
     this.loadSideUnclassified();
     this.bindResizer();
     const box = document.getElementById("editor-file-list");
-    if (box) box.scrollTop = prevTop;   // H4：还原滚动位置
+    if (box) this.restoreScroll(box, prevTop);   // H4：还原滚动位置（已加固）
 
     // ★ ux A5（2026-10-10）：骨架重建完，把**正在看的那份配置**画回右侧。
     //   光有 `_rightHtml` 只是空壳（里面的选项组是 `renderGroups()` 后来
@@ -502,7 +503,29 @@ const Editor = {
     if (!box) return;
     const top = box.scrollTop;          // 重建前记住
     box.innerHTML = this.treeRowsHtml();
-    box.scrollTop = top;                // 重建后还原
+    this.restoreScroll(box, top);
+  },
+
+  /**
+   * 还原滚动位置（2026-10-11 加固）。
+   *
+   * 历史修复（H4）是在 `innerHTML` 重建后**同步**写回 `box.scrollTop = top`。
+   * 这在内容不高时够用，但**内容一高就不可靠**：
+   * `innerHTML` 刚写完时布局尚未重算，容器可滚动范围可能还是旧的，
+   * 此时赋一个超出范围的值会被浏览器**静默钳到 0** —— 表现就是
+   * 「点一个文件，下面一大半的配置列表莫名跳回顶部」。
+   *
+   * 所以这里**立即 + 下一帧**各还原一次：第一次覆盖同步可用的场景，
+   * 第二次兜住布局稳定之后的真实位置。
+   */
+  restoreScroll(box, top) {
+    if (!box || !top) return;
+    try { box.scrollTop = top; } catch (e) { /* 元素可能已被换掉 */ }
+    requestAnimationFrame(() => {
+      if (box.isConnected) {
+        try { box.scrollTop = top; } catch (e) { /* 同上 */ }
+      }
+    });
   },
 
   /**
@@ -576,9 +599,10 @@ const Editor = {
       host.innerHTML = `<div class="side-empty">该范围没有插件</div>`;
       return;
     }
+    // 行内一律**下标寻址**（血泪线①），并且下标直接对应 `Plugins.plugins` ——
+    // 因为改名/关联/挪库/删除这几个方法都是按 `Plugins.plugins` 的下标取数据。
     host.innerHTML = this._plugRows.map((p, i) => `
-      <div class="side-item side-plug${p.enabled ? " on" : ""}"
-           title="${esc2(p.path || p.name || "")}">
+      <div class="side-item side-plug${p.enabled ? " on" : ""}">
         <span class="switch ${p.enabled ? "on" : ""}" role="switch"
               tabindex="0" aria-checked="${p.enabled ? "true" : "false"}"
               title="${p.enabled ? "点击禁用" : "点击启用"}"
@@ -588,6 +612,14 @@ const Editor = {
         <span class="side-name" title="${esc2(p.path || p.name || "")}"
               onclick="Editor.sideOpenPlugin(${i})">${esc2(
           p.display_name || p.name)}</span>
+        <button class="side-act" title="改名"
+                onclick="Plugins.editNameByIndex(${i})">${icon("pencil")}</button>
+        <button class="side-act" title="关联配置文件"
+                onclick="Plugins.associateByIndex(${i})">${icon("link")}</button>
+        <button class="side-act" title="挪到插件库（先在库里存一份原件）"
+                onclick="Plugins.toLibraryByIndex(${i})">${icon("inbox")}</button>
+        <button class="side-act danger" title="从使用目录删除（不可逆）"
+                onclick="Plugins.deleteByIndex(${i})">${icon("trash")}</button>
       </div>`).join("");
   },
 
@@ -681,19 +713,24 @@ const Editor = {
     }
   },
 
-  /** 左栏插件开关：与插件管理页走**同一个** API，状态天然同步。 */
+  /**
+   * 左栏插件开关。
+   *
+   * ★ 2026-10-11 修的真实缺陷：这里原来直接调 `API.togglePlugin(p.name)`，
+   *   **漏了第二个参数 `enable`**。而 `API.togglePlugin` 的签名是
+   *   `(name, enable, scope, onConflict)` —— `enable` 是后端的**必填字段**，
+   *   `undefined` 会被 JSON 序列化直接丢掉，于是后端报
+   *   「操作失败：enable不合法：缺少必填项」。**开关完全点不动。**
+   *
+   * 现在改为复用 `Plugins.toggle(name, enable)`：参数对得上，而且
+   * **409 冲突（同名文件已存在且内容不同）的三选弹窗**也在那条链路里，
+   * 两页行为完全一致。逻辑不重复实现。
+   */
   async sideTogglePlugin(i) {
     const p = (this._plugRows || [])[i];
     if (!p) return;
-    try {
-      const r = await API.togglePlugin(p.name);
-      const now = !!(r && r.result && r.result.enabled !== undefined
-        ? r.result.enabled : !p.enabled);
-      await this.loadSidePlugins();
-      toast(`${p.display_name || p.name}：${now ? "已启用" : "已关闭"}`, "ok");
-    } catch (e) {
-      toast("操作失败：" + errText(e), "error");
-    }
+    await Plugins.toggle(p.name, !p.enabled);
+    await this.loadSidePlugins();
   },
 
   /** 点插件名 = 右栏显示它的信息（配置文件用「打开」按钮）。 */
@@ -724,12 +761,20 @@ const Editor = {
     if (!host) return;
     try {
       const d = await API.getPlugins(scopeQuery());
-      const list = (d && (d.plugins || d.entries)) || [];
-      this.renderSidePlugins(list);
+      // ★ 关键：写进 **`Plugins.plugins`**（共享那一份），不另存 `_plugRows` ——
+      //   改名 / 关联配置 / 挪库 / 删除这几个方法都按 `Plugins.plugins`
+      //   的下标取数据。用两份数组必然索引错位（列表顺序/过滤一变就错）。
+      Plugins.plugins = (d && d.plugins) || [];
+      this._plugRows = Plugins.plugins;
+      this.renderSidePlugins(this._plugRows);
+      // 失效引用等通知也搬过来了（复用插件页那份渲染，不重写）
+      const nb = document.getElementById("plug-notices");
+      if (nb) nb.innerHTML = Plugins.renderNotices(d || {});
       // 插件就位后再渲染未归类 —— 分配下拉要用插件名做选项
       if ((this._uncData || []).length) this.renderSideUnclassified();
     } catch (e) {
       this._plugRows = [];
+      Plugins.plugins = [];
       host.innerHTML = `<div class="side-empty">插件读取失败：${
         esc2(errText(e))}</div>`;
     }

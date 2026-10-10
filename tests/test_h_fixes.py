@@ -265,13 +265,23 @@ check("[H3] 换游戏目录也强制重读（同一类「范围变了」）",
 _rt = fn_braces(EDITOR_JS, "renderTree() {")
 check("[H4] ★renderTree 重建前记住 scrollTop",
       "const top = box.scrollTop" in _rt, _rt[:200])
-check("[H4] ★renderTree 重建后还原 scrollTop",
-      "box.scrollTop = top" in _rt, _rt[:200])
+# ★ 2026-10-11：还原方式从「同步写回」改成 `restoreScroll()` ——
+#   同步写在 innerHTML 之后，布局未重算时赋一个**超出可滚动范围**的值会被
+#   浏览器静默钳到 0（就是「点文件后列表跳回顶部」那个现象）。
+#   现在是「立即 + 下一帧」各还原一次。守卫跟着更新，并**加强**：
+#   除了「renderTree 有调用」，还要求 restoreScroll 本体确实双重还原。
+check("[H4] ★renderTree 重建后还原 scrollTop（走 restoreScroll）",
+      "this.restoreScroll(box, top)" in _rt, _rt[:200])
 _rs = fn_braces(EDITOR_JS, "renderShell() {")
 check("[H4] ★renderShell 也保存并还原 scrollTop（整页重建那条路）",
       "scrollTop" in _rs and "prevTop" in _rs
-      and "box.scrollTop = prevTop" in _rs,
+      and "this.restoreScroll(box, prevTop)" in _rs,
       _rs[-240:])
+_rsc = fn_braces(EDITOR_JS, "restoreScroll(box, top) {")
+check("[H4] ★restoreScroll 是双重还原（立即 + 下一帧）",
+      "box.scrollTop = top" in _rsc
+      and "requestAnimationFrame" in _rsc,
+      _rsc[:260])
 
 # ---- H1：库页有改名入口，走**索引寻址** + 共用 setPluginName ----
 check("[H1] ★库页行渲染出改名按钮",

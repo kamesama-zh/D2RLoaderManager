@@ -337,7 +337,9 @@ function errText(e) {
 const App = {
   tabs: new Map(),     // tabId -> {id, name, path, fmt, kind, modified, data}
   currentTab: null,
-  currentPage: "plugins",
+  // ★ 2026-10-11（需求 4）：插件管理内容已并入配置编辑页，
+  //   独立入口已废弃 → 启动默认落在配置编辑页。
+  currentPage: "editor",
   settings: {},
   meta: {},
   scopes: [],          // 作用范围列表
