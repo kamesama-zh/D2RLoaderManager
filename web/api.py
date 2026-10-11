@@ -4159,6 +4159,17 @@ async def launch_game():
             "game_running": gameproc.is_game_running("D2R.exe")}
 
 
+def _read_app_version():
+    """读应用版本号（assets/VERSION，打包时随包收录）。缺失返回 None，不猜。"""
+    path = os.path.join(app_paths.bundle_dir(), "assets", "VERSION")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read().strip()
+    except OSError:
+        return None
+    return text or None
+
+
 @app.get("/api/meta")
 async def meta():
     """运行环境元信息，供界面显示数据目录、缓存条数，排查配置丢失问题。"""
@@ -4170,6 +4181,9 @@ async def meta():
         "data_dir": DATA_DIR,
         "frozen": app_paths.is_frozen(),
         "app_name": app_paths.APP_NAME,
+        # 2026-10-11：应用版本号（格式 年.月.周.序号，规则见 tools/bump_version.py）。
+        # 打包时 assets/VERSION 随包收录；缺失返回 None（菜单不显示），**不猜**。
+        "app_version": _read_app_version(),
         "settings_path": SETTINGS_PATH,
         "settings_exists": os.path.isfile(SETTINGS_PATH),
         "cache_path": CACHE_PATH,

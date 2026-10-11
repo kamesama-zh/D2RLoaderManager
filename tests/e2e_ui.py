@@ -526,6 +526,12 @@ MUST = {
     "p3_detail_rows_enough": "true",      # 详情至少 5 行（不再两三行打发）
     "p3_open_config_bound": "true",       # ★「打开配置」必须绑了 onclick（旧=死按钮）
     "p3_detail_actions_full": "true",     # 开关/删除/挪库按钮齐
+    # ---- 2026-10-11 四轮：搜索译名/别名命中 + 高亮 / 应用版本号 ----
+    "p4_app_version_shown": "true",       # 「文件」菜单底部显示 年.月.周.序号
+    "p4_plugin_search_highlight": "true", # 插件页搜索命中 → <mark> 高亮
+    "p4_lib_search_display_name": "true", # ★插件库按显示名（译名/别名）可搜到
+    "p4_lib_search_highlight": "true",    # 库页行内高亮
+    "p4_side_search_highlight": "true",   # 编辑页侧栏行内高亮
     # ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----
     "p2_tip_module_loaded": "true",
     "p2_side_act_has_dattip": "true",

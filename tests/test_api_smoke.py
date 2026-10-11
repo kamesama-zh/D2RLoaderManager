@@ -380,7 +380,8 @@ if __name__ == "__main__":
         test_settings()
         test_validate_root(game_dir)
         test_static_index()
-    # 15 = ok() 的调用次数（不是测试函数个数）：
+    # 17 = ok() 的调用次数（不是测试函数个数）：
     # 11（原有）+ 1（.bak 不覆盖）+ 3（/close 的 200/409/存档后 200）
-    print(f"\n{passed}/15 passed")
-    sys.exit(0 if passed == 15 else 1)
+    # + 2（2026-10-11：插件载荷 version 字段 + read_file_version 真 PE 正例）
+    print(f"\n{passed}/17 passed")
+    sys.exit(0 if passed == 17 else 1)

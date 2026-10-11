@@ -330,6 +330,8 @@ const Plugins = {
       const title = p.display_name || p.stem || p.name;
       const authorHtml = p.author
         ? `<span class="src">${esc2(p.author)}</span>` : "";
+      // 2026-10-11：搜索命中高亮 —— 译名/手动改名（title）与文件名两处都标
+      const hlTitle = window.escHl ? escHl(title, search) : esc2(title);
       return `
         <div class="plugin-row${p.enabled ? "" : " disabled"}" data-name="${esc2(p.name)}">
           <div class="switch ${p.enabled ? "on" : ""}" title="${p.enabled ? "点击禁用" : "点击启用"}"
@@ -337,7 +339,7 @@ const Plugins = {
             <div class="knob"></div>
           </div>
           <div class="info">
-            <div class="name">${esc2(title)} ${authorHtml}
+            <div class="name">${hlTitle} ${authorHtml}
               <button class="btn-icon" title="重命名" onclick="Plugins.editNameByIndex(${i})">${icon("pencil")}</button>
               <!-- B4：挪到插件库（安全）与 删除（不可逆）—— 两个语义完全不同的
                    操作，所以分成两个按钮，绝不合并成一个「删除」：
@@ -347,7 +349,7 @@ const Plugins = {
               <button class="btn-icon" title="从使用目录删除（库里没有原件就找不回来了）"
                       onclick="Plugins.deleteByIndex(${i})">${icon("trash")}</button>
             </div>
-            <div class="stem-hint src">文件名：${esc2(p.name)}</div>
+            <div class="stem-hint src">文件名：${window.escHl ? escHl(p.name, search) : esc2(p.name)}</div>
             <div class="summary">${esc2(p.summary || "")}</div>
             <div class="meta">${meta}</div>
             ${idHtml}

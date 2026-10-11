@@ -462,6 +462,35 @@ function esc2(s) {
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+/**
+ * 搜索命中高亮（2026-10-11 需求）：把 text 中命中 kw（大小写不敏感）的
+ * 片段包上 <mark>，其余正常转义。kw 为空只转义不标。
+ *
+ * 实现纪律：
+ *  - **零正则**：用 toLowerCase 副本 + indexOf 循环 —— 正则转义在这一层
+ *    叠 HTML 转义太容易翻车（用户关键词里带 . * ( 之类照样安全）。
+ *  - **长度守卫**：个别 Unicode 字符 toLowerCase 后长度会变（如 'İ'），
+ *    那时下标会错位 —— 检测到长度不一致就退化为纯转义（不标 = 宁可少高亮，
+ *    不可错位标错字），过滤匹配本身用的是同一套小写比较，行为一致。
+ */
+function escHl(text, kw) {
+  const s = String(text == null ? "" : text);
+  const k = String(kw == null ? "" : kw).trim();
+  if (!k) return esc2(s);
+  const low = s.toLowerCase();
+  const kLow = k.toLowerCase();
+  if (low.length !== s.length) return esc2(s);   // 长度守卫（见上）
+  let out = "", i = 0;
+  while (i < s.length) {
+    const hit = low.indexOf(kLow, i);
+    if (hit < 0) { out += esc2(s.slice(i)); break; }
+    out += esc2(s.slice(i, hit)) + "<mark>"
+        + esc2(s.slice(hit, hit + k.length)) + "</mark>";
+    i = hit + k.length;
+  }
+  return out;
+}
+
 /** 切换作用范围：所有列表页都要重取（插件/配置/快照都按范围隔离）。 */
 async function switchScope(key) {
   try {
@@ -1173,6 +1202,13 @@ async function pollGameRunning() {
 async function init() {
   Bridge.init();
   try { App.meta = await API.meta(); } catch (e) {}
+  // 2026-10-11：「文件」菜单底部显示应用版本号（年.月.周.序号）。
+  //   meta 拿不到 / 缺字段就留空 —— 绝不显示编造出来的版本。
+  const verEl = document.getElementById("menu-appver");
+  if (verEl) {
+    const v = (App.meta && App.meta.app_version) || "";
+    verEl.textContent = v ? ("版本 " + v) : "";
+  }
   try {
     App.settings = await API.getSettings();
   } catch (e) {
@@ -1289,6 +1325,7 @@ window.confirmDialog = confirmDialog;
 window.toast = toast;
 window.errText = errText;
 window.esc2 = esc2;
+window.escHl = escHl;
 window.menuAction = menuAction;
 window.toggleMenu = toggleMenu;
 

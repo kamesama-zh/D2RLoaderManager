@@ -764,7 +764,7 @@ const Editor = {
     host.innerHTML = rows.map((p) => {
       const i = this._plugRows.indexOf(p);
       const sub = (p.display_name && p.display_name !== p.name)
-        ? `<span class="side-plug-sub" title="文件名：${esc2(p.name)}">${esc2(p.name)}</span>`
+        ? `<span class="side-plug-sub" title="文件名：${esc2(p.name)}">${escHl(p.name, this._plugSearch)}</span>`
         : "";
       return `
       <div class="side-item side-plug${p.enabled ? " on" : ""}${i === this._selPlugIdx ? " sel" : ""}">
@@ -777,8 +777,8 @@ const Editor = {
         <span class="side-plug-info">
           <span class="side-name" title="${esc2(p.path || p.name || "")}"
                 data-tip="${esc2(p.path || p.name || "")}（点开看详情）"
-                onclick="Editor.sideOpenPlugin(${i})">${esc2(
-            p.display_name || p.name)}</span>${sub}
+                onclick="Editor.sideOpenPlugin(${i})">${escHl(
+            p.display_name || p.name, this._plugSearch)}</span>${sub}
         </span>
         <button class="side-act" title="改名"
                 data-tip="改显示名称（不影响 dll 文件名）"

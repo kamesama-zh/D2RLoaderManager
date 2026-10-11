@@ -2143,6 +2143,25 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
   border-radius: var(--radius-sm);
 }
 .side-detail-row .btn { margin-left: var(--space-1); }
+/* ===== 搜索命中高亮（2026-10-11：三处列表统一 <mark> 标记）=====
+   默认 <mark> 是刺眼黄底，且亮/暗主题下对比度不可控 —— 这里挂主题 token：
+   底色用强调色淡底、字色继承原文，保证亮暗两套都不糊。 */
+mark {
+  background: var(--accent-bg);
+  color: inherit;
+  border-radius: var(--radius-xs);
+  padding: 0 1px;
+}
+/* 文件菜单底部的应用版本行（只读展示，不是按钮） */
+.menu-appver {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  border-top: 1px solid var(--border);
+  margin-top: var(--space-1);
+  user-select: text;
+}
+.menu-appver:empty { display: none; }
 /* 左栏里的未归类段 */
 .side-unc { flex: 0 0 auto; max-height: 34%; overflow-y: auto; padding-bottom: var(--space-1); }
 

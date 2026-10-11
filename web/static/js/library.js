@@ -211,7 +211,10 @@ const Library = {
         if (this.filterLoaded === "no" && installed) return false;
       }
       if (kw) {
-        const hay = [e.stem, e.lib_name, e.author, e.plugin_id,
+        // ★ 2026-10-11（需求：搜索匹配译名/手动别名）：补 **display_name** ——
+        //   列表上显示的就是它（译名或改名），以前却不在词表里：
+        //   「看着叫这个名，搜这个名却搜不到」。其余字段保持不变。
+        const hay = [e.display_name, e.stem, e.lib_name, e.author, e.plugin_id,
                      (e.tags || []).join(" "), e.state_label].join(" ").toLowerCase();
         if (hay.indexOf(kw) < 0) return false;
       }
@@ -268,13 +271,16 @@ const Library = {
     const i = all.indexOf(e);
     const on = this.isChecked(e);
     const cfg = this.cfgState[e.lib_name];
+    // 2026-10-11：搜索命中高亮（与 filtered() 读同一个输入框）
+    const kw = (document.getElementById("lib-search")?.value || "").trim();
     return `
       <div class="lib-row${on ? "" : " off"}" data-lib="${esc2(e.lib_name)}">
         <div class="switch ${on ? "on" : ""}" title="${on ? "点击取消勾选" : "点击勾上"}"
              onclick="Library.toggleByIndex(${i})"><div class="knob"></div></div>
         <div class="info">
           <div class="name">
-            ${esc2(e.display_name || e.stem || e.lib_name)}
+            ${window.escHl ? escHl(e.display_name || e.stem || e.lib_name, kw)
+                           : esc2(e.display_name || e.stem || e.lib_name)}
             ${e.name_source === "override"
               ? '<span class="lib-meta src" title="手工改过名字（插件管理页与插件库共用同一份）">（你改过的名字）</span>' : ""}
             ${e.lib_exists ? "" : '<span class="lib-warn" title="库本体文件不见了，勾选会失败">本体缺失</span>'}

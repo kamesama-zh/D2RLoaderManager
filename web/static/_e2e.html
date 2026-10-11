@@ -2501,6 +2501,86 @@ async function runSandbox() {
       push("p3_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ---- 四轮（2026-10-11）：搜索译名/别名命中 + 高亮 / 应用版本号 ----
+    try {
+      // (1) 「文件」菜单底部显示应用版本号（年.月.周.序号）
+      const verEl = d.getElementById("menu-appver");
+      const verTxt = verEl ? (verEl.textContent || "").trim() : "";
+      const verParts = verTxt.replace("版本 ", "").split(".");
+      push("p4_app_version_shown",
+            verTxt.length > 0 && verParts.length === 4
+            && verParts.every(x => x !== "" && !isNaN(Number(x))),
+            "菜单版本=" + verTxt);
+      // (2) 插件管理页：搜索命中名称 → 行内出现 <mark> 高亮
+      const pRow = d.querySelector("#page-plugins .plugin-row .name");
+      if (pRow) {
+        const kw = pRow.textContent.trim().slice(0, 2);
+        const ps = d.getElementById("plugin-search");
+        ps.value = kw;
+        ps.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(400);   // 越过 120ms 防抖
+        const html = d.querySelector("#page-plugins .plugin-row .name").innerHTML;
+        push("p4_plugin_search_highlight", html.indexOf("<mark") >= 0,
+              "kw=" + kw + " mark数=" + (html.split("<mark").length - 1));
+        ps.value = "";
+        ps.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(400);
+      } else {
+        push("p4_plugin_search_highlight", false, "插件列表为空（fixture 缺失）");
+      }
+      // (3) 插件库：按**列表上显示的名称**（译名或手动别名）搜索必须命中，
+      //     且行内高亮 —— 以前词表不含 display_name，「看着叫这个名搜不到」。
+      w.switchPage("library");
+      await sleep(1200);
+      const e0 = (w.Library.entries || [])[0];
+      if (e0) {
+        const shown = e0.display_name || e0.stem || e0.lib_name;
+        const kw = String(shown).slice(0, 2);
+        const ls = d.getElementById("lib-search");
+        ls.value = kw;
+        ls.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(400);
+        const rows = d.querySelectorAll("#lib-list .lib-row").length;
+        const nameHtml = d.querySelector("#lib-list .lib-row .name");
+        push("p4_lib_search_display_name",
+              rows >= 1 && !!nameHtml
+              && (nameHtml.textContent || "").toLowerCase().indexOf(
+                  kw.toLowerCase()) >= 0,
+              "kw=" + kw + " 命中行数=" + rows);
+        push("p4_lib_search_highlight",
+              !!nameHtml && nameHtml.innerHTML.indexOf("<mark") >= 0,
+              nameHtml ? "mark数=" + (nameHtml.innerHTML.split("<mark").length - 1)
+                       : "无行");
+        ls.value = "";
+        ls.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(400);
+      } else {
+        push("p4_lib_search_display_name", false, "库为空（fixture 缺失）");
+        push("p4_lib_search_highlight", false, "库为空");
+      }
+      // (4) 编辑页侧栏：搜索命中 → 侧栏行内高亮
+      w.switchPage("editor");
+      await sleep(1200);
+      const sRow = d.querySelector("#side-plug-list .side-plug .side-name");
+      if (sRow) {
+        const kw = sRow.textContent.trim().slice(0, 2);
+        const sp = d.getElementById("side-plug-search");
+        sp.value = kw;
+        sp.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(300);
+        const html = d.querySelector("#side-plug-list .side-plug .side-name").innerHTML;
+        push("p4_side_search_highlight", html.indexOf("<mark") >= 0,
+              "kw=" + kw + " mark数=" + (html.split("<mark").length - 1));
+        sp.value = "";
+        sp.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(300);
+      } else {
+        push("p4_side_search_highlight", false, "侧栏插件列表为空");
+      }
+    } catch (e) {
+      push("p4_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     // ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----
     try {
       push("p2_tip_module_loaded", typeof w.TIP === "object" && !!w.TIP);
