@@ -2121,6 +2121,28 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
   font-size: var(--fs-micro);
   color: var(--text-muted);
 }
+/* ===== 二轮问题 3（2026-10-11）：插件搜索框 + 译名/文件名两行对照 + 详情卡扩容 ===== */
+.side-plug-search { margin: 0 var(--space-1) var(--space-2); }
+/* 名称两行：上行译名（side-name 原样式不动），下行原文件名小字 */
+.side-plug-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.side-plug-sub {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 当前在右栏看详情的那一行 */
+.side-item.sel { border-color: var(--accent); background: var(--accent-bg); }
+/* 详情卡扩容的新元素 */
+.side-detail-src { color: var(--text-dim); font-size: var(--fs-micro); }
+.side-detail-summary {
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
+  background: var(--bg-card-hover);
+  border-radius: var(--radius-sm);
+}
+.side-detail-row .btn { margin-left: var(--space-1); }
 /* 左栏里的未归类段 */
 .side-unc { flex: 0 0 auto; max-height: 34%; overflow-y: auto; padding-bottom: var(--space-1); }
 

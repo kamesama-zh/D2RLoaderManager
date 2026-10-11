@@ -192,9 +192,11 @@
 
     <!-- 右内容区 -->
     <main id="content">
-      <div id="page-plugins" class="page active"></div>
+      <!-- ★ 2026-10-11：默认激活页 = editor（配置编辑页，内含新插件管理）。
+           旧 page-plugins 只是 E2E 挂具用的隐藏节点，导航无入口，用户到不了。 -->
+      <div id="page-plugins" class="page"></div>
       <div id="page-library" class="page"></div>
-      <div id="page-editor" class="page"></div>
+      <div id="page-editor" class="page active"></div>
       <div id="page-versions" class="page"></div>
       <div id="page-snapshots" class="page"></div>
       <div id="page-launch" class="page"></div>

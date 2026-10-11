@@ -591,7 +591,9 @@ async function requestCloseTab(tabId) {
   if (App.currentTab === tabId) App.currentTab = null;
   renderTabList();
   if (App.tabs.size > 0) selectTab(App.tabs.keys().next().value);
-  else { switchPage("plugins"); Editor.render({ tab_id: null, data: null }); }
+  // ★ 2026-10-11（问题1）：全部标签关掉后回 editor（内含插件管理），
+  //   不再切去已废弃的旧插件页。
+  else { switchPage("editor"); Editor.render({ tab_id: null, data: null }); }
 }
 
 async function selectTab(tabId) {
@@ -1181,6 +1183,15 @@ async function init() {
   await loadScopes();
   updateStatus();
   await Plugins.load();
+  // ★ 2026-10-11（问题1）：启动默认页 = editor（配置编辑页，内含新插件管理）。
+  //   旧实现只靠 index.html 里写死的 `page.active`（当时在 page-plugins 上），
+  //   HTML 一改、JS 不渲染，启动就是半成品页。现在 JS 显式渲染：
+  //   switchPage 同步切类名，再以空数据调 Editor 的 render（内部走 loadTree
+  //   画出外壳与左栏插件列表）。有已恢复的标签时 selectTab 已切过去，这里不抢。
+  if (!App.currentTab) {
+    switchPage("editor");
+    Editor.render({ tab_id: null, data: null });
+  }
   pollGameRunning();
   setInterval(pollGameRunning, 8000);
 }

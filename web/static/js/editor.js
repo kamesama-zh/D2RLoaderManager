@@ -183,6 +183,7 @@ const Editor = {
         <div class="editor-main" id="editor-main">${this._rightHtml || ""}</div>
       </div>`;
     this.bindFileSearch();
+    this.bindPlugSearch();
     // 问题 1：把记忆的插件段高度套上去（要在 loadSidePlugins 之前，
     // 否则插件列表先按 38% 渲染出来，再被改高度会闪一下）
     const pblk = page.querySelector(".side-plugins");
@@ -250,28 +251,27 @@ const Editor = {
      能看清 + 按钮不换行」的实际下限。旧记忆值（200）会被自动钳上来，
      不用清 localStorage。 */
   SIDE_W_MIN: 240,
-  SIDE_W_MAX: 600,
-  /** 主区最少要留这么宽（窄窗下侧栏不能再抢地了）。
-   *  ★ 2026-10-10（UI 报告 P1「--eside-w 窄窗压主区」）：以前上限死守 600px，
-   *    901px 宽的窗口上侧栏占 600 → 主区只剩约 93px，编辑区被挤成一条缝。 */
-  SIDE_W_MAIN_MIN: 320,
+  /* ★ 2026-10-11（二轮问题 2）：**上限已按用户要求移除**。
+     旧的 SIDE_W_MAX=600 / SIDE_W_MAIN_MIN=320 钳制删掉 —— 用户反馈
+     「有小上限与不能拖没本质区别」。现在宽度只受窗口物理宽度约束
+     （sideWidthCap = 视口宽 - 8px），想拖多宽拖多宽；拖过头了用
+     「恢复默认布局」一键回来。 */
 
   /* ---- 侧栏垂直方向（问题 1，2026-10-11）----
-   * 插件段高度的**记忆键**与钳制范围。百分比好记但在不同窗口高度下含义不同，
-   * 所以存**像素**、用时再换算成 max-height，两种写法都对。 */
+   * 插件段高度的**记忆键**与下限。★ 2026-10-11（二轮）：旧的
+   * SIDE_H_MAX_RATIO=0.7（最多占侧栏 70%）也删了 —— 同一条反馈：
+   * 有上限就不是自由拖拽。现在垂直方向同样只受物理边界约束。 */
   SIDE_H_KEY: "d2rl.editorPlugHeight",
   SIDE_H_MIN: 72,      /* 至少留得下一行插件 + 标题 */
-  SIDE_H_MAX_RATIO: 0.7,   /* 最多占侧栏 70%，下面文件列表不能被挤没 */
   SIDE_H_DEFAULT: 220,
 
-  /** 侧栏宽度上限 = min(600, 视口宽 − 主区下限 − 拖拽条与边距)。
-   *  窗口窄时自动收窄，**不必**用户手动去拖。 */
+  /** 侧栏宽度上限 = 视口宽 − 8px（★ 二轮问题 2：不再有 600 的业务上限）。
+   *  只挡「拖出窗口外」这种物理上无意义的值。 */
   sideWidthCap() {
     const w = window.innerWidth
       || (document.documentElement && document.documentElement.clientWidth)
-      || this.SIDE_W_MAX;
-    const cap = w - this.SIDE_W_MAIN_MIN - 40;
-    return Math.max(this.SIDE_W_MIN, Math.min(this.SIDE_W_MAX, cap));
+      || 0;
+    return Math.max(this.SIDE_W_MIN, w - 8);
   },
 
   /** 读回记忆宽度：非法/缺失 → 默认 300，并**钳制**到 [MIN, 当前上限]。 */
@@ -287,12 +287,13 @@ const Editor = {
     try { localStorage.setItem(this.SIDE_W_KEY, String(w)); } catch (e) {}
   },
 
-  /** 插件段高度的**当前上限**：侧栏高度的 70%（矮窗自动收窄）。 */
+  /** 插件段高度的**当前上限** = 侧栏高度 − 8px
+   * （★ 二轮问题 2：旧的「70% 封顶」已删，自由拖到占满侧栏也行）。 */
   plugHeightCap() {
     const side = document.getElementById("editor-side");
     const h = (side && side.clientHeight) || 0;
-    if (!h) return this.SIDE_H_MAX_RATIO * 800;
-    return Math.max(this.SIDE_H_MIN, Math.round(h * this.SIDE_H_MAX_RATIO));
+    if (!h) return 800;
+    return Math.max(this.SIDE_H_MIN, h - 8);
   },
 
   /** 读回插件段高度：非法/缺失 → 默认 220px，并**钳制**到 [MIN, 上限]。 */
@@ -305,6 +306,26 @@ const Editor = {
 
   savePlugHeight(h) {
     try { localStorage.setItem(this.SIDE_H_KEY, String(h)); } catch (e) {}
+  },
+
+  /**
+   * ★ 二轮问题 2（2026-10-11）：恢复默认布局。
+   *
+   * 上下限删掉之后，用户可以把侧栏拖到几乎整窗宽、插件段拖到占满侧栏 ——
+   * 自由是有代价的：拖过头想回来得有个「一键归位」。这里清掉两个记忆键，
+   * 再整体重画骨架（宽度走 readSideWidth() 的默认 300），插件段高度
+   * 复位 SIDE_H_DEFAULT。放在工具条上，与「刷新」并排，随手可点。
+   */
+  resetLayout() {
+    try {
+      localStorage.removeItem(this.SIDE_W_KEY);
+      localStorage.removeItem(this.SIDE_H_KEY);
+    } catch (e) { /* 清不掉记忆键也要继续把界面复位 */ }
+    this.renderShell();   // 重画时宽度/高度都会从本地读回 = 默认值
+    const blk = document.querySelector("#page-editor .side-plugins");
+    if (blk) blk.style.maxHeight = this.SIDE_H_DEFAULT + "px";
+    this.savePlugHeight(this.SIDE_H_DEFAULT);
+    toast("已恢复默认布局", "ok");
   },
 
   /**
@@ -370,7 +391,7 @@ const Editor = {
    *  约束：
    *    ① 拖拽条是 `.file-row` **之外的独立元素** → 不会触发 `openFromTreeByIndex`；
    *    ② 拖动期间给 `<body>` 加 `.editor-resizing`（`user-select:none`）→ 不选文本；
-   *    ③ 宽度**钳制**在 [SIDE_W_MIN, SIDE_W_MAX]，拖不出范围；
+   *    ③ 宽度**钳制**在 [SIDE_W_MIN, 视口宽−8]，拖不出窗口；
    *    ④ ★兜底：`pointerup` 万一没送达（拖出窗口/切走再松手）也要解绑 + 摘掉
    *       `.editor-resizing`，否则残留的 `user-select:none` 会让整页选不中文字，
    *       用户会以为「卡住了」。所以 `pointercancel`（触控/触笔被系统取消）与
@@ -667,6 +688,8 @@ const Editor = {
         <button class="btn primary" onclick="openFileViaPicker()">打开其它文件…</button>
         <button class="btn" id="btn-open-folder-config" onclick="Editor.openFolder()">打开当前文件夹</button>
         <button class="btn" onclick="Editor.loadTree(true)">刷新</button>
+        <button class="btn" onclick="Editor.resetLayout()"
+                title="左栏宽度、插件区高度恢复默认（拖拽自由调整后可一键归位）">恢复默认布局</button>
         <div class="spacer"></div>
         <span class="scope-chip" title="${esc2(this._scopePath || this._scopeLabel || "-")}"
           >范围：${esc2(this._scopeLabel || "-")}</span>
@@ -681,15 +704,42 @@ const Editor = {
    * 加载失败只在本段显示错误，不影响下面的文件列表。
    */
   sidePluginsHtml() {
+    // ★ 二轮问题 3（2026-10-11）：补上搜索框（旧插件管理页有、合并时丢了）。
+    //   输入框在 side-plug-list **外面** —— 过滤只重画列表，不重建输入框，
+    //   打字焦点不丢（与文件搜索 bindFileSearch 同构）。
     return `<div class="side-block side-plugins">
       <div class="side-title">插件<span class="side-count" id="side-plug-n"></span></div>
+      <div class="search-box side-plug-search">
+        ${icon("search")}
+        <input type="text" id="side-plug-search" autocomplete="off"
+               placeholder="搜索插件..." value="${esc2(this._plugSearch || "")}">
+      </div>
       <div class="side-list" id="side-plug-list">
         <div class="side-loading">读取中…</div>
       </div>
     </div>`;
   },
 
-  /** 插件段内容。行内一律用**下标寻址**（血泪线①：名字可能带引号/反斜杠）。 */
+  /** ★ 二轮问题 3：插件搜索框的输入监听（renderShell 每次重绑）。 */
+  bindPlugSearch() {
+    const inp = document.getElementById("side-plug-search");
+    if (!inp) return;
+    inp.addEventListener("input", () => {
+      this._plugSearch = inp.value;
+      this.renderSidePlugins(this._plugRows || []);
+    });
+  },
+
+  /**
+   * 插件段内容。行内一律用**下标寻址**（血泪线①），并且下标直接对应
+   * `Plugins.plugins` —— 改名/关联/挪库/删除这几个方法都按它的下标取数据。
+   *
+   * ★ 二轮问题 3（2026-10-11）：
+   *   ① 支持 `_plugSearch` 过滤（匹配文件名 / 译名 / 插件 id / 摘要）；
+   *   ② 名称两行对照：上行译名（display_name），下行**原文件名**小字 ——
+   *     旧插件页的「译名大字 + 文件名小字」在合并时丢了，用户点名要回；
+   *   ③ 当前在右侧详情里看着的插件行加 `sel` 高亮。
+   */
   renderSidePlugins(plugins) {
     this._plugRows = plugins || [];
     const host = document.getElementById("side-plug-list");
@@ -700,20 +750,36 @@ const Editor = {
       host.innerHTML = `<div class="side-empty">该范围没有插件</div>`;
       return;
     }
-    // 行内一律**下标寻址**（血泪线①），并且下标直接对应 `Plugins.plugins` ——
-    // 因为改名/关联/挪库/删除这几个方法都是按 `Plugins.plugins` 的下标取数据。
-    host.innerHTML = this._plugRows.map((p, i) => `
-      <div class="side-item side-plug${p.enabled ? " on" : ""}">
+    const kw = (this._plugSearch || "").trim().toLowerCase();
+    const hit = (p) =>
+      p.name.toLowerCase().includes(kw) ||
+      (p.display_name || "").toLowerCase().includes(kw) ||
+      (p.plugin_id || "").toLowerCase().includes(kw) ||
+      (p.summary || "").toLowerCase().includes(kw);
+    const rows = kw ? this._plugRows.filter(hit) : this._plugRows;
+    if (!rows.length) {
+      host.innerHTML = `<div class="side-empty">没有匹配「${esc2(kw)}」的插件</div>`;
+      return;
+    }
+    host.innerHTML = rows.map((p) => {
+      const i = this._plugRows.indexOf(p);
+      const sub = (p.display_name && p.display_name !== p.name)
+        ? `<span class="side-plug-sub" title="文件名：${esc2(p.name)}">${esc2(p.name)}</span>`
+        : "";
+      return `
+      <div class="side-item side-plug${p.enabled ? " on" : ""}${i === this._selPlugIdx ? " sel" : ""}">
         <span class="switch ${p.enabled ? "on" : ""}" role="switch"
               tabindex="0" aria-checked="${p.enabled ? "true" : "false"}"
               title="${p.enabled ? "点击禁用" : "点击启用"}"
               onclick="Editor.sideTogglePlugin(${i})"
               onkeydown="if(event.key===' '||event.key==='Enter')Editor.sideTogglePlugin(${i})"
               ><span class="knob"></span></span>
-        <span class="side-name" title="${esc2(p.path || p.name || "")}"
-              data-tip="${esc2(p.path || p.name || "")}（点开看详情）"
-              onclick="Editor.sideOpenPlugin(${i})">${esc2(
-          p.display_name || p.name)}</span>
+        <span class="side-plug-info">
+          <span class="side-name" title="${esc2(p.path || p.name || "")}"
+                data-tip="${esc2(p.path || p.name || "")}（点开看详情）"
+                onclick="Editor.sideOpenPlugin(${i})">${esc2(
+            p.display_name || p.name)}</span>${sub}
+        </span>
         <button class="side-act" title="改名"
                 data-tip="改显示名称（不影响 dll 文件名）"
                 onclick="Plugins.editNameByIndex(${i})">${icon("pencil")}</button>
@@ -726,7 +792,8 @@ const Editor = {
         <button class="side-act danger" title="从使用目录删除（不可逆）"
                 data-tip="从使用目录彻底删除（不可逆，建议先「挪到插件库」留个底）"
                 onclick="Plugins.deleteByIndex(${i})">${icon("trash")}</button>
-      </div>`).join("");
+      </div>`;
+    }).join("");
   },
 
   /** 左栏「可编辑配置文件」段（就是原来的文件列表，收拢成一段）。 */
@@ -839,27 +906,67 @@ const Editor = {
     await this.loadSidePlugins();
   },
 
-  /** 点插件名 = 右栏显示它的信息（配置文件用「打开」按钮）。 */
+  /**
+   * 点插件名 = 右栏显示它的**全量详情卡**。
+   *
+   * ★ 二轮问题 3（2026-10-11）两处重修：
+   *   ① 「打开配置」按钮原来**根本没绑 onclick**（写了按钮忘了接行为），
+   *      点了没反应 —— 用户实测抓到。现在接 `Plugins.openConfigByIndex(i)`，
+   *      与插件管理页卡片上点配置名同一条链路（打开成编辑 tab）。
+   *   ② 信息量对齐旧插件页卡片：大小、修改时间、插件 id（含来源）、
+   *      名称来源、中文摘要，操作按钮全量搬入（启用/关闭、改名、关联、
+   *      挪库、删除），不再只有孤零零两行。
+   * 所有操作复用 `Plugins.*ByIndex` —— _plugRows 与 Plugins.plugins 是
+   * 同一个数组，下标天然对齐，不复制逻辑。
+   */
   sideOpenPlugin(i) {
     const p = (this._plugRows || [])[i];
     if (!p) return;
+    this._selPlugIdx = i;
     const box = document.getElementById("editor-main");
     if (!box) return;
+    const sizeKB = (p.size != null && p.size >= 0)
+      ? (p.size / 1024).toFixed(0) + " KB" : "-";
+    const date = p.mtime
+      ? new Date(p.mtime * 1000).toLocaleString("zh-CN") : "-";
+    const idRow = p.plugin_id
+      ? `<div class="side-detail-row"><span>插件 id</span><span><code>${esc2(
+          p.plugin_id)}</code>${p.plugin_id_source
+          ? ` <span class="side-detail-src">来源：${esc2(p.plugin_id_source)}</span>` : ""}</span></div>`
+      : "";
+    const nameSrc = p.name_source === "override" ? "手动命名" : "自动识别";
+    const cfgRow = p.config_path
+      ? `<div class="side-detail-row"><span>配置文件</span><span><code>${esc2(
+          p.config_name)}</code></span></div>`
+      : `<div class="side-detail-row"><span>配置文件</span><span>未关联
+          <button class="btn sm" onclick="Plugins.associateByIndex(${i})">手动关联</button></span></div>`;
     box.innerHTML = `<div class="side-detail">
       <div class="side-detail-title">${esc2(p.display_name || p.name)}</div>
-      <div class="side-detail-row"><span>文件</span><code>${esc2(p.name)}</code></div>
+      <div class="side-detail-row"><span>文件名</span><code>${esc2(p.name)}</code></div>
       <div class="side-detail-row"><span>状态</span><span>${
         p.enabled ? "已启用" : "已关闭"}</span></div>
-      ${p.version ? `<div class="side-detail-row"><span>版本</span><span>${
-        esc2(p.version)}</span></div>` : ""}
+      ${p.version ? `<div class="side-detail-row"><span>版本</span><span>${esc2(p.version)}</span></div>` : ""}
+      <div class="side-detail-row"><span>大小</span><span>${sizeKB}</span></div>
+      <div class="side-detail-row"><span>修改时间</span><span>${date}</span></div>
+      ${idRow}
+      <div class="side-detail-row"><span>名称来源</span><span>${nameSrc}</span></div>
+      ${cfgRow}
+      ${p.summary ? `<div class="side-detail-summary">${esc2(p.summary)}</div>` : ""}
       <div class="side-detail-actions">
-        <button class="btn sm" onclick="Editor.sideTogglePlugin(${i})">${
+        <button class="btn sm ${p.enabled ? "" : "primary"}"
+                onclick="Editor.sideTogglePlugin(${i})">${
           p.enabled ? "关闭" : "启用"}</button>
-        ${p.config_name ? `<button class="btn sm primary"
-          title="打开它的配置文件">打开配置</button>` : ""}
+        ${p.config_path ? `<button class="btn sm primary"
+                title="把它的配置文件打开成编辑标签页"
+                onclick="Plugins.openConfigByIndex(${i})">打开配置</button>` : ""}
+        <button class="btn sm" onclick="Plugins.editNameByIndex(${i})">改名</button>
+        <button class="btn sm" onclick="Plugins.toLibraryByIndex(${i})">挪到插件库</button>
+        <button class="btn sm danger" onclick="Plugins.deleteByIndex(${i})">删除</button>
       </div>
-      <div class="side-detail-hint">配置文件的编辑在下面「可编辑文件」段里点。</div>
+      <div class="side-detail-hint">关闭 = 去掉 .dll 后缀（文件还在磁盘上）；
+        删除不可逆，建议先「挪到插件库」。</div>
     </div>`;
+    this.renderSidePlugins(this._plugRows);
   },
 
   async loadSidePlugins() {
@@ -878,6 +985,16 @@ const Editor = {
       if (nb) nb.innerHTML = Plugins.renderNotices(d || {});
       // 插件就位后再渲染未归类 —— 分配下拉要用插件名做选项
       if ((this._uncData || []).length) this.renderSideUnclassified();
+      // ★ 二轮问题 3：右栏正看着某插件的详情卡时，数据一变（开关/改名/
+      //   关联/删除）就同步重画 —— 否则详情显示的是旧状态。
+      //   前提是右栏**当前确实是详情卡**：用户打开过配置 tab 的话，
+      //   editor-main 是编辑器，绝不能拿详情卡把它冲掉。
+      const main = document.getElementById("editor-main");
+      if (main && main.querySelector(".side-detail")
+          && this._selPlugIdx != null
+          && this._plugRows[this._selPlugIdx]) {
+        this.sideOpenPlugin(this._selPlugIdx);
+      }
     } catch (e) {
       this._plugRows = [];
       Plugins.plugins = [];

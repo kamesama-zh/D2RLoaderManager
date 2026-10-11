@@ -323,27 +323,64 @@ def _side_max():
     m = re.search(r"SIDE_W_MAX:\s*(\d+)", EDITOR_JS)
     return int(m.group(1)) if m else -1
 
-check("[H6f-A] 宽度记忆键/边界常量齐"
-      "（键名 d2rl.editorSideWidth，下限 >=240 装得下一行、上限 600）",
+# ★ 2026-10-11（二轮问题 2「用户点名移除上限」）：SIDE_W_MAX 常量已删。
+#   上限改成 sideWidthCap() = 视口宽 − 8 —— 只挡「拖出窗口」这种物理上
+#   无意义的值，不再有 600 的业务上限。守卫反过来钉：**不许再把上限加回来**。
+#   ⚠ 匹配**定义形态**（`SIDE_W_MAX:`）而不是裸名字 —— editor.js 里的
+#   说明注释会提到旧常量名（"SIDE_W_MAX=600 已删"），裸匹配会误伤。
+def _has_const(src, name):
+    return re.search(name + r"\s*:", src) is not None
+
+check("[H6f-A] 宽度记忆键/边界常量齐（键名 d2rl.editorSideWidth，下限 >=240）"
+      "，★上限常量必须已删除（二轮问题 2 移除）",
       'SIDE_W_KEY: "d2rl.editorSideWidth"' in EDITOR_JS
       and 240 <= _side_min() <= 400
-      and _side_max() == 600,
-      "常量缺失（下限=%s 上限=%s）" % (_side_min(), _side_max()))
+      and not _has_const(EDITOR_JS, "SIDE_W_MAX")
+      and not _has_const(EDITOR_JS, "SIDE_W_MAIN_MIN"),
+      "下限=%s（SIDE_W_MAX/SIDE_W_MAIN_MIN 定义必须不存在）" % _side_min())
 _rdw = fn_braces(EDITOR_JS, "readSideWidth() {")
 check("[H6f-A] ★readSideWidth 非法/缺失回默认 300（不把 NaN 带进 CSS）",
       "if (!v) v = 300" in _rdw, _rdw[:220])
-# ★ 2026-10-10：上限从「死守 SIDE_W_MAX」改成 `sideWidthCap()`
-#   （窄窗下自动收窄，免得把主区挤成一条缝 —— UI 报告 P1）。
-#   钳制**变严了没变松**：sideWidthCap() 内部仍然 min(SIDE_W_MAX, …)，
-#   所以这里跟着改断言，并**额外**给新逻辑补一条（见下面 SIDE_W_MAIN_MIN）。
 check("[H6f-A] ★readSideWidth 读回时钳制到 [MIN, 当前上限]",
       "Math.max(this.SIDE_W_MIN, Math.min(this.sideWidthCap(), v))" in _rdw,
       _rdw[:220])
 _capf = fn_braces(EDITOR_JS, "sideWidthCap() {")
-check("[H6f-A] ★上限函数仍以 SIDE_W_MAX 封顶（钳制没被放松）",
-      "SIDE_W_MAX" in _capf and "SIDE_W_MAIN_MIN" in _capf, _capf[:260])
-check("[H6f-A] ★窄窗时上限会跟着窗口收窄（给主区留够地方）",
-      "innerWidth" in _capf and "SIDE_W_MAIN_MIN" in _capf, _capf[:260])
+check("[H6f-A] ★上限 = 视口宽 − 8（自由拖拽，只挡拖出窗口；不含 600 旧上限）",
+      "innerWidth" in _capf and "SIDE_W_MAX" not in _capf
+      and "SIDE_W_MAIN_MIN" not in _capf
+      and "- 8" in _capf, _capf[:260])
+# ★ 二轮问题 2：恢复默认布局按钮 —— 上限没了，拖过头得有一键归位
+check("[H6f-A] ★「恢复默认布局」按钮存在且接了 resetLayout",
+      'onclick="Editor.resetLayout()"' in EDITOR_JS, "按钮缺失")
+# ---- 三轮问题 1（2026-10-11）：启动默认页 = editor，旧插件页不得残留 ----
+_IDX_HTML = io.open(os.path.join(PROJECT_ROOT, "web", "static", "index.html"),
+                    encoding="utf-8").read()
+check("[三轮1] ★index.html 默认激活页 = page-editor（page-plugins 不得带 active）",
+      'id="page-editor" class="page active"' in _IDX_HTML
+      and 'id="page-plugins" class="page active"' not in _IDX_HTML,
+      "默认激活页写错或旧页还在激活态")
+check("[三轮1] ★init() 启动显式渲染编辑页（不靠 HTML 写死的 active）",
+      "switchPage(\"editor\")" in APP_JS
+      and "Editor.render({ tab_id: null, data: null })" in APP_JS
+      and "switchPage(\"plugins\")" not in APP_JS,
+      "app.js 里不得再有 switchPage(\"plugins\")")
+# ---- 三轮问题 3（2026-10-11）：搜索 / 译名对照 / 详情卡 / 打开配置 ----
+check("[三轮3] ★左栏插件搜索框存在且有输入监听（bindPlugSearch）",
+      'id="side-plug-search"' in EDITOR_JS
+      and "bindPlugSearch()" in EDITOR_JS
+      and "_plugSearch" in EDITOR_JS, "搜索框或过滤逻辑缺失")
+check("[三轮3] ★译名/文件名两行对照（side-plug-sub 小字文件名）",
+      "side-plug-sub" in EDITOR_JS and "side-plug-info" in EDITOR_JS
+      and "side-plug-sub" in io.open(os.path.join(
+          PROJECT_ROOT, "web", "static", "css", "style.css"),
+          encoding="utf-8").read(), "对照行或样式缺失")
+check("[三轮3] ★详情卡全量扩容（大小/修改时间/id/名称来源/摘要）",
+      "修改时间" in EDITOR_JS and "插件 id" in EDITOR_JS
+      and "名称来源" in EDITOR_JS and "side-detail-summary" in EDITOR_JS,
+      "详情字段缺失")
+check("[三轮3] ★「打开配置」必须绑 onclick（旧实现是没绑行为的死按钮）",
+      'onclick="Plugins.openConfigByIndex(' in EDITOR_JS,
+      "打开配置按钮没接行为（旧死按钮只有文案没有 onclick）")
 # ---- 问题 2（2026-10-11）：tooltip 的视口避让 ----
 # ⚠️ 本文件的 ROOT 是**测试沙盒**（tempfile.mkdtemp），项目根是
 #    PROJECT_ROOT —— 读项目文件必须用后者，否则会去沙盒里找而报 FileNotFound。
@@ -394,12 +431,13 @@ check("[问题2] ★TIP 显式挂到 window（顶层 const 不会自动挂）",
       "window.TIP = TIP;" in _TIP_JS, "window.TIP = TIP 缺失")
 
 # ---- 问题 1（2026-10-11）：侧栏垂直方向也要可拖拽 ----
-# 垂直拖拽必须有：记忆键、下限、**随窗口收缩的上限**（矮窗不能让插件段占满）、
-# 以及 pointercancel / blur 兜底（少了任一条都会留下拖不动的残留态）。
-check("[问题1] 垂直拖拽的常量齐（记忆键 + 上下限）",
+# ★ 二轮问题 2：上限（SIDE_H_MAX_RATIO=0.7）已按用户要求移除 ——
+#   垂直方向同样只受物理边界（侧栏高度 − 8）约束。守卫钉「不许加回来」。
+check("[问题1] 垂直拖拽的常量齐（记忆键 + 下限），★上限常量必须已删除",
       'SIDE_H_KEY: "d2rl.editorPlugHeight"' in EDITOR_JS
       and "SIDE_H_MIN: 72" in EDITOR_JS
-      and "SIDE_H_MAX_RATIO: 0.7" in EDITOR_JS, "常量缺失")
+      and not _has_const(EDITOR_JS, "SIDE_H_MAX_RATIO"),
+      "常量缺失或旧上限还在")
 _bvr = fn_braces(EDITOR_JS, "bindSideVResizer() {")
 check("[问题1] ★垂直拖拽高度被钳制在 [MIN, 视口上限]（拖不出范围）",
       "this.SIDE_H_MIN" in _bvr and "this.plugHeightCap()" in _bvr, _bvr[:260])

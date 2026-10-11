@@ -61,6 +61,13 @@ async function run() {
     push("nav_buttons", d.querySelectorAll(".nav-btn").length);
     push("nav_no_plugins",
           !d.querySelector('.nav-btn[data-page="plugins"]'));
+    // ★ 三轮问题 1（2026-10-11）：启动默认页必须是 editor（配置编辑页，
+    //   内含新插件管理），不再落在已废弃的旧插件管理页上。
+    //   ⚠ 放在最前面：后面很多段会 switchPage，到这里再查就是假象。
+    push("p3_default_page_editor",
+          d.getElementById("page-editor").classList.contains("active")
+          && !d.getElementById("page-plugins").classList.contains("active"),
+          "page-editor 应为启动默认激活页");
 
     const sel = d.getElementById("scope-select");
     const opts = sel ? Array.from(sel.options).map(o => o.value) : [];
@@ -870,10 +877,16 @@ async function runSandbox() {
           catch (e) { return "ERR"; }
         })());
         push("side_drag_no_open", w.App.currentTab === tabBefore);
-        // 钳制：拖到很远 → 夹到 600
-        drag(left + 1200);
+        // ★ 二轮问题 2（2026-10-11）：上限已移除 —— 拖到很远应夹在
+        //   「视口宽 − 8」附近（自由拖拽，只挡拖出窗口）。
+        //   ⚠ 必须拖得**足够远**：拖 +1200 时宽度本来就 < 视口宽−8，
+        //   钳制根本没被触发（量在合法区间 → 恒绿假象）。
+        drag(left + 9000);
         await sleep(60);
-        push("side_clamp_max", varOf(side));
+        const varMaxPx = parseFloat(varOf(side)) || 0;
+        push("side_clamp_max",
+              varMaxPx >= w.innerWidth - 40,
+              varOf(side) + " innerW=" + w.innerWidth + "（应 ≈ 视口宽−8）");
         // 钳制：拖到很左 → 夹到 200
         drag(left + 5);
         await sleep(60);
@@ -2164,9 +2177,10 @@ async function runSandbox() {
       await sleep(200);
       push("p1_menu_collapsed", _mb.getAttribute("aria-expanded"));
 
-      // 侧栏宽度上限跟着窗口走（窄窗下不给主区挤成一条缝）
+      // 侧栏宽度上限跟着窗口走（★ 二轮问题 2 后：上限 = 视口宽 − 8，
+      // 只挡「拖出窗口」；读回值永远不超当前上限）
       push("p1_side_cap_follows_window",
-            w.Editor.sideWidthCap() <= w.Editor.SIDE_W_MAX
+            Math.abs(w.Editor.sideWidthCap() - (w.innerWidth - 8)) <= 2
             && w.Editor.readSideWidth() <= w.Editor.sideWidthCap());
 
       // 暗色/亮色次要文字已提到可读（值变了就说明改过）
@@ -2384,17 +2398,18 @@ async function runSandbox() {
         const atMin = parseFloat(blk.style.maxHeight) || 0;
         push("p1_vresizer_clamp_floor", Math.abs(atMin - 72) <= 1,
               "猛往上拖后高度=" + atMin + "（应夹在 72）");
-        // 猛往下拖 → 必须夹在侧栏的 70%
+        // ★ 二轮问题 2：70% 上限已移除 —— 猛往下拖应能占到几乎整个侧栏
+        //   （上限 = 侧栏高 − 8），只挡「超出物理边界」。
         dragTo(5000);
         await sleep(150);
         const atMax = parseFloat(blk.style.maxHeight) || 0;
         push("p1_vresizer_clamp_ceiling",
-              sideH > 0 && atMax <= sideH * 0.7 + 1 && atMax >= 72,
+              sideH > 0 && atMax >= sideH - 40 && atMax <= sideH,
               "猛往下拖后高度=" + atMax + " sideH=" + sideH
-              + "（应 <= " + Math.round(sideH * 0.7) + "）");
-        // 合起来：任一时刻都不越界（保留这条作为整体判定）
+              + "（应 ≈ sideH−8）");
+        // 合起来：任一时刻都不越出物理边界（保留这条作为整体判定）
         push("p1_vresizer_clamped",
-              after >= 72 && (sideH <= 0 || after <= sideH * 0.7 + 1),
+              after >= 72 && (sideH <= 0 || after <= sideH),
               "after=" + after + " sideH=" + sideH);
         push("p1_resizer_unbound",
               !d.body.classList.contains("editor-resizing"),
@@ -2408,6 +2423,82 @@ async function runSandbox() {
       }
     } catch (e) {
       push("p1_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 三轮问题（2026-10-11）：恢复默认布局 / 插件搜索 / 译名对照 / 详情卡 / 打开配置 ----
+    try {
+      // (2) 恢复默认布局按钮：先把宽度拖歪并写进记忆，点按钮后应回默认 300
+      const rbtn = Array.from(d.querySelectorAll("#page-editor .toolbar .btn"))
+        .find(b => (b.textContent || "").indexOf("恢复默认布局") >= 0);
+      push("p3_reset_layout_btn_exists", !!rbtn, rbtn ? "ok" : "按钮缺失");
+      if (rbtn) {
+        try { w.localStorage.setItem("d2rl.editorSideWidth", "520"); } catch (e) {}
+        rbtn.click();
+        await sleep(200);
+        const sideEl = d.getElementById("editor-side");
+        const wpx = sideEl
+          ? (parseFloat(sideEl.style.getPropertyValue("--eside-w")) || 0) : 0;
+        push("p3_reset_layout_restores", wpx === 300,
+              "复位后宽度=" + wpx + "（应=默认 300）");
+        try { w.localStorage.removeItem("d2rl.editorSideWidth"); } catch (e) {}
+      }
+      // (3) 插件搜索框：输入不匹配词 → 列表清空；清词 → 恢复
+      const ps = d.getElementById("side-plug-search");
+      push("p3_side_search_exists", !!ps, ps ? "ok" : "搜索框缺失");
+      if (ps) {
+        const n0 = d.querySelectorAll("#side-plug-list .side-plug").length;
+        ps.value = "zz_no_match_zz";
+        ps.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(100);
+        const n1 = d.querySelectorAll("#side-plug-list .side-plug").length;
+        push("p3_side_search_filters", n0 > 0 && n1 === 0,
+              "过滤前=" + n0 + " 过滤后=" + n1);
+        ps.value = "";
+        ps.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(100);
+      }
+      // (4) 译名/文件名两行对照：至少一行带 .side-plug-sub（沙盒里有译名插件）
+      const subRows = d.querySelectorAll("#side-plug-list .side-plug-sub");
+      push("p3_side_sub_filename", subRows.length > 0,
+            "文件名对照行数=" + subRows.length);
+      // (5) 详情卡：**定点点带配置的那个插件**（fixture: d2rl-floating-dmg
+      //     配 floating-dmg-range.toml）。点第一个的话它可能恰好没配置，
+      //     「打开配置」按钮不出现 → 断言空转恒绿（项目血泪线⑨）。
+      const cfgIdx = (w.Plugins.plugins || []).findIndex(p => !!p.config_path);
+      push("p3_fixture_has_cfg_plugin", cfgIdx >= 0,
+            "带配置的插件下标=" + cfgIdx);
+      const rowEl = d.querySelectorAll("#side-plug-list .side-plug")[cfgIdx];
+      if (rowEl) {
+        const nm = rowEl.querySelector(".side-name");
+        if (nm) nm.click();
+        await sleep(150);
+      }
+      const dcard = d.querySelector("#editor-main .side-detail");
+      push("p3_detail_card_shown", !!dcard, dcard ? "详情卡已出" : "详情卡缺失");
+      if (dcard) {
+        // 信息量：文件名/状态/大小/时间/名称来源……至少 5 行
+        const nrows = dcard.querySelectorAll(".side-detail-row").length;
+        push("p3_detail_rows_enough", nrows >= 5, "详情行数=" + nrows);
+        // ★ 死按钮回归：旧实现「打开配置」没绑 onclick。
+        //   fixture 保证了这个插件**有** config_path → 按钮必须出现，
+        //   且必须带 onclick（不是文案存在就算过）。
+        const oc = Array.from(dcard.querySelectorAll("button"))
+          .find(b => (b.textContent || "").indexOf("打开配置") >= 0);
+        push("p3_open_config_bound",
+              !!oc && !!(oc.getAttribute("onclick") || "").length,
+              oc ? ("onclick=" + oc.getAttribute("onclick"))
+                 : "按钮没出现（不该发生：fixture 有配置）");
+        const hasToggle = Array.from(dcard.querySelectorAll("button"))
+          .some(b => b.textContent === "关闭" || b.textContent === "启用");
+        const hasDel = Array.from(dcard.querySelectorAll("button"))
+          .some(b => (b.textContent || "").indexOf("删除") >= 0);
+        const hasLib = Array.from(dcard.querySelectorAll("button"))
+          .some(b => (b.textContent || "").indexOf("挪到插件库") >= 0);
+        push("p3_detail_actions_full", hasToggle && hasDel && hasLib,
+              "开关=" + hasToggle + " 删除=" + hasDel + " 挪库=" + hasLib);
+      }
+    } catch (e) {
+      push("p3_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
     // ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----

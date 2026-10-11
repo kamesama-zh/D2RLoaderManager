@@ -388,7 +388,9 @@ MUST = {
     #    `side_width_remembered` 断「重画骨架从本地读回、不丢」。
     "side_resizer_exists": "true",
     "side_drag_no_open": "true",
-    "side_clamp_max": "600px",
+    # ★ 2026-10-11 二轮问题 2：上限移除 —— 拖到很远应夹在「视口宽−8」附近，
+    #   断言从「=600px」改成布尔（E2E 里自己比对视口宽）。
+    "side_clamp_max": "true",
     # 2026-10-11（问题 2）：下限由 200 抬到 240 —— 200px 装不下
     # 「开关 + 名称 + 四个 26px 行内按钮」，按钮会被挤到换行（用户截图）。
     # 这条断的是「拖到最左会夹到**下限**」，下限值本身可变，意图不变。
@@ -510,6 +512,18 @@ MUST = {
     # 拖完后 body 上的 user-select:none 必须摘掉，否则整页选不中文字
     "p1_resizer_unbound": "true",
     "p1_vresizer_dblclick_reset": "true",
+    # ---- 2026-10-11 三轮：恢复默认布局 / 插件搜索 / 译名对照 / 详情卡 / 打开配置 ----
+    "p3_default_page_editor": "true",     # 启动默认页 = editor（非旧插件页）
+    "p3_reset_layout_btn_exists": "true",
+    "p3_reset_layout_restores": "true",   # 点按钮后宽度回默认 300
+    "p3_side_search_exists": "true",
+    "p3_side_search_filters": "true",     # 不匹配词 → 列表清空
+    "p3_side_sub_filename": "true",       # 译名下方有文件名小字对照
+    "p3_detail_card_shown": "true",
+    "p3_fixture_has_cfg_plugin": "true",  # ★前提：沙盒确有带配置插件（防断言空转）
+    "p3_detail_rows_enough": "true",      # 详情至少 5 行（不再两三行打发）
+    "p3_open_config_bound": "true",       # ★「打开配置」必须绑了 onclick（旧=死按钮）
+    "p3_detail_actions_full": "true",     # 开关/删除/挪库按钮齐
     # ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----
     "p2_tip_module_loaded": "true",
     "p2_side_act_has_dattip": "true",
