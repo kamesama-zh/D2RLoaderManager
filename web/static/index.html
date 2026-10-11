@@ -139,6 +139,15 @@
       </div>
 
       <div class="nav-items">
+        <!-- ★ 2026-10-11（用户要求恢复独立插件管理页）：导航入口加回首位。
+             页面本体（page-plugins + plugins.js）一直都在，上轮只是摘了入口。 -->
+        <button class="nav-btn" data-page="plugins" id="nav-plugins">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/>
+            <rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>
+          </svg>
+          插件管理
+        </button>
         <button class="nav-btn" data-page="library" id="nav-library">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M3 7h18v13H3z"/><path d="M3 7l2-4h14l2 4"/><path d="M9 12h6"/>

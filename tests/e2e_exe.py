@@ -207,7 +207,9 @@ def main():
     check((stats.get("enabled", 0) + stats.get("disabled", 0)) == n_pl,
           f"[1] 启用+禁用 == 总数（{stats.get('enabled')}+{stats.get('disabled')}）")
     # 插件本体在**库里**，这是当前架构下的真东西 —— 打包态必须也能读库。
-    lib = json.loads(get(port, "/api/library?scope=global"))
+    # ★ 2026-10-11：timeout 4 → 30 —— 实测用户库变大后（73 插件、索引 109KB）
+    #   /api/library 首次要 5.7s，4s 是「测试超时没跟上数据规模」，不是功能坏。
+    lib = json.loads(get(port, "/api/library?scope=global", timeout=30))
     entries = lib.get("entries") or []
     check(len(entries) >= 1, f"[1] 打包态能读插件库（{len(entries)} 条）")
     # 库里的条目要带三态与勾选信息（缺了说明打包态漏收了后端模块）
@@ -226,7 +228,7 @@ def main():
     # 而 api.py「规则表为空就拒绝盲导入」会让「打开文件 / 导入进库」直接报错
     # —— 而源码态一切正常，**这类「只在打包态炸」的缺陷最难查**。
     # 所以必须在这里硬断言：库能列出来不等于规则表可用，导入依赖的是后者。
-    lib2 = json.loads(get(port, "/api/library?scope=global"))
+    lib2 = json.loads(get(port, "/api/library?scope=global", timeout=30))
     check(lib2.get("ok") is True, "[1] 库接口自报 ok")
     # 每条库条目都应带 display_name（A9：两页名字打通）
     check(all("display_name" in e for e in (lib2.get("entries") or [])),

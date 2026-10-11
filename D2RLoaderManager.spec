@@ -16,7 +16,15 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 import os
 
 APP_NAME = "D2RLoader管理器"
-ICON = "assets/icon.ico"
+# ★ 2026-10-11：图标路径**锚定 spec 所在目录**（SPECPATH 是 PyInstaller 注入的）。
+#   旧写法 "assets/icon.ico" 是相对路径、按**当前工作目录**解析 —— 从别处
+#   调 PyInstaller（工作目录不是项目根）时 exists() 为 False，下面那个
+#   `if os.path.exists(...) else None` 就**静默**打出无图标 exe（实测翻过车：
+#   exe 里 PNG 魔数 0 张、ico 里 7 张）。两处一起修：路径锚死 + 找不到就报错。 
+ICON = os.path.join(SPECPATH, "assets", "icon.ico")
+if not os.path.exists(ICON):
+    raise SystemExit("[spec] 图标不存在：%s —— 先跑 tools/make_icon.py 再打包"
+                     % ICON)
 
 extra_datas, extra_bins, extra_hidden = [], [], []
 # py7zr 家族：动态导入较多，逐包 collect_all 最稳
@@ -95,5 +103,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=ICON if os.path.exists(ICON) else None,
+    # 图标必带（上面已 raise 校验存在）；这里不再静默降级为 None
+    icon=ICON,
 )

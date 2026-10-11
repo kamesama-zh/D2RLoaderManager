@@ -55,12 +55,12 @@ async function run() {
     push("has_Snapshots", typeof w.Snapshots === "object");
     push("has_Import", typeof w.Import === "object");
     push("has_Settings", typeof w.Settings === "object");
-    // ★ 2026-10-11（需求 3）：插件管理入口已废弃，内容并入配置编辑页 → 6 变 5。
-    //   断言的**意图**（导航齐全）不变，只是档位改了；
-    //   「功能没丢」由下面 nav_no_plugins / c4b_plugin_rows_gt0 负责。
+    // ★ 2026-10-11（用户要求恢复独立插件管理页）：导航回到 6 个。
+    //   上轮的 nav_no_plugins（断「入口不存在」）已随需求反转 —— 现在
+    //   断「入口存在」（nav_plugins_restored），页面本体一直都在。
     push("nav_buttons", d.querySelectorAll(".nav-btn").length);
-    push("nav_no_plugins",
-          !d.querySelector('.nav-btn[data-page="plugins"]'));
+    push("nav_plugins_restored",
+          !!d.querySelector('.nav-btn[data-page="plugins"]'));
     // ★ 三轮问题 1（2026-10-11）：启动默认页必须是 editor（配置编辑页，
     //   内含新插件管理），不再落在已废弃的旧插件管理页上。
     //   ⚠ 放在最前面：后面很多段会 switchPage，到这里再查就是假象。
@@ -1381,10 +1381,10 @@ async function runSandbox() {
     w.switchPage("launch");
     await sleep(2600);
     const lp = d.getElementById("page-launch");
-    // ⚠ 导航按钮现在是 **5** 个（插件库 / 配置编辑 / 版本管理 / 快照 / 启动）——
-    //   2026-10-11 起「插件管理」入口已废弃，内容并入配置编辑页。
+    // ★ 导航按钮现在是 **6** 个（插件管理 / 插件库 / 配置编辑 / 版本管理 /
+    //   快照 / 启动）—— 2026-10-11 用户要求恢复独立插件管理页（第二轮曾摘除）。
     push("h6_nav_and_page",
-      d.querySelectorAll(".nav-btn").length === 5 &&
+      d.querySelectorAll(".nav-btn").length === 6 &&
       !!lp && txt(lp).length > 0 && !!d.getElementById("launch-args"));
 
     // ---- H6：临时副本上改一项，只有该行变（注释/顺序一字未动）----

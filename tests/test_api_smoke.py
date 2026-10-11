@@ -315,6 +315,21 @@ def test_plugins(game_dir):
     assert data["stats"]["total"] > 0, "插件数为0"
     assert data["stats"]["enabled"] + data["stats"]["disabled"] == data["stats"]["total"]
     ok(f"插件扫描：共 {data['stats']['total']} 个，已启用 {data['stats']['enabled']} 个")
+    # 2026-10-11（恢复插件管理页）：载荷必须带 **version** 字段（PE FileVersion）。
+    # 沙盒里是假 dll（无版本资源）→ 值应为 None，但**键必须存在** ——
+    # 不然前端「版本」列永远空白且无线索（键缺失时 JS 读 undefined 也是空白）。
+    assert all("version" in p for p in data["plugins"]), \
+        f"插件载荷缺 version 字段：{data['plugins'][:2]}"
+    assert all(p["version"] is None for p in data["plugins"]), \
+        "假 dll 不该读出版本（读出来了说明测试串了真文件）"
+    ok(f"插件载荷带 version 字段（{len(data['plugins'])} 个假 dll 均为 None，符合预期）")
+    # 真实 PE 正例：python.exe 自带 FileVersion 资源 → 必须读得出来。
+    # 这条防 read_file_version 整个坏掉（坏掉了上面那条 None 也恒过）。
+    import sys
+    from configview.versioning import read_file_version
+    v = read_file_version(sys.executable)
+    assert v, f"read_file_version 连自带版本资源的 {sys.executable} 都读不出"
+    ok(f"read_file_version 真实 PE 正例：python.exe → {v}")
 
 
 def test_settings():

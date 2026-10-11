@@ -321,9 +321,12 @@ const Plugins = {
         ? `<div class="meta">插件 id：<code>${esc2(p.plugin_id)}</code>
              <span class="src">（来源：${esc2(p.plugin_id_source || "-")}）</span></div>`
         : "";
+      // 2026-10-11（恢复插件管理页）：meta 行带上**插件自身版本**
+      // （PE FileVersion，后端 /api/plugins 的 version 字段；没有则不占位）
+      const ver = p.version ? `${esc2(p.version)} · ` : "";
       const meta = p.enabled
-        ? `${sizeKB} KB · ${date}`
-        : `已禁用 · ${sizeKB} KB · ${date}`;
+        ? `${ver}${sizeKB} KB · ${date}`
+        : `已禁用 · ${ver}${sizeKB} KB · ${date}`;
       const title = p.display_name || p.stem || p.name;
       const authorHtml = p.author
         ? `<span class="src">${esc2(p.author)}</span>` : "";

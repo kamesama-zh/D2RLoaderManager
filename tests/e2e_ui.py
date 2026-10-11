@@ -92,9 +92,10 @@ MUST = {
     "has_App": "true", "has_Plugins": "true", "has_Editor": "true",
     "has_Versions": "true", "has_Snapshots": "true", "has_Import": "true",
     "has_Settings": "true",
-    # 6 个：插件管理/ 插件库 / 配置编辑 / 版本管理 / 快照 / 启动
-    # （第 6 个是插件库页，本轮新增）
-    "nav_buttons": "5",
+    # 2026-10-11（恢复插件管理页）：导航回到 **6** 个
+    # （插件管理 / 插件库 / 配置编辑 / 版本管理 / 快照 / 启动）
+    "nav_buttons": "6",
+    "nav_plugins_restored": "true",   # 插件管理入口存在（上轮曾摘除）
     "has_Library": "object",
     # 插件库页的两个核心控件：筛选条、与「全部勾上/全部取消勾选」按钮
     # （需求稿第 3 节第 13 条）。它们缺失 = 交付没做，必须硬断言。
@@ -486,7 +487,8 @@ MUST = {
     "c4b_side_unc_host": "true",
     "c4b_plugin_rows_gt0": "true",
     # ---- 需求 3：插件管理入口废弃，但功能不缺失 ----
-    "nav_no_plugins": "true",
+    # ★ 2026-10-11 反转：用户要求恢复独立插件管理页 → 入口重新存在，
+    #   旧的 nav_no_plugins（断「入口不存在」）随之作废，换 nav_plugins_restored。
     "c4b_plugin_actions_present": "true",
     "c4b_plug_switch_semantic": "true",
     "c4b_plug_switch_checked": "true",

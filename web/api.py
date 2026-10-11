@@ -3062,6 +3062,11 @@ async def list_plugins(scope: Optional[str] = None):
         result.append({
             "name": p.name, "stem": p.stem, "enabled": p.enabled,
             "size": p.size, "mtime": p.mtime,
+            # 2026-10-11（恢复插件管理页）：补 **version** —— 读 PE 的
+            # FileVersion 资源（versioning.read_file_version，毫秒级）。
+            # 注意口径：这是**插件自身的版本号**，与「适配哪个 loader 版本」
+            # 无关（插件从不声明适配版本）。fake/无版本资源的文件返回 None。
+            "version": versioning.read_file_version(p.path),
             "config_path": p.config_path,
             "config_name": os.path.basename(p.config_path) if p.config_path else None,
             "plugin_id": p.plugin_id,
