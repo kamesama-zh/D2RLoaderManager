@@ -374,13 +374,21 @@ check("[三轮3] ★译名/文件名两行对照（side-plug-sub 小字文件名
       and "side-plug-sub" in io.open(os.path.join(
           PROJECT_ROOT, "web", "static", "css", "style.css"),
           encoding="utf-8").read(), "对照行或样式缺失")
-check("[三轮3] ★详情卡全量扩容（大小/修改时间/id/名称来源/摘要）",
-      "修改时间" in EDITOR_JS and "插件 id" in EDITOR_JS
-      and "名称来源" in EDITOR_JS and "side-detail-summary" in EDITOR_JS,
-      "详情字段缺失")
-check("[三轮3] ★「打开配置」必须绑 onclick（旧实现是没绑行为的死按钮）",
+# ---- B1 定位分化（2026-10-13，用户拍板 A 方案）----
+#   ⚠ 本节**取代**原来的「[三轮3] 详情卡全量扩容」守卫：详情卡与行内四按钮
+#     按用户决定移到插件管理页（那里是全量操作台）。方向必须**反转**着写
+#     —— 断「侧栏不再有」+「能力仍在管理页」，不能简单删掉断言：
+#     删掉等于以后把它们加回来也没人拦。
+check("[B1] ★编辑页侧栏不再有详情卡与行内管理按钮（已移至插件管理页）",
+      "side-detail" not in EDITOR_JS and "side-act" not in EDITOR_JS,
+      "侧栏仍有详情卡/行内按钮的引用")
+check("[B1] ★侧栏「打开配置」必须绑 onclick（死按钮教训继续生效）",
       'onclick="Plugins.openConfigByIndex(' in EDITOR_JS,
-      "打开配置按钮没接行为（旧死按钮只有文案没有 onclick）")
+      "打开配置没接行为（旧死按钮只有文案没有 onclick）")
+check("[B1] ★管理页保留改名/挪库/删除三个操作按钮（能力一个不少）",
+      "重命名" in PLUGINS_JS and "挪到插件库" in PLUGINS_JS
+      and "从使用目录删除" in PLUGINS_JS,
+      "管理页操作按钮缺失")
 # ---- 问题 2（2026-10-11）：tooltip 的视口避让 ----
 # ⚠️ 本文件的 ROOT 是**测试沙盒**（tempfile.mkdtemp），项目根是
 #    PROJECT_ROOT —— 读项目文件必须用后者，否则会去沙盒里找而报 FileNotFound。
@@ -438,13 +446,21 @@ check("[问题1] 垂直拖拽的常量齐（记忆键 + 下限），★上限常
       and "SIDE_H_MIN: 72" in EDITOR_JS
       and not _has_const(EDITOR_JS, "SIDE_H_MAX_RATIO"),
       "常量缺失或旧上限还在")
-_bvr = fn_braces(EDITOR_JS, "bindSideVResizer() {")
-check("[问题1] ★垂直拖拽高度被钳制在 [MIN, 视口上限]（拖不出范围）",
-      "this.SIDE_H_MIN" in _bvr and "this.plugHeightCap()" in _bvr, _bvr[:260])
+# ★ 2026-10-13：垂直拖拽的实现抽到了通用的 `_bindSplitDrag(cfg)`（未归类段复用同一套），
+#   所以这两条守卫改为钉**通用实现**，并额外钉一条「插件段确实按 top 锚定接入」的契约 ——
+#   否则 wrapper 传错参数（anchor 写反、cap 传错）时守卫会放过。
+_bvr = fn_braces(EDITOR_JS, "_bindSplitDrag(cfg) {")
+check("[问题1] ★垂直拖拽高度被钳制在 [MIN, 上限]（拖不出范围）",
+      "Math.max(cfg.min" in _bvr and "cfg.cap()" in _bvr, _bvr[:260])
 check("[问题1] ★拖拽中禁选文本，pointercancel / blur 都兜底解绑",
       "editor-resizing" in _bvr
       and 'removeEventListener("pointercancel", onUp)' in _bvr
       and 'addEventListener("blur", onUp)' in _bvr, _bvr[:400])
+_wrap = fn_braces(EDITOR_JS, "bindSideVResizer() {")
+check("[问题1] ★插件段仍以 top 锚定 + 自己的上限接入通用绑定",
+      "_bindSplitDrag" in _wrap and 'anchor: "top"' in _wrap
+      and "this.plugHeightCap()" in _wrap and "this.SIDE_H_MIN" in _wrap,
+      _wrap[:300])
 check("[问题1] ★读回高度要钳制（非法记忆值不能直接进 CSS）",
       "Math.max(this.SIDE_H_MIN" in fn_braces(EDITOR_JS, "readPlugHeight() {"),
       fn_braces(EDITOR_JS, "readPlugHeight() {")[:220])

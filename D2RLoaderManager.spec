@@ -56,6 +56,11 @@ extra_datas.append(("configview/rules", "configview/rules"))
 # 递增规则见 tools/bump_version.py 文件头；改完版本号要重新打包才生效。
 extra_datas.append(("assets/VERSION", "assets"))
 
+# 2026-10-15（Hub 融合 P1）：Hub 客户端是**新模块**，且 P1 阶段还没被 api.py
+# 导入（P2 才接线）。显式收进来，别踩「spec 漏收 → 源码态全绿、打包态全废」那个坑
+# （本文件头已经记过 `configview/rules` 的先例）。
+extra_hidden = list(globals().get("extra_hidden", [])) + ["configview.hub_client"]
+
 hidden = [
     "uvicorn.logging",
     "uvicorn.protocols",

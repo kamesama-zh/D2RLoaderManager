@@ -22,6 +22,7 @@ CSS 真的生效了、点下去真的会调接口」。本项目已经出现过�
 import atexit
 import difflib
 import hashlib
+import io
 import json
 import os
 import re
@@ -39,6 +40,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
+
+from configview import hub_client  # noqa: E402
 
 CHROME_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -104,6 +107,64 @@ MUST = {
     # ★ F2/F3/F4（2026-10-07）：标签自定义增删 / 已加载·未加载 / 手动标记作者
     "f4_author_input": "true",
     "f2_tag_bar_exists": "true",
+    # ★ 2026-10-15（Hub 融合 P4a）：统一列表 —— 在线条目 + 四态标签
+    "f3_hub_has_online_card": "true",      # Hub 上有、本地没有的条目要以卡片混排出来
+    "f3_hub_has_status": "true",           # 四态标签（当前安装/可更新/已下载/未下载）真的渲染了
+    "f3_hub_src_chips": "true",
+    "f3_hub_author_shown": "true",         # ★ 卡片要显示**真实作者**（不是「未知作者」）
+    "f3b_has_card_avatars": "true",        # ★ P4b-2：卡片布局的头像位真的渲染了
+    # ★ 2026-10-15（P4b-2 第 2 轮）：Hub 三态在**界面上**可测
+    #   （走真实安装路径：e2e-demo 装旧版 → 可更新；e2e-same → 已下载）
+    "f3c_upd_row": "true",
+    "f3c_dn_row": "true",
+    "f3c_has_update_state": "true",
+    "f3c_has_downloaded_state": "true",
+    # ★ 2026-10-15（P4c）：下载进度与取消
+    "f3d_progress_shown": "true",        # 进度条真的出现（含名称 / 进度槽 / 取消按钮）
+    "f3d_progress_has_name": "true",
+    "f3d_progress_bar_has_track": "true",   # 进度槽真的渲染了
+    "f3d_progress_has_cancel": "true",
+    "f3d_cancel_flag": "true",           # 点「取消」→ 返回 cancelled=true（不是报错）
+    "f3d_cancel_not_ok": "true",         # 且 ok=false（界面据此提示「已取消」）
+    "f3d_cancel_added_none": "true",     # 一个包都没入库
+    "f3d_cancel_no_entry": "true",       # 库里也没有它 —— 取消要真干净
+    "f3d_progress_cleared": "true",      # 结束后进度条自己收掉，不留残影
+    # ★ 2026-10-15（P4d）：Hub 远端文案的中文显示
+    "f3e_zh_chip_exists": "true",        # 「显示中文」开关在
+    "f3e_zh_name_shown": "true",         # 打开后远端名称显示为译文
+    "f3e_zh_author_raw": "true",         # ★ 作者名**没有被翻**（正向对照）
+    "f3e_zh_off_restores": "true",       # 关掉后恢复原文
+    # ★ 2026-10-15（P4c-2）：库页「全部更新」+ 启动检查闸门
+    "f3f_upd2_installed": "true",        # 第二个「可更新」条目装好了（真实安装路径）
+    "f3f_upd_btn_visible": "true",       # 「全部更新」按钮真的出现（有可更新时才出现）
+    "f3f_upd_count_two": "true",         # 可更新 = 2（批量动作才有意义）
+    "f3f_upd2_author_kept": "true",      # ★ Hub 装的条目要记下作者（否则归「未知作者」）
+    "f3g_hubcheck_exposed": "true",      # HubCheck 暴露到 window（否则闸门测不了）
+    "f3g_gate_off_no_check": "true",     # 闸门：设置**关**着 → 启动不检查
+    "f3g_gate_on_checks": "true",        # 闸门：设置**开**着 → 启动检查一次
+    "f3g_gate_null_safe": "true",        # 老 settings.json 没这个键也不能炸
+    "f3g_toast_has_update": "true",      # 检查发现可更新 → 必须提示（只提示，不自动装）
+    "f3h_confirm_shown": "true",         # 「全部更新」先弹应用内确认框
+    "f3h_batch_ran": "true",             # 两条都真的被处理了（不是静默什么都不做）
+    "f3h_all_cleared": "true",           # 跑完后前端「可更新」清零
+    "f3h_controls_hidden": "true",       # ★ 清零后「可更新 / 全部更新」自己收起来
+    "f3h_check_zero": "true",            # ★ 服务端独立复核：check-updates 也归零
+    "f3h_toast_ok": "true",              # 汇总提示要说清成功几个
+    # ★ 2026-10-15（P4c-3）：排序 / 类型 / loader 筛选项
+    "f3i_selects_exist": "true",         # 三个下拉都在
+    "f3i_meta_loaded": "true",           # ★ /api/hub/meta 真的被消费了（选项不硬编码）
+    "f3i_sort_name_is_sorted": "true",   # 按「名称」排 → 结果确实升序
+    "f3i_sort_immune_to_source_order": "true",   # ★ 排序真的生效（倒转源数据仍升序）
+    "f3i_type_split_sums": "true",       # 插件 + 补丁 == 全部（互斥且穷尽）
+    "f3i_loader_sel_has_values": "true", # loader 选项非空
+    "f3i_dom_matches": "true",           # 改完筛选，DOM 行数与数据一致
+    # ★ 2026-10-15（P4b）：二级详情页 + 返回保留筛选
+    "f3b_row_has_key": "true",
+    "f3b_detail_open": "true",          # 点条目能进详情（同页视图切换）
+    "f3b_detail_has_versions": "true",  # 版本清单逐版列出
+    "f3b_detail_has_back": "true",      # 有返回按钮
+    "f3b_back_to_list": "true",         # 返回后回到列表
+    "f3b_filter_kept": "true",          # ★ 返回后筛选状态**没丢**
     "f2_manage_entry": "true",
     # 自定义标签名可能含引号 / 反斜杠 → 必须**索引寻址**，不能塞进 onclick 属性
     # （本项目血泪线①：esc2 不转义 \，含引号的名字会截断属性、整块点不动）
@@ -241,6 +302,7 @@ MUST = {
     "i1_cancel_closes": "true",
     "i2_theme_btn": "true",
     "i2_theme_btn_pos": "true",
+    "i2_global_launch_bar": "true",        # ★ 2026-10-14：模组选择+启动/关闭/刷新 上移到顶部栏（全页面常驻）
     "i2_svg_count": "2",
     "i2_icon_matches": "true",
     "i2_click_toggle": "true",
@@ -434,6 +496,15 @@ MUST = {
     # ---- ux A5：编辑器切走再切回，右侧内容必须还在 ----
     "uxa5_kept": "true",
     "uxa6_toast_on_no_tab": "true",
+    # ★ 2026-10-13 UI 体检三件套（新增）：
+    #   H1 编辑页无标签时必须有空状态（以前是整块空白）；
+    #   H2 按钮文字不许换行（computed style === nowrap）；
+    #   H3 启动页预设标签不许出现被二次转义的字面量 `&lt;`。
+    #   H3 用**组合键**：预设节点数 > 0 才算数（否则节点没渲染时「没有坏值」恒真）。
+    "ui13_h1_empty_state": "true",
+    "ui13_h1_has_button": "true",
+    "ui13_h2_btn_nowrap": "true",
+    "ui13_h3_ok": "true",
     "uxa2_focus_visible_rule": "true",
     # ---- ux A1：开关的无障碍语义 ----
     "uxa1_switch_found": "true",
@@ -489,15 +560,34 @@ MUST = {
     # ---- 需求 3：插件管理入口废弃，但功能不缺失 ----
     # ★ 2026-10-11 反转：用户要求恢复独立插件管理页 → 入口重新存在，
     #   旧的 nav_no_plugins（断「入口不存在」）随之作废，换 nav_plugins_restored。
-    "c4b_plugin_actions_present": "true",
     "c4b_plug_switch_semantic": "true",
     "c4b_plug_switch_checked": "true",
     "c4b_files_kept": "true",
     "c4b_toolbar_plugin_ops": "true",
-    "c4b_click_plugin_shows_detail": "true",
     # ★ 数据源必须共享 Plugins.plugins —— 否则改名/关联/挪库/删除
     #   四个按下标取数的方法全会错位（行内下标 vs 页面数组）
     "c4b_shares_plugin_source": "true",
+    # ★ 2026-10-13（B1 定位分化，用户拍板 A）：编辑页侧栏只留「开关 + 打开配置」。
+    #   原来这几条断的是「左栏有详情卡 + 4 个行内按钮」，方向已**反转**：
+    #   断「侧栏不再有」+「能力仍在插件管理页」。删掉断言＝以后加回来没人拦。
+    "c4b_side_no_inline_actions": "true",
+    "c4b_manage_page_actions": "true",
+    "c4b_side_name_opens_config": "true",
+    "c4b_detail_card_removed": "true",
+    "p3_side_open_config_present": "true",
+    "p3_side_open_config_bound": "true",
+    "p3_detail_card_removed": "true",
+    "p3_manage_page_actions_full": "true",
+    # ★ 2026-10-13（用户实测反馈）：标签筛选常显 + 未归类区可调
+    "ui13b_tag_chips_visible": "true",       # 标签 chip 看得见（上一版折起来只剩一行灰字）
+    "ui13b_tag_row_not_collapsed": "true",   # 选完**不收起**
+    "ui13b_tag_selected_on": "true",         # 选中态可见
+    "ui13b_filter_echo_shown": "true",       # 「筛选中：xxx」回显
+    "ui13b_echo_cleared": "true",            # 取消筛选后回显消失
+    "ui13b_unc_or_hidden": "true",           # 有内容→段+拖拽条都在；没内容→都隐藏
+    "ui13b_unc_kbd_resize": "true",          # ↑ 键能把未归类区调矮（走同一套 clamp）
+    "ui13b_unc_height_saved": "true",        # 高度写进 localStorage（重开保留）
+    "ui13b_unc_has_title": "true",           # 拖拽条有说明（否则用户找不到它）
     # ---- 选文件后配置列表不许跳回顶部（历史修复 H4 已加固）----
     "r2_file_list_exists": "true",
     "r2_scroll_kept": "true",
@@ -521,11 +611,7 @@ MUST = {
     "p3_side_search_exists": "true",
     "p3_side_search_filters": "true",     # 不匹配词 → 列表清空
     "p3_side_sub_filename": "true",       # 译名下方有文件名小字对照
-    "p3_detail_card_shown": "true",
     "p3_fixture_has_cfg_plugin": "true",  # ★前提：沙盒确有带配置插件（防断言空转）
-    "p3_detail_rows_enough": "true",      # 详情至少 5 行（不再两三行打发）
-    "p3_open_config_bound": "true",       # ★「打开配置」必须绑了 onclick（旧=死按钮）
-    "p3_detail_actions_full": "true",     # 开关/删除/挪库按钮齐
     # ---- 2026-10-11 四轮：搜索译名/别名命中 + 高亮 / 应用版本号 ----
     "p4_app_version_shown": "true",       # 「文件」菜单底部显示 年.月.周.序号
     "p4_plugin_search_highlight": "true", # 插件页搜索命中 → <mark> 高亮
@@ -534,8 +620,8 @@ MUST = {
     "p4_side_search_highlight": "true",   # 编辑页侧栏行内高亮
     # ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----
     "p2_tip_module_loaded": "true",
-    "p2_side_act_has_dattip": "true",
-    "p2_side_act_clickable": "true",
+    "p2_side_open_has_dattip": "true",
+    "p2_side_open_clickable": "true",
     "p2_tip_in_viewport": "true",
     "p2_tip_not_cover_pointer": "true",
     # 浮层比视口还大时坐标也不能是负数（覆盖「贴边钳制」兜底分支）
@@ -845,6 +931,18 @@ def build_sandbox():
     _w(os.path.join(e1_pkg_nocfg, "README.txt"),
        "plugins\nd2rloader\\plugins\\d2rl-nocfg.dll\n")
 
+    # ---- 2026-10-13：造一个「含认不出文件」的包 ----
+    #   用途：未归类区（编辑器左栏）要有**真实数据**才能测「默认高度 + 可拖拽」。
+    #   只造 dll + toml 的话规则全认得，未归类记录数=0，相关断言会「没产出」
+    #   （本项目把「断言未执行」当硬失败，这条 fixture 就是为它准备的）。
+    #   刻意用规则表不认识的扩展名（真实数据里 .cpp/.rc 就是这种情况）。
+    unc_pkg = os.path.join(tmp, "unc_pkg")
+    _wb(os.path.join(unc_pkg, "d2rl-unc-demo.dll"), b"MZ unc fixture dll")
+    _w(os.path.join(unc_pkg, "auto_belt_refill_plugin.cpp"),
+       "// fixture: 规则表认不出的源文件\nint main() { return 0; }\n")
+    _w(os.path.join(unc_pkg, "auto_belt_refill_plugin.rc"),
+       "// fixture: 资源脚本，同样认不出\n")
+
     # ---- 第 8 轮 I5：Mods\ 下的模组目录 ----
     # Alpha：有 d2rloader\（has_scope=True → 选中它会联动切换侧栏作用范围）
     # Beta ：**没有** d2rloader\（has_scope=False，但仍是合法的 default_mod）
@@ -886,6 +984,7 @@ def build_sandbox():
             "init_sha": init_sha,
             # 2026-10-08 E1：整包 fixture（带配置 / 不带配置各一个）
             "e1_pkg": e1_pkg, "e1_pkg_nocfg": e1_pkg_nocfg,
+            "unc_pkg": unc_pkg,
             # I5 的 diff 基线：由浏览器在改写**之前**另存到此路径（见 _e2e.html）。
             # 不能用 toml_orig —— H6b 早就改过同一份文件的另外两行了。
             "i5base": os.path.join(tmp, "i5_baseline.toml")}
@@ -927,6 +1026,234 @@ def find_chrome():
     raise RuntimeError("找不到 Chrome / Edge")
 
 
+def _hub_e2e_blob(stem, payload, stored=False):
+    """造一个**真的可以下载**的插件包（zip 字节 + 真 sha256）。
+
+    `stored=True` 走 **ZIP_STORED（不压缩）**：慢速包的载荷是重复字节，
+    默认的 DEFLATE 会把它压到几百字节 → 只够 1 块 → 「多块进度 / 可取消」
+    的观察窗口直接没了（实测踩到：以为跨 4 块，其实只有 1 块）。
+
+    ⚠ 为什么哈希不能编：`/api/hub/install` 会**校验下载内容的 sha256**。
+    哈希是编的 → 安装必然失败 → 界面上的「可更新 / 已下载」也就无从产生。
+    所以这里的包必须是真的 zip、哈希必须是真的哈希。
+    """
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w",
+                         zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED) as z:
+        z.writestr(stem + ".dll", payload)
+        z.writestr("README.md", "# E2E fixture %s\n" % stem)
+    data = buf.getvalue()
+    return data, hashlib.sha256(data).hexdigest()
+
+
+class _FakeHubForE2E(object):
+    """E2E 专用的假 Hub —— **绝不联网**（2026-10-15，Hub 融合 P4a / P4b-2）。
+
+    为什么要它：新版插件库页会请求 `/api/library/unified`，那个端点会去拉 Hub。
+    E2E 里若真去连 d2rloader.net，就会既慢又不确定，还违反「测试不联网」。
+
+    ★ P4b-2 第 2 轮：这里的包**真的可以下载**（真 zip 字节 + 真 sha256）。
+      要让「可更新 / 已下载」三态**在界面上**出现，沙盒段就得走**真实安装路径**
+      （`/api/hub/install` 会校验下载内容的 sha256）—— 哈希若是编的，
+      安装必然失败，三态也就无从产生。
+
+    三个 slug 各自负责一态：
+      · `e2e-demo`  两个版本：沙盒段装**旧版** → 远端最新哈希不同 → **可更新**
+      · `e2e-same`  一个版本：装它 → 本地哈希 == 远端最新 → **已下载**
+      · `e2e-extra` 一个版本：不装 → **未下载**（在列表里是在线条目）
+    """
+    _CATALOG = None
+    _BLOBS = None
+
+    #: 给浏览器（`_e2e.html` 沙盒段）用的夹具清单：slug / releaseId **只写在这里**，
+    #: 由 URL 参数传给页面 —— 免得同一份契约在 Python 与 JS 各写一遍而漂移。
+    DEMO_SLUG = "e2e-demo"
+    DEMO_OLD_RELEASE = "rel-demo-old"
+    SAME_SLUG = "e2e-same"
+    SAME_RELEASE = "rel-same"
+    EXTRA_SLUG = "e2e-extra"
+    #: ★ P4c-2：**第二个**「可更新」条目 —— 只装 demo 旧版时「可更新」只有 1 个，
+    #: 批量动作等于单条，测不出「依次处理多个」。它同样是两版本（装旧版 → 可更新）。
+    UPD2_SLUG = "e2e-upd2"
+    UPD2_OLD_RELEASE = "rel-upd2-old"
+    #: ★ P4c：**慢速包** —— 下载时每块之间 sleep，E2E 才来得及看到进度条、点取消。
+    SLOW_SLUG = "e2e-slow"
+    SLOW_RELEASE = "rel-slow"
+    #: 慢速包每块之间的等待（秒）。3 块 × 0.2s ≈ 0.6s 的窗口。
+    SLOW_CHUNK_DELAY = 0.20
+
+    #: 假 Hub 里出现的作者名 —— 「作者不进翻译」那条 Python 兜底检查要用。
+    AUTHORS = ("E2E 作者",)
+
+    #: 这些文案要能在**翻译桩白名单**里命中（P4d 的确定性前提）。
+    #: 刻意包含**作者名** —— 用来做「作者不翻」的正向对照（见 e2e_ui 里的注释）。
+    STUB_TEXTS = ("E2E Demo 插件", "E2E Same 插件", "E2E Extra 插件",
+                  "E2E Slow 插件", "E2E Upd2 插件", "沙盒里的假 Hub 条目",
+                  "E2E 标签", "E2E 作者")
+
+    @classmethod
+    def fixture_manifest(cls):
+        return {"demo_slug": cls.DEMO_SLUG,
+                "demo_old_release": cls.DEMO_OLD_RELEASE,
+                "same_slug": cls.SAME_SLUG,
+                "same_release": cls.SAME_RELEASE,
+                "extra_slug": cls.EXTRA_SLUG,
+                "upd2_slug": cls.UPD2_SLUG,
+                "upd2_old_release": cls.UPD2_OLD_RELEASE,
+                "slow_slug": cls.SLOW_SLUG,
+                "slow_release": cls.SLOW_RELEASE}
+
+    @classmethod
+    def _build(cls):
+        if cls._CATALOG is not None:
+            return
+        blobs = {}
+
+        def _rel(stem, rid, ver, payload, when, stored=False):
+            data, sha = _hub_e2e_blob(stem, payload, stored=stored)
+            blobs[rid] = data
+            return {"id": rid, "version": ver, "sha256": sha,
+                    "fileName": rid + ".zip", "sizeBytes": len(data),
+                    "publishedAt": when}
+
+        def _plugin(slug, name, releases):
+            return {
+                "id": "pid-" + slug, "slug": slug, "name": name,
+                "summary": "沙盒里的假 Hub 条目", "type": "plugin",
+                # ★ 故意用**真实列表接口的形状**：`author` 是**纯字符串**
+                #   （实测 `/plugins` 返回 `"MadMike"`；对象形状是**详情**接口才有的）。
+                #   夹具用错形状，会让「列表上作者显示成未知作者」这种缺陷测不出来。
+                "author": "E2E 作者",
+                "tags": [{"name": "E2E 标签"}],
+                "downloadCount": 7, "ratingAverage": 4.2, "ratingCount": 2,
+                "updatedAt": "2026-10-12T00:00:00Z",
+                "sourceUrl": "https://example.invalid/" + slug,
+                "loaderVersion": {"version": "1.3.1"},
+                "latestRelease": releases[0],
+                "releases": releases, "comments": [],
+            }
+
+        cls._CATALOG = [
+            _plugin(cls.DEMO_SLUG, "E2E Demo 插件", [
+                _rel("d2rl-e2edemo", "rel-demo-new", "2.0",
+                     b"MZ e2e demo NEW\n" + b"N" * 96, "2026-10-12T00:00:00Z"),
+                _rel("d2rl-e2edemo", cls.DEMO_OLD_RELEASE, "1.0",
+                     b"MZ e2e demo OLD\n" + b"O" * 96, "2026-09-01T00:00:00Z"),
+            ]),
+            _plugin(cls.SAME_SLUG, "E2E Same 插件", [
+                _rel("d2rl-e2esame", cls.SAME_RELEASE, "2.0",
+                     b"MZ e2e same\n" + b"S" * 96, "2026-10-12T00:00:00Z"),
+            ]),
+            _plugin(cls.EXTRA_SLUG, "E2E Extra 插件", [
+                _rel("d2rl-e2eextra", "rel-extra", "1.0",
+                     b"MZ e2e extra\n" + b"E" * 96, "2026-10-12T00:00:00Z"),
+            ]),
+            # ★ P4c-2：第二个「可更新」条目（装旧版 → 远端有新版 → 可更新）
+            _plugin(cls.UPD2_SLUG, "E2E Upd2 插件", [
+                _rel("d2rl-e2eupd2", "rel-upd2-new", "3.0",
+                     b"MZ e2e upd2 NEW\n" + b"U" * 96, "2026-10-12T00:00:00Z"),
+                _rel("d2rl-e2eupd2", cls.UPD2_OLD_RELEASE, "1.0",
+                     b"MZ e2e upd2 OLD\n" + b"W" * 96, "2026-09-01T00:00:00Z"),
+            ]),
+            # 慢速包：**故意撑到跨多个 CHUNK_SIZE**，配合 download_release 里的
+            # 每块 sleep —— 否则「进度」只有一帧、取消也没窗口可点。
+            _plugin(cls.SLOW_SLUG, "E2E Slow 插件", [
+                _rel("d2rl-e2eslow", cls.SLOW_RELEASE, "1.0",
+                     b"MZ e2e slow\n" + b"S" * (hub_client.CHUNK_SIZE * 3),
+                     "2026-10-12T00:00:00Z", stored=True),
+            ]),
+        ]
+        cls._BLOBS = blobs
+
+    # ---- 与真客户端同形的接口 ----
+    def plugins(self):
+        self._build()
+        return [dict(p) for p in self._CATALOG]
+
+    def meta(self):
+        return {"loaderVersions": [{"id": "lv1", "version": "1.3.1"}],
+                "tags": [{"id": "t1", "name": "E2E 标签", "slug": "e2e"}],
+                "uploads": {"maxBytes": 104857600}}
+
+    def list_plugins(self, **kw):
+        items = self.plugins()
+        return {"items": items, "page": 1, "pageSize": 50, "total": len(items)}
+
+    def list_all_plugins(self, **kw):
+        return self.plugins()
+
+    def plugin_detail(self, slug):
+        for p in self.plugins():
+            if p["slug"] == slug:
+                return p
+        raise hub_client.HubNotFoundError("没有这个插件：%s" % slug)
+
+    def check_updates(self, entries):
+        return hub_client.diff_updates(entries,
+                                      hub_client.build_sha_index(self.plugins()))
+
+    def download_release(self, release_id, dest_path, expect_sha256=None,
+                         on_progress=None, cancel=None):
+        """**真的写出 zip 字节**（仍然不联网），并像真客户端一样：分块 + 报进度 + 校验哈希。
+
+        ★ P4c：`rel-slow` 每块之间 sleep（`SLOW_CHUNK_DELAY`）—— 这是 E2E 唯一能
+        稳定观察到「进度条在动」和「点得到取消」的窗口。普通包仍然一次写完。
+        """
+        self._build()
+        rid = str(release_id)
+        data = self._BLOBS.get(rid)
+        if data is None:
+            raise hub_client.HubNotFoundError("没有这个版本：%s" % release_id)
+        slow = (rid == self.SLOW_RELEASE)
+        step = hub_client.CHUNK_SIZE if slow else max(len(data), 1)
+        delay = self.SLOW_CHUNK_DELAY if slow else 0
+        h = hashlib.sha256()
+        got = 0
+        tmp = str(dest_path) + ".part"
+        try:
+            parent = os.path.dirname(os.path.abspath(dest_path))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            if on_progress:
+                on_progress(0, len(data))
+            with open(tmp, "wb") as f:
+                for i in range(0, len(data), step):
+                    # ★ 每块之前查一次取消 —— 与真客户端同一位置，取消才「立刻」生效
+                    if cancel is not None and cancel():
+                        raise hub_client.HubCancelledError("E2E 假 Hub：下载已取消")
+                    c = data[i:i + step]
+                    f.write(c)
+                    h.update(c)
+                    got += len(c)
+                    if on_progress:
+                        on_progress(got, len(data))
+                    if delay:
+                        time.sleep(delay)
+            digest = h.hexdigest()
+            if expect_sha256 and digest.lower() != str(expect_sha256).strip().lower():
+                raise hub_client.HubHashMismatchError("E2E 假 Hub：下载内容 sha256 不符")
+            os.replace(tmp, dest_path)
+        except BaseException:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        return {"path": dest_path, "sha256": digest, "sizeBytes": got}
+
+
+
+def _e2e_attempts():
+    """每次 Chrome 运行允许的最大尝试次数（含首次）。默认 3（= 2 次重试）。
+
+    为什么重试放在 `main()` 而不是 `run_e2e()`：卡死那一轮**脚本其实跑完了**、
+    沙盒数据已被写脏，无脑重跑会得到一批假失败。真实段只读可直接重试；
+    沙盒段必须**重建沙盒**后再重试（见 main()）。
+    """
+    return int(os.environ.get("D2RL_E2E_RETRIES", "2")) + 1
+
+
 def run_e2e(url):
     """跑一次无头 Chrome，把 dump 出来的 DOM 返回。
 
@@ -952,6 +1279,48 @@ def run_e2e(url):
     （与 `tests/test_statepack.py:90` 记的教训一致）。
     """
     chrome = find_chrome()
+    # ★★★ 2026-10-14：**间歇性卡死**的根因已定位并修复（本轮实测）。
+    #
+    # 现象：同一份代码，沙盒段有时 ~11s 跑完（368 项齐全），有时一直不返回
+    #       （原 900s 顶爆 → 表现为「随机超时」，看起来像代码坏了）。卡死率
+    #       随机器负载波动（实测 1/8 ~ 4/8）。
+    #
+    # 定位证据：
+    #   ① 进度心跳（tools/_e2e_hammer.py，服务端内存收）显示：卡死那轮
+    #      **最后一次心跳 = `done`** —— 368 条断言全跑完、RESULT 也写进了 #out。
+    #      即卡的不是脚本，是 **`--dump-dom` 不再触发**。
+    #   ② 最小页面变量二分（tools/_vtime_culprit.py）复现出同族症状：
+    #      只要「常驻定时器（逼出预算到期）+ 脚本 `await` 在网络事件（WS onopen）」
+    #      同时存在，就有约一半的轮次 **dump 里没有 RESULT**（脚本还没写完就 dump 了）。
+    #   ③ 放开预算：`--virtual-time-budget=120000` → 4/8 卡死；
+    #      **`300000` → 10/10 全过、0 卡死**（收尾静默不变）。
+    #
+    # 根因：原预算 120000ms 与沙盒段的**实际虚拟耗时（≈120s）几乎相等**，
+    #   于是「预算到期」与「脚本收尾 / 应用周期性的网络活动」在**赛跑**：
+    #     · 到期发生在脚本还 `await` 网络事件时 → dump 里没有 RESULT（被截断）；
+    #     · 到期时应用仍有未决网络活动（每 8s 一次的 pollGameRunning 等）→
+    #       `--dump-dom` 等不到「无未决加载」，**永不触发** → 卡到子进程超时。
+    #   是**相位竞争**，所以时快时慢、且随负载漂移（这也解释了为什么用 CDP
+    #   轮询去看时反而 4/4 全过 —— 轮询会扰动虚拟时钟、把相位推离危险区）。
+    #
+    # 修复（三层，都不掩盖问题）：
+    #   1) **预算放宽到远超脚本所需**（120000 → 300000）。脚本虚拟耗时 ≈120s，
+    #      留 2.5 倍余量，到期一定发生在收尾之后 → 不再抢跑。
+    #      ⚠️ 放宽**不会**拖慢正常轮次：页面空闲时虚拟时钟直接快进到预算，
+    #     实测放宽前后都是 ~11s。
+    #   2) `_e2e.html` 收尾 `__e2eTeardown()` 把页面**彻底清静**（关翻译 WS +
+    #      清 iframe 常驻定时器 + stop()）—— 让到期时「无未决加载」成立。
+    #   3) **有界重试**兜底，但**不在这里做** ——
+    #      卡死那一轮其实**脚本已经跑完了**、沙盒数据已被写脏，直接重跑同一份
+    #      沙盒会得到一批**假失败**（实测：重试那轮 12 项硬失败）。所以重试放在
+    #      `main()` 里，并且**重试前重建沙盒**（真实段只读，直接重试即可）。
+    #
+    # 可用环境变量覆盖：D2RL_E2E_VTIME_BUDGET / D2RL_E2E_UI_TIMEOUT / D2RL_E2E_RETRIES
+    _vbudget = int(os.environ.get("D2RL_E2E_VTIME_BUDGET", "300000"))
+    _timeout = float(os.environ.get("D2RL_E2E_UI_TIMEOUT", "120"))
+
+    # 每次尝试都用**一次性 profile**：卡死那轮可能留了锁文件/半成品缓存，
+    # 复用 profile 有再次踩到同一个坑的风险。
     prof = tempfile.mkdtemp(prefix="cv_e2e_prof_")
     atexit.register(shutil.rmtree, prof, ignore_errors=True)
     cmd = [chrome, "--headless=new", "--disable-gpu", "--no-first-run",
@@ -959,10 +1328,18 @@ def run_e2e(url):
            "--incognito",
            "--disk-cache-size=0",
            "--disable-application-cache",
-           "--virtual-time-budget=120000", "--dump-dom", url]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=300)
-    return r.stdout or ""
+           "--virtual-time-budget=%d" % _vbudget, "--dump-dom", url]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=_timeout)
+        return r.stdout or ""
+    except subprocess.TimeoutExpired:
+        print("=" * 64)
+        print("⚠ [run_e2e] 无头 Chrome 在 %.0fs 内没结束"
+              "（--virtual-time-budget=%s，已知的间歇性卡死）" % (_timeout, _vbudget))
+        print("  卡点：脚本通常已跑完（心跳停在 done），是 --dump-dom 不再触发。")
+        print("=" * 64)
+        raise
 
 
 def parse_dom(dom):
@@ -1030,6 +1407,11 @@ def main():
     api.state.translator.cache = {}
     api.OPEN_STUB = None
 
+    # ★ 2026-10-15（Hub 融合 P4a）：E2E **绝不联网** —— 用假 Hub 顶替真客户端。
+    #   新版插件库页会打 /api/library/unified，而那个端点会去拉 Hub；
+    #   真连 d2rloader.net 会既慢又不确定，还违反「测试不联网」。
+    api.HUB_CLIENT_STUB = _FakeHubForE2E()
+
     port = free_port()
     server = start_server(port)
     sb = None
@@ -1041,7 +1423,18 @@ def main():
         api.state._pm_cache.clear()
         api.state.tabs.clear()
         print(f"=== [1/2] 真实数据段（只读）：{real_data}")
-        dom1 = run_e2e(f"http://127.0.0.1:{port}/_e2e.html?mode=real")
+        _t0 = time.time()
+        dom1 = None
+        for _att in range(1, _e2e_attempts() + 1):
+            try:
+                dom1 = run_e2e(f"http://127.0.0.1:{port}/_e2e.html?mode=real")
+                break
+            except subprocess.TimeoutExpired:
+                # 真实段是**只读**的，直接重试即可（不用重建任何东西）
+                if _att >= _e2e_attempts():
+                    raise
+                print(f">> [真实段] 第 {_att} 次卡死，只读段直接重试…")
+        print(f">> [计时] 真实段耗时 {time.time() - _t0:.1f}s")
         res1 = parse_dom(dom1)
         if res1 is None:
             print("  ✗ 真实段没产出 RESULT —— 界面多半没跑起来")
@@ -1049,23 +1442,47 @@ def main():
             return 1
 
         # ---------- 切到沙盒 ----------
-        sb = build_sandbox()
-        h6bool = _read_bool(sb["h6copy"])
-        api.DATA_DIR = sb["data"]
-        api.SETTINGS_PATH = os.path.join(sb["data"], "settings.json")
-        api.state.settings = {**api.DEFAULT_SETTINGS, "game_dir": sb["game"],
-                              "current_scope": "global", "theme": "dark"}
-        api.state.translator.settings = api.state.settings
-        api.state._pm_cache.clear()
-        api.state.tabs.clear()
+        # ★ 2026-10-14：沙盒段必须**可重建**。卡死那一轮其实脚本已经跑完、沙盒
+        #   数据已被写脏，直接拿同一份沙盒重跑会得到一批**假失败**（实测 12 项）。
+        #   所以把整套「造沙盒 + 切 api 全局 + 灌翻译缓存桩」收进一个函数，
+        #   重试前调用它重建。
+        def _build_sandbox_seg():
+            sb2 = build_sandbox()
+            h6b2 = _read_bool(sb2["h6copy"])
+            api.DATA_DIR = sb2["data"]
+            api.SETTINGS_PATH = os.path.join(sb2["data"], "settings.json")
+            api.state.settings = {**api.DEFAULT_SETTINGS, "game_dir": sb2["game"],
+                                  "current_scope": "global", "theme": "dark"}
+            api.state.translator.settings = api.state.settings
+            api.state._pm_cache.clear()
+            api.state.tabs.clear()
+            # 翻译缓存桩（只塞内存；cache_path 已指向临时目录，见上方）
+            # ⚠️ 先清空：否则上一轮留下的译文会让「未命中」断言假绿。
+            api.state.translator.cache = {}
+            _e = api.state.settings.get("engine", "baidu")
+            _g = api.state.settings.get("target_lang", "zh")
+            api.state.translator.cache[
+                api.state.translator.cache_key(_e, _g, "d2rl-tester-p00")] = "测试零号"
+            api.state.translator.cache[
+                api.state.translator.cache_key(_e, _g, "general")] = "通用"
+            # ★ 2026-10-15（P4b-2 第 2 轮）：**不在这里**播种 hub 记录了 ——
+            #   建沙盒时库还是空的（这些行等于写在空表上），而且「就地改索引」
+            #   也不是真实路径。改为在沙盒段走**真实安装路径**（/api/hub/install）
+            #   装两个假 Hub 的包：e2e-demo 装旧版 → 可更新；e2e-same → 已下载。
+            #   见 `_e2e.html` 沙盒段末尾的 f3c 组。
+            u = (f"http://127.0.0.1:{port}/_e2e.html?mode=sandbox"
+                 f"&h6toml={urllib.parse.quote(sb2['h6copy'])}&h6bool={h6b2}"
+                 f"&relzip={urllib.parse.quote(sb2['zip_path'])}"
+                 f"&emptypack={urllib.parse.quote(sb2['epack'])}"
+                 f"&e1pkg={urllib.parse.quote(sb2['e1_pkg'])}"
+                 f"&e1pkgnocfg={urllib.parse.quote(sb2['e1_pkg_nocfg'])}"
+                 f"&uncpkg={urllib.parse.quote(sb2['unc_pkg'])}"
+                 f"&i5base={urllib.parse.quote(sb2['i5base'])}"
+                 f"&hubfix={urllib.parse.quote(json.dumps(_FakeHubForE2E.fixture_manifest()))}")
+            return sb2, u
+
+        sb, url2 = _build_sandbox_seg()
         print(f"=== [2/2] 沙盒段（可写，临时目录）：{sb['tmp']}")
-        url2 = (f"http://127.0.0.1:{port}/_e2e.html?mode=sandbox"
-                 f"&h6toml={urllib.parse.quote(sb['h6copy'])}&h6bool={h6bool}"
-                 f"&relzip={urllib.parse.quote(sb['zip_path'])}"
-                 f"&emptypack={urllib.parse.quote(sb['epack'])}"
-                 f"&e1pkg={urllib.parse.quote(sb['e1_pkg'])}"
-                 f"&e1pkgnocfg={urllib.parse.quote(sb['e1_pkg_nocfg'])}"
-                 f"&i5base={urllib.parse.quote(sb['i5base'])}")
         # H3「作者名不进翻译原文」要确定化：把外部翻译引擎替换成本地桩。
         # 否则本项目「不联网」的定位下 translate_batch 会失败返回空列表，
         # 断言变成空转（translated_sources 恒空 → 恒「不含作者」）。只影响沙盒段。
@@ -1086,10 +1503,24 @@ def main():
         #    漏了不会立刻红，但白名单就名不副实了）。这里按同一规则生成。
         _STUB_ALLOW = {"d2rloader", "d2rl-tester-p00", "d2rl-onceonly-ccc",
                        "d2rl-quote-test"}
+        # ★ P4d：把假 Hub 的**远端文案**也放进白名单 —— 这样「显示中文」才有确定性的
+        #   译文可断（否则桩一律返回空串，开与不开在界面上没区别，断言会空转）。
+        #   ⚠️ **作者名（"E2E 作者"）也故意放进去**：这样一旦前端把作者名也送去翻译，
+        #   卡片上就会出现「中:E2E 作者」→ 断言 f3e_zh_author_raw 立刻转红。
+        #   （H3 的 `translated_sources` 断的是「没被送进翻译」；作者只是在白名单里待命，
+        #     没被送就不会进 sources，H3 那条不受影响。）
+        _STUB_ALLOW.update(_FakeHubForE2E.STUB_TEXTS)
         _STUB_ALLOW.update("d2rl-tester-p%02d" % _i for _i in range(32))
+
+        # ★ P4d：记下**翻译桩收到的全部原文** —— 浏览器看不到「送了什么给翻译」，
+        #   而「作者名不进翻译」恰恰是**发送侧**的规矩，只能在这里兜底。
+        _stub_seen = []
 
         def _stub_translate(texts, **kw):
             """只翻白名单里的名字；其余返回空串（= 翻不出来，界面显示原名）。"""
+            for _x in (texts or []):
+                if _x not in _stub_seen:
+                    _stub_seen.append(_x)
             return {t: ("中:" + t if t in _STUB_ALLOW else "")
                     for t in (texts or [])}
 
@@ -1120,7 +1551,21 @@ def main():
         if stub_guard:
             api._running_guard = lambda action="此操作": None
         try:
-            dom2 = run_e2e(url2)
+            _t1 = time.time()
+            dom2 = None
+            for _att in range(1, _e2e_attempts() + 1):
+                try:
+                    dom2 = run_e2e(url2)
+                    break
+                except subprocess.TimeoutExpired:
+                    if _att >= _e2e_attempts():
+                        raise
+                    print(f">> [沙盒段] 第 {_att} 次卡死；**重建沙盒**后重试"
+                          f"（卡死那轮已把沙盒写脏，直接重跑会有一批假失败）…")
+                    shutil.rmtree(sb["tmp"], ignore_errors=True)
+                    sb, url2 = _build_sandbox_seg()
+                    api.state.translator.translate_batch = _stub_translate
+            print(f">> [计时] 沙盒段耗时 {time.time() - _t1:.1f}s")
         finally:
             api.state.translator.translate_batch = real_tb
             api._running_guard = real_guard
@@ -1183,6 +1628,14 @@ def main():
               f"每个插件头两字节 MZ = {mz_ok}")
         if not (no_dll and mz_ok):
             bad.append(f"[h4_disable_all/字节] 无.dll={no_dll} MZ={mz_ok}")
+
+        # ---------- P4d：作者名**不许进翻译**（H3 铁律的发送侧检查） ----------
+        _leaked = sorted({x for x in _stub_seen
+                          if x in set(_FakeHubForE2E.AUTHORS)})
+        print(f">> [Python 兜底] 送进翻译的作者名 = {_leaked or '无'}"
+              f"（翻译桩共收到 {len(_stub_seen)} 条原文）")
+        if _leaked:
+            bad.append(f"[hub_author_not_translated] 作者名被送去翻译了：{_leaked}")
 
         cur = open(sb["h6copy"], "r", encoding="utf-8").read()
         olines = sb["h6_orig"].splitlines()

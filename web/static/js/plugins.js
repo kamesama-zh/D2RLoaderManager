@@ -349,9 +349,15 @@ const Plugins = {
               <button class="btn-icon" title="从使用目录删除（库里没有原件就找不回来了）"
                       onclick="Plugins.deleteByIndex(${i})">${icon("trash")}</button>
             </div>
-            <div class="stem-hint src">文件名：${window.escHl ? escHl(p.name, search) : esc2(p.name)}</div>
             <div class="summary">${esc2(p.summary || "")}</div>
-            <div class="meta">${meta}</div>
+            <!-- ★ 2026-10-13（UI 体检 M3）：卡片信息**每行只放一条**时，5 行把卡片
+                 撑到 ~130px，而右侧大片留白。把两条短信息（文件名 / 版本·大小·日期）
+                 并成一行：宽屏两列、窄屏自动回落成一列（见 style.css 的 .info-sub）。
+                 ⚠ 两块的 class 与文本一字未动，只换了容器。 -->
+            <div class="info-sub">
+              <div class="stem-hint src">文件名：${window.escHl ? escHl(p.name, search) : esc2(p.name)}</div>
+              <div class="meta">${meta}</div>
+            </div>
             ${idHtml}
           </div>
           ${configHtml}

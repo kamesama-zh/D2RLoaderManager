@@ -352,7 +352,7 @@ class PluginLibrary:
     def import_file(self, src_path, name_hint=None, tags=None,
                     plugin_id=None, author=None, state=ST_UNKNOWN,
                     mod_scope="", game_build="", loader_version="",
-                    extras=None):
+                    extras=None, hub=None):
         """把一个插件文件收进库。返回条目 dict。
 
         入库后**只存在于库里**，不会自动出现在任何使用目录 —— 要用得
@@ -360,6 +360,11 @@ class PluginLibrary:
 
         `name_hint` 用于同名不同版本并存：给定时以它命名，并在冲突时
         自动加 ` (2)` 后缀。
+
+        `hub`（2026-10-15，Hub 融合 P2）是**从 hub 来**的溯源信息（**可选**）：
+        `{slug, pluginId, releaseId, version, sha256, fileName, sizeBytes,
+        updatedAt, sourceUrl, fetchedAt, lastCheckedAt}`。
+        **旧索引没有这个字段**，读取方一律 `.get("hub")` 后判 dict —— 向后兼容。
 
         `extras` 是随包一起入库的附属文件清单（**可选**）：每项
         `{name, path, shape, target}`，`shape` 为 `file` / `dir`。
@@ -429,10 +434,27 @@ class PluginLibrary:
             "config_basename": None,  # 出厂配置在 config/ 下的真实文件名
             "extras": extra_manifest,  # 该插件包含哪些附属文件
             "installed": {},        # {scope_key: {"state":"enabled"/"disabled"}}
+            # ★ 2026-10-15（Hub 融合 P2）：来源溯源。非 hub 来源为 None；
+            #   **旧索引根本没有这个键** —— 所有读取点都用 .get("hub") 判 dict。
+            "hub": dict(hub) if isinstance(hub, dict) else None,
         }
         idx["entries"].append(entry)
         self.save_index(idx)
         return entry
+
+    def set_hub_info(self, lib_name, hub):
+        """给已有条目补写 / 更新 `hub{}`（P3 安装与更新时用）。
+
+        找不到条目返回 None（不新建条目 —— 「入库」是 `import_file` 的职责，
+        这里只做溯源信息的登记）。`hub=None` 表示清空（比如改成了手工安装）。
+        """
+        idx = self.load_index()
+        e = self.find_entry(idx, lib_name)
+        if not e:
+            return None
+        e["hub"] = dict(hub) if isinstance(hub, dict) else None
+        self.save_index(idx)
+        return e
 
     def find_entry(self, idx, lib_name):
         for e in idx["entries"]:
@@ -856,7 +878,7 @@ class PluginLibrary:
 
     def set_installed(self, lib_name, want_enabled, plugins_dir,
                       move_extras=True, config_dir=None, target_dirs=None,
-                      variant=None):
+                      variant=None, pkg_dir=None):
         r"""把库里的某个插件在指定使用目录里设为启用 / 停用。
 
         `target_dirs` —— A1：各安装目标的真实目录，形如
@@ -894,6 +916,18 @@ class PluginLibrary:
         """
         idx = self.load_index()
         entry = self.find_entry(idx, lib_name)
+        if entry is not None and pkg_dir:
+            # ★ 2026-10-15（Hub 融合 P3）：**同名不同版本**时，光凭 lib_name
+            #   只能拿到第一条（`find_entry` 是「第一个命中就返回」）——
+            #   于是「启用新版本」会操作到旧条目上（实测：更新完使用目录里
+            #   还是旧版字节）。用 `pkg_dir` 消歧即可，与 `save_variant()`
+            #   里「同名多版本按 pkg_dir 认领」的口径一致。
+            #   不传 `pkg_dir` 时行为与以前**一字不差**（老调用方零影响）。
+            for cand in idx.get("entries", []):
+                if cand.get("lib_name") == lib_name and \
+                        cand.get("pkg_dir") == pkg_dir:
+                    entry = cand
+                    break
         if entry is None:
             return {"ok": False, "error": "库里没有这个插件：%s" % lib_name,
                     "actions": []}
@@ -1063,8 +1097,17 @@ class PluginLibrary:
                     pass
 
         # 记录状态
+        # ⚠ 这里也必须按 `pkg_dir` 消歧：`find_entry()` 只按 lib_name 找，
+        #   同名不同版本时会命中**第一条**——于是明明启用的是新版本，状态却记到
+        #   旧条目上（P3 实测：使用目录已是新版，索引里却是旧版标着 enabled）。
         idx = self.load_index()
         entry = self.find_entry(idx, lib_name)
+        if entry is not None and pkg_dir:
+            for cand in idx.get("entries", []):
+                if cand.get("lib_name") == lib_name and \
+                        cand.get("pkg_dir") == pkg_dir:
+                    entry = cand
+                    break
         if entry is not None:
             entry["installed"] = {"state": "enabled" if want_enabled
                                   else "disabled"}

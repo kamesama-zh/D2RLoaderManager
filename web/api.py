@@ -25,6 +25,7 @@
 `_legacy_scope()` 会把它包成一个范围继续可用，不会因为改名而丢配置。
 """
 import asyncio
+import atexit
 import json
 import os
 import shutil
@@ -55,8 +56,10 @@ if _PARENT not in __import__("sys").path:
 from configview import config_model as cm  # noqa: E402
 from configview import datadir_migrate  # noqa: E402
 from configview import gameproc  # noqa: E402
+from configview import hub_client  # noqa: E402
 from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
+from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
 from configview import paths as app_paths  # noqa: E402
 from configview import plugin_library as lib_mod  # noqa: E402
@@ -135,12 +138,22 @@ DEFAULT_SETTINGS = {
     "use_browser": False,
     # 主题（H7）：dark | light | system；老 settings.json 无该键时用此默认值
     "theme": "dark",
+    # Hub 基址（2026-10-15，Hub 融合 P2）：**不写死在代码里**，便于自建镜像与测试。
+    # 空串 = 用 hub_client.DEFAULT_BASE。
+    "hub_base_url": "",
+    # 「启动时检查更新」开关：默认**关**（只提示、绝不自动装 —— 见可行性分析 §4.4）
+    "hub_check_on_start": False,
 }
 
 
 # 打开文件夹的测试缝：单测里设成可调用对象即可避免真的弹资源管理器。
 # 生产（打包/源码运行）始终为 None，走 os.startfile。
 OPEN_STUB = None
+
+
+# Hub 客户端的测试缝（2026-10-15，Hub 融合 P2）：单测 / E2E 里设成假客户端
+# 即可**不联网**。生产始终为 None，走真实 HubClient（唯一联网点）。
+HUB_CLIENT_STUB = None
 
 
 def _name_overrides_path():
@@ -883,6 +896,9 @@ class LibInstallReq(BaseModel):
     """
     variant: Optional[str] = None
     lib_name: str
+    # ★ 2026-10-15（Hub 融合 P3）：**同名不同版本**（同 lib_name、不同 pkg_dir）
+    #   时必须靠它定位到具体哪一份 —— 不给就只能命中第一条（旧的行为）。
+    pkg_dir: Optional[str] = None
     value: str = ""            # "1" / "0" / "true" / "false" / "on"
     scope: Optional[str] = None
 
@@ -918,6 +934,44 @@ class LibImportReq(BaseModel):
     #   不传或false = 只入库、不启用（与原行为一致）。
     enable: bool = False
     scope: Optional[str] = None
+
+
+class HubInstallReq(BaseModel):
+    """从 Hub 下载并入库（2026-10-15，Hub 融合 P3）。
+
+    `slug` 是**必需**的：要校验 sha256 就必须先知道这个 release 的哈希，
+    而它只在插件详情里。`release_id` 可选 —— 给了就装那个历史版本（回滚用），
+    不给就装 `latestRelease`。
+    """
+    slug: Optional[str] = None
+    release_id: Optional[str] = None
+    #: `new` = 并存为新条目（默认，零风险）；`replace` = 装新版并**把启用状态切过去**，
+    #: 旧条目**原样保留**（回滚 = 把它重新启用）。
+    mode: str = "new"
+    enable: bool = False
+    scope: Optional[str] = None
+    tags: Optional[str] = None
+    #: 下载令牌（2026-10-15，P4c）。给了它就能用 `/api/hub/progress` 查进度、
+    #: 用 `/api/hub/cancel` 取消。不给 = 与 P3 行为完全一致（无进度、不可取消）。
+    token: Optional[str] = None
+
+
+class HubCancelReq(BaseModel):
+    """取消一个正在进行的 Hub 下载（2026-10-15，P4c）。"""
+    token: str = ""
+
+
+class HubTranslateReq(BaseModel):
+    """把 Hub 上的**远端文案**翻成中文（2026-10-15，P4d）。
+
+    ⚠️ 刻意收「一组原文」而不是收 slug、由后端自己去拉去翻：
+    后端替用户决定翻多少最容易失控（一次翻两百条 × 0.7s/条 = 几分钟），
+    而用户往往只想翻当前搜索/筛选出来的那几条。翻哪些由**前端点名**。
+
+    ⚠️ **作者名不要放进来** —— 沿用 H3 的既定铁律：翻译输入不掺人名。
+    （后端看不出哪条是人名，这条靠前端遵守；E2E 用「正向对照」钉住，见 P4d 文档。）
+    """
+    texts: list = []
 
 
 class LibNameReq(BaseModel):
@@ -1235,6 +1289,10 @@ def _lib_view(entries, logs_dir):
         item["last_records"] = obs.get("records", [])[-4:]
         # ★ 统一的装入态：后端说了算，前端只读它（A13 的关键字段）
         item["installed_state"] = _lib_installed_state(item.get("installed"))
+        # ★ 2026-10-15（Hub 融合 P4c-3）：条目的**类型**（plugin / patch）。
+        #   界面的「类型」筛选只读这个字段 —— 判定规则留在 library_view 一处，
+        #   不在前端复制一份（复制必然漂移）。
+        item["lib_type"] = library_view.local_type(e)
         out.append(item)
     return out
 
@@ -1437,6 +1495,7 @@ async def library_install(req: LibInstallReq):
         use_variant = None
     r = lib.set_installed(req.lib_name, want, pm.plugins_dir,
                           config_dir=pm.config_dir,
+                          pkg_dir=req.pkg_dir,
                           target_dirs=pm.target_dirs(),
                           variant=use_variant)
     if not r.get("ok"):
@@ -1587,10 +1646,19 @@ async def library_import(req: LibImportReq):
     tmp_dirs = []
     added, failed, notes = [], [], []
     try:
+        # ★ 2026-10-13：解压目录 → **原始包名** 的映射。
+        #   以前「未归类」记录的 source 直接存解压临时目录
+        #   （%TEMP%\d2rl_lib_extract\<hash>），导入一结束就被清理 ——
+        #   用户界面上看到一条早已不存在的路径，像是界面坏了。
+        #   现在记原始 zip 文件名；找不到映射时退回目录名（老行为）。
+        zip_label = {}
         for src in paths:
             if os.path.isfile(src) and src.lower().endswith(".zip"):
                 try:
-                    tmp_dirs.append(_extract_zip(src))
+                    _tmp = _extract_zip(src)
+                    tmp_dirs.append(_tmp)
+                    zip_label[os.path.normcase(os.path.abspath(_tmp))] = \
+                        os.path.basename(src)
                 except Exception as ex:
                     failed.append({"path": os.path.basename(src),
                                    "error": "解压失败：%s: %s"
@@ -1606,7 +1674,9 @@ async def library_import(req: LibImportReq):
                             or (os.path.isfile(p)
                                 and os.path.normcase(os.path.abspath(p))
                                 not in zip_paths))]
-        scan_targets += [(d, os.path.basename(d.rstrip(os.sep))) for d in tmp_dirs]
+        scan_targets += [(d, zip_label.get(os.path.normcase(os.path.abspath(d)),
+                                           os.path.basename(d.rstrip(os.sep))))
+                         for d in tmp_dirs]
 
         for target, label in scan_targets:
             if os.path.isdir(target):
@@ -1638,7 +1708,9 @@ async def library_import(req: LibImportReq):
                 for u in _unmatched:
                     notes.append("未识别：%s（%s）" % (u["name"], u["reason"]))
                 if _unmatched:
-                    _n = lib.add_unclassified(target, _unmatched)
+                    # ★ 2026-10-13：记 **label（原始包名）** 而不是 target（解压临时目录）——
+                    #   临时目录随即被清理，记下来只会让用户看到一条失效路径。
+                    _n = lib.add_unclassified(label, _unmatched)
                     if _n > 0:
                         notes.append("已记入「未归类」%d 条" % _n)
                     elif _n < 0:
@@ -1676,7 +1748,8 @@ async def library_import(req: LibImportReq):
                 try:
                     r = lib.set_installed(a["lib_name"], True, pm.plugins_dir,
                                           config_dir=pm.config_dir,
-                                          target_dirs=pm.target_dirs())
+                                          target_dirs=pm.target_dirs(),
+                                          pkg_dir=a.get("pkg_dir"))
                     if r.get("ok"):
                         enabled.append({"lib_name": a["lib_name"],
                                         "actions": r.get("actions") or []})
@@ -1740,12 +1813,22 @@ def _extract_zip(zip_path):
     return dest
 
 
-def _import_one_package(lib, pkg_dir, pkg, tags):
+def _import_one_package(lib, pkg_dir, pkg, tags, hub=None, author=None):
     """把一个归组好的包收进库：本体入库 + 附属物跟着入库。
 
     本体按 `import_file()` 的既有做法存成 `lib_name`；
     **附属物存进 `payload/<stem>/` 旁边的 `extras/`，并把清单记进条目**，
     勾选时 `_move_extras()` 才知道要搬哪些。
+
+    `hub`（2026-10-15，Hub 融合 P3）是从 Hub 下载时的溯源信息，原样落到条目上；
+    手工导入不传 → 条目的 `hub` 为 None。
+
+    `author`（2026-10-15，P4c-2）：从 Hub 装时把**作者**一起记进库条目。
+    ⚠️ 不记的话，库里那些插件的作者是空的 → 界面按作者分组时全归到
+    「未知作者」；而 Hub 明明给了作者（这与用户反馈的「界面上作者显示成
+    未知作者」是同一类症状，只是发生在**入库之后**）。
+    ⚠️ 这里用 `library_view._author_name()` 归一 —— Hub 的 `author` 在
+    **列表/详情两个端点形状不同**（str / dict），别只认一种。
     """
     # 先按单文件方式收本体（复用既有逻辑：撞名加后缀、算 sha256）
     primary = None
@@ -1759,7 +1842,7 @@ def _import_one_package(lib, pkg_dir, pkg, tags):
         raise ValueError("包里没有本体文件")
     entry = lib.import_file(primary["path"],
                             name_hint=os.path.splitext(primary["name"])[0],
-                            tags=tags)
+                            tags=tags, hub=hub, author=author)
     stem = entry["stem"]
 
     # 附属物（mpq / txt / 额外 dll / README）跟着入库
@@ -4044,6 +4127,705 @@ async def import_release(req: ReleaseImportReq):
         raise HTTPException(500, f"建档失败：{e}")
     return {"ok": True, "result": r,
             "packs": statepack.list_state_packs(DATA_DIR)}
+
+
+# ==================== Hub（插件分发中心，只读代理） ====================
+# 2026-10-15（Hub 融合 P2）。设计见 docs/Hub融合可行性分析-2026-10-13.md §4.3：
+#   · **服务端代理**：前端绝不直连外网 —— 统一超时与 UA、避开 WebView 的跨域与
+#     代理问题，并且可以用 `HUB_CLIENT_STUB` 打桩
+#   · 本轮三个端点都**不改任何文件**（list / meta 纯读；check-updates 只比对，
+#     「安装与更新」属于 P3）。唯一写的是 `hub.lastCheckedAt` 这个时间戳
+#   · Hub 不可用时降级成**明确的中文错误**（503 / 404 / 400 / 502），绝不让界面崩
+
+#: `sort` / `type` 会原样传给远端，收成白名单，不把远端接口的取值开放给任意输入
+HUB_SORTS = ("newest", "updated", "downloads", "rating")
+HUB_TYPES = ("plugin", "patch", "both")
+
+
+def _hub_client():
+    """取 Hub 客户端。`HUB_CLIENT_STUB` 非空时用它（单测 / E2E 打桩，不联网）。"""
+    if HUB_CLIENT_STUB is not None:
+        return HUB_CLIENT_STUB
+    return hub_client.HubClient(settings=state.settings)
+
+
+# ==================== Hub 下载进度与取消（P4c） ====================
+# 2026-10-15。为什么是「注册表 + 轮询」而不是 SSE / 后台队列：
+#   · 插件包只有几 MB，下载在**一次请求内**完成 —— 引入任务队列会带来
+#     幂等 / 重试 / 死信一整套新失败模式，收益为零；
+#   · 前端本来就在轮询（`pollGameRunning` 每 8s），同一套心智，不多一个概念；
+#   · 取消要能**打断正在读的字节**，所以客户端是分块读、每块检查一次取消标志。
+#     ⚠ 因此 `/api/hub/install` 必须是**同步 `def`**（FastAPI 会把它丢进线程池）——
+#       写成 `async def` 会占住事件循环，进度轮询根本得不到响应。
+#
+# 注册表只留最近 `HUB_PROGRESS_MAX` 条，长跑会话里不会无限增长。
+HUB_PROGRESS = {}
+HUB_PROGRESS_MAX = 20
+_HUB_CANCEL = {}
+#: 早到的取消请求：`token -> 时间戳`。
+#: ⚠ 为什么需要它：安装端点跑在线程池、取消端点在事件循环上 —— 取消可能**先**被处理，
+#: 那时任务还没登记，直接丢弃就等于「点了取消没用」（E2E 实测踩到）。记下来，
+#: 等任务登记时立刻把它置位。有 TTL 与上限，不会无限增长。
+_HUB_CANCEL_EARLY = {}
+_HUB_CANCEL_EARLY_TTL = 120.0
+_HUB_CANCEL_EARLY_MAX = 50
+_HUB_PROGRESS_LOCK = threading.Lock()
+
+
+def _hub_progress_new(token, slug):
+    """登记一次下载。返回该记录（可变 dict，后续就地更新）。"""
+    with _HUB_PROGRESS_LOCK:
+        now = time.time()
+        for k in [k for k, t in _HUB_CANCEL_EARLY.items()
+                  if now - t > _HUB_CANCEL_EARLY_TTL]:
+            _HUB_CANCEL_EARLY.pop(k, None)
+        ev = threading.Event()
+        # ★ 任务还没登记时用户就点了取消 → **立刻置位**，下载的第一个取消检查就命中
+        if token in _HUB_CANCEL_EARLY:
+            _HUB_CANCEL_EARLY.pop(token, None)
+            ev.set()
+        _HUB_CANCEL[token] = ev
+        rec = {"token": token, "slug": str(slug or ""), "phase": "starting",
+               "done": 0, "total": None, "percent": None,
+               "cancelled": False, "error": "", "ok": None,
+               "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        HUB_PROGRESS[token] = rec
+        # 只留最近 N 条（插入序即时间序）
+        while len(HUB_PROGRESS) > HUB_PROGRESS_MAX:
+            old_key = next(iter(HUB_PROGRESS))
+            if old_key == token:
+                break
+            HUB_PROGRESS.pop(old_key, None)
+            _HUB_CANCEL.pop(old_key, None)
+    return rec
+
+
+def _hub_progress_update(token, **kw):
+    if not token:
+        return
+    with _HUB_PROGRESS_LOCK:
+        rec = HUB_PROGRESS.get(token)
+        if rec is not None:
+            rec.update(kw)
+
+
+def _hub_progress_finish(token, ok, error=""):
+    if not token:
+        return
+    with _HUB_PROGRESS_LOCK:
+        rec = HUB_PROGRESS.get(token)
+        if rec is not None:
+            rec.update({"ok": bool(ok), "error": str(error or "")[:300],
+                        "phase": "done"})
+        _HUB_CANCEL.pop(token, None)
+
+
+def _hub_cancel_flag(token):
+    """给 `download_release(cancel=...)` 用的无参可调用对象。"""
+    with _HUB_PROGRESS_LOCK:
+        ev = _HUB_CANCEL.get(token)
+    return ev.is_set if ev is not None else None
+
+
+def _hub_http_error(e):
+    """把 Hub 的类型化错误映射成 HTTP 状态 + **界面可直接显示**的中文文案。"""
+    if isinstance(e, hub_client.HubCancelledError):
+        return HTTPException(409, "下载已取消。")
+    if isinstance(e, hub_client.HubOfflineError):
+        return HTTPException(503, "无法连接 Hub（网络不可用或超时），请稍后再试。")
+    if isinstance(e, hub_client.HubNotFoundError):
+        return HTTPException(404, "Hub 上找不到该插件。")
+    if isinstance(e, hub_client.HubHashMismatchError):
+        return HTTPException(502, "下载内容校验失败，已丢弃。")
+    if isinstance(e, hub_client.HubBadRequestError):
+        return HTTPException(400, "Hub 拒绝了这次请求：%s" % e)
+    return HTTPException(502, "Hub 返回异常：%s" % e)
+
+
+@app.get("/api/hub/meta")
+async def hub_meta():
+    """筛选字典（loader 版本 / 标签 / 上传上限）。
+
+    ⚠️ UI 的筛选项**直接用这里的字典**，不许硬编码 —— hub 加标签时界面自动跟上
+    （可行性分析 §4.5）。把 meta 一并代理过来也是同一个理由：前端不直连外网。
+    """
+    try:
+        return {"ok": True, "meta": _hub_client().meta()}
+    except hub_client.HubError as e:
+        raise _hub_http_error(e)
+
+
+@app.get("/api/hub/list")
+async def hub_list(q: str = "", type: str = "", tag: str = "",
+                   sort: str = "newest", loader_version_id: str = "",
+                   page: int = 1, page_size: int = 50):
+    """Hub 列表（服务端代理转发）+ 标注「已入库 / 可更新」。
+
+    `sort` / `type` 走**白名单**（理由见上面 HUB_SORTS 的注释）；
+    其余参数只是搜索词，`urlencode` 已保证不会把 URL 拼坏。
+    """
+    if sort not in HUB_SORTS:
+        raise HTTPException(400, "不支持的排序方式：%s（可用：%s）"
+                            % (sort, "、".join(HUB_SORTS)))
+    if type and type not in HUB_TYPES:
+        raise HTTPException(400, "不支持的插件类型：%s（可用：%s）"
+                            % (type, "、".join(HUB_TYPES)))
+    if page < 1 or page_size < 1:
+        raise HTTPException(400, "page / page_size 必须是正整数")
+    try:
+        data = _hub_client().list_plugins(
+            q=q, type=type, tag=tag, sort=sort,
+            loader_version_id=loader_version_id, page=page, page_size=page_size)
+    except hub_client.HubError as e:
+        raise _hub_http_error(e)
+    # 「已入库 / 可更新」按**本地索引**对照；与 hub 的返回只做只读拼接
+    entries = _library().load_index().get("entries") or []
+    items = hub_client.annotate_local(data.get("items") or [], entries)
+    return {"ok": True, "items": items, "page": data.get("page"),
+            "pageSize": data.get("pageSize"), "total": data.get("total")}
+
+
+@app.post("/api/hub/check-updates")
+async def hub_check_updates():
+    """检查库内「hub 来源」的条目有没有新版本。
+
+    **只比对、不安装**：默认只提示（与项目「不静默改用户环境」的原则一致）。
+    判定用 `latestRelease.sha256`，**不用版本号字符串** —— hub 的 `version`
+    实测有 `beta` / `Release` / `0.9.36-release`，拿它比大小会得出荒唐结论。
+    旧索引里没有 `hub` 字段的条目**不参与**比对（无从比较），但它们照常可用。
+    """
+    lib = _library()
+    idx = lib.load_index()
+    entries = idx.get("entries") or []
+    try:
+        updates = _hub_client().check_updates(entries)
+    except hub_client.HubError as e:
+        raise _hub_http_error(e)
+    # 记一次「上次检查时间」：**只动本来就带 hub 的条目**，旧条目一个字节都不碰。
+    # 写失败不影响结果（库目录只读等）——检查本身已经完成了。
+    try:
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        touched = 0
+        for e in entries:
+            if isinstance(e.get("hub"), dict):
+                e["hub"]["lastCheckedAt"] = now
+                touched += 1
+        if touched:
+            lib.save_index(idx)
+    except OSError:
+        pass
+    return {"ok": True, "updates": updates, "count": len(updates),
+            "tracked": len(hub_client.local_hub_index(entries))}
+
+
+@app.get("/api/hub/progress")
+async def hub_progress(token: str = ""):
+    """查下载进度（前端每 ~400ms 轮询一次）。
+
+    `token` 为空时返回全部任务 —— 便于界面一次看到「正在下的有哪些」。
+    任务不存在时 `task` 为 None（不是错误：可能刚开始、也可能已被清理）。
+    """
+    with _HUB_PROGRESS_LOCK:
+        def _view(rec):
+            d = dict(rec)
+            # `cancelable`：**还有取消句柄**才为真。界面据此决定「取消」按钮有没有意义
+            # （任务已结束时句柄会被收掉 —— 再点也只是幂等的空操作）。
+            d["cancelable"] = d.get("token") in _HUB_CANCEL
+            return d
+        if token:
+            rec = HUB_PROGRESS.get(token)
+            return {"ok": True, "task": _view(rec) if rec is not None else None}
+        return {"ok": True, "tasks": [_view(v) for v in HUB_PROGRESS.values()]}
+
+
+@app.post("/api/hub/cancel")
+async def hub_cancel(req: HubCancelReq):
+    """取消下载。**幂等**，且**记得住**刚刚到达的取消。
+
+    · 任务已登记 → 置位标志（下载循环的下一块就中断），返回 cancelled=True
+    · 任务**还没**登记（请求正在路上）→ 记下来，登记时立刻置位，返回
+      cancelled=True + early=True。**绝不允许静默丢一次取消**（实测竞态）。
+    · token 为空 → cancelled=False（无可取消的东西）
+    
+
+    只是**置一个标志位** —— 真正中断发生在下载循环的下一块之前（见 hub_client），
+    所以这个端点瞬间返回，不会等下载收尾。
+    """
+    token = (req.token or "").strip()
+    if not token:
+        return {"ok": True, "cancelled": False}
+    with _HUB_PROGRESS_LOCK:
+        ev = _HUB_CANCEL.get(token)
+        rec = HUB_PROGRESS.get(token)
+        if rec is not None:
+            rec["cancelled"] = True
+        if ev is not None:
+            ev.set()
+            return {"ok": True, "cancelled": True}
+        # 任务还没登记（请求正在路上）→ **记下来**，登记时立刻生效。
+        # 不这么做就等于「点了取消但被静默丢掉」——实测竞态，见 _HUB_CANCEL_EARLY 注释。
+        _HUB_CANCEL_EARLY[token] = time.time()
+        while len(_HUB_CANCEL_EARLY) > _HUB_CANCEL_EARLY_MAX:
+            k = min(_HUB_CANCEL_EARLY, key=_HUB_CANCEL_EARLY.get)
+            _HUB_CANCEL_EARLY.pop(k, None)
+    return {"ok": True, "cancelled": True, "early": True}
+
+
+#: 单次最多翻多少条（前端按 20 条一批分次调用；这里是服务端兜底闸）
+HUB_TRANSLATE_MAX = 200
+#: 单条原文长度上限：超长的（多半是整篇说明）直接丢弃并计入 `dropped`，
+#: 不做静默截断 —— 截断会把译文翻成半句，比不翻更糟。
+HUB_TRANSLATE_MAXLEN = 5000
+
+
+@app.post("/api/hub/translate")
+async def hub_translate(req: HubTranslateReq):
+    """把 Hub 的远端文案（名称 / 简介 / 详细说明 / 标签）翻成中文。
+
+    与 `/api/files/translate-names` 的区别：那个会按「文件名 / 段名」的规则做归一
+    （去掉扩展名、去掉方括号），**不能拿来翻任意句子** —— 键会对不上、内容也会被改坏。
+    这里只做「去空白 + 丢空/丢非字符串 + 去重 + 长度闸」，**键就是用户看到的原文**。
+
+    失败**不阻断**（与两个 summaries 端点同口径）：引擎未配置 / 不可达时，
+    如实返回 `error`，界面照常显示英文，不弹一个挡路的红框。
+    """
+    texts, dropped = [], 0
+    seen = set()
+    for item in (req.texts or []):
+        if not isinstance(item, str):
+            dropped += 1
+            continue
+        t = item.strip()
+        if not t or t in seen or len(t) > HUB_TRANSLATE_MAXLEN:
+            dropped += 1
+            continue
+        seen.add(t)
+        texts.append(t)
+    if len(texts) > HUB_TRANSLATE_MAX:
+        texts = texts[:HUB_TRANSLATE_MAX]
+    if not texts:
+        return {"ok": True, "map": {}, "count": 0, "skipped": 0,
+                "dropped": dropped, "error": ""}
+
+    eng = state.settings.get("engine", "baidu")
+    tgt = state.settings.get("target_lang", "zh")
+    tr = state.translator
+    skipped = sum(1 for t in texts if tr.cached(eng, tgt, t) is not None)
+    try:
+        # 网络 IO 阻塞 → 丢线程池，别卡住事件循环（与 /api/files/translate-names 同做法）
+        results = await asyncio.to_thread(tr.translate_batch, texts)
+    except EngineError as e:
+        return {"ok": True, "map": {}, "count": 0, "skipped": skipped,
+                "dropped": dropped, "error": str(e)}
+    except Exception as e:                          # noqa: BLE001
+        return {"ok": True, "map": {}, "count": 0, "skipped": skipped,
+                "dropped": dropped, "error": "%s: %s" % (type(e).__name__, e)}
+
+    out = {t: results.get(t, "") for t in texts if results.get(t)}
+    return {"ok": True, "map": out, "count": len(out), "skipped": skipped,
+            "dropped": dropped, "error": ""}
+
+
+def _hub_release_of(client, slug, release_id=None):
+    """从插件详情里取出要装的那个 release（**必须带 sha256**）。
+
+    ⚠️ **拿不到 sha256 就拒绝安装** —— 不能校验哈希，等于把「传坏了 / 被换了」
+    的东西一起装进用户机器。这是硬规则，不是可选项。
+    """
+    detail = client.plugin_detail(slug)
+    rel = None
+    if release_id:
+        for r in (detail.get("releases") or []):
+            if isinstance(r, dict) and str(r.get("id")) == str(release_id):
+                rel = r
+                break
+        if rel is None:
+            raise HTTPException(404, "该插件没有这个版本（releaseId=%s）" % release_id)
+    else:
+        rel = hub_client.latest_release(detail)
+    if not isinstance(rel, dict) or not rel.get("id"):
+        raise HTTPException(502, "Hub 没给出可安装的版本信息。")
+    if not str(rel.get("sha256") or "").strip():
+        raise HTTPException(502, "Hub 没给出该版本的 sha256，无法校验，已拒绝安装。")
+    return detail, rel
+
+
+@app.post("/api/hub/install")
+def hub_install(req: HubInstallReq):
+    """从 Hub 下载 → 校验 sha256 → 解压 → 复用既有导入流水线入库。
+
+    ⚠️ **同步 `def`（不是 `async def`）**：下载要能报进度、能被取消，
+    所以客户端是分块读 + 每块查一次取消标志。写成 `async def` 会占住事件循环，
+    `/api/hub/progress` 根本得不到响应（P4c 实测踩到才改过来的）。
+    
+
+    三条设计约束（可行性分析 §4.1 / §4.4）：
+    · **下载页 ≠ 安装页**：默认只入库、不启用（与 `/api/library/import` 一致）。
+    · `mode="new"`（默认）：**并存为新条目**（撞名自动加 ` (2)`），零原地改写。
+    · `mode="replace"`：装新版 + **把启用状态切过去**，而**旧条目原样保留** ——
+      旧版文件一个字节都不动，所以「回滚」就是把它重新启用。比库内原地覆盖安全得多，
+      也不会丢掉用户在旧版本上改过的配置。
+
+    下载到的东西只落在**库**里；只有 `enable` 或「原本就是启用状态」才会写使用目录，
+    这时才走 `_running_guard`（游戏跑着时 dll 被占用，写会写坏文件）。
+    """
+    slug = (req.slug or "").strip()
+    if not slug:
+        raise HTTPException(400, "缺少 slug —— 要校验 sha256 必须先拿到插件详情。")
+    if req.mode not in ("new", "replace"):
+        raise HTTPException(400, "不支持的 mode：%s（可用：new、replace）" % req.mode)
+
+    client = _hub_client()
+    lib = _library()
+    lib.ensure_dirs()
+    tags = [t.strip() for t in (req.tags or "").split(",") if t.strip()]
+    token = (req.token or "").strip()
+    if token:
+        _hub_progress_new(token, slug)
+
+    # ★ 规则表**先行**校验：与 `/api/library/import` 同一个理由 ——
+    #   缺规则表时若先走到解压/扫描，打包漏收数据文件的缺陷会被「正常报错」掩盖。
+    _rules = plugin_rules.load_modules(PLUGIN_RULES_DIR)
+    rules = _rules["rules"]
+    if not rules:
+        raise HTTPException(
+            500, "导入规则表是空的 —— 没有任何规则可匹配，拒绝盲导入。"
+                 "这是打包漏收数据文件造成的，请重新打包（spec 要带 configview/rules）。")
+
+    idx = lib.load_index()
+    entries = idx.get("entries") or []
+    local = hub_client.local_hub_index(entries)
+    old = local.get(slug) if req.mode == "replace" else None
+    if req.mode == "replace" and not old:
+        raise HTTPException(400, "库里没有 hub 来源的「%s」，无法替换；请用 mode=new。"
+                            % slug)
+
+    # 旧条目原本是不是「启用中」——决定了 replace 之后要不要把启用状态切过去
+    old_enabled = False
+    if old:
+        oe = lib.find_entry(idx, old.get("lib_name"))
+        if oe is not None:
+            old_enabled = _lib_installed_state(oe.get("installed")) == "enabled"
+
+    pm = state.get_pm(req.scope)
+    will_touch_usage = bool(req.enable or old_enabled)
+    if will_touch_usage:
+        # 游戏在跑 → 一律拦下（写使用目录就是写游戏目录）
+        _running_guard("从 Hub 安装插件")
+
+    # ① 取版本信息（含 sha256）；Hub 不可用时给中文降级文案
+    try:
+        detail, rel = _hub_release_of(client, slug, req.release_id)
+    except hub_client.HubError as e:
+        raise _hub_http_error(e)
+
+    tmp_root = tempfile.mkdtemp(prefix="d2rl_hub_install_")
+    # atexit 兜底：中途抛异常时 finally 仍会跑，但被 kill 的路径只有 atexit 管得住
+    atexit.register(shutil.rmtree, tmp_root, ignore_errors=True)
+    added, failed, notes, tmp_dirs = [], [], [], []
+    got = {}
+    zip_path = os.path.join(tmp_root, str(rel.get("fileName") or (slug + ".zip")))
+    try:
+        # ② 下载 + 校验（哈希不符会抛 HubHashMismatchError，且不留半截文件）
+        #    有 token 时边下边报进度，并允许取消。
+        def _on_prog(done, total):
+            _hub_progress_update(
+                token, phase="downloading", done=done, total=total,
+                percent=(int(done * 100 / total) if total else None))
+
+        _hub_progress_update(token, phase="downloading")
+        try:
+            got = client.download_release(
+                rel["id"], zip_path, expect_sha256=rel.get("sha256"),
+                on_progress=(_on_prog if token else None),
+                cancel=_hub_cancel_flag(token) if token else None)
+        except hub_client.HubCancelledError as e:
+            # ★ 取消**不是故障**：返回 200 + cancelled=true，让界面如实说「已取消」，
+            #   而不是弹一个红色的「失败」。必须排在 `except HubError` 之前 ——
+            #   HubCancelledError 是 HubError 的子类。
+            _hub_progress_finish(token, ok=False, error="已取消")
+            for d in tmp_dirs:
+                shutil.rmtree(d, ignore_errors=True)
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            return {"ok": False, "cancelled": True, "added": [], "failed": [],
+                    "notes": ["下载已取消，未写入任何文件。"], "switched": None,
+                    "enabled": [], "error": str(e)}
+        except hub_client.HubError as e:
+            _hub_progress_finish(token, ok=False, error=str(e)[:200])
+            raise _hub_http_error(e)
+        notes.append("已校验 sha256（%s…）" % got["sha256"][:16])
+
+        # ③ 解压（复用既有的 zip-slip 防护 + TMP_EXTRACT_DIR + finally 清理）
+        _hub_progress_update(token, phase="extracting")
+        try:
+            tmp_dirs.append(_extract_zip(zip_path))
+        except Exception as ex:
+            raise HTTPException(400, "解压失败：%s: %s" % (type(ex).__name__, ex))
+
+        hub_meta = {
+            "slug": slug,
+            "pluginId": detail.get("id"),
+            "releaseId": rel.get("id"),
+            "version": rel.get("version"),
+            "sha256": got["sha256"],
+            "fileName": rel.get("fileName"),
+            "sizeBytes": got["sizeBytes"],
+            "updatedAt": rel.get("publishedAt") or detail.get("updatedAt"),
+            "sourceUrl": detail.get("sourceUrl"),
+            "fetchedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "lastCheckedAt": None,
+        }
+        if old:
+            # 记下「从哪个版本更新来的」——回滚时用户能对上号
+            hub_meta["updatedFrom"] = {"libName": old.get("lib_name"),
+                                       "sha256": old.get("sha256"),
+                                       "version": old.get("version")}
+
+        # ④ 扫描 + 入库（完全复用既有流水线）
+        _hub_progress_update(token, phase="importing")
+        for d in tmp_dirs:
+            res = plugin_package.scan_package(d, rules)
+            for pkg in res["packages"]:
+                if pkg["kind"] != plugin_rules.KIND_PRIMARY:
+                    notes.append("跳过非本体包（%s）—— 只入库插件本体" % pkg.get("kind"))
+                    continue
+                try:
+                    e = _import_one_package(
+            lib, d, pkg, tags, hub=hub_meta,
+            # 详情端点的 author 是对象，列表端点是字符串 —— 归一后再落库
+            author=library_view._author_name(detail.get("author")))
+                    added.append({"lib_name": e["lib_name"],
+                                  "pkg_dir": e.get("pkg_dir"), "stem": e["stem"],
+                                  "sha256": e["sha256"], "size": e["size"],
+                                  "target": pkg["target"],
+                                  "extras": len(pkg["items"]) - 1,
+                                  "readme": pkg.get("readme")})
+                except Exception as ex:
+                    failed.append({"path": os.path.basename(d),
+                                   "error": "%s: %s" % (type(ex).__name__, ex)})
+            for u in list(res["unmatched"]):
+                notes.append("未识别：%s（%s）" % (u["name"], u["reason"]))
+    finally:
+        for d in tmp_dirs:
+            shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+    # ⑤ 启用状态：默认不启用；replace 且旧版原本启用时，把状态切到新条目
+    enabled, switched = [], None
+    if added and (req.enable or old_enabled):
+        if pm is None:
+            notes.append("已入库，但未启用：未配置 D2RLoader 目录")
+        else:
+            # ★ 顺序：**先停用旧的，再启用新的**。
+            #   反过来（先启新、后停旧）一旦停用失败，使用目录里会同时存在两个版本
+            #   —— 游戏可能两个都加载。先停后启最坏情况是「暂时一个都没启用」，
+            #   无害且可重试。
+            if old_enabled and old:
+                try:
+                    lib.set_installed(old["lib_name"], False, pm.plugins_dir,
+                                      config_dir=pm.config_dir,
+                                      target_dirs=pm.target_dirs(),
+                                      pkg_dir=old.get("pkg_dir"))
+                    switched = {"disabled": old["lib_name"]}
+                except Exception as ex:
+                    notes.append("停用旧版本失败（%s）：%s"
+                                 % (old.get("lib_name"), ex))
+            ok_new = []
+            for a in added:
+                try:
+                    # ★ 传 pkg_dir 消歧：新旧版本**同名**（同 lib_name、不同 pkg_dir），
+                    #   只按 lib_name 会命中旧条目 → 明明启用了新版，使用目录里还是旧版。
+                    r = lib.set_installed(a["lib_name"], True, pm.plugins_dir,
+                                          config_dir=pm.config_dir,
+                                          target_dirs=pm.target_dirs(),
+                                          pkg_dir=a.get("pkg_dir"))
+                    if r.get("ok"):
+                        ok_new.append({"lib_name": a["lib_name"],
+                                       "actions": r.get("actions") or []})
+                    else:
+                        failed.append({"path": a["lib_name"],
+                                       "error": "入库成功但启用失败：%s"
+                                                % (r.get("error") or "未知原因")})
+                except Exception as ex:
+                    failed.append({"path": a["lib_name"],
+                                   "error": "启用失败：%s: %s"
+                                            % (type(ex).__name__, ex)})
+            enabled = ok_new
+            if switched and not ok_new and old:
+                # 新版没启用成功 → 把旧的启回来（不留「一个都没启用」的状态）
+                try:
+                    lib.set_installed(old["lib_name"], True, pm.plugins_dir,
+                                      config_dir=pm.config_dir,
+                                      target_dirs=pm.target_dirs(),
+                                      pkg_dir=old.get("pkg_dir"))
+                    notes.append("新版启用失败，已把旧版本重新启用（回滚完成）")
+                except Exception as ex:
+                    notes.append("★ 新版启用失败，且旧版回滚也失败：%s —— 请手动处理" % ex)
+
+    if old:
+        notes.append("旧版本条目仍完整保留在库里（%s）—— 想回滚就把它重新启用。"
+                     % old.get("lib_name"))
+    # ★ 进度收尾：**成功路径也必须收**。第一版只在「取消 / HubError」两处收了进度，
+    #   结果包装完了、进度记录还停在 importing（`tests/test_hub_p4c.py` 抓到）。
+    _hub_progress_finish(token, ok=not failed)
+    return {"ok": not failed, "mode": req.mode, "slug": slug,
+            "release": {"releaseId": rel.get("id"), "version": rel.get("version"),
+                        "fileName": rel.get("fileName"),
+                        "sha256": got.get("sha256"),
+                        "sizeBytes": rel.get("sizeBytes")},
+            "added": added, "failed": failed, "notes": notes,
+            "enabled": enabled, "switched": switched}
+
+
+# ==================== 插件库：统一列表（Hub 融合 P4a） ====================
+# 2026-10-15。用户要求：把「插件库」页换成 Hub 风格的新版，**本地条目与在线 Hub
+# 条目混排在同一个列表**，每条带状态（当前安装 / 可更新 / 已下载 / 未下载）。
+#
+# 分工（与项目三层一致）：
+#   · 合并 / 状态判定 / 筛选排序分页 —— 全在 `configview/library_view.py`（**纯函数**，可单测）
+#   · 本端点只做「取数 + 编排」：读本地索引、拉 Hub 列表、调用纯函数、组装响应
+#   · 前端只渲染，不自己再猜状态
+#
+# ⚠️ Hub 拉不到时**降级**：照常返回本地那部分，并把原因放进 `hubError` 给界面显示。
+#    绝不因为外网不通就让整个插件库页打不开。
+
+LIB_SORTS = library_view.SORTS
+LIB_TYPES = library_view.TYPES
+LIB_SOURCES = library_view.SOURCES
+
+
+@app.get("/api/library/unified")
+async def library_unified(q: str = "", type: str = "", tag: str = "",
+                          source: str = "", sort: str = "newest",
+                          page: int = 1, page_size: int = 50,
+                          with_hub: bool = True, scope: Optional[str] = None):
+    """插件库的统一列表：本地条目 + 在线 Hub 条目（混排）。"""
+    if sort not in LIB_SORTS:
+        raise HTTPException(400, "不支持的排序方式：%s（可用：%s）"
+                            % (sort, "、".join(LIB_SORTS)))
+    if type not in LIB_TYPES:
+        raise HTTPException(400, "不支持的插件类型：%s" % type)
+    if source not in LIB_SOURCES:
+        raise HTTPException(400, "不支持的来源筛选：%s" % source)
+    if page < 1 or page_size < 1:
+        raise HTTPException(400, "page / page_size 必须是正整数")
+
+    lib = _library()
+    entries = [e for e in (lib.load_index().get("entries") or [])
+               if isinstance(e, dict)]
+
+    # 把「展示名」补上 —— 与 /api/plugins、/api/library 用同一份 override 口径，
+    # 否则同一个插件在三个页面显示三个名字（项目踩过这个坑）。
+    overrides = load_overrides(_name_overrides_path())
+    for e in entries:
+        stem = e.get("stem") or ""
+        e["display_name"] = overrides.get(stem) or stem or e.get("lib_name") or ""
+
+    hub_items, hub_error = [], ""
+    if with_hub:
+        try:
+            hub_items = _hub_client().list_all_plugins()
+        except hub_client.HubError as e:
+            # 降级而不是报错：离线/超时不该让本地库打不开
+            hub_error = str(e)
+        except Exception as e:                     # noqa: BLE001
+            hub_error = "%s: %s" % (type(e).__name__, e)
+
+    merged = library_view.merge_items(entries, hub_items)
+    page_data = library_view.query(merged, q=q, type=type, tag=tag,
+                                   source=source, sort=sort,
+                                   page=page, page_size=page_size)
+    tags = sorted({t for it in merged for t in (it.get("tags") or []) if t})
+    return {
+        "ok": True,
+        "hubError": hub_error,
+        "hubCount": len(hub_items),
+        "summary": library_view.summarize(merged),
+        "tags": tags,                              # 远端 + 本地标签合并后的筛选项
+        "libTags": lib.get_tags(),                 # 本地自己维护的标签（增删用）
+        "libDir": lib.dir,
+        **page_data,
+    }
+
+
+@app.get("/api/library/detail")
+async def library_detail(key: str = "", scope: Optional[str] = None):
+    """单个条目的完整信息（库页二级详情用，2026-10-15 Hub 融合 P4b）。
+
+    `key` 就是统一列表里那条的 `key`（`hub:<slug>` 或 `local:<pkgDir>/<libName>`），
+    前端不需要自己拼装身份。
+
+    组装三块：
+      · `item`     —— 统一列表里那一条（状态/来源/版本/作者…）
+      · `local`    —— 本地条目的**完整视图**（三态 / 三维度 / 配置 / 日志，复用 `/api/library` 那套）
+      · `hub`      —— Hub 详情（简介/详细说明/标签/releases 版本历史）
+      · `versions` —— **逐版带状态**的清单（当前安装 / 可更新 / 已下载 / 未下载）
+    Hub 拉不到时照常返回本地那两块，并把原因放进 `hubError`（详情页不该打不开）。
+    """
+    key = (key or "").strip()
+    if not key:
+        raise HTTPException(400, "缺少 key")
+    lib = _library()
+    idx = lib.load_index()
+    entries = [e for e in (idx.get("entries") or []) if isinstance(e, dict)]
+    overrides = load_overrides(_name_overrides_path())
+    for e in entries:
+        stem = e.get("stem") or ""
+        e["display_name"] = overrides.get(stem) or stem or e.get("lib_name") or ""
+
+    hub_items, hub_error = [], ""
+    try:
+        hub_items = _hub_client().list_all_plugins()
+    except hub_client.HubError as e:
+        hub_error = str(e)
+    except Exception as e:                              # noqa: BLE001
+        hub_error = "%s: %s" % (type(e).__name__, e)
+
+    merged = library_view.merge_items(entries, hub_items)
+    item = None
+    for it in merged:
+        if it.get("key") == key:
+            item = it
+            break
+    if item is None:
+        raise HTTPException(404, "找不到这个条目：%s" % key)
+
+    # 本地完整视图：复用 /api/library 那一套（三态/三维度/配置/日志都在里面）
+    local = None
+    if item.get("libName"):
+        try:
+            plugins_dir, logs_dir = _lib_scope_paths(scope)
+            if plugins_dir:
+                rows = lib.list_entries(plugins_dir,
+                                        target_dirs=_lib_scope_targets(scope))
+            else:
+                rows = idx.get("entries") or []
+            for v in _lib_view(rows, logs_dir):
+                if v.get("lib_name") == item["libName"] and \
+                        (v.get("pkg_dir") or "") == (item.get("pkgDir") or ""):
+                    local = v
+                    break
+        except Exception as e:                          # noqa: BLE001
+            hub_error = hub_error or ("读取本地详情失败：%s" % e)
+
+    # Hub 详情（含版本历史）。⚠️ 不带 comments —— 明确不做评分/评论（可行性分析 §8）
+    hub, releases = None, []
+    if item.get("slug"):
+        try:
+            hub = _hub_client().plugin_detail(item["slug"])
+            releases = hub.get("releases") or []
+            if not releases and isinstance(hub.get("latestRelease"), dict):
+                releases = [hub["latestRelease"]]
+            hub = dict(hub)
+            hub.pop("comments", None)
+        except hub_client.HubError as e:
+            hub_error = hub_error or str(e)
+
+    versions = library_view.version_rows(
+        item.get("localVersions") or [], releases,
+        latest_sha=item.get("remoteSha256") or "")
+    return {"ok": True, "key": key, "item": item, "local": local,
+            "hub": hub, "versions": versions, "hubError": hub_error}
 
 
 # ==================== 环境与进程 ====================

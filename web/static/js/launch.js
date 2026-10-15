@@ -37,6 +37,9 @@ const Launch = {
   _savedArgs: "",    // 已落盘的 launch_arguments 文本（用于判断是否变化）
   _tomlError: "",    // 打不开 toml 时的原因（结构化视图里提示）
   _mods: null,       // /api/mods 返回值（I5）：{mods:[{name,has_scope,scope_key}], default_mod}
+  _lastRunning: null, // 顶部栏用：上次轮询看到的「游戏/loader 在跑」（变了才全量同步）
+  _modsFetching: false,   // 懒刷新去重：清单请求在途
+  _modsFetchedAt: 0,      // 懒刷新去重：上次拉取时刻（500ms 内的重复触发只发一次）
 
   // ---------- 生命周期 ----------
 
@@ -62,6 +65,9 @@ const Launch = {
     // I5：模组清单（失败降级为空，不影响启动页其它功能）
     try { this._mods = await API.mods(); }
     catch (e) { this._mods = { configured: false, mods: [], default_mod: null }; }
+
+    // ★ 2026-10-14：顶部启动条与页面同源刷新（控件本体在 menubar 里，全局常驻）
+    this._renderGlobalBar();
 
     // 换新标签前先收起上一次的隐藏会话，避免堆积
     await this._closeTab();
@@ -137,26 +143,10 @@ const Launch = {
     const sep = env.game_dir.indexOf("\\") >= 0 ? "\\" : "/";
     const tomlPath = (env.game_dir || "").replace(/[\\/]+$/, "") + sep +
       "d2rloader" + sep + "config" + sep + "d2rloader.toml";
-    const canLaunch = !!env.exe_exists;
-    const running = !!(env.loader_running || env.game_running);
+    // ★ 2026-10-14：canLaunch / running 的计算与按钮标题都挪进了
+    //   `_renderGlobalBar()`（控件本体已上移到顶部栏，见 index.html）。
 
     page.innerHTML = `
-      <div class="toolbar">
-        <span id="launch-status">${this._statusHtml(env)}</span>
-        <div class="spacer"></div>
-        <button class="btn primary" id="btn-launch"
-          title="${canLaunch ? "以游戏目录为工作目录启动 D2RLoader.exe"
-                            : "找不到 D2RLoader.exe，无法启动"}"
-          ${canLaunch ? "" : "disabled"}>▶ 启动游戏</button>
-        <!-- ★ 2026-10-11「关闭游戏进程」：紧邻启动按钮。
-             游戏**没在跑时禁用** —— 没有可关的东西就别给人点。
-             二次确认在 closeFlow()里弹，取消则什么都不做。 -->
-        <button class="btn danger" id="btn-close-game"
-          title="${running ? "强制结束游戏进程（未保存的进度会丢失）"
-                          : "游戏当前没有运行，无需关闭"}"
-          ${running ? "" : "disabled"}>■ 关闭游戏</button>
-        <button class="btn" id="btn-refresh-launch">刷新</button>
-      </div>
       <div class="scroll-area">
         <div class="card">
           <div class="card-head"><div class="card-title">要启动的模组（default_mod）</div></div>
@@ -164,9 +154,10 @@ const Launch = {
             决定 D2RLoader 开机加载哪个模组。写入<b>全局</b>
             <code>…\d2rloader\config\d2rloader.toml</code> 的 <code>default_mod</code>
             （只改该行，注释与键序不动）。
-          </div>
-          <div class="launch-mod-row">
-            <select id="launch-mod">${this._modOptions()}</select>
+            <!-- ★ 2026-10-14（用户要求）：下拉控件已上移到**顶部栏**（所有页面
+                 常驻、固定不滚动）。这里不再重复放一份 —— 两份控件要双向同步、
+                 极易不同步；顶部栏那份是唯一控件。 -->
+            <br><b>切换入口在顶部栏右侧</b>：选择后立即写入并生效。
           </div>
         </div>
 
@@ -184,7 +175,7 @@ const Launch = {
               <label class="preset-chk" title="${esc2(p.hint ? p.flag + " — " + p.hint : p.flag)}">
                 <input type="checkbox" id="preset-${p.id}">
                 <span>${esc2(p.label)}</span>
-                <code>${esc2(p.hasValue ? p.flag + " &lt;值&gt;" : p.flag)}</code>
+                <code>${esc2(p.flag)}${p.hasValue ? " &lt;值&gt;" : ""}</code>
               </label>`).join("")}
           </div>
           <div class="launch-args-row">
@@ -217,11 +208,7 @@ const Launch = {
         </div>
       </div>`;
 
-    if (running) {
-      // 已在运行：按钮仍可点，但后端只会提示不启动；此处文案同步说明
-      const b = document.getElementById("btn-launch");
-      if (b) b.title = "检测到已在运行，点击只会提示、不会重复启动";
-    }
+    // ★ 2026-10-14：按钮标题/可用性由 `_renderGlobalBar()` 统一管（控件在顶部栏）。
     this.bind();
     this.renderToml();
     this.syncPresets();
@@ -266,7 +253,11 @@ const Launch = {
     } catch (e) {
       toast("关闭游戏失败：" + errText(e), "error");
     } finally {
-      await this.load();                 // 状态芯片与按钮可用性都靠它刷新
+      // ★ 2026-10-14：控件在顶部栏（任何页面都能点），所以**状态必须全量同步**；
+      //   但启动页自身的重渲染只在**真的在启动页**时做 —— 否则会在别的页面底下
+      //   偷偷重开隐藏 toml 会话，白费请求。
+      await this.syncGlobalBar();
+      if (window.App && App.currentPage === "launch") await this.load();
     }
   },
 
@@ -317,10 +308,15 @@ const Launch = {
       }
       const sel = document.getElementById("launch-mod");
       if (sel) sel.value = this._mods.default_mod || "";
-      // 全局 toml 已被直接改写 → 旧隐藏 tab 是陈旧行模型，必须重开后再渲染
-      await this._closeTab();
-      try { await this._openTab(); } catch (e) { /* 结构视图降级 */ }
-      this.renderToml();
+      // 全局 toml 已被直接改写 → 旧隐藏 tab 是陈旧行模型，必须重开后再渲染。
+      // ★ 2026-10-14：控件上移到顶部栏后，**任何页面**都能改 default_mod；
+      //   只有真在启动页才需要重开隐藏 toml 会话 —— 否则会在别的页面底下
+      //   偷偷开一个隐藏 tab 且没人用它（离开启动页时才开/关，见 switchPage）。
+      if (window.App && App.currentPage === "launch") {
+        await this._closeTab();
+        try { await this._openTab(); } catch (e) { /* 结构视图降级 */ }
+        this.renderToml();
+      }
     } catch (e) {
       toast("设置默认模组失败：" + errText(e), "error");
       const sel = document.getElementById("launch-mod");
@@ -616,27 +612,134 @@ const Launch = {
         toast(`已启动 D2RLoader.exe（pid ${r.pid}）`, "ok");
         // 刷新环境，反映运行状态
         this._env = await API.getLaunch();
-        this.render();
+        this._renderGlobalBar();                 // ★ 顶部栏任何页面都可见
+        if (window.App && App.currentPage === "launch") this.render();
       } else {
         const reason = (r && r.reason) || "启动失败";
         toast(reason, r && r.running ? "warn" : "error");
         this._env = await API.getLaunch();
-        this.render();
+        this._renderGlobalBar();
+        if (window.App && App.currentPage === "launch") this.render();
       }
     } catch (e) {
       toast("启动失败：" + errText(e), "error");
     }
   },
 
-  // ---------- 事件绑定 ----------
+  // ---------- 全局启动条（2026-10-14：顶部栏常驻，所有页面可用） ----------
 
-  bind() {
+  /**
+   * 初始化顶部栏的启动控件（`app.init()` 里调用**一次**）。
+   *
+   * 控件本体是 index.html 里的**静态骨架**（不随页面重渲染）→ 绑定只做一次；
+   * 状态由 `syncGlobalBar()` 填充。触发点：init / 每次切页 /
+   * 轮询发现运行状态变化 / 手动「刷新」。
+   */
+  initGlobalBar() {
     document.getElementById("btn-launch")
       ?.addEventListener("click", () => this.launchFlow());
     document.getElementById("btn-close-game")
       ?.addEventListener("click", () => this.closeFlow());
     document.getElementById("btn-refresh-launch")
-      ?.addEventListener("click", () => this.load());
+      ?.addEventListener("click", () => this.refresh());
+    const modSel = document.getElementById("launch-mod");
+    if (modSel) {
+      modSel.addEventListener("change", () => this.setMod(modSel.value));
+      // ★ 模组清单**懒刷新**：点开下拉的瞬间才拉一次 /api/mods。
+      //   为什么不在每次切页时拉：切页很频繁，两次请求 × 次数在虚拟时钟下
+      //   会被放大（实测把 E2E 沙盒段从 ~11s 拖到 ~130s）；而用户真正需要
+      //   清单新鲜的时机就是「打开下拉」那一刻，此时拉取必然最新。
+      //   mousedown（鼠标）与 focus（键盘 Tab）都会触发，内部有去重。
+      modSel.addEventListener("mousedown", () => this.refreshMods());
+      modSel.addEventListener("focus", () => this.refreshMods());
+    }
+    return this.syncGlobalBar();
+  },
+
+  /** 拉一次模组清单并刷新下拉选项（去重：500ms 内的重复触发只发一次请求）。 */
+  async refreshMods() {
+    const now = Date.now();
+    if (this._modsFetching ||
+        (now - (this._modsFetchedAt || 0)) < 500) return;
+    this._modsFetching = true;
+    this._modsFetchedAt = now;
+    try {
+      this._mods = await API.mods();
+      this._renderGlobalBar();
+    } catch (e) { /* 拉不到就沿用旧清单，不打断用户 */ }
+    finally { this._modsFetching = false; }
+  },
+
+  /**
+   * 全量同步顶部栏：状态芯片 + 三个按钮的可用性/标题 + 模组下拉选项。
+   * 两次请求（/api/launch、/api/mods）。切页与「刷新」时调用。
+   */
+  async syncGlobalBar() {
+    if (!document.getElementById("global-launch")) return;
+    try { this._env = await API.getLaunch(); }
+    catch (e) { this._env = { configured: false }; }
+    try { this._mods = await API.mods(); }
+    catch (e) { this._mods = { configured: false, mods: [], default_mod: null }; }
+    this._lastRunning = !!(this._env.loader_running || this._env.game_running);
+    this._renderGlobalBar();
+  },
+
+  /**
+   * 轮询回调（每 8s，由 app.js 的 pollGameRunning 调用）。
+   * 只在**运行状态变化**时才做一次全量同步 —— 平时零请求，
+   * 别把每 8s 的轮询放大成每 8s 两次额外请求。
+   */
+  syncGlobalRunning(running) {
+    if (running === this._lastRunning) return;
+    this._lastRunning = running;
+    this.syncGlobalBar();
+  },
+
+  /** 顶部栏「刷新」：全量同步；若正在启动页，顺带把页面也重载。 */
+  async refresh() {
+    await this.syncGlobalBar();
+    if (window.App && App.currentPage === "launch") await this.load();
+  },
+
+  /** 把当前 env/mods 渲染进顶部栏（不发请求；数据来自 _env/_mods）。 */
+  _renderGlobalBar() {
+    const env = this._env || {};
+    const chip = document.getElementById("launch-status");
+    if (chip) chip.innerHTML = this._statusHtml(env);
+
+    const running = !!(env.loader_running || env.game_running);
+    const b = document.getElementById("btn-launch");
+    if (b) {
+      b.disabled = !env.exe_exists;
+      b.title = !env.exe_exists ? "找不到 D2RLoader.exe，无法启动"
+        : (running ? "检测到已在运行，点击只会提示、不会重复启动"
+                   : "以游戏目录为工作目录启动 D2RLoader.exe");
+    }
+    const c = document.getElementById("btn-close-game");
+    if (c) {
+      // 游戏**没在跑时禁用** —— 没有可关的东西就别给人点（2026-10-11 的原规则）
+      c.disabled = !running;
+      c.title = running ? "强制结束游戏进程（未保存的进度会丢失）"
+                        : "游戏当前没有运行，无需关闭";
+    }
+
+    const sel = document.getElementById("launch-mod");
+    if (sel) {
+      // 用户可能正选到一半：重画选项后尽量保住当前值
+      const cur = sel.value;
+      sel.disabled = !env.configured;
+      sel.innerHTML = this._modOptions();
+      const keep = Array.from(sel.options).some(o => o.value === cur);
+      if (keep) sel.value = cur;
+    }
+  },
+
+  // ---------- 事件绑定 ----------
+
+  bind() {
+    // ★ 2026-10-14：btn-launch / btn-close-game / btn-refresh-launch / launch-mod
+    //   的绑定挪进了 `initGlobalBar()` —— 控件本体已在顶部栏（静态骨架，
+    //   不随页面重渲染），在这里绑会**每次切到启动页叠加一个监听**。
     document.getElementById("btn-save-args")
       ?.addEventListener("click", () => this.saveArgs());
 
@@ -663,9 +766,6 @@ const Launch = {
 
     const search = document.getElementById("launch-toml-search");
     if (search) search.addEventListener("input", () => this.renderToml());
-
-    const modSel = document.getElementById("launch-mod");
-    if (modSel) modSel.addEventListener("change", () => this.setMod(modSel.value));
   },
 };
 

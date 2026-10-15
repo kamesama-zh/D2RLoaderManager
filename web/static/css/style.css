@@ -115,7 +115,11 @@ body {
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-2);
-  height: 32px;
+  /* ★ 2026-10-14：32px → min-height + 可换行。顶部启动条加入后，窄窗口
+     放不下时整行**换行**（menubar 变高、把内容往下推），而不是溢出/互相遮挡；
+     菜单按钮文字也不许被压成竖排（见 .menu-btn 的 white-space）。 */
+  min-height: 32px;
+  flex-wrap: wrap;
   flex-shrink: 0;
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border);
@@ -147,6 +151,7 @@ body {
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
+.menu-btn { white-space: nowrap; }
 .menu-btn:hover { background: var(--bg-card-hover); }
 .menu.open > .menu-btn { background: var(--bg-card); }
 
@@ -315,6 +320,13 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   background: var(--bg-content);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+  /* ★ 2026-10-13（UI 体检 H2 的配套）：`.btn` 加了 `white-space: nowrap` 之后，
+     按钮不再被压成竖排文字，但**放不下时会整块溢出**（探针实测：
+     1024×680 最小窗口下库页工具条右溢 2 个元素）。
+     正确做法是让工具条这一层换行 —— 按钮作为整体排到第二行，
+     文字保持完整；这比「文字被拆成一个字一行」好得多。 */
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
 }
 
 .toolbar .search-box {
@@ -376,6 +388,11 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  /* ★ 2026-10-13（UI 体检 H2）：按钮文字**不许换行**。
+     以前没这条，工具条一挤按钮就把「导入到库」拆成两行、窄窗下甚至
+     一个字一行（体检报告 800×600 / 480×720 截图实测）。按钮变宽是
+     可以接受的，文字被拆开不可接受 —— 放不下应当由容器换行/收纳解决。 */
+  white-space: nowrap;
 }
 
 .btn:hover { background: var(--bg-card-hover); border-color: var(--border-light); }
@@ -1792,6 +1809,11 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
   flex: 1 1 auto; min-width: 0; min-height: 0;
   display: flex; flex-direction: column;
 }
+/* UI 体检 H1（2026-10-13）：没有打开任何配置时，右侧显示 `.empty-state` 引导
+   （由 `Editor.emptyRightHtml()` 产出）。`.empty-state` 自带 `height:100%`，
+   但父级 `.editor-main` 是 flex 列且高度由 flex 决定，百分比高度解析不到 ——
+   这里显式让它吃掉剩余高度，才能垂直居中。 */
+.editor-main > .empty-state { flex: 1 1 auto; height: auto; }
 .editor-main .toolbar { padding-left: 0; padding-right: 0; }
 /* 当前打开的那一项要能一眼看出来（否则用户不知道自己在编哪个文件） */
 .file-row.active {
@@ -2104,23 +2126,9 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
   font-size: var(--fs-micro);
   color: var(--text-dim);
 }
-/* 右栏显示的插件信息卡 */
-.side-detail { padding: var(--space-4); }
-.side-detail-title { font-size: var(--fs-body); font-weight: 600;
-  color: var(--text-primary); margin-bottom: var(--space-2); }
-.side-detail-row {
-  display: flex; gap: var(--space-2);
-  font-size: var(--fs-caption);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-1);
-}
-.side-detail-row code { font-family: var(--font-mono); color: var(--text-primary); }
-.side-detail-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
-.side-detail-hint {
-  margin-top: var(--space-3);
-  font-size: var(--fs-micro);
-  color: var(--text-muted);
-}
+/* ★ 2026-10-13（B1 定位分化）：`.side-detail*` 详情卡样式整块删除 ——
+   详情卡已移到插件管理页（那里是全量操作台），编辑页侧栏只留
+   「开关 + 打开配置」。连同 `.side-item.sel`（右栏详情的高亮）一起删。 */
 /* ===== 二轮问题 3（2026-10-11）：插件搜索框 + 译名/文件名两行对照 + 详情卡扩容 ===== */
 .side-plug-search { margin: 0 var(--space-1) var(--space-2); }
 /* 名称两行：上行译名（side-name 原样式不动），下行原文件名小字 */
@@ -2130,19 +2138,6 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
   color: var(--text-dim);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* 当前在右栏看详情的那一行 */
-.side-item.sel { border-color: var(--accent); background: var(--accent-bg); }
-/* 详情卡扩容的新元素 */
-.side-detail-src { color: var(--text-dim); font-size: var(--fs-micro); }
-.side-detail-summary {
-  margin-top: var(--space-2);
-  padding: var(--space-2);
-  font-size: var(--fs-caption);
-  color: var(--text-secondary);
-  background: var(--bg-card-hover);
-  border-radius: var(--radius-sm);
-}
-.side-detail-row .btn { margin-left: var(--space-1); }
 /* ===== 搜索命中高亮（2026-10-11：三处列表统一 <mark> 标记）=====
    默认 <mark> 是刺眼黄底，且亮/暗主题下对比度不可控 —— 这里挂主题 token：
    底色用强调色淡底、字色继承原文，保证亮暗两套都不糊。 */
@@ -2162,32 +2157,20 @@ mark {
   user-select: text;
 }
 .menu-appver:empty { display: none; }
-/* 左栏里的未归类段 */
-.side-unc { flex: 0 0 auto; max-height: 34%; overflow-y: auto; padding-bottom: var(--space-1); }
-
-/* ===== 左栏插件行的行内操作 + 通知带（2026-10-11 需求 3）===== */
-.side-plug { flex-wrap: wrap; }
-/* ★ 问题 2（2026-10-11「插件窗口过小，按钮被压缩得极小」）：
-   原来只有 20×20 —— 窄侧栏下四个按钮挤在一起，点不准（用户截图）。
-   现在放大到 26×26，并加**透明外扩热区**：按钮在视觉上仍是紧凑的，
-   但可点范围比视觉大（padding 撑开不占布局，因为用负 margin 抵消）。 */
-.side-act {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px;
-  border: none; background: none; cursor: pointer;
-  color: var(--text-muted); border-radius: var(--radius-xs);
-  padding: 0; flex-shrink: 0;
-  position: relative;
-/* 热区向四周各外扩 4px：视觉尺寸不变，但指头不必精确点中 */
-  ::before {
-    content: ""; position: absolute;
-    top: -4px; right: -4px; bottom: -4px; left: -4px;
-  }
+/* 左栏里的未归类段。
+   ★ 2026-10-13（用户实测反馈）：原来写死 `max-height: 34%` —— 内容一长就
+   变成「一条小窗 + 内滚动」，而且**没有任何拖拽件**。现在高度由
+   JS 按记忆值写到内联 style（height + maxHeight），这里只保留滚动与分隔。 */
+.side-unc {
+  flex: 0 0 auto; overflow-y: auto;
+  padding-bottom: var(--space-1);
+  border-top: 1px dashed var(--border);   /* 让上边界看得见，好找那条拖拽条 */
 }
-.side-act:hover { color: var(--accent); background: var(--accent-bg); }
-.side-act.danger:hover { color: var(--red); background: var(--red-bg); }
-.side-act .ico { width: 13px; height: 13px; vertical-align: 0; }
-/* 窄侧栏时按钮**换行到第二行**，而不是把四个挤扁 */
+/* 未归类段的拖拽条：与插件段那条同款（透明，悬停/聚焦才显形） */
+.side-vresizer-unc { margin: 0 calc(-1 * var(--space-1)); }
+
+/* ===== 左栏插件行 + 通知带（2026-10-13：行内管理按钮已撤，只留开关+打开配置）===== */
+/* 窄侧栏时行内元素换行，而不是互相压扁 */
 .side-plug { flex-wrap: wrap; row-gap: var(--space-1); }
 .plug-notices { flex-shrink: 0; }
 .plug-notices:empty { display: none; }
@@ -2261,3 +2244,353 @@ mark {
 /* 两条纯信息通知改用 details/summary —— 天然折叠，且不占展开时的空白 */
 .notice > summary { cursor: pointer; font-size: var(--fs-caption);
   color: var(--text-secondary); }
+
+/* ===================================================================
+   2026-10-13（UI 体检 M2 / M3 / M4）：库页收纳 / 卡片密度 / 引导压缩
+   =================================================================== */
+
+/* ---- M2：工具条「更多 ▾」与筛选条「标签筛选 ▾」----
+   两个都用原生 <details>：不需要新 JS，键盘与无障碍语义天然正确。
+   marker 藏掉；外观分别沿用 `.btn` 与 `.lib-filter-label`。 */
+.tb-more { position: relative; flex: 0 0 auto; }
+.tb-more > summary { list-style: none; cursor: pointer; }
+.tb-more > summary::-webkit-details-marker { display: none; }
+.tb-more > summary::marker { content: ""; }
+.tb-more[open] > summary { background: var(--bg-card-hover); border-color: var(--border-light); }
+.tb-more-list {
+  position: absolute; top: calc(100% + var(--space-1)); right: 0; z-index: 70;
+  display: none; flex-direction: column; gap: var(--space-1);
+  min-width: 168px; padding: var(--space-1);
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+}
+.tb-more[open] .tb-more-list { display: flex; }
+.tb-more-list .btn { width: 100%; justify-content: flex-start; }
+
+/* ★ 2026-10-13（用户实测反馈修正）：标签行**不再折叠**，改常显 + 横向滚动。
+   上一版折进 <details> 被实测否决：① 只剩一行灰字，看不出有哪些标签、
+   也看不出当前有没有在筛；② 点标签会重建筛选条 → 新 details 回到关闭态，
+   表现为「选完自动缩回」。折叠版样式随之删除。 */
+.lib-tag-scroll {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center;
+  overflow-x: auto; overflow-y: hidden;
+  padding-bottom: var(--space-1);   /* 给细滚动条留位，别让它压住 chip 下沿 */
+}
+.lib-tag-scroll::-webkit-scrollbar { height: 6px; }
+.lib-tag-scroll::-webkit-scrollbar-track { background: transparent; }
+.lib-tag-scroll::-webkit-scrollbar-thumb {
+  background: var(--border); border-radius: var(--radius-pill);
+}
+.lib-tag-scroll:hover::-webkit-scrollbar-thumb { background: var(--border-light); }
+
+/* 当前筛选回显（用户反馈「选完看不出在筛」） */
+.lib-active-filter {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center;
+  font-size: var(--fs-caption);
+  color: var(--accent);
+  background: var(--accent-bg);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  padding: 1px var(--space-1) 1px var(--space-2);
+  white-space: nowrap;
+}
+.laf-txt { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
+.lib-active-x {
+  border: none; background: none; cursor: pointer;
+  color: var(--accent); font-size: var(--fs-micro); line-height: 1;
+  padding: 0 var(--space-1); margin-left: var(--space-1);
+  border-radius: var(--radius-xs);
+}
+.lib-active-x:hover { color: var(--red); background: var(--red-bg); }
+
+/* ---- M3：插件卡片的两条短信息并排（宽屏两列 / 窄屏一列）----
+   用 minmax(0, 1fr) 而不是 1fr：否则长 id / 长文件名会把列撑破、把卡片顶宽。 */
+.plugin-row .info-sub {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin-top: var(--space-1);
+}
+/* 进网格后原来的 margin-top 会变成额外留白，交给 grid 的 row-gap 管 */
+.plugin-row .info-sub > * { margin-top: 0; }
+@media (min-width: 1100px) {
+  .plugin-row .info-sub { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+/* ---- M4：「作用范围」首次引导压缩 ----
+   原来占侧栏近 1/3 高。只收紧内距与行高，**文字一字不删**
+   （这个概念本身需要解释），「知道了」按钮保持可点。 */
+.scope-guide {
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-micro);
+  line-height: 1.45;
+}
+.scope-guide .btn.tiny { padding: 0 var(--space-1); margin-left: var(--space-1); }
+
+/* ===== 2026-10-13（B1 定位分化）：侧栏「打开配置」 =====
+   侧栏每行只剩「开关 + 打开配置」两件事。名字在**有关联配置**时可点
+   （`.can-open`），与右侧那个图标按钮是同一个动作（都走 openConfigByIndex）。 */
+.side-name.can-open { cursor: pointer; }
+.side-name.can-open:hover { color: var(--accent); }
+/* 点击热区：26×26（与原来的行内按钮同尺寸）—— `.btn-icon` 默认 22px
+   偏小，侧栏里手指/鼠标都不好点。这是 B1 精简后**唯一**的行内操作按钮，
+   热区不能缩水。 */
+.side-open { width: 26px; height: 26px; min-width: 26px; flex-shrink: 0; }
+
+/* ===== 2026-10-13：左栏「文件搜索 + 翻译文件名」整行横向溢出 =====
+   实测（tools/_probe_side.py）：该行内容 284px 而容器只有 266px，
+   多出的 18px 让 `.side-files` 撑出**横向滚动条**。
+   根因：`file-search` 是 `flex: 1 1 0%`，但 `min-width: auto` 让它
+   按 min-content 撑住不收缩。给行与搜索框补 `min-width: 0` 即可收缩。
+   （`.btn` 有 `white-space: nowrap`，(93px 的按钮) 不许再被拆字。） */
+.editor-side .file-search-row { min-width: 0; }
+.editor-side .file-search-row .file-search { min-width: 0; }
+.side-block.side-files { min-width: 0; }
+
+/* ===================================================================
+   2026-10-14（用户要求）：全局启动条 —— 模组选择 + 启动/关闭/刷新 +
+   运行状态芯片固定在顶部栏右侧，**所有页面常驻**、不随页面内容滚动。
+   控件本体是 index.html 里的静态骨架；这里只管外观与响应式收缩。
+   =================================================================== */
+.global-launch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;        /* 换行到第 2 行时也保持靠右 */
+  justify-content: flex-end;
+  flex-wrap: wrap;          /* 窄窗口放不下时折行（menubar 用 min-height 允许长高），
+                               而不是溢出/互相遮挡 */
+}
+.global-launch .btn {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-caption);
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.global-launch .chip { flex: 0 0 auto; }
+.global-launch-status { display: inline-flex; flex: 0 0 auto; }
+.global-mod-select {
+  flex: 1 1 150px;
+  min-width: 118px;
+  max-width: 280px;
+  height: 22px;
+  padding: 0 var(--space-1);
+  font-size: var(--fs-caption);
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.global-mod-select:hover { border-color: var(--border-light); }
+.global-mod-select:disabled { opacity: .55; cursor: not-allowed; }
+
+/* ===================================================================
+   2026-10-14（用户要求）：「启动」按钮整体放大到 **1.4 倍**
+   —— 内边距、字号、圆角、图标与文字的间距一起按同一系数放大；
+   宽度由「字号 + 内边距」自然撑开（原 81.3 → 约 114），
+   高度由「内边距 + 字号 + 行高」自然撑开（原 27 → 约 38）。
+
+   ⚠ 为什么不写死数值：用 `calc(var(--token) * 1.4)` 保证
+     ① 系数一眼可见、以后要改成 1.3 / 1.5 只改一个数字；
+     ② 不产生裸 px（CSS token 守卫会拦 padding / font-size / border-radius 的裸值）；
+     ③ 不写 line-height —— 浏览器默认 `normal` 会**随字号**等比放大，
+        高度倍率才准确（实测：显式写 1.4 只有 1.36 倍，不写是 1.41 倍）。
+   =================================================================== */
+.global-launch #btn-launch {
+  padding: calc(var(--space-1) * 1.4) calc(var(--space-2) * 1.4);
+  font-size: calc(var(--fs-caption) * 1.4);
+  border-radius: calc(var(--radius-sm) * 1.4);
+  gap: calc(var(--space-1) * 1.4);
+  /* 边框**没有**一起放大：Chrome 会把 border-width 取整（1.4px → 1px），
+     写了也不生效（实测加了之后尺寸一字未变）。所以整体倍率是
+     宽 1.389× / 高 1.378×，差的那约 1.5% 就来自这条不缩放的 1px 边框。 */
+}
+
+/* ===================================================================
+   2026-10-15（Hub 融合 P4a）：统一列表的状态标签与在线条目
+   =================================================================== */
+/* 四态：当前安装 / 可更新 / 已下载 / 未下载（色块区分，与全站 chip 同风格） */
+.lib-status {
+  display: inline-flex; align-items: center;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.lib-status.installed { color: var(--green); border-color: var(--green); background: var(--green-bg); }
+.lib-status.upd { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+.lib-status.downloaded { color: var(--text-secondary); }
+.lib-status.notdown { color: var(--text-muted); border-style: dashed; }
+
+/* 在线条目（Hub 上有、本地还没下载）：与本地行同一套骨架，左侧没有开关 */
+.lib-row.hub-only { padding-left: var(--space-3); }
+.lib-row.hub-only .name { display: flex; align-items: center; gap: var(--space-1); }
+/* 「来自 Hub」分组放在本地分组之后，用上边框分清归属 */
+#lib-hub-group { border-top: 1px dashed var(--border); margin-top: var(--space-2); }
+
+
+/* ===================================================================
+   2026-10-15（Hub 融合 P4b）：库页二级详情视图
+   —— 同页切换（列表 ↔ 详情），返回时筛选状态天然保留。
+   =================================================================== */
+.detail-wrap { display: flex; flex-direction: column; gap: var(--space-2); }
+.detail-bar {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.detail-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  display: flex; flex-direction: column; gap: var(--space-3);
+}
+.detail-head { display: flex; flex-direction: column; gap: var(--space-1); }
+.detail-title {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  font-size: var(--fs-body); font-weight: 600;
+}
+.detail-sec { display: flex; flex-direction: column; gap: var(--space-1); }
+.dt-h { font-weight: 600; color: var(--text-primary); }
+.dt-row { display: flex; gap: var(--space-2); font-size: var(--fs-caption); }
+.dt-k { flex: 0 0 92px; color: var(--text-muted); }
+.dt-v { flex: 1 1 auto; min-width: 0; color: var(--text-secondary); word-break: break-word; }
+.dt-text { font-size: var(--fs-caption); color: var(--text-secondary); line-height: 1.6; }
+.dt-hint { font-size: var(--fs-caption); color: var(--yellow); }
+.dt-vrow {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  padding: var(--space-1) 0;
+  border-bottom: 1px dashed var(--border);
+}
+.dt-vver { flex: 0 0 auto; font-weight: 600; color: var(--text-primary); }
+.dt-vsrc, .dt-vsize, .dt-vtime {
+  flex: 0 0 auto; font-size: var(--fs-micro); color: var(--text-muted);
+}
+.lib-row .name { cursor: pointer; }
+.lib-row.hub-only .info { cursor: pointer; }
+
+
+
+/* ===================================================================
+   2026-10-15（Hub 融合 P4b-2 · 第 1 轮）：插件库卡片网格 + 头像位
+   —— 只动视觉：控件位置与 class 全部保留，所以既有断言
+      （.lib-row/.lib-dim/.lib-tag/.switch/[data-lib]…）不受影响。
+   =================================================================== */
+.group-entries {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  align-items: start;
+}
+.lib-row {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  padding: var(--space-2) var(--space-3);
+  align-items: flex-start;
+}
+.lib-row:hover { border-color: var(--border-light); }
+.lib-row.off { opacity: .72; }
+.lib-row.hub-only { border-style: dashed; }
+/* 头像位：Hub 版卡片的视觉标志（取名字首字母；没有图标数据时不假装有图） */
+.lib-avatar {
+  flex: 0 0 auto;
+  width: 26px; height: 26px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  user-select: none;
+}
+.lib-row .info { min-width: 0; }
+
+/* ===================================================================
+   2026-10-15（Hub 融合 P4c）：下载进度条（可取消）
+   —— 间距/字号/圆角一律走 token（CSS token 守卫会拦裸值）
+   =================================================================== */
+.lib-progress {
+  margin: var(--space-2) var(--space-4) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+}
+.lib-progress .lp-head {
+  display: flex; align-items: center; gap: var(--space-2);
+  font-size: var(--fs-caption);
+}
+.lib-progress .lp-name { color: var(--text-primary); font-weight: 600; }
+.lib-progress .lp-phase { color: var(--accent); }
+.lib-progress .lp-num { color: var(--text-muted); margin-left: auto; }
+.lib-progress .lp-bar {
+  margin-top: var(--space-1);
+  height: 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+.lib-progress .lp-bar > i {
+  display: block; height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-xs);
+}
+
+/* ===================================================================
+   2026-10-15（P4d）：Hub 远端文案的**译文**标记
+   —— 虚线底提示「这是译文」，悬浮（title）能看回原文
+   =================================================================== */
+.hub-zh {
+  border-bottom: 1px dashed var(--border-light);
+  cursor: help;
+}
+
+/* ===================================================================
+   2026-10-15（P4c-2）：库页「可更新」筛选 chip 与「全部更新」按钮
+   =================================================================== */
+/* 选中时给个醒目色（默认 .lib-chip.on 是 accent，这里用 yellow 区分语义） */
+.lib-chip.upd.on { background: var(--yellow-bg); border-color: var(--yellow); color: var(--yellow); }
+
+/* ⚠️ 必须显式写这条：`.btn` 与 `.lib-chips` 都设了 `display: inline-flex`，
+   **作者样式会盖掉浏览器默认的 `[hidden] { display: none }`** ——
+   只给元素加 hidden 属性是隐藏不掉的（实测踩到过）。 */
+#lib-upd-chips[hidden] { display: none; }
+
+/* ===================================================================
+   2026-10-15（P4c-3）：筛选条上的「排序 / 类型 / loader」下拉
+   —— 与既有的 chip 同一行、同一套视觉语言（caption 字号 + 卡片底色 + 小圆角）。
+   =================================================================== */
+.lib-selects { align-items: center; }
+.lib-sel {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  font-size: var(--fs-caption); color: var(--text-secondary);
+  white-space: nowrap;
+}
+.lib-sel select {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-caption);
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  max-width: 132px;
+  cursor: pointer;
+}
+.lib-sel select:hover { border-color: var(--border-light); }
+.lib-sel select:focus { outline: none; border-color: var(--accent); }

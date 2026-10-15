@@ -8,8 +8,84 @@
 // 真实 DOM 的 UI E2E：在真实游戏目录上跑（只做读 + 内存内改动 + 另存到临时目录）。
 // 目的是证明「后端能用」之外，界面这一层也真的渲染出来了、CSS 真的生效了。
 const log = [];
-const push = (k, v) => log.push(k + "=" + v);
+// ★ 2026-10-14：把进度暴露到 window —— 卡死时唯一能看出「卡在哪一步」的手段。
+//   `--dump-dom` 只在最后吐一次结果，卡住时什么都看不到；活体探针
+//   （tools/_e2e_live.py）靠这两个全局做轮询定位。纯诊断，不参与断言。
+window.__e2eLog = log;
+// ★ 诊断心跳（2026-10-14）：?beat=1 时每 8 条断言往服务端发一个进度标记。
+//   服务端在**内存**里收（tools 里的驱动用 ASGI 中间件拦截 /_beat，不落盘、
+//   不碰用户 client.log）。卡死时读最后一个标记 = 脚本停在哪一条。
+//   默认不发（beat 参数不传即静默），避免日常运行被扰动。
+const BEAT = (new URLSearchParams(location.search)).get("beat") === "1";
+const push = (k, v) => {
+  log.push(k + "=" + v);
+  window.__e2eLast = k;
+  if (BEAT && (log.length % 8) === 0) {
+    try { fetch("/_beat?k=" + encodeURIComponent(k)); } catch (e) { /* 诊断用，失败不影响 */ }
+  }
+};
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ★ 2026-10-14：跑完**必须拆掉常驻连接**，否则 `--dump-dom` 永远等不到。
+//
+// 根因（本轮实测定位）：应用为翻译开了一条 `/ws/translate` 的 WebSocket
+// 且**从不关闭**。headless Chrome 的 `--virtual-time-budget` 把「未决的网络
+// 加载」计入，一条常驻 WS 会让虚拟时钟**推不到预算** → 预算永不过期 →
+// `--dump-dom` 不触发 → 进程卡到子进程超时（表现是「有时 11s 跑完、有时
+// 900s 顶爆」）。
+//
+// 证据：卡死那一轮的**服务端**记录显示 —— 脚本 ≈10s 就把请求发完了（正常量级
+// 11s），之后 80s 一条请求都没有，而「当前打开的 WebSocket 连接数 = 1」。
+// 即：**脚本早就跑完并写好了 RESULT，只是 dump 永远不来**。
+//
+// 所以收尾时把 WS 关掉（脚本里的翻译断言仍然真实走了 WS，覆盖不缩水）。
+/**
+ * 关掉应用里的全部动效（2026-10-14）。
+ *
+ * 为什么要关：无头 Chrome 的 `--dump-dom` 要等**虚拟时钟推到预算**才吐结果。
+ * 应用有 `.spinner { animation: cv-spin .8s linear infinite }`（加载态用的转圈），
+ * 只要**屏幕上还有一个转圈**，虚拟时钟就只能一帧一帧啃（16ms/帧）到预算 ——
+ * 实测把某一段从 ~16s 拖到 ~136s。E2E 只需要**终态**，不需要动画：
+ * 关掉后页面立刻 idle，dump 马上就来（既更快、也更不容易卡）。
+ *
+ * ⚠ 只影响 E2E 运行时的 iframe，产品代码一行没动。
+ */
+function __e2eKillAnim() {
+  try {
+    const fr = document.getElementById("f");
+    const ew = fr && fr.contentWindow;
+    if (!ew || !ew.document || !ew.document.head) return;
+    let st = ew.document.getElementById("__e2e_noanim");
+    if (!st) {
+      st = ew.document.createElement("style");
+      st.id = "__e2e_noanim";
+      st.textContent = "*,*::before,*::after{animation:none!important;"
+        + "transition:none!important}";
+      ew.document.head.appendChild(st);
+    }
+  } catch (e) { /* 关不掉就按原样跑，不影响断言本身 */ }
+}
+
+function __e2eTeardown() {
+  let ew = null;
+  try {
+    const fr = document.getElementById("f");
+    ew = fr && fr.contentWindow;
+    if (!ew) return;
+    // ① 关掉翻译用的常驻 WebSocket（应用从不主动关）
+    try {
+      const ws = ew.Editor && ew.Editor.ws;
+      if (ws && (ws.readyState === 0 || ws.readyState === 1)) ws.close();
+    } catch (e) { /* 拆不掉不影响结果 */ }
+    // ② 清掉 iframe 里应用的**常驻定时器**。
+    //    应用在 init() 里有 `setInterval(pollGameRunning, 8000)`（每 8s 一次 fetch），
+    //    脚本跑完后它还在跑 → 页面一直不「静下来」，`--dump-dom` 就可能永远等不到。
+    //    这里按 id 区间暴力清（只作用于 iframe 自己的定时器，外层脚本不受影响）。
+    try { for (let i = 1; i < 5000; i++) ew.clearInterval(i); } catch (e) {}
+    // ③ 停掉仍在进行的加载
+    try { ew.stop(); } catch (e) {}
+  } catch (e) { /* 拆不掉也不该影响结果 */ }
+}
 
 // 是否有连续 n 个非 ASCII 字符 —— 纯循环，零正则（正则的转义在写文件时
 // 极易被 shell / Python 吃掉，本次就踩了一次，页面直接白屏）。
@@ -40,6 +116,7 @@ document.getElementById("f").onload = () =>
 
 async function run() {
   try {
+    __e2eKillAnim();   // ★ 关动效：让页面跑完就 idle（见函数处注释）
     const f = document.getElementById("f");
     const w = f.contentWindow, d = f.contentDocument;
     const cs = el => el ? w.getComputedStyle(el) : null;
@@ -334,16 +411,101 @@ async function run() {
         !!chipUnloaded && txt(chipUnloaded).indexOf(String(st.not_installed || 0)) >= 0);
 
       // --- F3：**实测过滤真的生效**（不是只看 chip 存在）---
-      const rowsAll = d.querySelectorAll("#page-library .lib-row").length;
+      // ★ 2026-10-15（P4a）：在线条目（`.hub-only`）也在这个列表里，但**不是**
+      //   「已加载/未加载」的本地条目 —— 计数必须把它们排除，
+      //   否则「已加载过滤后行数 == stats.installed」会因为多了几张在线卡片而假红。
+      const _localRows = "#page-library .lib-row:not(.hub-only)";
+      const rowsAll = d.querySelectorAll(_localRows).length;
       if (chipLoaded) { chipLoaded.click(); await sleep(600); }
-      const rowsLoaded = d.querySelectorAll("#page-library .lib-row").length;
+      const rowsLoaded = d.querySelectorAll(_localRows).length;
       push("f3_rows_all", rowsAll);
       push("f3_rows_loaded", rowsLoaded);
       // 已加载过滤后，行数必须等于 stats.installed（不是"少一点"这种弱断言）
       push("f3_loaded_filter_exact", rowsLoaded === (st.installed || 0));
-      // 再点一次取消 → 回到全部
+
+      // ★ 2026-10-15（P4a）：统一列表 —— 在线条目与四态标签必须真的渲染出来。
+      //   ⚠️ 「已加载」筛选生效时会按设计收起在线条目，所以这里先关掉它；
+      //   但**最后必须再切回来**——下面的「再点一次取消」依赖此刻它仍是选中的，
+      //   多切一次会让那一步反而"开启"筛选，行数对不上（实测踩到）。
+      if (chipLoaded) { chipLoaded.click(); await sleep(500); }
+      const _hubCards = d.querySelectorAll("#page-library .lib-row.hub-only");
+      const _chips = d.querySelectorAll("#page-library .lib-status");
+      push("f3_hub_online_cards", _hubCards.length);
+      push("f3_hub_has_online_card", _hubCards.length > 0);
+      push("f3_hub_status_chips", _chips.length);
+      push("f3_hub_has_status", _chips.length > 0);
+      // 状态标签的具体取值记录下来（信息项，便于排查）。
+      // ⚠️ 「可更新」这一态**没有**在这里断言：它要求本地条目带 hub 来源记录，
+      //    而沙盒里的插件都是手工导入的（没有 hub 记录），造不出来。
+      //    该路径已由 tests/test_library_view.py 的纯函数用例覆盖
+      //    （`test_status_of_four_states` / `test_status_prefers_installed_and_still_flags_update`）。
+      const _chipTxt = Array.from(_chips).map(x => txt(x)).join("|");
+      push("f3_hub_status_sample", _chipTxt.slice(0, 80));
+      push("f3_hub_src_chips",
+        !!d.getElementById("lib-src-chips")
+        && d.querySelectorAll("#lib-src-chips .lib-chip").length === 2);
+      // ★ 2026-10-15（用户反馈）：网页端卡片有作者（"by RuffnecKk"），
+      //   我们却显示「未知作者」—— 根因是**列表接口的 author 是字符串**，
+      //   而合并逻辑只认对象。这里钉住「卡片上的作者真的显示出来」。
+      const _onlineCard = d.querySelector("#page-library .lib-row.hub-only");
+      const _onlineTxt = _onlineCard ? txt(_onlineCard) : "";
+      push("f3_hub_author_text",
+        _onlineTxt.slice(0, 60).replace(/\s+/g, " "));
+      // 既不能是「未知作者」，又必须**真的**是夹具里那个作者名（双向夹住）
+      push("f3_hub_author_shown",
+        !!_onlineCard && _onlineTxt.indexOf("未知作者") < 0
+        && _onlineTxt.indexOf("E2E 作者") >= 0);
+      // ★ 2026-10-15（P4b-2）：卡片布局的视觉标志 —— 每条都要有头像位。
+      //   信息项记数量（便于排查「插错位置」这类问题），硬断言只断「有」。
+      const _avs = d.querySelectorAll("#page-library .lib-row .lib-avatar");
+      push("f3b_card_avatars", _avs.length);
+      push("f3b_has_card_avatars", _avs.length > 0);
+      // ★ 2026-10-15（P4b）：二级详情页 —— 点条目进详情、返回后**筛选状态还在**。
+      try {
+        // 先把来源筛选点成「仅在线」，这样返回时能验证筛选确实被保留
+        const _srcOnline = Array.from(
+          d.querySelectorAll("#lib-src-chips .lib-chip"))
+          .find(x => txt(x).indexOf("仅在线") >= 0);
+        if (_srcOnline) { _srcOnline.click(); await sleep(500); }
+        const _firstRow = d.querySelector("#page-library [data-key]");
+        push("f3b_row_has_key", !!_firstRow);
+        if (_firstRow) {
+          _firstRow.click();
+          await sleep(900);
+        }
+        const _card = d.querySelector("#page-library .detail-card");
+        push("f3b_detail_open", !!_card);
+        push("f3b_detail_has_versions", _card
+          ? _card.querySelectorAll(".dt-vrow").length > 0 : false);
+        push("f3b_detail_version_probe",
+          _card ? _card.querySelectorAll(".dt-vrow").length : -1);
+        push("f3b_detail_has_back", !!d.querySelector(".detail-bar button"));
+        // 返回列表
+        const _back = d.querySelector(".detail-bar button");
+        if (_back) { _back.click(); await sleep(700); }
+        push("f3b_back_to_list", !d.querySelector(".detail-card")
+          && !!d.querySelector("#page-library .lib-row"));
+        // ★ 关键：返回后筛选还在（「仅在线」仍选中）
+        const _chipOn = Array.from(d.querySelectorAll("#lib-src-chips .lib-chip"))
+          .find(x => txt(x).indexOf("仅在线") >= 0);
+        push("f3b_filter_kept",
+          !!_chipOn && _chipOn.className.indexOf("on") >= 0,
+          _chipOn ? _chipOn.className : "没找到来源 chip");
+        // 收拾干净，别把筛选状态带给后面的断言
+        if (_chipOn) { _chipOn.click(); await sleep(500); }
+      } catch (e) {
+        push("f3b_EXCEPTION",
+          e && e.message ? String(e.message).slice(0, 160) : String(e));
+      }
+
+      // 还原成「已加载」仍被选中，交给下面的取消流程
+      if (chipLoaded) { chipLoaded.click(); await sleep(400); }
+      // 再点一次取消 → 回到全部。
+      // ⚠ 这两个数必须用**同一个选择器**：`rowsAll` 那边已排除在线卡片
+      //   （`.hub-only`），这里也必须排除，否则取消筛选后多出的在线卡片
+      //   会让它假红 —— 实测踩到过。
       if (chipLoaded) { chipLoaded.click(); await sleep(600); }
-      const rowsBack = d.querySelectorAll("#page-library .lib-row").length;
+      const rowsBack = d.querySelectorAll(_localRows).length;
       push("f3_cancel_restores_all", rowsBack === rowsAll);
     }
     w.switchPage("plugins");
@@ -646,6 +808,7 @@ async function run() {
     push("EXCEPTION", e && e.stack ? String(e.stack).slice(0, 300)
       : (e && e.message ? e.message : String(e)));
   }
+  __e2eTeardown();   // ★ 关掉常驻 WS，否则 --dump-dom 永远不来（见函数处注释）
   document.getElementById("out").textContent = "RESULT||" + log.join("||");
 }
 
@@ -663,7 +826,20 @@ async function runSandbox() {
   const h6bool = Q.get("h6bool") || "";
   const e1pkg = Q.get("e1pkg") || "";
   const e1pkgnocfg = Q.get("e1pkgnocfg") || "";
+  // ★ 2026-10-13：含「规则认不出的文件」的包 —— 未归类区断言的前提数据。
+  const uncpkg = Q.get("uncpkg") || "";
+  // ★ 2026-10-15（P4b-2 第 2 轮）：假 Hub 的夹具清单（slug / releaseId）由 Python
+  //   经 URL 参数传进来 —— 免得同一份契约在 Python 与 JS 各写一遍而漂移。
+  const hubfix = JSON.parse(Q.get("hubfix") || "{}");
   const norm = p => String(p || "").replace(/\//g, "\\").toLowerCase();
+  __e2eKillAnim();     // ★ 同上：沙盒段也关
+  // ★ 测试缝（2026-10-14 诊断）：?nows=1 时禁用翻译 WebSocket。
+  //   用途：验证「常驻 WS 会拖住 --virtual-time-budget，让 --dump-dom 永不触发」。
+  //   —— 实测卡死那一轮，服务端记录显示「脚本 ≈10s 就跑完了、之后 80s 无请求，
+  //      但 WebSocket 连接数仍为 1」，正是这个机制。默认不生效，只在排查时开。
+  if (Q.get("nows") === "1" && w.Editor) {
+    w.Editor.connectWS = () => Promise.reject(new Error("E2E: WS disabled"));
+  }
   try {
     // ===== H1：索引寻址（含「搜索过滤后下标必须回到原始下标」回归）=====
     await w.Plugins.load();
@@ -1633,8 +1809,17 @@ async function runSandbox() {
     push("i2_theme_btn", !!tbtn);
     if (tbtn) {
       const prev = tbtn.previousElementSibling, nxt = tbtn.nextElementSibling;
-      push("i2_theme_btn_pos", !!prev && prev.classList.contains("menu-spacer")
+      // ★ 2026-10-14（用户要求）：模组选择 + 启动/关闭/刷新 + 状态芯片上移到顶部栏，
+      //   主题按钮前面**有意**从 .menu-spacer 变成了 .global-launch（全局启动条）。
+      //   布局是故意改的 → 断言**方向改写**而不是删除：顺便把启动条的存在一起钉住，
+      //   防止以后有人把这几个控件悄悄挪回去（那正是这次要修的用户痛点）。
+      push("i2_theme_btn_pos", !!prev && prev.id === "global-launch"
         && !!nxt && nxt.id === "menu-hint");
+      const gb = d.getElementById("global-launch");
+      push("i2_global_launch_bar", !!gb && !!d.getElementById("launch-mod")
+        && !!d.getElementById("btn-launch") && !!d.getElementById("btn-close-game")
+        && !!d.getElementById("btn-refresh-launch")
+        && !!d.getElementById("launch-status"));
       push("i2_svg_count", tbtn.querySelectorAll("svg").length);
       const sun = tbtn.querySelector(".ico-sun"), moon = tbtn.querySelector(".ico-moon");
       const cur = d.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
@@ -1760,6 +1945,15 @@ async function runSandbox() {
       try { await w.API.closeTab(tb0.tab_id); } catch (e) {}
       push("i5_baseline_saved", true);
     } catch (e) { push("i5_baseline_saved", w.errText(e).slice(0, 80)); }
+    // ★ 2026-10-14：模组清单改为「点开下拉时懒刷新」（平时零请求）。
+    //   这里先模拟用户打开下拉的真实动作再读选项 —— 顺便把懒刷新这条路也测了。
+    try {
+      const _selPre = d.getElementById("launch-mod");
+      if (_selPre) {
+        _selPre.dispatchEvent(new w.MouseEvent("mousedown", {bubbles: true}));
+        await sleep(700);
+      }
+    } catch (e) { push("i5_lazy_refresh_err", w.errText(e).slice(0, 80)); }
     const sel0 = d.getElementById("launch-mod");
     push("i5_mod_select", !!sel0);
     if (sel0) {
@@ -2297,11 +2491,17 @@ async function runSandbox() {
       const _pl = d.querySelectorAll("#side-plug-list .side-item");
       push("c4b_plugin_rows", _pl.length, String(_pl.length));
       push("c4b_plugin_rows_gt0", _pl.length > 0, String(_pl.length));
-      // 插件页原有的行内操作必须**一个不少**地搬到左栏（功能不缺失）：
-      // 改名 / 关联配置 / 挪库 / 删除 + 开关。
-      const _act = d.querySelectorAll("#side-plug-list .side-plug:first-child .side-act");
-      push("c4b_plugin_actions_present",
-            _act.length >= 4, "行内操作按钮 " + _act.length + " 个");
+      // ★ 2026-10-13（B1 定位分化，用户拍板 A）：侧栏**不再有**行内操作按钮
+      //   —— 改名/关联/挪库/删除归插件管理页（全量操作台）。
+      //   断言方向已**反转**：以前断「≥4 个按钮都在左栏」，现在断「左栏一个
+      //   都没有」，并且**同时**断「这些能力仍能在管理页找到」（只断消失＝
+      //   功能被删了也能过，那是假绿）。
+      const _act = d.querySelectorAll("#side-plug-list .side-act");
+      push("c4b_side_no_inline_actions", _act.length === 0,
+            "侧栏行内按钮 " + _act.length + " 个（应=0）");
+      const _mpBtns = d.querySelectorAll("#page-plugins .plugin-row .btn-icon");
+      push("c4b_manage_page_actions", _mpBtns.length >= 3,
+            "管理页行内按钮 " + _mpBtns.length + " 个（应≥3）");
       // 数据源必须共享 Plugins.plugins（下标寻址的前提，否则四个按钮全错位）
       push("c4b_shares_plugin_source",
             w.Editor._plugRows === w.Plugins.plugins);
@@ -2317,13 +2517,20 @@ async function runSandbox() {
       // ⑤ 工具条上插件操作在（不用切页就能全启用/全关闭）
       push("c4b_toolbar_plugin_ops", !!d.querySelector(
         '#page-editor .toolbar button[onclick*="Plugins.enableAll"]'));
-      // ⑥ 点插件名 → 右栏出信息卡（真正的「同屏」，不是跳页）
+      // ⑥ 点插件名 = **打开配置**（不再是弹详情卡）；详情卡必须已经不在。
+      //   ⚠ 取**任意一个带 onclick 的**名字：列表第一个插件可能没关联配置，
+      //     拿第一个去断会假红（这条实测踩过）。
       if (_pl.length) {
-        const _nm = d.querySelector("#side-plug-list .side-name");
-        if (_nm) _nm.click();
+        const _nms = Array.prototype.slice.call(
+          d.querySelectorAll("#side-plug-list .side-name"));
+        const _nmOpen = _nms.filter(el =>
+          (el.getAttribute("onclick") || "").indexOf("openConfigByIndex") >= 0);
+        push("c4b_side_name_opens_config", _nmOpen.length > 0,
+              "带打开配置的名字 " + _nmOpen.length + "/" + _nms.length + " 个");
+        if (_nms[0]) _nms[0].click();
         await sleep(400);
-        push("c4b_click_plugin_shows_detail",
-              !!d.querySelector("#editor-main .side-detail"));
+        push("c4b_detail_card_removed",
+              !d.querySelector("#editor-main .side-detail"));
       }
     } catch (e) {
       push("c4b_EXCEPTION",
@@ -2461,42 +2668,30 @@ async function runSandbox() {
       const subRows = d.querySelectorAll("#side-plug-list .side-plug-sub");
       push("p3_side_sub_filename", subRows.length > 0,
             "文件名对照行数=" + subRows.length);
-      // (5) 详情卡：**定点点带配置的那个插件**（fixture: d2rl-floating-dmg
-      //     配 floating-dmg-range.toml）。点第一个的话它可能恰好没配置，
-      //     「打开配置」按钮不出现 → 断言空转恒绿（项目血泪线⑨）。
+      // (5) 侧栏「打开配置」：**定点点带配置的那个插件**（fixture 有 config_path）。
+      //     点第一个的话它可能恰好没配置 → 按钮不出现 → 断言空转恒绿（血泪线⑨）。
       const cfgIdx = (w.Plugins.plugins || []).findIndex(p => !!p.config_path);
       push("p3_fixture_has_cfg_plugin", cfgIdx >= 0,
             "带配置的插件下标=" + cfgIdx);
       const rowEl = d.querySelectorAll("#side-plug-list .side-plug")[cfgIdx];
-      if (rowEl) {
-        const nm = rowEl.querySelector(".side-name");
-        if (nm) nm.click();
-        await sleep(150);
-      }
-      const dcard = d.querySelector("#editor-main .side-detail");
-      push("p3_detail_card_shown", !!dcard, dcard ? "详情卡已出" : "详情卡缺失");
-      if (dcard) {
-        // 信息量：文件名/状态/大小/时间/名称来源……至少 5 行
-        const nrows = dcard.querySelectorAll(".side-detail-row").length;
-        push("p3_detail_rows_enough", nrows >= 5, "详情行数=" + nrows);
-        // ★ 死按钮回归：旧实现「打开配置」没绑 onclick。
-        //   fixture 保证了这个插件**有** config_path → 按钮必须出现，
-        //   且必须带 onclick（不是文案存在就算过）。
-        const oc = Array.from(dcard.querySelectorAll("button"))
-          .find(b => (b.textContent || "").indexOf("打开配置") >= 0);
-        push("p3_open_config_bound",
-              !!oc && !!(oc.getAttribute("onclick") || "").length,
-              oc ? ("onclick=" + oc.getAttribute("onclick"))
-                 : "按钮没出现（不该发生：fixture 有配置）");
-        const hasToggle = Array.from(dcard.querySelectorAll("button"))
-          .some(b => b.textContent === "关闭" || b.textContent === "启用");
-        const hasDel = Array.from(dcard.querySelectorAll("button"))
-          .some(b => (b.textContent || "").indexOf("删除") >= 0);
-        const hasLib = Array.from(dcard.querySelectorAll("button"))
-          .some(b => (b.textContent || "").indexOf("挪到插件库") >= 0);
-        push("p3_detail_actions_full", hasToggle && hasDel && hasLib,
-              "开关=" + hasToggle + " 删除=" + hasDel + " 挪库=" + hasLib);
-      }
+      const openBtn = rowEl ? rowEl.querySelector(".side-open") : null;
+      push("p3_side_open_config_present", !!openBtn, openBtn ? "有" : "缺");
+      // ★ 死按钮回归（继续生效）：必须**绑了 onclick**，不是文案存在就算过。
+      push("p3_side_open_config_bound",
+            !!openBtn && !!(openBtn.getAttribute("onclick") || "").length,
+            openBtn ? ("onclick=" + openBtn.getAttribute("onclick"))
+                    : "按钮没出现（不该发生：fixture 有配置）");
+      // 详情卡必须**不存在**（B1：已整体移到插件管理页）
+      push("p3_detail_card_removed", !d.querySelector("#editor-main .side-detail"));
+      // 能力一个不少：管理页那张卡上，改名/挪库/删除三个按钮都在
+      const mpTitles = Array.prototype.map.call(
+        d.querySelectorAll("#page-plugins .plugin-row .btn-icon"),
+        b => b.getAttribute("title") || "");
+      push("p3_manage_page_actions_full",
+            mpTitles.some(t => t.indexOf("重命名") >= 0) &&
+            mpTitles.some(t => t.indexOf("挪到插件库") >= 0) &&
+            mpTitles.some(t => t.indexOf("从使用目录删除") >= 0),
+            "管理页按钮=" + mpTitles.length + " 个");
     } catch (e) {
       push("p3_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
@@ -2581,16 +2776,19 @@ async function runSandbox() {
       push("p4_EXCEPTION", e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
-    // ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----
-    try {
+      // ---- 问题 2（2026-10-11）：tooltip 避让 + 按钮可点 ----
+      //   ★ 2026-10-13（B1）：目标从 `.side-act`（行内四按钮，已撤）换成
+      //     `.side-open`（侧栏唯一的行内按钮）。**断的东西没变**：自建 tooltip
+      //     的 `data-tip` 挂了 + 点击热区够大。
+      try {
       push("p2_tip_module_loaded", typeof w.TIP === "object" && !!w.TIP);
-      const btn = d.querySelector("#side-plug-list .side-act");
-      push("p2_side_act_has_dattip", !!(btn && btn.getAttribute("data-tip")),
+      const btn = d.querySelector("#side-plug-list .side-open");
+      push("p2_side_open_has_dattip", !!(btn && btn.getAttribute("data-tip")),
             btn ? (btn.getAttribute("data-tip") || "").slice(0, 30) : "(无按钮)");
-      // 按钮热区：视觉尺寸 26px，::before 热区再外扩 4px
+      // 按钮热区：26×26（够手指点）
       if (btn) {
         const r = btn.getBoundingClientRect();
-        push("p2_side_act_clickable", r.width >= 24 && r.height >= 24,
+        push("p2_side_open_clickable", r.width >= 24 && r.height >= 24,
               Math.round(r.width) + "x" + Math.round(r.height));
       }
       if (w.TIP) {
@@ -2770,6 +2968,626 @@ async function runSandbox() {
     push("h7_bg_after_reload", w3.getComputedStyle(d3.body).backgroundColor);
     push("h7_theme_persisted", d3.documentElement.getAttribute("data-theme") === "light");
 
+    // ---- 2026-10-13 UI 体检三件套：H1 空态 / H2 按钮不换行 / H3 seed 转义 ----
+    //   ⚠ 位置刻意放在**整个脚本的最后**（H7 之后、done 之前）：这一组要切页、
+    //     还会改 `App.currentTab`，放在中段会让后面的断言在错误的页面上等元素
+    //     （实测：沙盒段直接卡到超时）。
+    //   ⚠⚠ **必须重新取 iframe 引用**：上面 H7 那段会重载 `#f` 里的应用，
+    //     外层 `run()` 早先捕获的 `w` / `d` 已经指向**已分离的旧 document** ——
+    //     在它上面量尺寸全是 0、`getComputedStyle().whiteSpace` 返回空串，
+    //     断言会以「看起来有理有据」的方式全线误判（本次实测踩到）。
+    const _f2 = document.getElementById("f");
+    // ★ H7 刚重载过 iframe → 开头注入的那份「关动效」样式随文档一起没了，
+    //   转圈动画会复活（只要屏幕上还有一个转圈，虚拟时钟就一帧一帧啃到预算，
+    //   实测把这一段从 ~11s 拖到 ~130s）。这里补一次。
+    __e2eKillAnim();
+    const w2 = _f2.contentWindow, d2 = _f2.contentDocument;
+    for (let _i = 0; _i < 40; _i++) {
+      if (w2 && w2.App && w2.Editor && d2.getElementById("editor-main")) break;
+      await sleep(250);
+    }
+    try {
+      // ---- H1：没有打开任何配置时，右侧必须有空状态引导（以前是整块空白）----
+      if (w2.switchPage) { w2.switchPage("editor"); await sleep(900); }
+      w2.App.currentTab = null;
+      await w2.Editor.render({ tab_id: null, data: null });
+      await sleep(1400);
+      const _es = d2.querySelector("#editor-main .empty-state");
+      const _esTxt = _es ? (_es.textContent || "") : "";
+      push("ui13_h1_empty_state",
+        !!_es && _esTxt.indexOf("还没有打开配置文件") >= 0);
+      push("ui13_h1_has_button",
+        !!_es && !!_es.querySelector("button") &&
+        _esTxt.indexOf("打开配置文件") >= 0);
+      // 诊断：区分「压根没渲染」与「渲染了但文案不对」——两者修法不同
+      push("ui13_h1_probe",
+        _es ? _esTxt.replace(/\s+/g, " ").slice(0, 60) : "NONE");
+      const _mEl = d2.getElementById("editor-main");
+      push("ui13_h1_main_len",
+        _mEl ? (_mEl.textContent || "").trim().length : -1);
+    } catch (e) {
+      push("ui13_h1_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    try {
+      // ---- H2：按钮文字不许换行（computed style 是硬证据）----
+      const _btns = Array.prototype.slice.call(d2.querySelectorAll(".btn"))
+        .filter((b) => (b.textContent || "").trim().length > 1);
+      push("ui13_h2_btn_count", _btns.length);
+      const _bad = [];
+      let _minW = 9999;
+      _btns.forEach((b) => {
+        const s = w2.getComputedStyle(b).whiteSpace;
+        if (s !== "nowrap") _bad.push((b.className || "") + "|" +
+          (b.textContent || "").trim().slice(0, 10) + "|" + s);
+        const r = b.getBoundingClientRect();
+        if (r.width > 0 && r.width < _minW) _minW = Math.round(r.width);
+      });
+      push("ui13_h2_bad_sample", _bad.slice(0, 3).join(" ;; ") || "none");
+      // 信息项：最窄的可见按钮宽度（换行时会被压到接近单字宽）
+      push("ui13_h2_min_btn_w", _minW);
+      // 判据：没有例外 + 真的量到了宽度（否则「都没宽度」会被误判成通过）
+      push("ui13_h2_btn_nowrap", _bad.length === 0 && _minW !== 9999);
+    } catch (e) {
+      push("ui13_h2_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    try {
+      // ---- H3：预设标签不能出现被二次转义的字面量 `&lt;` ----
+      if (w2.switchPage) { w2.switchPage("launch"); await sleep(1800); }
+      const _codes = Array.prototype.slice.call(
+        d2.querySelectorAll("#launch-presets code"));
+      let _bad = 0, _hasSeed = false;
+      _codes.forEach((c) => {
+        const t = c.textContent || "";
+        if (t.indexOf("&lt;") >= 0 || t.indexOf("&gt;") >= 0) _bad++;
+        if (t.indexOf("<值>") >= 0) _hasSeed = true;
+      });
+      push("ui13_h3_preset_codes", _codes.length);
+      // 拿到预设 + 没有坏字面量 + 确实渲染出了「<值>」提示，三者同时成立。
+      push("ui13_h3_ok", _codes.length > 0 && _bad === 0 && _hasSeed);
+      // 收尾：关掉 launch 页留下的隐藏 toml 会话
+      try { w2.Launch.close(); } catch (e2) { /* 忽略 */ }
+    } catch (e) {
+      push("ui13_h3_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 2026-10-13（用户实测反馈）：标签筛选常显 + 未归类区可调 ----
+    //   ⚠ 可用 ?no13b=1 跳过本组：套件很长时便于二分定位是哪一组拖慢/卡住。
+    //   ⚠ 同样放在脚本最末尾：这一组要切页。
+    if (Q.get("no13b") !== "1") try {
+      w2.switchPage("library");
+      await sleep(1800);
+      const _tchips = d2.querySelectorAll("#lib-tag-chips .lib-chip.tag");
+      // ① 标签 chip 必须**看得见**（上一版折进 details，只剩一行灰字）
+      push("ui13b_tag_chips_visible",
+        _tchips.length > 0 && _tchips[0].getBoundingClientRect().height > 0,
+        "标签数=" + _tchips.length + " 首个高度=" +
+        (_tchips.length ? Math.round(_tchips[0].getBoundingClientRect().height) : 0));
+      if (_tchips.length) {
+        _tchips[0].click();
+        await sleep(500);
+        const _row = d2.getElementById("lib-tag-scroll");
+        const _echo = d2.getElementById("lib-active-filter");
+        // ② 选完**不收起**：标签行仍在（高度 > 0）
+        push("ui13b_tag_row_not_collapsed",
+          !!_row && _row.getBoundingClientRect().height > 0,
+          _row ? ("行高=" + Math.round(_row.getBoundingClientRect().height)) : "标签行没了");
+        // ③ 选中态 + 回显都在（「过于不明显」的正解）
+        push("ui13b_tag_selected_on", _tchips[0].className.indexOf("on") >= 0,
+          "class=" + _tchips[0].className);
+        push("ui13b_filter_echo_shown",
+          !!_echo && (_echo.textContent || "").indexOf("筛选中") >= 0,
+          _echo ? (_echo.textContent || "").trim().slice(0, 30) : "无回显");
+        // ④ 再点一次取消 → 回显消失（不能残留一个假的筛选状态）
+        _tchips[0].click();
+        await sleep(500);
+        push("ui13b_echo_cleared", !d2.getElementById("lib-active-filter"));
+      }
+    } catch (e) {
+      push("ui13b_tag_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    if (Q.get("no13b") !== "1") try {
+      // ---- 未归类区：默认高度 + 可键盘微调 + 记忆 ----
+      //   没有未归类条目时，整段与拖拽条都应**隐藏**（这也是要断的行为）。
+      w2.switchPage("editor");
+      await sleep(1200);
+      // ★ 先把**插件段高度记忆**清掉再测。
+      //   未归类段的上限 = 侧栏高 − 插件段高 − 140；前面的断言把插件段拖到过很大
+      //   （记忆值留在 localStorage），上限会被压到最小值 72，那时按 ↑ 降无可降，
+      //   断言会假红。这里只清记忆键 + 直接设一下样式，**不调 resetLayout()**
+      //   （那会整页重渲染，沙盒段本来就贴着超时跑，实测直接顶爆）。
+      try {
+        w2.localStorage.removeItem("d2rl.editorPlugHeight");
+        w2.localStorage.removeItem("d2rl.editorUncHeight");
+        const _pb = d2.querySelector("#page-editor .side-plugins");
+        if (_pb) _pb.style.maxHeight = "220px";
+        if (w2.Editor && w2.Editor.renderSideUnclassified) {
+          w2.Editor.renderSideUnclassified();   // 只重画未归类段（轻量）
+        }
+        await sleep(400);
+      } catch (e0) { /* 清不掉就让下面的断言如实报 */ }
+      // ★ 前提数据：未归类区要有真东西才测得了「高度/拖拽」。
+      //   fixture（含 .cpp/.rc 这类规则认不出的文件）已由 Python 沙盒造好，
+      //   这里**按需**导入一次 —— 只在确实没有未归类段时才导，
+      //   免得干扰前面的库相关断言（本组在脚本末尾，但少动一次更稳）。
+      if (!d2.querySelector("#editor-side .side-unc") && uncpkg) {
+        try {
+          await w2.API.libImport([uncpkg], "");
+          await sleep(1200);
+          if (w2.Editor && w2.Editor.loadSideUnclassified) {
+            await w2.Editor.loadSideUnclassified();
+          }
+          await sleep(800);
+        } catch (e2) { /* 导入失败就让下面的断言如实报出来 */ }
+      }
+      const _rz = d2.getElementById("side-unc-resizer");
+      const _blk = d2.querySelector("#editor-side .side-unc");
+      push("ui13b_unc_or_hidden",
+        (!!_blk && !!_rz && !_rz.hidden) || (!_blk && !!_rz && _rz.hidden),
+        _blk ? ("有未归类段，拖拽条 hidden=" + (_rz ? _rz.hidden : "无"))
+             : "无未归类条目（拖拽条应隐藏）");
+      if (_blk && _rz) {
+        // ★ 起点**明确固定**，不依赖沙箱里别的断言留下的状态 ——
+        //   之前这条断言实测会红：`blk.style.height` 可能为空（未渲染过高度），
+        //   或插件段被前面的断言拖大后把未归类段上限压到 MIN，↑ 就降无可降。
+        //   这里先把起点设成默认 180 再按 ↑，判据只依赖这一步的结果。
+        _blk.style.height = "180px";
+        _blk.style.maxHeight = "180px";
+        if (w2.Editor.saveUncHeight) w2.Editor.saveUncHeight(180);
+        const _h0 = 180;
+        push("ui13b_unc_dbg", JSON.stringify({
+          sideH: (d2.getElementById("editor-side") || {}).clientHeight || -1,
+          plugH: w2.Editor.readPlugHeight ? w2.Editor.readPlugHeight() : -1,
+          cap: w2.Editor.uncHeightCap ? Math.round(w2.Editor.uncHeightCap()) : -1,
+        }));
+        // 键盘微调（拖拽对无头测试不好模拟，但走的是同一套 clamp+save）
+        _rz.dispatchEvent(new w2.KeyboardEvent("keydown",
+          {key: "ArrowUp", bubbles: true}));
+        await sleep(200);
+        const _h1 = parseFloat(_blk.style.height) || 0;
+        push("ui13b_unc_kbd_resize", _h1 > 0 && _h1 < _h0, _h0 + " → " + _h1);
+        push("ui13b_unc_height_saved",
+          (w2.localStorage.getItem("d2rl.editorUncHeight") || "") === String(Math.round(_h1)),
+          "记忆值=" + w2.localStorage.getItem("d2rl.editorUncHeight"));
+        push("ui13b_unc_has_title", !!_rz.getAttribute("title"));
+      }
+    } catch (e) {
+      push("ui13b_unc_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3c（2026-10-15，Hub 融合 P4b-2 第 2 轮）：Hub 三态**在界面上**可测
+    //
+    // 为什么必须走真实安装路径：光在索引里塞一条带 hub 记录的条目是**假的** ——
+    // 真实用户拿到带 hub 记录的条目只有一条路，就是从 Hub 安装。这里就用
+    // `/api/hub/install` 装两个假 Hub 的包（sha256 校验是真的），再看列表上的
+    // 状态标签：装**旧版** → 远端有新版（哈希不同）→ **可更新**；
+    // 装那份与远端同哈希的 → **已下载**。
+    //（「未下载」由在线卡片覆盖，「当前安装」由用户勾选覆盖。）
+    //
+    // ⚠⚠ **必须重新取 iframe 引用**：前面的 H7 段重载过 `#f`，脚本开头捕获的
+    //   `w` / `d` 已经指向**已分离的旧 document** —— 在它上面渲染、在另一份文档上
+    //   断言，会「看起来有理有据」地全线误判（实测：装好的条目仍显示「未下载」，
+    //   而旧文档里复活的转圈动画还把沙盒段从 ~11s 拖到 ~130s）。
+    // ================================================================
+    try {
+      const _f3 = document.getElementById("f");
+      const w3 = _f3.contentWindow, d3 = _f3.contentDocument;
+      if (hubfix && hubfix.demo_slug) {
+        // ⚠ 一定**看返回值**：端点返回 200 但 ok=false 时不会抛异常，
+        //   忽略返回值就是「静默什么都没装」，然后在界面上看到一片「未下载」，
+        //   还以为是渲染问题。
+        const _r1 = await w3.API.hubInstall(hubfix.demo_slug, "new", false,
+                                            hubfix.demo_old_release);
+        push("f3c_install_demo_ok", !!(_r1 && _r1.ok));
+        push("f3c_install_demo_dbg",
+          JSON.stringify({failed: (_r1 && _r1.failed) || [],
+                          notes: (_r1 && _r1.notes) || []}).slice(0, 160));
+        await sleep(400);
+        const _r2 = await w3.API.hubInstall(hubfix.same_slug, "new", false,
+                                            hubfix.same_release);
+        push("f3c_install_same_ok", !!(_r2 && _r2.ok));
+        push("f3c_install_same_dbg",
+          JSON.stringify({failed: (_r2 && _r2.failed) || [],
+                          notes: (_r2 && _r2.notes) || []}).slice(0, 160));
+        await sleep(400);
+      }
+      w3.switchPage("library");
+      await sleep(700);
+      // 清掉可能残留的筛选（保证要断的那两条都在列表里）
+      w3.Library.filterSource = "";
+      w3.Library.filterTag = "";
+      w3.Library.filterState = "";
+      w3.Library.filterLoaded = "";
+      await w3.Library.load();
+      // ★ 显式 await 在线部分：`load()` 里的 `_loadHub()` 是「发后不管」
+      //   （故意如此：外网慢不该拖住本地库），不等它就可能还拿着上一轮的旧响应。
+      if (w3.Library._loadHub) await w3.Library._loadHub();
+      if (w3.Library.render) w3.Library.render();
+      await sleep(400);
+      const _uRow = d3.querySelector(
+        '#page-library .lib-row[data-key="hub:' + hubfix.demo_slug + '"]');
+      const _dRow = d3.querySelector(
+        '#page-library .lib-row[data-key="hub:' + hubfix.same_slug + '"]');
+      const _uChip = _uRow ? _uRow.querySelector(".lib-status") : null;
+      const _dChip = _dRow ? _dRow.querySelector(".lib-status") : null;
+      push("f3c_upd_row", !!_uRow);
+      push("f3c_update_chip_text", _uChip ? txt(_uChip) : "NONE");
+      push("f3c_has_update_state",
+        !!_uChip && (" " + _uChip.className + " ").indexOf(" upd ") >= 0);
+      push("f3c_dn_row", !!_dRow);
+      push("f3c_downloaded_chip_text", _dChip ? txt(_dChip) : "NONE");
+      push("f3c_has_downloaded_state",
+        !!_dChip && (" " + _dChip.className + " ").indexOf(" downloaded ") >= 0);
+    } catch (e) {
+      push("f3c_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3d（2026-10-15，Hub 融合 P4c）：下载**进度与取消**
+    //
+    // 用假 Hub 的「慢速包」（`rel-slow` 每块之间 sleep）撑出一个观察窗口：
+    // 进度条要出现、要点得到「取消」、取消后**一个包都不入库**、进度条自己收掉。
+    //
+    // ⚠ 无头 Chrome 的虚拟时钟在**有未决 fetch 时推进很慢**，所以「下载中 xx%」
+    //   中间帧**不做硬断言**（只记录取值）—— 帧序列由
+    //   `tests/test_hub_client.py` / `tests/test_hub_p4c.py` 覆盖。
+    //   这里硬断的是「一定成立」的那几件：进度条出现、取消生效、库里干净。
+    //
+    // ⚠ 同样**重新取 iframe 引用**（前面的段重载过 `#f`）。
+    // ================================================================
+    try {
+      const _f4 = document.getElementById("f");
+      const w4 = _f4.contentWindow, d4 = _f4.contentDocument;
+      const _p = w4.Library.hubInstallWithProgress(
+        hubfix.slow_slug, "new", false, hubfix.slow_release, "E2E Slow 插件");
+      // ⚠️⚠️ **从这里到 `_cancelBtn.click()` 之间不许有任何 `await`**。
+      //   无头 Chrome 的 `--virtual-time-budget` 在**有未决 fetch 时把虚拟时钟冻住**，
+      //   任何 `await sleep(...)` 都要等下载**彻底结束**才返回 —— 那等于「装完了
+      //   再点取消」，必然测不到取消（实测踩到：四条 cancel 断言全红，而且进度帧
+      //   永远停在「准备中」，因为轮询的 setInterval 同样没机会跑）。
+      //   DOM 是**同步**写好的（`hubInstallWithProgress` 在发请求前就 render 了），
+      //   所以同步读 DOM、同步点按钮完全来得及。
+      const _pb = d4.querySelector("#lib-hub-progress .lib-progress");
+      push("f3d_progress_shown", !!_pb);
+      push("f3d_progress_has_name",
+        !!_pb && txt(_pb.querySelector(".lp-name")).length > 0);
+      const _cancelBtn = _pb ? _pb.querySelector(".lp-head button") : null;
+      push("f3d_progress_has_cancel",
+        !!_cancelBtn && txt(_cancelBtn).indexOf("取消") >= 0);
+      // 起始帧（信息项）：中间那几帧「下载中 x%」在无头环境下**观察不到**
+      //（虚拟时钟冻着，轮询跑不动）—— 帧序列由 tests/test_hub_p4c.py 覆盖。
+      push("f3d_progress_phase_at_start",
+        _pb ? txt(_pb.querySelector(".lp-phase")) : "NONE");
+      push("f3d_progress_bar_has_track",
+        !!(_pb && _pb.querySelector(".lp-bar > i")));
+      // ★ 取消：点**界面上那个按钮**（真交互，不直调内部函数）—— 必须紧跟启动
+      // 点取消；点击路径若抛异常就如实记下来（否则会静默什么都不发生）
+      let _clickErr = "";
+      try {
+        if (_cancelBtn) _cancelBtn.click();
+      } catch (e) {
+        _clickErr = String((e && e.message) || e);
+      }
+      push("f3d_cancel_click_err", _clickErr || "none");
+      const _r = (await _p) || {};
+      push("f3d_cancel_flag", _r.cancelled === true);
+      push("f3d_cancel_not_ok", _r.ok === false);
+      push("f3d_cancel_added_none", !((_r.added || []).length));
+      push("f3d_cancel_notes", JSON.stringify(_r.notes || []).slice(0, 120));
+      await sleep(1800);          // 等进度条自己收掉（实现里留 1.2s）
+      const _box = d4.getElementById("lib-hub-progress");
+      push("f3d_progress_cleared", !!_box && _box.innerHTML.length === 0);
+      await w4.Library.load();
+      const _left = (w4.Library.entries || []).filter(
+        e => String((e.hub || {}).slug || "") === hubfix.slow_slug).length;
+      push("f3d_cancel_no_entry", _left === 0);
+    } catch (e) {
+      push("f3d_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3e（2026-10-15，P4d，用户要求）：Hub 远端文案的**中文显示**
+    //
+    // 假 Hub 的文案在翻译桩白名单里（P4d 加的），所以译文是**确定**的（"中:"+原文）。
+    // 两条要点：
+    //   ① 打开开关 → 远端名称显示译文（证明翻译**真的接上了**）；
+    //   ② 作者名**没被翻** —— 作者名也故意在白名单里，一旦被送去翻就会显示
+    //      「中:E2E 作者」，这条立刻红（正向对照，比只断「不含某串」有力）。
+    // ⚠️ 重新取 iframe 引用（前面的段重载过 `#f`）。
+    // ================================================================
+    try {
+      const _f5 = document.getElementById("f");
+      const w5 = _f5.contentWindow, d5 = _f5.contentDocument;
+      w5.switchPage("library");
+      await sleep(600);
+      await w5.Library.load();
+      await sleep(600);
+      const _chip = d5.getElementById("lib-hubzh-chip");
+      push("f3e_zh_chip_exists", !!_chip);
+      if (_chip) {
+        _chip.click();                       // 真交互：点界面上的开关
+        // 等译文上屏（点完会发一次翻译请求；轮询等它落地）
+        for (let i = 0; i < 40; i++) {
+          await sleep(100);
+          if (d5.querySelector("#page-library .lib-row.hub-only .name .hub-zh")) break;
+        }
+        const _card = d5.querySelector("#page-library .lib-row.hub-only");
+        const _zhName = _card ? _card.querySelector(".name .hub-zh") : null;
+        const _zhTxt = _zhName ? txt(_zhName) : "";
+        push("f3e_zh_name_text", _zhTxt.slice(0, 40));
+        push("f3e_zh_name_shown", _zhTxt.indexOf("中:") === 0);
+        // ★ 作者不翻：卡片第二行（.lib-meta）里作者必须是**原文**
+        // ⚠️ 必须指名道姓取**作者那一行**：卡片里有三个 .lib-meta
+        //    （「在线」徽标 / 作者+摘要 / 来源），按顺序取会拿到错的（实测连踩两次）。
+        //    所以给作者行加了稳定类名 .hub-author。
+        const _meta0 = _card ? _card.querySelector(".lib-meta.hub-author") : null;
+        const _authorTxt = _meta0 ? txt(_meta0) : "";
+        push("f3e_zh_author_text", _authorTxt.slice(0, 40));
+        push("f3e_zh_author_raw",
+          _authorTxt.indexOf("E2E 作者") === 0
+          && _authorTxt.indexOf("中:E2E 作者") < 0);
+        // 关掉 → 恢复原文
+        _chip.click();
+        await sleep(500);
+        const _back = d5.querySelector("#page-library .lib-row.hub-only .name");
+        const _backTxt = _back ? txt(_back) : "";
+        push("f3e_zh_off_text", _backTxt.slice(0, 40));
+        push("f3e_zh_off_restores",
+          !!_back && _backTxt.indexOf("中:") < 0 && _backTxt.length > 0
+          && !_back.querySelector(".hub-zh"));
+      } else {
+        push("f3e_zh_name_shown", false);
+        push("f3e_zh_author_raw", false);
+        push("f3e_zh_off_restores", false);
+      }
+    } catch (e) {
+      push("f3e_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3f（2026-10-15，P4c-2）：「全部更新」的前置 —— 让**两个**条目都可更新
+    //
+    // 只装 `e2e-demo` 旧版时「可更新」只有 1 个，批量动作等于单条，测不出
+    // 「依次处理多个」。这里再走**真实安装路径**装上 `e2e-upd2` 的旧版，
+    // 于是 demo 与 upd2 各自「本地旧版 / 远端新版」→ 可更新 = 2。
+    // ⚠️ 重新取 iframe 引用（前面的段重载过 `#f`）。
+    // ================================================================
+    try {
+      const _f7 = document.getElementById("f");
+      const w7 = _f7.contentWindow, d7 = _f7.contentDocument;
+      const _r7 = await w7.API.hubInstall(hubfix.upd2_slug, "new", false,
+                                          hubfix.upd2_old_release);
+      push("f3f_upd2_installed", !!(_r7 && _r7.ok));
+      push("f3f_upd2_dbg",
+        JSON.stringify({failed: (_r7 && _r7.failed) || []}).slice(0, 140));
+      w7.switchPage("library");
+      await sleep(500);
+      await w7.Library.load();
+      // 显式 await 在线部分（`load()` 里的 `_loadHub()` 是发后不管）
+      if (w7.Library._loadHub) await w7.Library._loadHub();
+      await sleep(300);
+      const _wrap7 = d7.getElementById("lib-upd-chips");
+      const _btn7 = d7.getElementById("lib-btn-update-all");
+      const _chip7 = d7.getElementById("lib-upd-chip");
+      push("f3f_upd_controls_present", !!_wrap7 && !!_btn7 && !!_chip7);
+      push("f3f_upd_btn_visible", !!_wrap7 && !_wrap7.hidden && !!_btn7);
+      push("f3f_upd_btn_text", _btn7 ? txt(_btn7).slice(0, 20) : "NONE");
+      push("f3f_upd_chip_text", _chip7 ? txt(_chip7).slice(0, 20) : "NONE");
+      push("f3f_upd_count_two", w7.Library.updatableItems().length === 2);
+      // ★ P4c-2：从 Hub 装进来的条目要**记下作者** —— 否则界面按作者分组时
+      //   全归「未知作者」，而 Hub 明明给了作者（用户反馈过的同类症状）。
+      const _auth7 = (w7.Library.entries || []).filter(
+        e => String((e.hub || {}).slug || "") === hubfix.upd2_slug)
+        .map(e => String(e.author || "")).join(",");
+      push("f3f_upd2_author", _auth7.slice(0, 40));
+      push("f3f_upd2_author_kept", _auth7.indexOf("E2E 作者") >= 0);
+    } catch (e) {
+      push("f3f_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3g（2026-10-15，P4c-2）：「启动时检查更新」的**闸门**
+    //
+    // 这条闸门原来内联在 init 里（`if (settings.hub_check_on_start) …`），
+    // E2E 跑不到那条分支 = 零覆盖。现在抽成 `HubCheck.maybeOnStart()`，这里两件事：
+    //   ① 用**替身计数**验闸门本身：关着不检查、开着才检查（绝不真联网）；
+    //   ② 真跑一次检查（假 Hub）→ 有可更新就必须提示（**只提示、不自动装**）。
+    // ⚠️ 重新取 iframe 引用。
+    // ================================================================
+    try {
+      const _f8 = document.getElementById("f");
+      const w8 = _f8.contentWindow, d8 = _f8.contentDocument;
+      push("f3g_hubcheck_exposed", !!w8.HubCheck && !!w8.HubCheck.maybeOnStart);
+      // ① 闸门（替身计数）
+      const _realOnStart = w8.HubCheck.onStart;
+      let _calls = 0;
+      w8.HubCheck.onStart = function () { _calls++; };
+      const _retOff = w8.HubCheck.maybeOnStart({ hub_check_on_start: false });
+      const _offN = _calls;
+      const _retOn = w8.HubCheck.maybeOnStart({ hub_check_on_start: true });
+      const _onN = _calls;
+      w8.HubCheck.onStart = _realOnStart;
+      push("f3g_gate_off_no_check", _offN === 0 && _retOff === false);
+      push("f3g_gate_on_checks", _onN === 1 && _retOn === true);
+      // 空设置也不能炸（老 settings.json 没有这个键）
+      push("f3g_gate_null_safe", w8.HubCheck.maybeOnStart(null) === false);
+      push("f3g_gate_empty_safe",
+        w8.HubCheck.maybeOnStart({ hub_check_on_start: false }) === false);
+
+      // ② 真检查（假 Hub，不联网）：此刻 demo / upd2 都装了旧版 → 提示「可更新」
+      const _tb8 = d8.getElementById("toast-box");
+      if (_tb8) _tb8.innerHTML = "";
+      await w8.HubCheck.onStart();
+      await sleep(250);
+      const _toasts8 = Array.from(d8.querySelectorAll("#toast-box .toast")).map(txt);
+      push("f3g_toast_text", _toasts8.join("|").slice(0, 60));
+      push("f3g_toast_has_update",
+        _toasts8.length > 0 && _toasts8.join("|").indexOf("可更新") >= 0);
+    } catch (e) {
+      push("f3g_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3h（2026-10-15，P4c-2）：「全部更新」批量动作
+    //
+    // 真交互：点界面上的按钮 → 应用内确认框 → 点「确定」→ 等整批跑完。
+    // 断言分两层：
+    //   · 前端：跑完后「可更新」清零、控件自己收起来；
+    //   · **服务端独立复核**：`/api/hub/check-updates` 也要归零
+    //     （不只看界面 —— 界面可能只是没刷新，服务端数字才是硬的）。
+    // ⚠️ 确认框与「开始下载」之间**不要夹 await**（P4c 的虚拟时钟教训）；
+    //   启动之后直接 `await` 整批的 promise，不用 sleep 轮询。
+    // ================================================================
+    try {
+      const _f9 = document.getElementById("f");
+      const w9 = _f9.contentWindow, d9 = _f9.contentDocument;
+      w9.switchPage("library");
+      await sleep(500);
+      await w9.Library.load();
+      if (w9.Library._loadHub) await w9.Library._loadHub();
+      await sleep(300);
+      const _wrapA = d9.getElementById("lib-upd-chips");
+      push("f3h_btn_before", !!_wrapA && !_wrapA.hidden
+        && !!d9.getElementById("lib-btn-update-all"));
+      const _tb9 = d9.getElementById("toast-box");
+      if (_tb9) _tb9.innerHTML = "";
+      const _upsN = w9.Library.updatableItems().length;
+      push("f3h_upd_before_n", String(_upsN));
+
+      const _pAll = w9.Library.updateAllFromHub();   // 不 await：先让确认框出来
+      // 确认框是**同步**写进 DOM 的（confirmDialog 的 executor 里就 showModal）
+      let _okBtn = d9.querySelector("#modal-box .modal-footer .btn.primary");
+      if (!_okBtn) { await sleep(200); _okBtn = d9.querySelector(
+        "#modal-box .modal-footer .btn.primary"); }
+      push("f3h_confirm_shown", !!_okBtn);
+      if (_okBtn) _okBtn.click();
+      await _pAll.catch(() => {});
+      // 整批结束后重拉在线部分，再看前端状态
+      if (w9.Library._loadHub) await w9.Library._loadHub();
+      await sleep(200);
+      const _toasts9 = Array.from(d9.querySelectorAll("#toast-box .toast")).map(txt);
+      push("f3h_toast_text", _toasts9.join("|").slice(0, 80));
+      push("f3h_toast_ok", _toasts9.join("|").indexOf("全部更新完成") >= 0
+        && _toasts9.join("|").indexOf("成功 " + _upsN) >= 0);
+      push("f3h_batch_ran", w9.Library.updatableItems().length === 0 && _upsN === 2);
+      push("f3h_all_cleared", w9.Library.updatableItems().length === 0);
+      const _wrapB = d9.getElementById("lib-upd-chips");
+      push("f3h_controls_hidden", !!_wrapB && _wrapB.hidden);
+      // ★ 服务端独立复核（不依赖前端有没有刷新）
+      const _ck9 = await w9.API.hubCheckUpdates();
+      push("f3h_check_zero", ((_ck9 || {}).count || 0) === 0);
+    } catch (e) {
+      push("f3h_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3i（2026-10-15，P4c-3）：筛选条上的「排序 / 类型 / loader」
+    //
+    // C4 要求这些筛选项，后端本来就支持（LIB_SORTS / LIB_TYPES），缺的是前端入口。
+    // 这里用**真交互**（改 select + 派发 change）验证：
+    //   ① 三个下拉都在；② 排序真的生效（「名称」→ 结果**确实是升序**，
+    //   与初始顺序无关，所以这条断言是环境无关的）；
+    //   ③ 类型互斥且穷尽：插件数 + 补丁数 == 全部（同样环境无关的不变量）；
+    //   ④ loader 选项来自 `/api/hub/meta`（证明这个端点**真的被消费了** ——
+    //      P4b 时它还挂着「无人调用」）；
+    //   ⑤ 改完筛选 DOM 行数与数据条数一致（界面确实跟着重画）。
+    //
+    // 取名字用 `Library.filtered()` 的**数据**而不是 DOM 文本：行里的名字旁边
+    // 还有状态标签和按钮，混进来会让「是否升序」判错（踩过一次）。
+    // ⚠️ 重新取 iframe 引用（前面的段重载过 `#f`）。
+    // ================================================================
+    try {
+      const _f10 = document.getElementById("f");
+      const w10 = _f10.contentWindow, d10 = _f10.contentDocument;
+      w10.switchPage("library");
+      await sleep(400);
+      // 清干净筛选（前几段改过），再重拉
+      w10.Library.filterSource = "";
+      w10.Library.filterTag = "";
+      w10.Library.filterState = "";
+      w10.Library.filterLoaded = "";
+      w10.Library.filterUpdate = false;
+      w10.Library.filterType = "";
+      w10.Library.filterLoader = "";
+      await w10.Library.load();
+      if (w10.Library._loadHub) await w10.Library._loadHub();
+      await sleep(300);
+      const selSort = d10.getElementById("lib-sort");
+      const selType = d10.getElementById("lib-type");
+      const selLd = d10.getElementById("lib-loader");
+      push("f3i_selects_exist", !!selSort && !!selType && !!selLd);
+      push("f3i_meta_loaded",
+        !!(w10.Library._meta
+           && (w10.Library._meta.loaderVersions || []).length > 0));
+      push("f3i_sort_opts", selSort ? selSort.options.length : 0);
+      push("f3i_loader_opts", selLd ? selLd.options.length - 1 : 0);
+      push("f3i_loader_sel_has_values", !!selLd && selLd.options.length >= 2);
+      const fire = (el, v) => {
+        el.value = v;
+        el.dispatchEvent(new w10.Event("change"));
+      };
+      const names = () => (w10.Library.filtered() || [])
+        .map(e => String(e.display_name || e.stem || e.lib_name || ""));
+      const allN = names().length;
+      push("f3i_rows_all", String(allN));
+      if (selSort) fire(selSort, "name");
+      const nm = names();
+      const sorted = nm.slice().sort((a, b) => {
+        const x = a.toLowerCase(), y = b.toLowerCase();
+        return x < y ? -1 : (x > y ? 1 : 0);
+      });
+      push("f3i_sort_name_sample", nm.slice(0, 3).join(" | "));
+      push("f3i_sort_name_is_sorted",
+        nm.length > 0 && JSON.stringify(nm) === JSON.stringify(sorted));
+      // ★ 排序的**有牙齿**断言：把源数据**倒过来**再看。
+      //   只断「结果是升序」在这个环境里可能没牙齿 —— 本地条目的天然顺序
+      //   恰好也是升序（实测：第一次这么写，变异「不排序」抓不住）。
+      //   把 `Library.entries` 反转后再按名称排：
+      //     · 排序**生效** → 结果仍是升序；
+      //     · 排序是**空操作** → 结果跟着源数据倒成降序 → 这条立刻红。
+      const _srcEntries = w10.Library.entries;
+      w10.Library.entries = _srcEntries.slice().reverse();
+      if (selSort) fire(selSort, "name");
+      const rn = names();
+      const rnSorted = rn.slice().sort((a, b) => {
+        const x = a.toLowerCase(), y = b.toLowerCase();
+        return x < y ? -1 : (x > y ? 1 : 0);
+      });
+      push("f3i_sort_immune_to_source_order",
+        rn.length >= 2 && JSON.stringify(rn) === JSON.stringify(rnSorted));
+      w10.Library.entries = _srcEntries;      // 复原
+      if (selSort) fire(selSort, "newest");
+      if (selType) fire(selType, "patch");
+      const nPatch = names().length;
+      if (selType) fire(selType, "plugin");
+      const nPlugin = names().length;
+      push("f3i_type_counts", nPlugin + "/" + nPatch);
+      push("f3i_type_split_sums", nPatch + nPlugin === allN);
+      const domN = d10.querySelectorAll(
+        "#page-library .lib-row:not(.hub-only)").length;
+      push("f3i_dom_matches", domN === nPlugin);
+      // 复原（别把状态留给后面的段）
+      if (selType) fire(selType, "");
+      if (selSort) fire(selSort, "newest");
+    } catch (e) {
+      push("f3i_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     push("done", 1);
   } catch (e) {
     // ⚠ 不能只`String(e)`：FastAPI 的 422 抛的是**普通对象**
@@ -2779,6 +3597,7 @@ async function runSandbox() {
       : (e && typeof e === "object" ? JSON.stringify(e).slice(0, 300)
         : (e && e.message ? e.message : String(e))));
   }
+  __e2eTeardown();   // ★ 关掉常驻 WS，否则 --dump-dom 永远不来（见函数处注释）
   document.getElementById("out").textContent = "RESULT||" + log.join("||");
 }
 </script>

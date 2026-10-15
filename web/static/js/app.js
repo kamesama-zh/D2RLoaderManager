@@ -71,6 +71,28 @@ const API = {
 
   // ---- 版本联动（A）----
   version() { return this.get("/api/version"); },
+
+  // ---- Hub（插件分发中心，2026-10-15 Hub 融合 P3/P4）----
+  // 统一列表：本地条目 + 在线 Hub 条目混排（服务端已合并，前端只渲染）
+  unifiedLibrary(o) {
+    return this.get("/api/library/unified" + q(Object.assign(
+      {page: 1, page_size: 200, with_hub: true}, o || {})));
+  },
+  hubMeta() { return this.get("/api/hub/meta"); },
+  hubList(o) { return this.get("/api/hub/list" + q(o || {})); },
+  hubCheckUpdates() { return this.post("/api/hub/check-updates", {}); },
+  hubInstall(slug, mode, enable, releaseId, token) {
+    return this.post("/api/hub/install", {
+      slug, mode: mode || "new", enable: !!enable,
+      release_id: releaseId || null,
+      // ★ P4c：带 token 才能查进度 / 取消；不带 = 与 P3 行为完全一致
+      token: token || null,
+    });
+  },
+  hubProgress(token) { return this.get("/api/hub/progress" + q({token: token || ""})); },
+  // P4d：把 Hub 的远端文案翻成中文（后端走现成翻译缓存；失败不阻断）
+  hubTranslate(texts) { return this.post("/api/hub/translate", {texts: texts || []}); },
+  hubCancel(token) { return this.post("/api/hub/cancel", {token: token || ""}); },
   installedPacks() { return this.get("/api/version/installed"); },
   statePacks() { return this.get("/api/statepacks"); },
   createPack(body) { return this.post("/api/statepacks/create", body || {}); },
@@ -533,6 +555,8 @@ async function setGameDir(gameDir) {
   App.currentScope = r.current;
   await loadScopes();
   await refreshCurrentPage(true);   // 换了游戏目录 = 换了范围 → 强制重读
+  // ★ 2026-10-14：游戏目录变了 → 顶部启动条的「能否启动 / 模组清单」全变了，必须同步。
+  if (window.Launch) { try { Launch.syncGlobalBar(); } catch (e) {} }
   return r;
 }
 
@@ -557,6 +581,11 @@ function switchPage(page) {
   //   用户反馈：「点击插件管理，插件库等页面没实时刷新」。
   //   统一走 `refreshCurrentPage()`：它**六个页面都覆盖**，且每个都 await。
   refreshCurrentPage();
+  // ★ 2026-10-14：顶部启动条的**模组清单**不在切页时全量同步 ——
+  //   实测每次切页拉 /api/launch + /api/mods 会把 E2E 沙盒段从 ~11s 拖到 ~130s
+  //   （切页很频繁，两次请求 × 次数在虚拟时钟下被放大）。
+  //   改成**懒刷新**：用户点开下拉的瞬间才拉清单（launch.js initGlobalBar）；
+  //   运行状态由 8s 轮询免费更新（状态变化才发请求）。
 }
 
 document.querySelectorAll(".nav-btn").forEach(btn => {
@@ -1178,6 +1207,9 @@ async function undoCurrent() {
 async function pollGameRunning() {
   try {
     const r = await API.gameRunning();
+    // ★ 2026-10-14：顶部启动条常驻所有页面 —— 运行状态一变就同步它的
+    //   状态芯片与「关闭游戏」按钮可用性（内部做了去重：没变化就零请求）。
+    if (window.Launch) { try { Launch.syncGlobalRunning(r.running); } catch (e) {} }
     if (r.running !== App.gameRunning) {
       App.gameRunning = r.running;
       updateStatus();
@@ -1218,6 +1250,10 @@ async function init() {
   App.initScopeGuide();
   await loadScopes();
   updateStatus();
+  // ★ 2026-10-14：全局启动条（模组选择 + 启动/关闭/刷新 + 状态芯片）。
+  //   控件本体在 menubar 里、所有页面常驻；这里只负责**初始化一次**（绑定 + 首次同步）。
+  //   不 await：首屏不该等这两次请求（失败也只是顶部栏显示降级，不挡别的功能）。
+  if (window.Launch) { try { Launch.initGlobalBar(); } catch (e) { /* 不阻断启动 */ } }
   await Plugins.load();
   // ★ 2026-10-11（问题1）：启动默认页 = editor（配置编辑页，内含新插件管理）。
   //   旧实现只靠 index.html 里写死的 `page.active`（当时在 page-plugins 上），
@@ -1230,7 +1266,36 @@ async function init() {
   }
   pollGameRunning();
   setInterval(pollGameRunning, 8000);
+  // ★ P4c：设置里的「启动时检查更新」（默认关）。仍不 await —— 见 HubCheck 处注释。
+  //   ★ P4c-2：闸门抽进 `HubCheck.maybeOnStart()`，好让这一条**可测**
+  //   （内联在 init 里的 `if` 在 E2E 里跑不到那条分支，等于零覆盖）。
+  HubCheck.maybeOnStart(App.settings);
 }
+
+// ---- 启动时检查更新（P4c）----
+// 设置项 `hub_check_on_start` 自 P2 就进了 DEFAULT_SETTINGS，但一直**没人消费**。
+// 这里接上：**只提示、绝不自动装**（可行性分析 §4.4 的硬约束）。
+//
+// ⚠ 不 await、失败静默：检查要走外网，首屏不该等它；断网时更不该在启动弹错。
+const HubCheck = {
+  /**
+   * 启动闸门：**只有设置里开了才检查**。抽成方法是为了可测 ——
+   * 内联在 init 里的 `if` 在 E2E 里无法单独断言（那条分支跑不到）。
+   * @returns {boolean} 本次是否触发了检查
+   */
+  maybeOnStart(settings) {
+    const on = !!(settings && settings.hub_check_on_start);
+    if (on) this.onStart();
+    return on;
+  },
+  async onStart() {
+    try {
+      const r = await API.hubCheckUpdates();
+      const n = (r && r.count) || 0;
+      if (n > 0) toast(`发现 ${n} 个插件可更新 —— 到「插件库」页查看`, "ok");
+    } catch (e) { /* 启动检查失败不打扰用户 */ }
+  },
+};
 
 // ---- 打开当前文件夹（H4）----
 // 测试缝：E2E 注入假打开器（OpenFolder._stub），避免真的弹资源管理器。
@@ -1305,6 +1370,7 @@ const Theme = {
 
 window.App = App;
 window.API = API;
+window.HubCheck = HubCheck;
 window.Bridge = Bridge;
 window.OpenFolder = OpenFolder;
 window.Theme = Theme;
@@ -1326,6 +1392,32 @@ window.toast = toast;
 window.errText = errText;
 window.esc2 = esc2;
 window.escHl = escHl;
+
+/**
+ * 「未归类」条目的来源包显示文案（2026-10-13，编辑页与库页共用一份）。
+ *
+ * ★ 实测发现：旧记录里的 source 是**解压临时目录**
+ *   （形如 %TEMP%\d2rl_lib_extract\<hash>），导入结束就被清理 ——
+ *   显示出来像界面坏了（用户截图里就是它）。新记录已改记真实包名
+ *   （见 web/api.py）；旧记录在这里降级显示，原始路径仍留在 title 里备查。
+ *
+ * ⚠ 用 indexOf 而不是正则字符类：反斜杠在字符类里极易被转义吃掉
+ *   （写错成 [/] 时只匹配 /，Windows 路径永远匹配不到）。
+ */
+function uncSourceLabel(src) {
+  const v = String(src || "");
+  if (!v) return "（未记录来源）";
+  // ⚠ 用 indexOf 而不是正则字符类：反斜杠在字符类里极易被转义吃掉，
+  //   写错成 [/] 时只匹配正斜杠，Windows 路径就永远匹配不到。
+  if (v.indexOf("d2rl_lib_extract") >= 0
+      || v.indexOf("\\Temp\\") >= 0 || v.indexOf("/Temp/") >= 0) {
+    return "（临时目录，导入时的原始包名未记录）";
+  }
+  // 长路径只留末两段，够辨认又不撑破侧栏/卡片（反斜杠与正斜杠都当分隔符）
+  const parts = v.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts.length > 2 ? "…\\" + parts.slice(-2).join("\\") : v;
+}
+window.uncSourceLabel = uncSourceLabel;
 window.menuAction = menuAction;
 window.toggleMenu = toggleMenu;
 

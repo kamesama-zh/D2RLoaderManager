@@ -272,9 +272,14 @@ def main():
           f"[1] 清理回报释放字节数：{str(tc)[:110]}")
 
     # ③ C5：数据目录迁移的**可行性检查**（dry-run，一个字节都不动）
-    bad = json.loads(post_json(port, "/api/datadir/check", {"path": "Z:\\盘不存在\\x"}))
-    check(bad.get("ok") is False,
-          f"[1] ★迁移检查能识别非法目标（打包态也要能判）：{str(bad)[:130]}")
+    # ⚠️ 变量名**不能叫 `bad`**：那会把模块级的 `bad()`（报失败用）遮蔽成 main()
+    #    的局部变量 → main() 里任何一次 bad(...) 调用都抛 UnboundLocalError，
+    #    而且**只在"本该报失败"的路径上触发**：真正的失败信息被替换成一句
+    #    「cannot access local variable 'bad'」，排查方向直接被带偏（2026-10-15 实测踩到：
+    #    真实原因是「端口被残留旧进程占用」，却被这条报错盖住了）。
+    badchk = json.loads(post_json(port, "/api/datadir/check", {"path": "Z:\\盘不存在\\x"}))
+    check(badchk.get("ok") is False,
+          f"[1] ★迁移检查能识别非法目标（打包态也要能判）：{str(badchk)[:130]}")
     same = json.loads(post_json(port, "/api/datadir/check", {"path": u.get("data_dir")}))
     check(same.get("ok") is False and"相同" in str(same.get("error", "")),
           f"[1] ★★迁到当前目录被拒（防自我嵌套）：{str(same)[:130]}")
@@ -314,6 +319,28 @@ def main():
     gr = json.loads(get(port, "/api/game/running"))
     check(isinstance(gr.get("running"), bool),
           f"[1] 游戏运行检测可用（running={gr.get('running')}）")
+
+    # ---------- Hub 融合（P1–P4c-2）：**打包态也必须能用** ----------
+    # ⚠️ 为什么非要在这里打端点：P1 栽过一次「spec 漏收 configview 模块 →
+    #    **源码态全绿、打包态全废**」。exe 能起来只证明 `api.py` 的**顶层 import**
+    #    成功；端点内部还会走到别的模块（library_view / hub_client / plugin_library），
+    #    所以这里**真的打端点**（onefile 里函数名被压缩，搜名字是搜不到的）。
+    # 三个都**不需要联网**，因此可以在任何机器上稳定跑：
+    #   · unified 用 `with_hub=false` → 只列本地（Hub 不通也照常）
+    #   · hub/progress 是纯内存注册表
+    #   · hub/cancel 对未知 token 是幂等空操作
+    uni = json.loads(get(port, "/api/library/unified?with_hub=false"))
+    check(uni.get("ok") is True and isinstance(uni.get("items"), list),
+          f"[1] ★统一列表端点可用（configview.library_view 已打进包）：{str(uni)[:120]}")
+    check("hubError" in uni,
+          f"[1] unified 带 hubError 字段（界面靠它区分「Hub 不通」）："
+          f"{sorted(uni.keys())[:9]}")
+    hp = json.loads(get(port, "/api/hub/progress"))
+    check(hp.get("ok") is True and isinstance(hp.get("tasks"), list),
+          f"[1] ★Hub 进度注册表可用（/api/hub/* 已接线）：{str(hp)[:120]}")
+    hc = json.loads(post_json(port, "/api/hub/cancel", {"token": "no-such-token"}))
+    check(hc.get("ok") is True,
+          f"[1] ★Hub 取消端点幂等（未知 token 不报错）：{str(hc)[:120]}")
 
     # ---------- 第 6 轮新增：导航 5 项 / reveal 白名单 / launch 守卫 / 主题持久化 ----------
     idx6 = get(port, "/")
@@ -434,8 +461,13 @@ def main():
           "[10] 问题1 侧栏垂直拖拽进了包")
     check("SIDE_H_KEY" in editor_js2 and "plugHeightCap" in editor_js2,
           "[10] 问题1 垂直拖拽的高度钳制进了包")
-    check('data-tip="改显示名称' in editor_js2,
-          "[10] 问题2 行内按钮带了 data-tip（自建提示才有内容）")
+    # ★ 2026-10-13（B1 定位分化，用户拍板 A）：侧栏行内四按钮已撤。
+    #   原来这里断的是「改名按钮带 data-tip」—— 按钮没了这条自然失效。
+    #   改断**新形态**：`.side-open`（打开配置）在、且带了 data-tip（自建提示
+    #   靠它），同时 `.side-act` 在打包进包的文件里**必须已经不存在**。
+    check("side-open" in editor_js2 and 'data-tip="打开它的配置文件'
+          in editor_js2 and "side-act" not in editor_js2,
+          "[10] B1 侧栏只剩「开关 + 打开配置」（side-open 带 data-tip，side-act 已撤）")
     check("min_size=(1024, 680)" in io.open(
         os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "..", "web", "app.py"), encoding="utf-8").read(),

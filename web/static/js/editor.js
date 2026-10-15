@@ -43,7 +43,19 @@ const Editor = {
     const page = document.getElementById("page-editor");
 
     if (!data || !data.groups) {
-      this.loadTree();
+      // ★ 2026-10-13（UI 体检 H1）：没有打开任何配置时，必须**清掉右侧状态**。
+      //   ① `_rightHtml` 不清 → 关掉全部标签后右侧还留着上一份配置的残影
+      //      （用户会以为那个文件还开着，甚至以为自己的改动还在）；
+      //   ② `currentData` 不清 → renderShell() 里那段「把正在看的配置画回来」
+      //      会拿旧数据重画，空态永远出不来。
+      //   清完之后 renderShell() 会用 `emptyRightHtml()` 画出引导。
+      this._rightHtml = "";
+      this.currentData = null;
+      // ★ 已有文件清单就**同步**画外壳：走 `loadTree()` 时它会在
+      //   「正在读清单（`_scanning`）」时直接 early-return，DOM 不更新 ——
+      //   空状态就出不来（E2E 实测：右侧停在旧的工具条上，321 字符）。
+      if (this._tree && this._tree.length) { this.renderShell(); }
+      else { this.loadTree(); }
       return;
     }
 
@@ -176,11 +188,15 @@ const Editor = {
                aria-orientation="horizontal" tabindex="0"
                title="上下拖动调整插件区高度（双击恢复默认）"></div>
           ${this.sideFilesHtml()}
+          <!-- ★ 2026-10-13：未归类段的拖拽条（与插件段那条同一套绑定）。 -->
+          <div class="side-vresizer side-vresizer-unc" id="side-unc-resizer"
+               role="separator" aria-orientation="horizontal" tabindex="0"
+               title="上下拖动调整「未归类」区高度（双击恢复默认）"></div>
           <div id="side-unc"></div>
         </div>
         <div class="editor-resizer" id="editor-resizer" role="separator"
              aria-orientation="vertical" title="拖动调整文件列表宽度"></div>
-        <div class="editor-main" id="editor-main">${this._rightHtml || ""}</div>
+        <div class="editor-main" id="editor-main">${this._rightHtml || this.emptyRightHtml()}</div>
       </div>`;
     this.bindFileSearch();
     this.bindPlugSearch();
@@ -193,6 +209,7 @@ const Editor = {
     this.loadSideUnclassified();
     this.bindResizer();
     this.bindSideVResizer();
+    this.bindSideUncVResizer();
     const box = document.getElementById("editor-file-list");
     if (box) this.restoreScroll(box, prevTop);   // H4：还原滚动位置（已加固）
 
@@ -210,6 +227,25 @@ const Editor = {
       }
     }
     this.applyReadonlyState();   // 游戏在跑时：提示条 + 选项置灰
+  },
+
+  /** 右侧空状态（UI 体检 H1，2026-10-13）。
+   *
+   *  以前 `renderShell()` 用 `this._rightHtml || ""` 填右侧 —— 没有任何配置被
+   *  打开时就是**一片空白**。而这个页面正是启动默认页，于是首次打开软件的用户
+   *  看到大半屏黑块，以为软件坏了（体检报告实测截图）。
+   *
+   *  两种情况都落在这一条上：① 首次启动、从未打开过任何配置；
+   *  ② 关掉了全部标签（`App` 那条兜底会以空数据调 `render()`）。
+   *  「未配置游戏目录」是另一条独立的空态，在 `loadTree()` 里，不要混。 */
+  emptyRightHtml() {
+    return `
+      <div class="empty-state">
+        <div class="icon">📄</div>
+        <div class="title">还没有打开配置文件</div>
+        <div class="desc">从左侧列表选一个配置文件，或点下面的按钮打开任意配置</div>
+        <button class="btn primary" onclick="openFileViaPicker()">打开配置文件…</button>
+      </div>`;
   },
 
   /**
@@ -264,6 +300,12 @@ const Editor = {
   SIDE_H_KEY: "d2rl.editorPlugHeight",
   SIDE_H_MIN: 72,      /* 至少留得下一行插件 + 标题 */
   SIDE_H_DEFAULT: 220,
+  /* ★ 2026-10-13（用户实测反馈）：未归类区原来高度由内容决定、被 34% 封顶，
+     实测只有两行高并出现内滚动，而且**没有任何拖拽件**。
+     现在给它独立的高度记忆键与默认高度，拖拽条复用同一套绑定（见 _bindSplitDrag）。 */
+  SIDE_UNC_KEY: "d2rl.editorUncHeight",
+  SIDE_UNC_MIN: 72,
+  SIDE_UNC_DEFAULT: 180,
 
   /** 侧栏宽度上限 = 视口宽 − 8px（★ 二轮问题 2：不再有 600 的业务上限）。
    *  只挡「拖出窗口外」这种物理上无意义的值。 */
@@ -308,6 +350,33 @@ const Editor = {
     try { localStorage.setItem(this.SIDE_H_KEY, String(h)); } catch (e) {}
   },
 
+  /** 未归类段的当前上限 = 侧栏高度 − 插件段高度 − 140（给文件段留出空间）。 */
+  uncHeightCap() {
+    const side = document.getElementById("editor-side");
+    const h = (side && side.clientHeight) || 0;
+    if (!h) return 400;
+    const rest = h - this.readPlugHeight() - 140;
+    return Math.max(this.SIDE_UNC_MIN, rest);
+  },
+
+  readUncHeight() {
+    let v = 0;
+    try { v = parseInt(localStorage.getItem(this.SIDE_UNC_KEY), 10); } catch (e) {}
+    if (!v) v = this.SIDE_UNC_DEFAULT;
+    return Math.max(this.SIDE_UNC_MIN, Math.min(this.uncHeightCap(), v));
+  },
+
+  saveUncHeight(h) {
+    try { localStorage.setItem(this.SIDE_UNC_KEY, String(h)); } catch (e) {}
+  },
+
+  /** 未归类段为空时，整段（连同它上面那条拖拽条）都不该占位。 */
+  syncUncResizer() {
+    const rz = document.getElementById("side-unc-resizer");
+    const blk = document.querySelector("#editor-side .side-unc");
+    if (rz) rz.hidden = !blk;
+  },
+
   /**
    * ★ 二轮问题 2（2026-10-11）：恢复默认布局。
    *
@@ -320,6 +389,7 @@ const Editor = {
     try {
       localStorage.removeItem(this.SIDE_W_KEY);
       localStorage.removeItem(this.SIDE_H_KEY);
+      localStorage.removeItem(this.SIDE_UNC_KEY);
     } catch (e) { /* 清不掉记忆键也要继续把界面复位 */ }
     this.renderShell();   // 重画时宽度/高度都会从本地读回 = 默认值
     const blk = document.querySelector("#page-editor .side-plugins");
@@ -329,34 +399,62 @@ const Editor = {
   },
 
   /**
-   * 绑插件段下方那条**水平**拖拽条。每次 renderShell 都要重绑。
+   * 通用「水平拖拽改高度」绑定（2026-10-13 抽出来共用）。
    *
-   * 与 bindResizer() 同构，差别只在轴向：
-   *   · 拖拽量 = `指针 Y − 插件段顶边`（右边缘那条是 `X − 侧栏左边`）
-   *   · 写进 `--eplug-h`，CSS 用它当 `.side-plugins` 的 max-height
-   *   · 双击 → 恢复默认（SIDE_H_DEFAULT），标题里已写明
-   *   · ↑↓ 方向键微调 24px（无障碍：拖拽对键盘用户不可用）
+   * 原来只有插件段一条；未归类段也要可调，于是抽成一份共用 —— 本项目吃过
+   * 「同类操作各写一份、行为慢慢漂移」的亏，宁参数化不复制。
+   *
+   * cfg = { resizerId, blockSel, anchor, fixed, min, def, cap(), read(), save(h) }
+   *
+   * ⚠ anchor 必须传对：
+   *   · 顶部锚定的块（插件段）：高度 = 指针Y − 块顶边（往下拖 = 变高）
+   *   · 底部锚定的块（未归类段）：必须用**块底边 − 指针Y**。底部块的顶边会
+   *     随高度变化而移动，用顶边算会得到「h 与自身相关」的方程（无解），
+   *     拖起来数值乱跳。
+   * ⚠ fixed=true 的块（未归类段）会真正占住这个高度（同时写 height 与 maxHeight）：
+   *   maxHeight 单独用的话，内容比上限短时怎么拖都没反应 —— 用户会以为「拖不动」。
+   *
+   * 双击恢复默认；↑↓（Shift 加速）微调 —— 拖拽对键盘用户不可用，得给条路。
    * 兜底与右侧那条一致：pointercancel / 窗口 blur 都走 onUp。
    */
-  bindSideVResizer() {
-    const rz = document.getElementById("side-vresizer");
-    const plug = document.getElementById("side-plug-list");
-    const block = document.querySelector(".side-plugins");
-    if (!rz || !block) return;
-    const clamp = (h) => Math.max(this.SIDE_H_MIN,
-                                  Math.min(this.plugHeightCap(), h));
-    const onMove = (ev) => {
-      const h = ev.clientY - block.getBoundingClientRect().top;
-      block.style.maxHeight = clamp(h) + "px";
+  _bindSplitDrag(cfg) {
+    const rz = document.getElementById(cfg.resizerId);
+    if (!rz) return;
+    // ★ 2026-10-14：允许**重复调用**（幂等）。未归类段是「后出现的」——首次
+    //   渲染外壳时它还不存在，那时 `!block` 会早退、没绑上；等导入产生未归类
+    //   条目后 `renderSideUnclassified()` 重画了该段，却没有重新绑定 →
+    //   拖拽/键盘微调全程没反应（真实缺陷：E2E 的 ui13b_unc_kbd_resize 报红）。
+    //   所以：绑定一次后打标记；**块本身每次都用选择器现取**（该段每次重画都会
+    //   换新元素，闭包里捕获旧元素会指向已脱离文档的节点）。
+    if (rz.__splitBound) return;
+    const getBlock = () => document.querySelector(cfg.blockSel);
+    if (!getBlock()) return;              // 块还不存在：等它出现后再调一次
+    rz.__splitBound = true;
+    const clamp = (h) => Math.max(cfg.min, Math.min(cfg.cap(), h));
+    const measure = (ev) => {
+      const b = getBlock();
+      if (!b) return 0;
+      const r = b.getBoundingClientRect();
+      return cfg.anchor === "bottom" ? (r.bottom - ev.clientY)
+                                     : (ev.clientY - r.top);
     };
+    const apply = (h) => {
+      const b = getBlock();
+      if (!b) return;
+      const v = Math.round(clamp(h)) + "px";
+      b.style.maxHeight = v;
+      if (cfg.fixed) b.style.height = v;
+    };
+    const onMove = (ev) => { apply(measure(ev)); };
     const onUp = () => {
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onUp);
       window.removeEventListener("blur", onUp);
       document.body.classList.remove("editor-resizing");
-      const h = parseFloat(block.style.maxHeight);
-      this.savePlugHeight(Math.round(isNaN(h) ? this.readPlugHeight() : h));
+      const b = getBlock();
+      const h = b ? parseFloat(b.style.maxHeight) : NaN;
+      cfg.save(Math.round(isNaN(h) ? cfg.read() : h));
     };
     rz.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
@@ -366,24 +464,48 @@ const Editor = {
       document.addEventListener("pointercancel", onUp);
       window.addEventListener("blur", onUp);
     });
-    // 双击恢复默认比例
     rz.addEventListener("dblclick", () => {
-      block.style.maxHeight = clamp(this.SIDE_H_DEFAULT) + "px";
-      this.savePlugHeight(this.SIDE_H_DEFAULT);
+      apply(cfg.def);
+      cfg.save(cfg.def);
     });
-    // 键盘：↑↓ 微调（拖拽对键盘用户不可用，得给条路）
     rz.addEventListener("keydown", (ev) => {
       const step = ev.shiftKey ? 64 : 24;
-      let cur = parseFloat(block.style.maxHeight) || this.readPlugHeight();
+      const b = getBlock();
+      if (!b) return;
+      let cur = parseFloat(b.style.maxHeight) || cfg.read();
       if (ev.key === "ArrowUp") cur -= step;
       else if (ev.key === "ArrowDown") cur += step;
       else return;
       ev.preventDefault();
-      block.style.maxHeight = clamp(cur) + "px";
-      this.savePlugHeight(Math.round(clamp(cur)));
+      apply(cur);
+      cfg.save(Math.round(clamp(cur)));
     });
-    // 侧栏本身还在时（插件段被清空也别抛）
-    if (plug) plug.dataset.bound = "1";
+  },
+
+  /** 绑插件段下方那条**水平**拖拽条。每次 renderShell 都要重绑。 */
+  bindSideVResizer() {
+    this._bindSplitDrag({
+      resizerId: "side-vresizer",
+      blockSel: "#page-editor .side-plugins",
+      anchor: "top", fixed: false,
+      min: this.SIDE_H_MIN, def: this.SIDE_H_DEFAULT,
+      cap: () => this.plugHeightCap(),
+      read: () => this.readPlugHeight(),
+      save: (h) => this.savePlugHeight(h),
+    });
+  },
+
+  /** ★ 2026-10-13：未归类段上那条（同一套绑定；底部锚定 + 自己的记忆键）。 */
+  bindSideUncVResizer() {
+    this._bindSplitDrag({
+      resizerId: "side-unc-resizer",
+      blockSel: "#page-editor .side-unc",
+      anchor: "bottom", fixed: true,
+      min: this.SIDE_UNC_MIN, def: this.SIDE_UNC_DEFAULT,
+      cap: () => this.uncHeightCap(),
+      read: () => this.readUncHeight(),
+      save: (h) => this.saveUncHeight(h),
+    });
   },
 
   /** 绑右边缘拖拽。**每次 renderShell 都要重绑**（整页 innerHTML 被换掉了）。
@@ -766,8 +888,14 @@ const Editor = {
       const sub = (p.display_name && p.display_name !== p.name)
         ? `<span class="side-plug-sub" title="文件名：${esc2(p.name)}">${escHl(p.name, this._plugSearch)}</span>`
         : "";
+      // ★ 2026-10-13（B1 定位分化，用户拍板）：编辑页侧栏**只留「开关 + 打开配置」**。
+      //   行内四按钮（改名/关联/挪库/删除）与右侧详情卡全部撤掉 —— 那些是
+      //   「管理」动作，归插件管理页（全量操作台）。两页职责不再重叠。
+      //   点名字与点按钮是同一个动作（都走 Plugins.openConfigByIndex），
+      //   不是为了省事复制两条链路。
+      //   ⚠ 没关联配置的插件不显示按钮（避免「点了没反应」的死按钮）。
       return `
-      <div class="side-item side-plug${p.enabled ? " on" : ""}${i === this._selPlugIdx ? " sel" : ""}">
+      <div class="side-item side-plug${p.enabled ? " on" : ""}">
         <span class="switch ${p.enabled ? "on" : ""}" role="switch"
               tabindex="0" aria-checked="${p.enabled ? "true" : "false"}"
               title="${p.enabled ? "点击禁用" : "点击启用"}"
@@ -775,23 +903,15 @@ const Editor = {
               onkeydown="if(event.key===' '||event.key==='Enter')Editor.sideTogglePlugin(${i})"
               ><span class="knob"></span></span>
         <span class="side-plug-info">
-          <span class="side-name" title="${esc2(p.path || p.name || "")}"
-                data-tip="${esc2(p.path || p.name || "")}（点开看详情）"
-                onclick="Editor.sideOpenPlugin(${i})">${escHl(
-            p.display_name || p.name, this._plugSearch)}</span>${sub}
+          <span class="side-name${p.config_path ? " can-open" : ""}"
+                title="${esc2(p.path || p.name || "")}${p.config_path ? "（点开打开配置）" : ""}"
+                data-tip="${esc2(p.path || p.name || "")}${p.config_path ? "（点开打开配置）" : ""}"
+                ${p.config_path ? `onclick="Plugins.openConfigByIndex(${i})"` : ""}
+                >${escHl(p.display_name || p.name, this._plugSearch)}</span>${sub}
         </span>
-        <button class="side-act" title="改名"
-                data-tip="改显示名称（不影响 dll 文件名）"
-                onclick="Plugins.editNameByIndex(${i})">${icon("pencil")}</button>
-        <button class="side-act" title="关联配置文件"
-                data-tip="把这个插件和某个配置文件绑定（加载/停用时一并处理）"
-                onclick="Plugins.associateByIndex(${i})">${icon("link")}</button>
-        <button class="side-act" title="挪到插件库（先在库里存一份原件）"
-                data-tip="收进插件库：先把原件存一份到库里，再从使用目录移除"
-                onclick="Plugins.toLibraryByIndex(${i})">${icon("inbox")}</button>
-        <button class="side-act danger" title="从使用目录删除（不可逆）"
-                data-tip="从使用目录彻底删除（不可逆，建议先「挪到插件库」留个底）"
-                onclick="Plugins.deleteByIndex(${i})">${icon("trash")}</button>
+        ${p.config_path ? `<button class="btn-icon side-open" title="打开配置文件（编辑标签页）"
+              data-tip="打开它的配置文件（开成编辑标签页）"
+              onclick="Plugins.openConfigByIndex(${i})">${icon("file")}</button>` : ""}
       </div>`;
     }).join("");
   },
@@ -833,7 +953,7 @@ const Editor = {
     const host = document.getElementById("side-unc");
     if (!host) return;
     const gs = this._uncData || [];
-    if (!gs.length) { host.innerHTML = ""; return; }
+    if (!gs.length) { host.innerHTML = ""; this.syncUncResizer(); return; }
     // 分配目标 = 插件（用左栏已加载的插件列表；没加载出来时退化成全部库条目）
     const targets = (this._plugRows || []).map(p => p.display_name || p.name);
     const flat = [];
@@ -857,7 +977,7 @@ const Editor = {
         <div class="side-hint">没能自动识别归属，可手动分配到插件</div>
         ${gs.map(g => `
           <div class="unc-src" title="${esc2(g.source)}">${esc2(
-            g.source)}</div>
+            uncSourceLabel(g.source))}</div>
           ${g.groups.map(grp => `
             <div class="unc-kind">
               <span class="unc-kind-label">${esc2(grp.kind_label)}</span>
@@ -865,7 +985,24 @@ const Editor = {
             </div>`).join("")}
         `).join("")}
       </div>`;
+    // ★ 2026-10-13：把记忆的高度套上去（拖拽条写的就是这两个属性），
+    //   并同步拖拽条显隐（这段为空时整段连同拖拽条一起收掉）。
+    const blk = host.querySelector(".side-unc");
+    if (blk) {
+      const h = this.readUncHeight();
+      blk.style.height = h + "px";
+      blk.style.maxHeight = h + "px";
+    }
+    // ★ 2026-10-14：这里必须**补绑**一次拖拽条。未归类段是「后出现」的：
+    //   renderShell 首次跑时它还不存在 → bindSideUncVResizer 早退没绑上；
+    //   等导入产生条目、这段被画出来之后，若不补绑，拖拽/键盘微调全程无反应
+    //   （E2E 的 ui13b_unc_kbd_resize 就是这么报红的）。
+    this.bindSideUncVResizer();
+    this.syncUncResizer();
   },
+
+  // 来源包文案统一走 app.js 的全局 uncSourceLabel()（编辑页与库页共用一份，
+  // 避免两处各写一份、行为漂移）。
 
   _uncAt(i) { return (this._uncFlat || [])[i] || null; },
 
@@ -906,68 +1043,11 @@ const Editor = {
     await this.loadSidePlugins();
   },
 
-  /**
-   * 点插件名 = 右栏显示它的**全量详情卡**。
-   *
-   * ★ 二轮问题 3（2026-10-11）两处重修：
-   *   ① 「打开配置」按钮原来**根本没绑 onclick**（写了按钮忘了接行为），
-   *      点了没反应 —— 用户实测抓到。现在接 `Plugins.openConfigByIndex(i)`，
-   *      与插件管理页卡片上点配置名同一条链路（打开成编辑 tab）。
-   *   ② 信息量对齐旧插件页卡片：大小、修改时间、插件 id（含来源）、
-   *      名称来源、中文摘要，操作按钮全量搬入（启用/关闭、改名、关联、
-   *      挪库、删除），不再只有孤零零两行。
-   * 所有操作复用 `Plugins.*ByIndex` —— _plugRows 与 Plugins.plugins 是
-   * 同一个数组，下标天然对齐，不复制逻辑。
-   */
-  sideOpenPlugin(i) {
-    const p = (this._plugRows || [])[i];
-    if (!p) return;
-    this._selPlugIdx = i;
-    const box = document.getElementById("editor-main");
-    if (!box) return;
-    const sizeKB = (p.size != null && p.size >= 0)
-      ? (p.size / 1024).toFixed(0) + " KB" : "-";
-    const date = p.mtime
-      ? new Date(p.mtime * 1000).toLocaleString("zh-CN") : "-";
-    const idRow = p.plugin_id
-      ? `<div class="side-detail-row"><span>插件 id</span><span><code>${esc2(
-          p.plugin_id)}</code>${p.plugin_id_source
-          ? ` <span class="side-detail-src">来源：${esc2(p.plugin_id_source)}</span>` : ""}</span></div>`
-      : "";
-    const nameSrc = p.name_source === "override" ? "手动命名" : "自动识别";
-    const cfgRow = p.config_path
-      ? `<div class="side-detail-row"><span>配置文件</span><span><code>${esc2(
-          p.config_name)}</code></span></div>`
-      : `<div class="side-detail-row"><span>配置文件</span><span>未关联
-          <button class="btn sm" onclick="Plugins.associateByIndex(${i})">手动关联</button></span></div>`;
-    box.innerHTML = `<div class="side-detail">
-      <div class="side-detail-title">${esc2(p.display_name || p.name)}</div>
-      <div class="side-detail-row"><span>文件名</span><code>${esc2(p.name)}</code></div>
-      <div class="side-detail-row"><span>状态</span><span>${
-        p.enabled ? "已启用" : "已关闭"}</span></div>
-      ${p.version ? `<div class="side-detail-row"><span>版本</span><span>${esc2(p.version)}</span></div>` : ""}
-      <div class="side-detail-row"><span>大小</span><span>${sizeKB}</span></div>
-      <div class="side-detail-row"><span>修改时间</span><span>${date}</span></div>
-      ${idRow}
-      <div class="side-detail-row"><span>名称来源</span><span>${nameSrc}</span></div>
-      ${cfgRow}
-      ${p.summary ? `<div class="side-detail-summary">${esc2(p.summary)}</div>` : ""}
-      <div class="side-detail-actions">
-        <button class="btn sm ${p.enabled ? "" : "primary"}"
-                onclick="Editor.sideTogglePlugin(${i})">${
-          p.enabled ? "关闭" : "启用"}</button>
-        ${p.config_path ? `<button class="btn sm primary"
-                title="把它的配置文件打开成编辑标签页"
-                onclick="Plugins.openConfigByIndex(${i})">打开配置</button>` : ""}
-        <button class="btn sm" onclick="Plugins.editNameByIndex(${i})">改名</button>
-        <button class="btn sm" onclick="Plugins.toLibraryByIndex(${i})">挪到插件库</button>
-        <button class="btn sm danger" onclick="Plugins.deleteByIndex(${i})">删除</button>
-      </div>
-      <div class="side-detail-hint">关闭 = 去掉 .dll 后缀（文件还在磁盘上）；
-        删除不可逆，建议先「挪到插件库」。</div>
-    </div>`;
-    this.renderSidePlugins(this._plugRows);
-  },
+  // ★ 2026-10-13（B1 定位分化）：原 `sideOpenPlugin()` ——
+  //   点插件名在右栏弹出「全量详情卡」（大小/时间/id/来源/摘要 + 五个操作按钮）——
+  //   已**整体移除**：行内四按钮与详情卡都是「管理」动作，归插件管理页
+  //   （那里本来就有同样的详情与按钮，还更全）。侧栏只留「开关 + 打开配置」。
+  //   被撤掉的是「同屏看详情」这个交互，能力本身一个没少。
 
   async loadSidePlugins() {
     const host = document.getElementById("side-plug-list");
@@ -985,16 +1065,6 @@ const Editor = {
       if (nb) nb.innerHTML = Plugins.renderNotices(d || {});
       // 插件就位后再渲染未归类 —— 分配下拉要用插件名做选项
       if ((this._uncData || []).length) this.renderSideUnclassified();
-      // ★ 二轮问题 3：右栏正看着某插件的详情卡时，数据一变（开关/改名/
-      //   关联/删除）就同步重画 —— 否则详情显示的是旧状态。
-      //   前提是右栏**当前确实是详情卡**：用户打开过配置 tab 的话，
-      //   editor-main 是编辑器，绝不能拿详情卡把它冲掉。
-      const main = document.getElementById("editor-main");
-      if (main && main.querySelector(".side-detail")
-          && this._selPlugIdx != null
-          && this._plugRows[this._selPlugIdx]) {
-        this.sideOpenPlugin(this._selPlugIdx);
-      }
     } catch (e) {
       this._plugRows = [];
       Plugins.plugins = [];

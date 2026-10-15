@@ -102,6 +102,23 @@
       </div>
 
       <span class="menu-spacer"></span>
+      <!-- ★ 2026-10-14（用户要求）：全局启动条 —— 模组选择 + 启动/关闭/刷新 +
+           运行状态芯片在**所有页面**常驻、固定在顶部栏，不随页面内容滚动。
+           这里只放**静态骨架**（绑定只做一次）；状态由 Launch.syncGlobalBar()
+           填充（触发点：init / 每次切页 / 轮询发现运行状态变化 / 手动刷新）。
+           控件 id 与原来一致（launch-mod / btn-launch / btn-close-game /
+           btn-refresh-launch / launch-status），E2E 与交互逻辑零改写。 -->
+      <div class="global-launch" id="global-launch">
+        <span class="global-launch-status" id="launch-status"></span>
+        <select id="launch-mod" class="global-mod-select"
+                title="要启动的模组（default_mod）：决定 D2RLoader 开机加载哪个模组，写入全局 d2rloader.toml"></select>
+        <button class="btn primary" id="btn-launch" type="button"
+                title="以游戏目录为工作目录启动 D2RLoader.exe" disabled>▶ 启动游戏</button>
+        <button class="btn danger" id="btn-close-game" type="button"
+                title="游戏当前没有运行，无需关闭" disabled>■ 关闭游戏</button>
+        <button class="btn" id="btn-refresh-launch" type="button"
+                title="重新读取启动环境与模组清单">刷新</button>
+      </div>
       <button class="menu-btn theme-toggle" id="btn-theme-toggle" type="button"
               title="切换亮/暗主题" onclick="Theme.toggle()">
         <svg class="ico-sun" width="16" height="16" viewBox="0 0 24 24" fill="none"

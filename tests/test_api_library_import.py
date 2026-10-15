@@ -84,6 +84,11 @@ p1 = mkpkg("bg", [
     ("d2rl-item-quality-backgrounds.mpq/quality-backgrounds.json", '{"a":1}'),
     ("README.txt", "plugins\nd2rloader\\plugins\\d2rl-item-quality-backgrounds.dll\n"),
 ])
+# ★ 2026-10-15：先给解压临时目录拍个快照 —— 只断「**本次**有没有新增残留」。
+#   原来的判据是「目录必须为空」，于是**别人**（上一次崩溃的运行、变异测试）留下的
+#   垃圾会让这条假红。真实缺陷（本次导入漏清理）照样会被抓到。
+_added_before = set(os.listdir(api.TMP_EXTRACT_DIR))     if os.path.isdir(api.TMP_EXTRACT_DIR) else set()
+
 r1 = do_import([p1])
 check("★A12 导入文件夹不再报 400",
       r1["ok"] or not r1["failed"], str(r1.get("failed")))
@@ -185,10 +190,9 @@ check("★越界 zip 不会崩，如实报失败或空",
       isinstance(r9, dict) and "ok" in r9, str(r9)[:80])
 
 # =============== 10. 临时解压目录不残留 ===============
-left = os.path.join(api.TMP_EXTRACT_DIR, "")
-if os.path.isdir(api.TMP_EXTRACT_DIR):
-    left = str(os.listdir(api.TMP_EXTRACT_DIR))
-check("★解压临时目录已清理（不留垃圾）", left in ("", "[]"),
+_now = set(os.listdir(api.TMP_EXTRACT_DIR)) if os.path.isdir(api.TMP_EXTRACT_DIR) else set()
+left = sorted(_now - _added_before)          # 只关心本次新增的残留
+check("★解压临时目录已清理（本次不留垃圾）", not left,
       "残留：%s" % left)
 
 

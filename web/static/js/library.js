@@ -25,6 +25,31 @@ const Library = {
   groupMode: "author",   // author | none
   collapsed: {},     // 作者分组折叠状态
   cfgState: {},      // lib_name -> {changed, reason, keys_total, keys_changed}
+  // ★ 2026-10-15（Hub 融合 P4a）：统一列表的在线部分与「本地条目→hub 状态」索引。
+  //   Hub 拉不到时保持 null —— 页面照常显示本地那部分，绝不让外网拖垮插件库。
+  _hub: null,
+  filterSource: "",  // "" | local | hub：来源筛选（混排列表要能只看本地/只看在线）
+  // ★ 2026-10-15（P4c-2）：「可更新」筛选 —— 只看 Hub 上有新版的**本地**条目。
+  //   与「仅在线」互斥（一个看本地、一个看在线，同时开只会得到空列表）。
+  filterUpdate: false,
+  _batchBusy: false,   // 「全部更新」进行中：按钮禁用 + 文案变「更新中…」
+  // ★ 2026-10-15（P4c-3）：对齐 Hub 的筛选项 —— **排序 / 类型 / loader 版本**。
+  //   排序与类型取值都对齐后端白名单（`library_view.SORTS` / `TYPES`）；
+  //   类型的判定由后端给（`lib_type` 字段），前端不复制规则。
+  filterSort: "newest",   // newest | updated | downloads | rating | name
+  filterType: "",         // "" | plugin | patch
+  filterLoader: "",       // "" | 具体 loader 版本
+  // /api/hub/meta 的字典：筛选项（loader 版本）**从这里取，不硬编码**（C4 要求）。
+  // 拉不到就退回「从库内/在线条目里归纳」，筛选照样可用。
+  _meta: null,
+  _metaTried: false,
+  // ★ 2026-10-15（P4d，用户要求）：「显示中文」—— 把**来自 Hub 的英文文案**
+  //   （名称 / 简介 / 详细说明 / 标签）显示为中文。按需翻译 + 缓存 + 失败静默；
+  //   **作者名不进翻译**（沿用 H3 铁律），我们自己的中文文案也不动。
+  showHubZh: false,
+  hubTr: {},         // 原文 -> 译文（本会话内的展示缓存）
+  _hubTrBusy: false,
+  _zhInit: false,
 
   // ---------- 主流程 ----------
 
@@ -40,6 +65,9 @@ const Library = {
       const data = await API.getLibrary(scopeQuery());
       this.data = data;
       this.entries = data.entries || [];
+      this._hub = null;
+      this.initHubZh();         // P4d：读一次「显示中文」的持久化开关
+      this._loadHub();          // 拉在线部分（失败就静默降级，见 _loadHub）
       if (!data.configured) {
         page.innerHTML = `
           <div class="empty-state">
@@ -94,11 +122,23 @@ const Library = {
         <button class="btn" id="lib-btn-open-dir" title="在资源管理器里打开插件库的目录"
                 >打开当前文件夹</button>
         <button class="btn" id="lib-btn-refresh">刷新</button>
-        <button class="btn" id="lib-btn-rules" title="查看导入规则模块（每个模块一张卡，含 README 出处）"
-                >导入规则</button>
-        <button class="btn" id="lib-btn-health" title="扫出僵尸条目、重复包、旧结构残留、空文件夹（只报告，清理也只是移到备份）"
-                >库体检</button>
-        <button class="btn" id="lib-btn-translate" title="给插件名生成中文摘要（走现成的翻译缓存）">翻译摘要</button>
+        <!-- ★ 2026-10-13（UI 体检 M2）：库体检 / 导入规则 / 翻译摘要 三个**低频**
+             按钮收进「更多 ▾」。首屏被 9 个按钮挤成两行是体检报告点名的
+             「筛选区吃掉 40% 首屏」的主因之一。
+             ⚠ 用原生 <details>（项目里通知块已用同一范式）：不需要新 JS，
+               键盘可用、无障碍语义天然正确。
+             ⚠ 三个按钮的 id 与 onclick 绑定一律不变（bindToolbar 按 id 找），
+               E2E 也是按 id 断存在 —— 收纳不改契约，只是换了位置。 -->
+        <details class="tb-more">
+          <summary class="btn" title="低频操作：导入规则 / 库体检 / 翻译摘要">更多 ▾</summary>
+          <div class="tb-more-list">
+            <button class="btn" id="lib-btn-rules" title="查看导入规则模块（每个模块一张卡，含 README 出处）"
+                    >导入规则</button>
+            <button class="btn" id="lib-btn-health" title="扫出僵尸条目、重复包、旧结构残留、空文件夹（只报告，清理也只是移到备份）"
+                    >库体检</button>
+            <button class="btn" id="lib-btn-translate" title="给插件名生成中文摘要（走现成的翻译缓存）">翻译摘要</button>
+          </div>
+        </details>
         <div class="spacer"></div>
         <span class="scope-chip" title="${esc2((d.scope || {}).path || "")}">
           范围：${esc2((d.scope || {}).label || "-")}
@@ -117,29 +157,113 @@ const Library = {
                 onclick="Library.setStateFilter('unknown')">还不知道 ${stats.unknown || 0}</span>
         </span>
         <span class="lib-filter-label">标签</span>
-        <span class="lib-chips" id="lib-tag-chips">
-          <span class="lib-chip${(!this.filterTag && !this.filterLoaded) ? " on" : ""}"
-                onclick="Library.clearFilters()">全部</span>
-          <span class="lib-chip loaded${this.filterLoaded === "yes" ? " on" : ""}"
-                title="已装到使用目录（= 勾选生效中）"
-                onclick="Library.setLoadedFilter('yes')"
-                >已加载 ${stats.installed || 0}</span>
-          <span class="lib-chip unloaded${this.filterLoaded === "no" ? " on" : ""}"
-                title="还没装到使用目录（库里有、使用目录没有）"
-                onclick="Library.setLoadedFilter('no')"
-                >未加载 ${stats.not_installed || 0}</span>
-          ${(this.getTags() || []).map((t, i) =>
-            `<span class="lib-chip tag${this.filterTag === t ? " on" : ""}"
-                onclick="Library.setTagFilterByIndex(${i})"
-                title="${esc2(t)}">${esc2(t)}</span>`).join("")}
-          <span class="lib-chip tag-manage" onclick="Library.manageTags()"
-                title="增删标签">${icon("tag")} 标签</span>
+        <!-- ★ 2026-10-13（用户实测反馈修正）：标签行改回**常显**。
+             上一轮为压首屏把它折进 <details>，实测两个问题：
+               ① 只剩一行灰字，用户不知道有哪些标签、也不知道当前筛选是开是关；
+               ② 点标签 → refreshChips() 重建筛选条 innerHTML → 新建的 <details>
+                  回到关闭态 → **选完自动缩回**。
+             现在：标签与三态**同一行常显**，标签多时**这一块横向滚动**
+             （.lib-tag-scroll），首屏高度固定；点标签只原地改 .on 类，
+             不重建（见 refreshChips 的原地同步分支）。
+             ⚠ 注意：模板字符串内的注释里**不能出现反引号**（会提前结束模板），
+               所以下面提到的选择器一律不加反引号。
+             ⚠ #lib-tag-chips 与里面每个 chip 的 id/onclick 一字未动，
+               E2E 的 f2_tag_* / lib_* 断言零改写。 -->
+        <div class="lib-tag-scroll" id="lib-tag-scroll">
+          <span class="lib-chips" id="lib-tag-chips">
+            <span class="lib-chip${(!this.filterTag && !this.filterLoaded) ? " on" : ""}"
+                  onclick="Library.clearFilters()">全部</span>
+            <span class="lib-chip loaded${this.filterLoaded === "yes" ? " on" : ""}"
+                  title="已装到使用目录（= 勾选生效中）"
+                  onclick="Library.setLoadedFilter('yes')"
+                  >已加载 ${stats.installed || 0}</span>
+            <span class="lib-chip unloaded${this.filterLoaded === "no" ? " on" : ""}"
+                  title="还没装到使用目录（库里有、使用目录没有）"
+                  onclick="Library.setLoadedFilter('no')"
+                  >未加载 ${stats.not_installed || 0}</span>
+            ${(this.getTags() || []).map((t, i) =>
+              `<span class="lib-chip tag${this.filterTag === t ? " on" : ""}"
+                  onclick="Library.setTagFilterByIndex(${i})"
+                  title="${esc2(t)}">${esc2(t)}</span>`).join("")}
+            <span class="lib-chip tag-manage" onclick="Library.manageTags()"
+                  title="增删标签">${icon("tag")} 标签</span>
+          </span>
+        </div>
+        <!-- ★ 2026-10-15（P4a）：来源筛选 —— 混排列表要能只看本地 / 只看在线 -->
+        <span class="lib-chips" id="lib-src-chips">
+          <span class="lib-chip${this.filterSource === "local" ? " on" : ""}"
+                title="只看已经在本地的" onclick="Library.setSourceFilter('local')">仅本地</span>
+          <span class="lib-chip${this.filterSource === "hub" ? " on" : ""}"
+                title="只看 Hub 上还没下载的" onclick="Library.setSourceFilter('hub')">仅在线</span>
         </span>
+        <!-- ★ 2026-10-15（P4c-2）：「可更新」筛选 + 「全部更新」聚合动作。
+             没有可更新时**整组隐藏**（不占位、不误导）。
+             ⚠ 隐藏靠外层容器的 hidden + 一条显式 CSS（见 style.css 的
+               #lib-upd-chips[hidden]）：.btn 与 .lib-chips 都设了
+               display:inline-flex，**作者样式会盖掉 UA 的 [hidden] 规则**，
+               只加 hidden 属性是隐藏不掉的。
+             ⚠⚠ 本段在模板字符串里，**注释里绝对不能出现反引号** —— 会提前
+               结束模板、让 shell() 返回值被截断（实测：整页筛选条与列表全没了，
+               E2E 一次 75 条硬失败）。守卫见 tests/test_js_static.py。 -->
+        <span class="lib-chips" id="lib-upd-chips"${this.updatableItems().length
+          ? "" : " hidden"}>
+          <span class="lib-chip upd${this.filterUpdate ? " on" : ""}" id="lib-upd-chip"
+                title="只看 Hub 上有新版的插件"
+                onclick="Library.setUpdateFilter()">可更新 ${this.updatableItems().length}</span>
+          <button class="btn sm" id="lib-btn-update-all"
+                  title="把全部可更新的插件更新到最新版（新版本入库并接替启用；旧版本保留在库里可随时切回）"
+                  onclick="Library.updateAllFromHub()">全部更新${
+          this.updatableItems().length ? " " + this.updatableItems().length : ""}</button>
+        </span>
+        <!-- ★ 2026-10-15（P4c-3）：排序 / 类型 / loader 版本 —— 对齐 Hub 的筛选项（C4）。
+             ① 选项**一律来自数据**：loader 版本取 /api/hub/meta 的字典（拉不到就用
+                库内/在线实际出现的值兜底），不硬编码；
+             ② 「类型」只读后端给的 lib_type / type 字段 —— 判定规则留在后端一处；
+             ③ 排序与类型取值对齐后端白名单（library_view.SORTS / TYPES）。
+             ⚠ 本段在模板字符串里，注释里不能出现反引号（会提前结束模板）。 -->
+        <span class="lib-chips lib-selects" id="lib-sort-bar">
+          <label class="lib-sel" title="列表排序方式（本地条目与在线条目各自排序）">
+            <span>排序</span>
+            <select id="lib-sort" onchange="Library.setSort(this.value)">
+              <option value="newest"${this.filterSort === "newest" ? " selected" : ""}>最新发布</option>
+              <option value="updated"${this.filterSort === "updated" ? " selected" : ""}>最近更新</option>
+              <option value="downloads"${this.filterSort === "downloads" ? " selected" : ""}>下载最多</option>
+              <option value="rating"${this.filterSort === "rating" ? " selected" : ""}>评分最高</option>
+              <option value="name"${this.filterSort === "name" ? " selected" : ""}>名称</option>
+            </select>
+          </label>
+          <label class="lib-sel" title="只看插件 / 只看补丁（类型由后端判定）">
+            <span>类型</span>
+            <select id="lib-type" onchange="Library.setTypeFilter(this.value)">
+              <option value=""${!this.filterType ? " selected" : ""}>全部</option>
+              <option value="plugin"${this.filterType === "plugin" ? " selected" : ""}>插件</option>
+              <option value="patch"${this.filterType === "patch" ? " selected" : ""}>补丁</option>
+            </select>
+          </label>
+          <label class="lib-sel" title="只看适配某个 loader 版本的（选项来自 Hub 的 meta 与库内实际值）">
+            <span>loader</span>
+            <select id="lib-loader" onchange="Library.setLoaderFilter(this.value)">
+              <option value=""${!this.filterLoader ? " selected" : ""}>全部</option>
+              ${this.loaderOptions().map((v) =>
+                `<option value="${esc2(v)}"${this.filterLoader === v ? " selected" : ""}>${esc2(v)}</option>`
+              ).join("")}
+            </select>
+          </label>
+        </span>
+        <!-- ★ 2026-10-15（P4d，用户要求）：把来自 Hub 的**英文文案**显示为中文。
+             按需翻译 + 缓存；作者名不翻（H3）。 -->
+        <span class="lib-chip${this.showHubZh ? " on" : ""}" id="lib-hubzh-chip"
+              title="把来自 Hub 的英文名称 / 简介 / 说明 / 标签显示为中文（按需翻译并缓存；作者名不翻）"
+              onclick="Library.toggleHubZh()">显示中文</span>
+        ${this.activeFilterHtml()}
         <span class="spacer"></span>
         <label class="chk"><input type="checkbox" id="lib-group-author"
           ${this.groupMode === "author" ? "checked" : ""}>按作者分组</label>
       </div>
       <div class="unc-box" id="unclassified-box" hidden></div>
+      <!-- ★ 2026-10-15（P4c）：Hub 下载进度条。**必须放在 #lib-list 之外** ——
+           render() 每次整体重写 #lib-list，放里面会被下载中途的一次重画抹掉。 -->
+      <div id="lib-hub-progress"></div>
         <div class="scroll-area">
         <div class="plugin-notices" id="lib-notices">${this.renderNotices()}</div>
         <div id="lib-list"></div>
@@ -173,6 +297,719 @@ const Library = {
     </div>`;
   },
 
+  // ---------- Hub：在线部分与状态（P4a） ----------
+
+  /**
+   * 拉统一列表（本地 + 在线混排）。**不 await、失败静默降级**：
+   * Hub 不通时页面照常显示本地那部分 —— 外网问题不该让插件库打不开。
+   */
+  async _loadHub() {
+    try {
+      const d = await API.unifiedLibrary({ with_hub: true, page_size: 200 });
+      this._hub = d;
+      this.hubError = d.hubError || "";
+    } catch (e) {
+      this._hub = null;
+      this.hubError = window.errText ? errText(e) : String(e);
+    }
+    await this._loadMeta();   // 筛选项的字典（失败静默，见函数处注释）
+    this.render();            // 拿到后重画：补状态标签与在线条目
+  },
+
+  /**
+   * 拉一次 `/api/hub/meta`（筛选项字典）。**只试一次、失败静默**。
+   *
+   * 为什么必须有它：C4 要求「筛选项用 meta 字典，**不硬编码**」——
+   * Hub 以后加标签 / 加 loader 版本时，界面得自动跟上。
+   * 但 Hub 不通时不能因此让筛选变成空的，所以选项是
+   * **meta ∪ 库内实际值 ∪ 在线条目实际值**（见 `loaderOptions`）。
+   */
+  async _loadMeta() {
+    if (this._metaTried) return;
+    this._metaTried = true;
+    try {
+      const r = await API.hubMeta();
+      this._meta = (r && r.meta) || {};
+    } catch (e) {
+      this._meta = {};        // 拉不到不影响任何本地功能
+    }
+  },
+
+  /** loader 版本的可选项：meta 优先，再补库里/在线实际出现的值（去重排序）。 */
+  loaderOptions() {
+    const s = new Set();
+    const push = (x) => { const t = String(x == null ? "" : x).trim(); if (t) s.add(t); };
+    for (const v of (((this._meta || {}).loaderVersions) || [])) {
+      push((v || {}).version);
+    }
+    for (const e of (this.entries || [])) push(e.loader_version);
+    for (const it of ((this._hub && this._hub.items) || [])) push(it.loaderVersion);
+    return Array.from(s).sort();
+  },
+
+  /** 本地条目 → 它在统一列表里的那一条（按 lib_name + pkg_dir 认，同名多版本才分得开）。 */
+  _hubFor(e) {
+    const items = (this._hub && this._hub.items) || [];
+    for (const it of items) {
+      // ★ 只认「本地有、Hub 上也有」的那些（source === "both"）。
+      //   纯本地条目在统一列表里也带着自己的 localVersions（就是它自己），
+      //   不加这一条会让**每个本地插件都挂一个「已下载」**，
+      //   把真正有用的「可更新」淹没掉（实测：38 个标签里 37 个是无意义的已下载）。
+      if (it.source !== "both") continue;
+      for (const v of (it.localVersions || [])) {
+        if (v.libName === e.lib_name && v.pkgDir === (e.pkg_dir || "")) return it;
+      }
+    }
+    return null;
+  },
+
+  /** 只在 Hub 上、本地还没下载的条目（要作为卡片混排在同一个列表里）。 */
+  onlineItems() {
+    // 「已加载 / 未加载」「三态」说的都是**本地**状态：这两种筛选生效时，
+    // 在线条目既不是已加载也不是未加载，混在里面只会让人困惑 → 先收起来。
+    // 「仅本地」同理。
+    // 「可更新」说的也是**本地**条目的状态 → 同样把在线条目收起来。
+    if (!this._hub || this.filterSource === "local"
+        || this.filterLoaded || this.filterState || this.filterUpdate) return [];
+    const items = this._hub.items || [];
+    let out = items.filter(it => it.status === "not_downloaded");
+    const kw = (document.getElementById("lib-search")?.value || "").trim().toLowerCase();
+    if (this.filterTag) out = out.filter(it => (it.tags || []).indexOf(this.filterTag) >= 0);
+    if (kw) out = out.filter(it => [it.name, it.summary, it.slug,
+                                    (it.tags || []).join(" ")]
+      .join(" ").toLowerCase().indexOf(kw) >= 0);
+    // ★ 2026-10-15（P4c-3）：类型 / loader 版本 + 排序（与本地那部分同口径）
+    out = out.filter(it => this._typeOk(it.type) && this._loaderOk(it.loaderVersion));
+    return this._sortOnline(out);
+  },
+
+  /** 「来源」筛选（全部 / 仅本地 / 仅在线）。 */
+  setSourceFilter(v) {
+    this.filterSource = (this.filterSource === v) ? "" : v;
+    // 与「可更新」互斥：一个看在线、一个看本地，同时开只会得到空列表
+    if (this.filterSource) this.filterUpdate = false;
+    this.render();
+    this.refreshChips();
+  },
+
+  /** 「可更新」筛选：只看 Hub 上有新版的本地条目（再点一次取消）。与「仅在线」互斥。 */
+  setUpdateFilter() {
+    this.filterUpdate = !this.filterUpdate;
+    if (this.filterUpdate) this.filterSource = "";
+    this.refreshChips();
+    this.render();
+  },
+
+  /** 从 Hub 装一个条目进库（默认只入库、不启用 —— 启用由用户勾选决定）。 */
+  async installFromHub(key) {
+    const it = ((this._hub && this._hub.items) || []).find(x => x.key === key);
+    if (!it || !it.slug) return;
+    try {
+      // 「正在下载」现在由**进度条**表达（带取消），不再只丢一句 toast
+      const r = await this.hubInstallWithProgress(it.slug, "new", false,
+                                                  it.releaseId || null, it.name);
+      if (r.cancelled) {
+        toast("已取消下载");
+      } else if (!r.ok) {
+        toast("入库失败：" + ((r.failed || [])[0]?.error || "未知原因"), "error");
+      } else {
+        toast(`已入库：${(r.added || [])[0]?.lib_name || it.name}（默认未启用，勾上才生效）`, "ok");
+      }
+      await this.load();
+    } catch (e) {
+      toast("从 Hub 安装失败：" + errText(e), "error");
+    }
+  },
+
+  /** 更新到 Hub 上的最新版：**并存新条目 + 把启用状态切过去**（旧版留在库里可回滚）。 */
+  async updateFromHub(key) {
+    const it = ((this._hub && this._hub.items) || []).find(x => x.key === key);
+    if (!it || !it.slug) return;
+    // ⚠ 文案里**不要写 markdown 的 `**粗体**`** —— confirmDialog 是纯 HTML
+    //   渲染，星号会**原样显示**出来（实测截图里就是 `**旧版本原样保留**`）。
+    //   要加粗用 <b>，要换行用 <br>（源码里的换行会连同缩进一起显示）。
+    if (!await confirmDialog("更新插件",
+      `把「${esc2(it.name)}」更新到 Hub 上的最新版？<br><br>` +
+      `新版会作为<b>新条目</b>入库并接替启用状态；<br>` +
+      `旧版本原样保留在库里，随时可以切回去。`)) return;
+    try {
+      const r = await this.hubInstallWithProgress(it.slug, "replace", false,
+                                                  null, it.name);
+      if (r.cancelled) {
+        toast("已取消更新");
+      } else if (!r.ok) {
+        toast("更新失败：" + ((r.failed || [])[0]?.error || "未知原因"), "error");
+      } else {
+        toast("更新完成（旧版本仍在库里，可随时切回）", "ok");
+      }
+      await this.load();
+    } catch (e) {
+      toast("更新失败：" + errText(e), "error");
+    }
+  },
+
+  // ---------- 二级详情页（P4b） ----------
+  //
+  // 形态：**同页视图切换**（列表 ↔ 详情），不是新开页。
+  // 好处：筛选/搜索状态本来就在 this 上，返回时**天然保留** ——
+  // 比"开新页再靠 URL/localStorage 复原"稳得多（用户明确要求返回不丢筛选）。
+
+  /**
+   * 从被点的元素找到它所属条目并打开详情。
+   *
+   * ⚠ 必须**放过按钮/开关/标签**：`row()` 的名字区旁边就是「改名 / 编辑标签 /
+   * 移除 / 更新」和启停开关，点在它们身上不该顺带跳进详情（事件会冒泡到这里）。
+   */
+  openDetailFromEl(ev, el) {
+    try {
+      if (ev && ev.target && ev.target.closest
+          && ev.target.closest("button, .switch, a, .lib-tag, .btn-icon")) return;
+      const row = el && el.closest ? el.closest("[data-key]") : null;
+      if (row && row.dataset && row.dataset.key) this.openDetail(row.dataset.key);
+    } catch (e) { /* 点错地方不该报错 */ }
+  },
+
+  /** 打开某个条目的详情。失败如实提示，不静默。 */
+  async openDetail(key) {
+    const box = document.getElementById("lib-list");
+    if (!box || !key) return;
+    this._detailKey = key;
+    box.innerHTML = `<div class="loading-state"><div class="spinner"></div>
+      <div class="title">正在读取插件详情…</div></div>`;
+    try {
+      const d = await API.get("/api/library/detail" + q({key}));
+      this._detail = d;
+    } catch (e) {
+      this._detail = null;
+      box.innerHTML = `<div class="empty-state">
+        <div class="title">读取详情失败</div>
+        <div class="desc">${esc2(errText(e))}</div>
+        <button class="btn sm" onclick="Library.closeDetail()">返回列表</button></div>`;
+      return;
+    }
+    this.renderDetail();
+    // P4d：开着「显示中文」时，详情里的英文文案也按需翻一下
+    if (this.showHubZh && !this._hubTrBusy) this.ensureHubZh();
+  },
+
+  /** 返回列表 —— 筛选/搜索状态都还在（它们挂在 this 上，没被动过）。 */
+  closeDetail() {
+    this._detail = null;
+    this._detailKey = "";
+    this.render();
+  },
+
+  /** 详情页渲染。远端正文一律**按纯文本转义**渲染（不把外部内容当 HTML 注入）。 */
+  renderDetail() {
+    const box = document.getElementById("lib-list");
+    const d = this._detail;
+    if (!box || !d) return;
+    const it = d.item || {};
+    const hub = d.hub || {};
+    const loc = d.local || {};
+    const esc = (x) => esc2(x == null ? "" : String(x));
+    const plain = (x) => esc(x).replace(/\n/g, "<br>");
+    // P4d：远端长文本走译文（仍是纯文本渲染、换行保留；原文进 title）
+    const plainZh = (x) => {
+      const src = String(x == null ? "" : x);
+      const zh = this.hubZh(src);
+      const body = esc2(zh).replace(/\n/g, "<br>");
+      return (zh === src) ? body
+        : `<span class="hub-zh" title="原文：${esc2(src)}">${body}</span>`;
+    };
+
+    const kb = (n) => (n || n === 0) ? (Math.round(n / 1024) + " KB") : "—";
+    const row = (k, v, tip) => v
+      ? `<div class="dt-row"${tip ? ` title="${esc(tip)}"` : ""}><span class="dt-k">${k}</span><span class="dt-v">${v}</span></div>`
+      : "";
+
+    const tags = (it.tags || []).map(t => `<span class="lib-tag">${this.hubZhHtml(t)}</span>`).join("");
+
+    const vrows = (d.versions || []).map(v => {
+      const chip = this.statusChip({
+        status: v.status,
+        version: { local: v.version, remote: (it.version || {}).remote || "" },
+      });
+      let act = "";
+      if (v.kind === "local" && !v.enabled) {
+        act = `<button class="btn sm" title="停用当前版本、启用这一版"
+                 onclick="Library.switchToVersion('${esc(v.pkgDir)}','${esc(v.libName)}')">切换到此版本</button>`;
+      } else if (v.kind === "remote") {
+        act = `<button class="btn primary sm" title="下载这一版并入库（默认不启用）"
+                 onclick="Library.installRelease('${esc(it.slug)}','${esc(v.releaseId)}')">下载此版本</button>`;
+      }
+      const when = v.kind === "local" ? v.fetchedAt : (v.publishedAt || "");
+      return `<div class="dt-vrow">
+        <span class="dt-vver">${esc(v.version || "（无版本号）")}${v.isLatest ? ' <span class="lib-meta src">最新</span>' : ""}</span>
+        ${chip}
+        <span class="dt-vsrc">${v.kind === "local" ? "本地" : "Hub"}</span>
+        <span class="dt-vsize">${kb(v.sizeBytes)}</span>
+        <span class="dt-vtime">${esc(when)}</span>
+        ${act}
+      </div>`;
+    }).join("");
+
+    box.innerHTML = `
+      <div class="detail-wrap">
+        <div class="detail-bar">
+          <button class="btn sm" onclick="Library.closeDetail()">← 返回列表</button>
+          <span class="lib-meta src">筛选条件保持不变</span>
+        </div>
+        <div class="detail-card">
+          <div class="detail-head">
+            <div class="detail-title">${this.hubZhHtml(it.name || it.libName || it.slug)}
+              ${this.statusChip(it)}
+              ${it.remoteGone ? '<span class="lib-status notdown" title="库里有来源记录，但 Hub 上已经查不到这个插件了">Hub 上已下架</span>' : ""}
+            </div>
+            <div class="lib-meta">${esc(it.author || "未知作者")}</div>
+          </div>
+          <div class="detail-sec">
+            ${row("类型", esc(it.type === "patch" ? "补丁" : "插件"))}
+            ${row("版本", esc((it.version || {}).local || "—") +
+              (((it.version || {}).remote && it.version.remote !== it.version.local)
+                ? " → " + esc(it.version.remote) : ""))}
+            ${row("包大小", kb(it.sizeBytes))}
+            ${row("Hub 下载数", it.downloads == null ? "" : esc(it.downloads))}
+            ${row("Hub 评分", it.rating == null ? "" : esc(it.rating))}
+            ${row("更新时间", esc(it.updatedAt))}
+            ${row("来源", esc(it.sourceUrl))}
+            ${row("运行要求", esc(it.loaderVersion ? ("loader " + it.loaderVersion) : ""),
+                  "Hub 只提供「目标 loader 版本」与标签，没有依赖清单 —— 这里如实呈现，不编造依赖关系")}
+            ${row("标签", tags)}
+          </div>
+          ${it.summary ? `<div class="detail-sec"><div class="dt-h">简介</div>
+            <div class="dt-text">${plainZh(it.summary)}</div></div>` : ""}
+          ${hub.description ? `<div class="detail-sec"><div class="dt-h">详细说明</div>
+            <div class="dt-text">${plainZh(hub.description)}</div></div>` : ""}
+          ${loc.lib_name ? `<div class="detail-sec"><div class="dt-h">本地情况</div>
+            ${row("启用状态", esc(loc.installed_state === "enabled" ? "已启用"
+                              : loc.installed_state === "disabled" ? "已停用" : "未启用"))}
+            ${row("名称来源", esc(loc.name_source === "override" ? "你手工改过" : "自动"))}
+            ${row("游戏 / 模组 / loader",
+                  esc([loc.game_build, loc.mod_scope, loc.loader_version].filter(Boolean).join(" · ")))}
+            ${row("配置", esc(loc.config_basename || ""))}
+            ${row("包内文件", esc((loc.extras || []).map(x => x.name).join("、")))}
+          </div>` : ""}
+          <div class="detail-sec">
+            <div class="dt-h">版本（${(d.versions || []).length}）
+              <span class="lib-meta src">当前安装 / 可更新 / 已下载 / 未下载</span></div>
+            ${vrows || '<div class="lib-meta src">没有可显示的版本</div>'}
+          </div>
+          ${d.hubError ? `<div class="dt-hint">⚠ Hub 暂时连不上（${esc(d.hubError)}）——
+            上面只显示了本地已有的信息。</div>` : ""}
+        </div>
+      </div>`;
+  },
+
+  /** 切到本地某个版本：**先停用当前、再启用目标**（同名文件不会互相覆盖）。 */
+  async switchToVersion(pkgDir, libName) {
+    const it = (this._detail || {}).item || {};
+    try {
+      const cur = (it.localVersions || []).find(v => v.enabled);
+      if (cur && cur.pkgDir !== pkgDir) {
+        await API.install(cur.libName, "0", cur.pkgDir);
+      }
+      const r = await API.install(libName, "1", pkgDir);
+      if (!r || !r.ok) {
+        toast("切换失败：" + ((r && r.error) || "未知原因"), "error");
+      } else {
+        toast("已切到该版本", "ok");
+      }
+      await this.openDetail(this._detailKey);      // 就地刷新详情
+      this._loadHub();
+    } catch (e) {
+      toast("切换失败：" + errText(e), "error");
+    }
+  },
+
+  /** 下载 Hub 上的**指定版本**并入库（默认不启用）。 */
+  async installRelease(slug, releaseId) {
+    if (!slug || !releaseId) return;
+    try {
+      toast("正在下载该版本…");
+      const r = await API.hubInstall(slug, "new", false, releaseId);
+      if (!r.ok) {
+        toast("下载失败：" + (((r.failed || [])[0] || {}).error || "未知原因"), "error");
+      } else {
+        toast("已入库（默认未启用，勾上才生效）", "ok");
+      }
+      await this.openDetail(this._detailKey);
+      this._loadHub();
+    } catch (e) {
+      toast("下载失败：" + errText(e), "error");
+    }
+  },
+
+  // ---------- Hub 远端文案的中文（P4d） ----------
+
+  /** 读一次「显示中文」的持久化开关（幂等）。 */
+  initHubZh() {
+    if (this._zhInit) return;
+    this._zhInit = true;
+    try { this.showHubZh = localStorage.getItem("d2rl.hubShowZh") === "1"; }
+    catch (e) { /* 读不到就当关 */ }
+  },
+
+  _hubZhSave() {
+    try { localStorage.setItem("d2rl.hubShowZh", this.showHubZh ? "1" : "0"); }
+    catch (e) { /* 写不了不影响本次会话 */ }
+  },
+
+  /** 远端文案的显示值：开了开关且**有非空译文**时给译文，否则原文。 */
+  hubZh(s) {
+    const src = String(s == null ? "" : s);
+    if (!this.showHubZh || !src) return src;
+    return (this.hubTr || {})[src] || src;
+  },
+
+  /** 渲染用：译文包一层带原文 title 的 span（悬浮能看回原文）。 */
+  hubZhHtml(s) {
+    const src = String(s == null ? "" : s);
+    if (!src) return "";
+    const zh = this.hubZh(src);
+    if (zh === src) return esc2(src);
+    return `<span class="hub-zh" title="原文：${esc2(src)}">${esc2(zh)}</span>`;
+  },
+
+  /**
+   * 当前界面上**来自 Hub 的文案**（名称 / 简介 / 详细说明 / 标签）。
+   * ⚠ 作者名刻意不含 —— H3 的既定铁律：翻译输入不掺人名。
+   */
+  _hubTextsFor() {
+    const out = [];
+    const add = v => {
+      const x = String(v == null ? "" : v).trim();
+      if (x && out.indexOf(x) < 0) out.push(x);
+    };
+    ((this._hub && this._hub.items) || []).forEach(it => {
+      if (it.source !== "hub" && it.source !== "both") return;
+      add(it.name);
+      add(it.summary);
+      (it.tags || []).forEach(add);
+    });
+    const d = this._detail;
+    if (d) {
+      const it = d.item || {}, hb = d.hub || {};
+      add(it.name);
+      add(it.summary);
+      add(hb.description);
+      (it.tags || []).forEach(add);
+    }
+    return out;
+  },
+
+  /** 开关「显示中文」；打开时**按需**拉译文。 */
+  async toggleHubZh() {
+    this.showHubZh = !this.showHubZh;
+    this._hubZhSave();
+    if (this._detail) this.renderDetail(); else this.render();
+    if (this.showHubZh) await this.ensureHubZh();
+  },
+
+  /**
+   * 把当前需要显示的远端文案**分批**翻成中文。
+   *
+   * 为什么分批：翻译引擎有速率限制（百度 0.7s/条），一次几百条会让界面像卡死几分钟。
+   * 每批翻完立刻重画 —— 用户看得见译文一条条出现，而不是「点了没反应」。
+   * 失败**不阻断**：引擎没配 / 不可达时如实提示，界面继续显示英文。
+   *
+   * ⚠ 重画必须分情况：详情页也渲染在 `#lib-list` 里，这时调 `render()` 会把
+   *    详情**冲掉换成列表**（实测会踩）——所以详情开着时只调 `renderDetail()`。
+   */
+  async ensureHubZh() {
+    if (this._hubTrBusy) return;
+    const all = this._hubTextsFor();
+    const pending = all.filter(x => !(this.hubTr || {})[x]);
+    if (!pending.length) return;
+    const CHUNK = 20, MAX = 120;
+    const use = pending.slice(0, MAX);
+    this._hubTrBusy = true;
+    this._renderHubZhChip();
+    let done = 0, err = "";
+    try {
+      for (let i = 0; i < use.length; i += CHUNK) {
+        const r = await API.hubTranslate(use.slice(i, i + CHUNK));
+        if (r && r.map) Object.assign(this.hubTr, r.map);
+        done += (r && r.count) || 0;
+        if (this._detail) this.renderDetail(); else this.render();
+        if (r && r.error) { err = r.error; break; }
+      }
+      if (err) {
+        toast("翻译引擎不可用：" + err, "error");
+      } else {
+        const rest = pending.length - use.length;
+        toast(`已翻译 ${done} 条` + (rest > 0
+          ? `（还有 ${rest} 条未翻 —— 用搜索缩小范围后再点一次）` : ""), "ok");
+      }
+    } catch (e) {
+      toast("翻译失败：" + errText(e), "error");
+    } finally {
+      this._hubTrBusy = false;
+      this._renderHubZhChip();
+    }
+  },
+
+  /** 只更新那个小开关自身的样式/文案（不重画整个列表）。 */
+  _renderHubZhChip() {
+    const el = document.getElementById("lib-hubzh-chip");
+    if (!el) return;
+    el.className = "lib-chip" + (this.showHubZh ? " on" : "") +
+      (this._hubTrBusy ? " busy" : "");
+    el.textContent = this._hubTrBusy ? "翻译中…" : "显示中文";
+  },
+
+  // ---------- Hub 下载进度与取消（P4c） ----------
+
+  /** 生成本次下载的令牌（用于查进度 / 取消）。 */
+  _newToken() {
+    return "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  },
+
+  /** 进度条 HTML（`p` 为空 = 空串，即不显示）。 */
+  hubProgressHtml(p) {
+    if (!p) return "";
+    const pct = (p.percent == null) ? null : Math.max(0, Math.min(100, p.percent));
+    const mb = n => (n ? (n / 1048576).toFixed(2) : "0.00") + " MB";
+    const phase = {starting: "准备中", downloading: "下载中", extracting: "解压中",
+                   importing: "入库中", done: "已完成"}[p.phase] || String(p.phase || "");
+    const num = (pct == null) ? mb(p.done) : (pct + "%（" + mb(p.done) + " / " + mb(p.total) + "）");
+    // 取消按钮只在**还没结束时**给 —— 结束了还留着会让人以为「没生效」
+    const cancelBtn = (p.phase === "done") ? "" :
+      `<button class="btn sm" title="中止这次下载（不会写入任何文件）"
+               onclick="Library.cancelDownload('${esc2(p.token)}')">取消</button>`;
+    return `<div class="lib-progress">
+      <div class="lp-head">
+        <span class="lp-name">${esc2(p.slug || "")}</span>
+        <span class="lp-phase">${esc2(phase)}</span>
+        <span class="lp-num">${esc2(num)}</span>
+        ${cancelBtn}
+      </div>
+      <div class="lp-bar"><i style="width:${pct == null ? 12 : pct}%"></i></div>
+    </div>`;
+  },
+
+  _renderHubProgress(p) {
+    const box = document.getElementById("lib-hub-progress");
+    if (box) box.innerHTML = this.hubProgressHtml(p);
+  },
+
+  /** 取消下载（幂等；真的中断发生在服务端下载循环的下一块之前）。 */
+  async cancelDownload(token) {
+    if (!token) return;
+    try {
+      await API.hubCancel(token);
+      toast("正在取消…");
+    } catch (e) {
+      toast("取消失败：" + errText(e), "error");
+    }
+  },
+
+  /**
+   * 带**进度与取消**的安装 / 更新。参数同 `API.hubInstall`。
+   *
+   * 返回值就是 `/api/hub/install` 的响应；**用户取消时是 `{ok:false, cancelled:true}`**
+   * —— 调用方应当按「已取消」而不是「失败」提示。
+   */
+  async hubInstallWithProgress(slug, mode, enable, releaseId, label) {
+    const token = this._newToken();
+    this._lastToken = token;        // 便于排查 / 测试观察（生产无副作用）
+    this._renderHubProgress({token, slug: label || slug, phase: "starting",
+                             done: 0, total: null, percent: null});
+    let stopped = false;
+    const timer = setInterval(async () => {
+      if (stopped) return;
+      try {
+        const r = await API.hubProgress(token);
+        if (r && r.task) this._renderHubProgress(r.task);
+      } catch (e) { /* 进度查不到不该打断下载本身 */ }
+    }, 400);
+    try {
+      const r = await API.hubInstall(slug, mode, enable, releaseId, token);
+      return r || {};
+    } finally {
+      stopped = true;
+      clearInterval(timer);
+      // 最后一帧留一会儿再收掉，让人看清是「完成」还是「已取消」
+      setTimeout(() => {
+        const b = document.getElementById("lib-hub-progress");
+        if (b) b.innerHTML = "";
+      }, 1200);
+    }
+  },
+
+  /** 状态标签（当前安装 / 可更新 / 已下载 / 未下载）—— 用户点名要的四态。 */
+  statusChip(hub) {
+    if (!hub) return "";
+    const map = {
+      installed: ["installed", "当前安装"],
+      update_available: ["upd", "可更新"],
+      downloaded: ["downloaded", "已下载"],
+      not_downloaded: ["notdown", "未下载"],
+    };
+    const [cls, label] = map[hub.status] || ["downloaded", hub.status || ""];
+    const ver = (hub.version || {}).remote || "";
+    const tip = hub.status === "update_available"
+      ? `本地 ${esc2((hub.version || {}).local || "?")} → 远端 ${esc2(ver || "?")}`
+      : label;
+    return `<span class="lib-status ${cls}" title="${tip}">${esc2(label)}${
+      hub.status === "update_available" && ver ? " → " + esc2(ver) : ""}</span>`;
+  },
+
+  // ---------- 排序 / 类型 / loader（P4c-3） ----------
+
+  /**
+   * 排序的**唯一实现**（本地条目与在线条目共用一套口径）。
+   *
+   * 与后端 `library_view.query` 对齐：名称升序；下载数/评分**降序且缺数据的排最后**
+   * （本地条目没有下载数/评分，硬塞 0 会把它们顶到最前面 —— 那是骗人的）；
+   * `newest / updated` 按更新时间字符串**降序**（空串最小，自然落在末尾）。
+   *
+   * ⚠ 两个调用方只差「取名字」与「取数字/时间」两个访问器，所以做成参数 ——
+   *   上一版把它们各写了一遍，两份逻辑一模一样（连变异脚本的锚点都分不清是哪一个）。
+   */
+  _sortBy(list, nm, get) {
+    const key = this.filterSort || "newest";
+    const nz = (v) => (typeof v === "number" ? v : null);
+    const out = list.slice();
+    const byName = (a, b) => {
+      const x = nm(a), y = nm(b);
+      return x < y ? -1 : (x > y ? 1 : 0);
+    };
+    if (key === "name") {
+      out.sort(byName);
+    } else if (key === "downloads" || key === "rating") {
+      out.sort((a, b) => {
+        const va = nz(get(a)[key]), vb = nz(get(b)[key]);
+        if ((va == null) !== (vb == null)) return va == null ? 1 : -1;
+        if (va !== vb) return (vb || 0) - (va || 0);
+        return byName(a, b);
+      });
+    } else {                      // newest / updated
+      out.sort((a, b) => {
+        const x = String(get(a).updatedAt || ""), y = String(get(b).updatedAt || "");
+        return x < y ? 1 : (x > y ? -1 : 0);
+      });
+    }
+    return out;
+  },
+
+  /** 排本地条目：名字取 display_name/stem/lib_name；数字与时间从它配对的 hub 条目取。 */
+  _sortLocal(list) {
+    return this._sortBy(list,
+      (e) => String(e.display_name || e.stem || e.lib_name || "").toLowerCase(),
+      (e) => this._hubFor(e) || {});
+  },
+
+  /** 排在线条目：名字取 name/slug；数字与时间就在条目自己身上。 */
+  _sortOnline(list) {
+    return this._sortBy(list,
+      (it) => String(it.name || it.slug || "").toLowerCase(),
+      (it) => it);
+  },
+
+  /** 类型筛选：本地条目读后端给的 `lib_type`；在线条目读统一列表的 `type`。 */
+  _typeOk(t) { return !this.filterType || String(t || "plugin") === this.filterType; },
+
+  /** loader 版本筛选。 */
+  _loaderOk(v) {
+    return !this.filterLoader || String(v == null ? "" : v) === this.filterLoader;
+  },
+
+  setSort(v) { this.filterSort = v || "newest"; this.render(); },
+
+  setTypeFilter(v) {
+    this.filterType = (this.filterType === v) ? "" : v;
+    this.refreshChips();
+    this.render();
+  },
+
+  setLoaderFilter(v) {
+    this.filterLoader = (this.filterLoader === v) ? "" : v;
+    this.refreshChips();
+    this.render();
+  },
+
+  // ---------- Hub「全部更新」（P4c-2） ----------
+
+  /** 可更新的条目（本地有、Hub 上有新版）。判定在**后端**做，前端不自己猜。 */
+  updatableItems() {
+    const items = (this._hub && this._hub.items) || [];
+    return items.filter(it => it.status === "update_available");
+  },
+
+  /** 同步「可更新 N」chip 与「全部更新」按钮的显隐 / 计数（render 里调）。 */
+  _syncUpdControls() {
+    const n = this.updatableItems().length;
+    const wrap = document.getElementById("lib-upd-chips");
+    if (wrap) wrap.hidden = (n === 0);
+    const chip = document.getElementById("lib-upd-chip");
+    if (chip) {
+      const t = "可更新 " + n;
+      if (chip.textContent !== t) chip.textContent = t;
+      const cls = "lib-chip upd" + (this.filterUpdate ? " on" : "");
+      if (chip.className !== cls) chip.className = cls;
+    }
+    const btn = document.getElementById("lib-btn-update-all");
+    if (btn) {
+      btn.disabled = !!this._batchBusy;
+      const t = this._batchBusy ? "更新中…"
+        : ("全部更新" + (n ? " " + n : ""));
+      if (btn.textContent !== t) btn.textContent = t;
+    }
+  },
+
+  /**
+   * 「全部更新」：把当前所有「可更新」的条目**依次**更新到最新版。
+   *
+   * 为什么**串行**而不是并发：
+   *   ① 并发下载互相抢带宽，大包会更慢；
+   *   ② 进度表按 token 记录、进度条只有一个 —— 同时跑多个只会让进度乱跳；
+   *   ③ 串行能在第一条就失败时立刻把原因说清楚，而不是到最后才暴露。
+   * 单条失败**不中断**整批（继续下一条），最后汇总；
+   * 用户在进度条上点「取消」= **中止整批**（当前这条不落盘）。
+   */
+  async updateAllFromHub() {
+    if (this._batchBusy) return;                       // 防重入
+    const ups = this.updatableItems();
+    if (!ups.length) { toast("没有可更新的插件"); return; }
+    if (!await confirmDialog("全部更新",
+      `把 ${ups.length} 个可更新的插件都更新到 Hub 上的最新版？<br><br>` +
+      `每个都会<b>下载新版本入库并接替启用状态</b>；<br>` +
+      `旧版本原样保留在库里，随时可以切回去。<br>` +
+      `过程中可以随时点「取消」中止整批。`)) return;
+
+    this._batchBusy = true;
+    this._syncUpdControls();
+    const total = ups.length;
+    let ok = 0, failed = 0, cancelled = false, firstErr = "";
+    try {
+      for (let i = 0; i < total; i++) {
+        const it = ups[i];
+        // 进度条上的名字带上批次位置 —— 一次更新多个时才看得出进行到哪儿了
+        const label = `（${i + 1}/${total}）${it.name || it.slug}`;
+        const r = await this.hubInstallWithProgress(
+          it.slug, "replace", false, null, label);
+        if (r && r.cancelled) { cancelled = true; break; }
+        if (r && r.ok) { ok++; }
+        else {
+          failed++;
+          const e0 = ((r && r.failed) || [])[0];
+          if (!firstErr) firstErr = (e0 && e0.error) || "未知原因";
+        }
+      }
+    } finally {
+      this._batchBusy = false;
+    }
+    // 重拉本地 + 在线（load 里的 _loadHub 是发后不管，落地后自己 render 同步计数）
+    await this.load();
+    const seg = [`成功 ${ok}`];
+    if (failed) seg.push(`失败 ${failed}`);
+    if (cancelled) seg.push("已取消（其余未处理）");
+    toast("全部更新完成：" + seg.join("，")
+          + (firstErr ? `（首条失败：${firstErr}）` : ""),
+          (failed || cancelled) ? "error" : "ok");
+  },
+
   renderStats() {
     const stats = (this.data && this.data.stats) || {};
     return `
@@ -198,8 +1035,10 @@ const Library = {
 
   /** 当前筛选条件下的条目。 */
   filtered() {
+    // ★ 只看在线时，本地一条都不显示（在线部分由 onlineItems() 提供）
+    if (this.filterSource === "hub") return [];
     const kw = (document.getElementById("lib-search")?.value || "").trim().toLowerCase();
-    return (this.entries || []).filter(e => {
+    let out = (this.entries || []).filter(e => {
       if (this.filterState && e.state !== this.filterState) return false;
       if (this.filterTag && (e.tags || []).indexOf(this.filterTag) < 0) return false;
       // ★ F3：已加载 / 未加载（= 是否装到使用目录）。
@@ -220,6 +1059,18 @@ const Library = {
       }
       return true;
     });
+    // ★ 2026-10-15（P4c-2）：「可更新」是一个**独立维度**（用的是 Hub 侧判定，
+    //   不是本地三态）—— 在本地筛选之后再夹一层，避免改坏既有那几个维度。
+    if (this.filterUpdate) {
+      out = out.filter(e => {
+        const h = this._hubFor(e);
+        return !!(h && h.status === "update_available");
+      });
+    }
+    // ★ 2026-10-15（P4c-3）：类型 / loader 版本（排序放最后，见 render 之前）
+    out = out.filter(e => this._typeOk(e.lib_type)
+                          && this._loaderOk(e.loader_version));
+    return this._sortLocal(out);
   },
 
   // ---------- 渲染 ----------
@@ -227,8 +1078,12 @@ const Library = {
   render() {
     const box = document.getElementById("lib-list");
     if (!box) return;
+    // ★ 2026-10-15（P4c-2）：每次渲染都同步「可更新 N / 全部更新」控件
+    //   —— 空列表分支会提前 return，所以必须放在这里，不能放函数末尾。
+    this._syncUpdControls();
     const list = this.filtered();
-    if (!list.length) {
+    const online = this.onlineItems();
+    if (!list.length && !online.length) {
       box.innerHTML = `<div class="empty-state">
         <div class="title">${(this.entries || []).length ? "没有匹配的插件" : "库里还没有插件"}</div>
         <div class="desc">${(this.entries || []).length
@@ -257,12 +1112,58 @@ const Library = {
           </div>
           <div class="group-entries">${groups[a].map(e => this.row(e)).join("")}</div>
         </div>`;
-      }).join("");
+      }).join("") + (online.length
+        ? `<div class="group-section lib-group" id="lib-hub-group">
+             <div class="group-header"><span class="arrow">▼</span>
+               <span>来自 Hub（还没下载）</span>
+               <span class="count">${online.length} 个</span></div>
+             <div class="group-entries">${online.map(it => this.onlineCard(it)).join("")}</div>
+           </div>` : "");
     } else {
-      box.innerHTML = list.map(e => this.row(e)).join("");
+      box.innerHTML = list.map(e => this.row(e)).join("") +
+        online.map(it => this.onlineCard(it)).join("");
     }
     const st = document.getElementById("lib-stats");
     if (st) st.innerHTML = this.renderStats();
+  },
+
+  /**
+   * 在线条目卡片（Hub 上有、本地还没有）。**与本地行同一套视觉**，只是操作换成「安装」。
+   * 数据全部来自统一列表端点，前端不自己猜状态。
+   */
+  onlineCard(it) {
+    const kb = it.sizeBytes ? Math.round(it.sizeBytes / 1024) + " KB" : "—";
+    // 标签：**显示**可以给译文，但 onclick 里必须仍是**原文** ——
+    // 筛选比的是 `it.tags` 里的原文，递译文进去会筛出空集。
+    const tags = (it.tags || []).map(t =>
+      `<span class="lib-tag" onclick="Library.setTagFilter('${esc2(t)}')">${
+        this.hubZhHtml(t)}</span>`).join("");
+    return `
+      <div class="lib-row hub-only" data-hub="${esc2(it.key)}"
+           data-key="${esc2(it.key)}" title="点击查看详情"
+           onclick="Library.openDetailFromEl(event, this)">
+        <span class="lib-avatar" title="${esc2(it.author || "")}">${esc2(
+          ((it.name || "?").trim()[0] || "?").toUpperCase())}</span>
+        <div class="info">
+          <div class="name">
+            ${this.hubZhHtml(it.name)}
+            ${this.statusChip(it)}
+            <span class="lib-meta src" title="来自 Hub，还没下载到本地">在线</span>
+            <button class="btn primary sm" title="下载并入库（默认不启用，勾上才生效）"
+                    onclick="Library.installFromHub('${esc2(it.key)}')">安装</button>
+          </div>
+          <div class="lib-meta hub-author">${esc2(it.author || "未知作者")}${
+            it.summary ? " · " + this.hubZhHtml(it.summary) : ""}</div>
+          <div class="lib-dims">
+            <span class="lib-dim" title="Hub 上的最新版本">版本：${esc2((it.version || {}).remote || "—")}</span>
+            <span class="lib-dim" title="包大小">大小：${esc2(kb)}</span>
+            ${it.downloads != null ? `<span class="lib-dim" title="Hub 下载数">下载：${esc2(it.downloads)}</span>` : ""}
+            ${it.loaderVersion ? `<span class="lib-dim" title="Hub 标注的目标 loader 版本">loader：${esc2(it.loaderVersion)}</span>` : ""}
+          </div>
+          <div class="lib-tags">${tags}</div>
+          ${it.sourceUrl ? `<div class="lib-meta src">来源：<a href="#" onclick="return false" title="${esc2(it.sourceUrl)}">${esc2(it.sourceUrl)}</a></div>` : ""}
+        </div>
+      </div>`;
   },
 
   /** 单行。**所有含反斜杠/文件名的值都不进 onclick**。 */
@@ -271,12 +1172,18 @@ const Library = {
     const i = all.indexOf(e);
     const on = this.isChecked(e);
     const cfg = this.cfgState[e.lib_name];
+    // ★ 2026-10-15（P4a）：这条本地条目在统一列表里的 hub 状态（可能为 null）
+    const hub = this._hubFor(e);
     // 2026-10-11：搜索命中高亮（与 filtered() 读同一个输入框）
     const kw = (document.getElementById("lib-search")?.value || "").trim();
     return `
-      <div class="lib-row${on ? "" : " off"}" data-lib="${esc2(e.lib_name)}">
+      <div class="lib-row${on ? "" : " off"}" data-lib="${esc2(e.lib_name)}"
+           data-key="${esc2(hub ? hub.key : ("local:" + (e.pkg_dir || "") + "/" + e.lib_name))}"
+           title="点击查看详情" onclick="Library.openDetailFromEl(event, this)">
         <div class="switch ${on ? "on" : ""}" title="${on ? "点击取消勾选" : "点击勾上"}"
              onclick="Library.toggleByIndex(${i})"><div class="knob"></div></div>
+        <span class="lib-avatar" title="${esc2(e.author || "")}">${esc2(
+          ((e.display_name || e.stem || e.lib_name || "?").trim()[0] || "?").toUpperCase())}</span>
         <div class="info">
           <div class="name">
             ${window.escHl ? escHl(e.display_name || e.stem || e.lib_name, kw)
@@ -285,6 +1192,10 @@ const Library = {
               ? '<span class="lib-meta src" title="手工改过名字（插件管理页与插件库共用同一份）">（你改过的名字）</span>' : ""}
             ${e.lib_exists ? "" : '<span class="lib-warn" title="库本体文件不见了，勾选会失败">本体缺失</span>'}
             ${this.stateBadge(e)}
+            ${this.statusChip(hub)}
+            ${hub && hub.status === "update_available"
+              ? `<button class="btn sm" title="更新到 Hub 上的最新版（旧版本保留在库里，可随时切回）"
+                         onclick="Library.updateFromHub('${esc2(hub.key)}')">更新</button>` : ""}
             <button class="btn-icon" title="重命名插件（与插件管理页共用同一份名字）"
                     onclick="Library.editNameByIndex(${i})">${icon("pencilSquare")}</button>
             <button class="btn-icon" title="编辑标签与版本" onclick="Library.editMetaByIndex(${i})">${icon("pencil")}</button>
@@ -293,6 +1204,10 @@ const Library = {
           </div>
           ${this.summaryHtml(e)}
           <div class="lib-dims">
+            ${hub ? `<span class="lib-dim" title="库内版本 / Hub 上的最新版本">版本：${
+              esc2((hub.version || {}).local || "—")}${
+              (hub.version || {}).remote && hub.version.remote !== hub.version.local
+                ? " → " + esc2(hub.version.remote) : ""}</span>` : ""}
             ${this.dim("游戏", e.game_build, e.game_build_source)}
             ${this.dim("模组", e.mod_scope, e.mod_scope_source)}
             ${this.dim("loader", e.loader_version, e.loader_version_source)}
@@ -596,7 +1511,7 @@ const Library = {
         ${gs.map(g => `
           <div class="unc-src">
             <span class="unc-src-name" title="${esc2(g.source)}">${
-              esc2(g.source)}</span>
+              esc2(uncSourceLabel(g.source))}</span>
             <span class="chip">${g.total} 个</span>
           </div>
           ${g.groups.map(grp => `
@@ -646,7 +1561,7 @@ const Library = {
 
   async clearUnclassified() {
     if (!await confirmDialog("清空未归类记录",
-        "将清掉**全部**未归类记录（文件本身不会删除，只是这份清单没了）。确定？"))
+        "将清掉<b>全部</b>未归类记录（文件本身不会删除，只是这份清单没了）。确定？"))
       return;
     try {
       const r = await API.clearUnclassified(null);
@@ -702,6 +1617,9 @@ const Library = {
   clearFilters() {
     this.filterTag = "";
     this.filterLoaded = "";
+    this.filterUpdate = false;
+    this.filterType = "";
+    this.filterLoader = "";
     this.refreshChips();
     this.render();
   },
@@ -712,6 +1630,31 @@ const Library = {
     this.render();
   },
 
+  /**
+   * 当前生效筛选的**回显**（2026-10-13，用户实测反馈）。
+   *
+   * 用户原话：标签筛选「过于不明显」—— 选完了也看不出现在筛没筛。
+   * 三个维度（三态 / 已加载 / 标签）合成一句话放在筛选条上，
+   * 带一个 ✕ 一键清除。没有筛选时返回空串（不占位）。
+   */
+  activeFilterHtml() {
+    const parts = [];
+    const STATE_TXT = {works: "能用", broken: "不能用", unknown: "还不知道"};
+    if (this.filterState) parts.push(STATE_TXT[this.filterState] || this.filterState);
+    if (this.filterLoaded) parts.push(this.filterLoaded === "yes" ? "已加载" : "未加载");
+    if (this.filterTag) parts.push("标签：" + this.filterTag);
+    if (this.filterSource) parts.push(this.filterSource === "local" ? "仅本地" : "仅在线");
+    if (this.filterUpdate) parts.push("可更新");
+    if (this.filterType) parts.push("类型：" + (this.filterType === "patch" ? "补丁" : "插件"));
+    if (this.filterLoader) parts.push("loader：" + this.filterLoader);
+    if (!parts.length) return "";
+    return `<span class="lib-active-filter" id="lib-active-filter"
+            title="当前筛选条件（点 ✕ 清除全部）"><span
+              class="laf-txt">筛选中：${esc2(parts.join(" · "))}</span><button
+              class="lib-active-x" title="清除全部筛选"
+              onclick="Library.clearFilters()">✕</button></span>`;
+  },
+
   /** 只换筛选条的内层 HTML，**不重建整页**（否则输入框失焦、滚动归零）。 */
   refreshChips() {
     const bar = document.querySelector("#page-library .lib-filterbar");
@@ -720,7 +1663,53 @@ const Library = {
     fresh.innerHTML = this.shell();
     const newBar = fresh.querySelector(".lib-filterbar");
     if (!newBar) return;
+
+    // ★ 2026-10-13（用户实测反馈修正）：**结构没变就原地同步**。
+    //   原来无条件重建 innerHTML，用户点一个标签后：
+    //     ① 标签行的横向滚动位置被重置到最左 —— 刚点的标签跳出视野；
+    //     ② 上一版折在 <details> 里时更糟：新建的 details 回到关闭态，
+    //        表现为「选完自动缩回」。
+    //   现在 chip 数量一致（点选/取消这类操作）就只改文字与 class，DOM 不动。
+    const oldChips = bar.querySelectorAll(".lib-chip");
+    const newChips = newBar.querySelectorAll(".lib-chip");
+    if (oldChips.length > 0 && oldChips.length === newChips.length) {
+      oldChips.forEach((el, i) => {
+        const n = newChips[i];
+        if (el.textContent !== n.textContent) el.textContent = n.textContent;
+        if (el.className !== n.className) el.className = n.className;
+        // ★ P4c-2：hidden 也要同步 —— 「可更新」chip 的显隐会随计数变，
+        //   只同步 textContent/className 会让它停在旧状态。
+        if (el.hidden !== n.hidden) el.hidden = n.hidden;
+      });
+      // 回显块按需新增 / 更新 / 移除
+      const cur = bar.querySelector("#lib-active-filter");
+      const nxt = newBar.querySelector("#lib-active-filter");
+      if (cur && nxt) cur.outerHTML = nxt.outerHTML;
+      else if (cur && !nxt) cur.remove();
+      else if (!cur && nxt) {
+        const sp = bar.querySelector(".spacer");
+        if (sp) sp.insertAdjacentHTML("beforebegin", nxt.outerHTML);
+      }
+      // ★ 2026-10-15（P4c-3）：下拉的**选中值**也要跟着状态走。
+      //   否则点「全部」把筛选清了、下拉还显示着上次选的插件/某版本 ——
+      //   状态与界面不一致（会让人以为筛选还开着）。
+      const _syncSel = (q, val) => {
+        const el = bar.querySelector(q);
+        if (el && el.value !== val) el.value = val;
+      };
+      _syncSel("#lib-sort", this.filterSort || "newest");
+      _syncSel("#lib-type", this.filterType || "");
+      _syncSel("#lib-loader", this.filterLoader || "");
+      return;
+    }
+
+    // 结构变了（增删标签、计数变化导致 chip 数量不同）→ 整体重建，
+    // 但要**保住横向滚动位置**，别让用户正在看的那一段跳回开头。
+    const row = bar.querySelector("#lib-tag-scroll");
+    const sl = row ? row.scrollLeft : 0;
     bar.innerHTML = newBar.innerHTML;
+    const row2 = bar.querySelector("#lib-tag-scroll");
+    if (row2) row2.scrollLeft = sl;
     this.bindFilterOnly();
   },
 
@@ -1179,7 +2168,7 @@ const Library = {
       <div class="modal-title">导入规则（${(d.modules || []).length} 个模块）</div>
       <div class="modal-body">
         <div class="lib-rule-note" style="margin-bottom:10px">
-          规则决定「这个包里的文件该放到哪」。**这里是只读的** ——
+          规则决定「这个包里的文件该放到哪」。<b>这里是只读的</b> ——
           要支持新的导入方式，把包交给 AI 读技能生成新模块丢进
           <code>configview/rules/</code>，不用改代码。
           每条规则都标了它的 README 原文出处，出处不对一眼能看出来。

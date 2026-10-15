@@ -48,3 +48,12 @@ _e2e.out
 .idea/
 Thumbs.db
 Desktop.ini
+
+# ---- 2026-10-15（Hub 融合收口）：不该入库的产物 ----
+# 测试实况截图：可由 tools/_shot_*.py / tests/_probe_ui_review.py 复跑生成（3.4MB PNG）
+tests/_ui_review_shots/
+# 实验用插件包：第三方下载物（34MB；其中 *.dll / *.mpq 本就被忽略，入库只会残缺）
+实验用插件包/
+# 会话临时文件
+_ck.js
+_e2e.out
