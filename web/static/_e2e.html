@@ -141,10 +141,13 @@ async function run() {
     // ★ 三轮问题 1（2026-10-11）：启动默认页必须是 editor（配置编辑页，
     //   内含新插件管理），不再落在已废弃的旧插件管理页上。
     //   ⚠ 放在最前面：后面很多段会 switchPage，到这里再查就是假象。
+    // ★ 2026-10-25（用户要求）：默认落地页改成 **mods（模组页）** ——
+    //   原来那条断的是 editor（三轮问题 1 的结论），已被本次需求反转。
     push("p3_default_page_editor",
-          d.getElementById("page-editor").classList.contains("active")
+          d.getElementById("page-mods").classList.contains("active")
+          && !d.getElementById("page-editor").classList.contains("active")
           && !d.getElementById("page-plugins").classList.contains("active"),
-          "page-editor 应为启动默认激活页");
+          "page-mods（模组页）应为启动默认激活页");
 
     const sel = d.getElementById("scope-select");
     const opts = sel ? Array.from(sel.options).map(o => o.value) : [];
@@ -1557,10 +1560,10 @@ async function runSandbox() {
     w.switchPage("launch");
     await sleep(2600);
     const lp = d.getElementById("page-launch");
-    // ★ 导航按钮现在是 **6** 个（插件管理 / 插件库 / 配置编辑 / 版本管理 /
-    //   快照 / 启动）—— 2026-10-11 用户要求恢复独立插件管理页（第二轮曾摘除）。
+    // ★ 导航按钮现在是 **7** 个（模组 / 插件管理 / 插件库 / 配置编辑 /
+    //   版本管理 / 快照 / 启动）—— 2026-10-25 新增「模组」页并作为主页面。
     push("h6_nav_and_page",
-      d.querySelectorAll(".nav-btn").length === 6 &&
+      d.querySelectorAll(".nav-btn").length === 7 &&
       !!lp && txt(lp).length > 0 && !!d.getElementById("launch-args"));
 
     // ---- H6：临时副本上改一项，只有该行变（注释/顺序一字未动）----
@@ -3917,7 +3920,8 @@ async function runSandbox() {
       push("f3j_lastpage_invalid_fallback",
         (() => {
           try { localStorage.setItem("d2rl.lastPage", "不存在的页"); } catch (e) {}
-          return w12.App.rememberedPage() === "editor";
+          // 2026-10-25：默认落地页改成 mods
+          return w12.App.rememberedPage() === "mods";
         })());
       w12.switchPage("versions");
       await sleep(200);
@@ -4438,6 +4442,61 @@ async function runSandbox() {
       w18.Editor.applyReadonlyState();
     } catch (e) {
       push("f3q_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3r（2026-10-25）：模组页（新的主页面）
+    //   沙盒里由 Python 侧造了一个源 mod：mods-src/测试模组A/data/global/excel/misc.txt
+    //   这里验「列表渲染 / 勾选落状态 / 分节 / 搜索过滤 / 部署按钮」。
+    //   ⚠ 不点「部署」：它会写沙盒的游戏目录（安全但慢），部署逻辑由
+    //     tests/test_mods_page.py 做纯逻辑覆盖。
+    // ================================================================
+    try {
+      const _f19 = document.getElementById("f");
+      const w19 = _f19.contentWindow, d19 = _f19.contentDocument;
+      w19.switchPage("mods");
+      for (let i = 0; i < 40; i++) {
+        await sleep(200);
+        if (d19.querySelector("#page-mods .mods-toolbar")) break;
+      }
+      push("q7_toolbar", !!d19.querySelector("#page-mods .mods-toolbar"));
+      const _rows = d19.querySelectorAll("#page-mods .lib-row");
+      push("q7_rows", _rows.length);
+      push("q7_first_name", _rows[0] ? (_rows[0].dataset.mod || "") : "");
+
+      // 勾选 → 落进 state.enabled（并写到后端）
+      if (_rows[0]) _rows[0].querySelector(".switch").click();
+      await sleep(600);
+      const _nm = _rows[0] ? _rows[0].dataset.mod : "";
+      push("q7_toggled_on", !!((w19.Mods.state.enabled || {})[_nm]));
+
+      // 分节标题：prompt 桩住自动返回
+      const _origPrompt = w19.prompt;
+      w19.prompt = () => "E2E 分组";
+      w19.Mods.addSection();
+      await sleep(500);
+      const _secs = w19.Mods.state.sections || [];
+      push("q7_section_added", _secs.length === 1 && _secs[0].title === "E2E 分组");
+      push("q7_section_rendered", !!d19.querySelector("#page-mods .mods-section"));
+
+      // 搜索过滤（不存在的词 → 0 条可见）
+      w19.Mods.onSearch("zzz-不存在");
+      await sleep(200);
+      const _vis = Array.from(d19.querySelectorAll("#page-mods .lib-row"))
+        .filter(el => el.style.display !== "none").length;
+      push("q7_search_filters", _vis === 0);
+      w19.Mods.onSearch("");
+      w19.prompt = _origPrompt;
+      await sleep(150);
+      push("q7_search_restored",
+        Array.from(d19.querySelectorAll("#page-mods .lib-row"))
+          .filter(el => el.style.display !== "none").length === _rows.length);
+
+      push("q7_deploy_btn", Array.from(d19.querySelectorAll("#page-mods .btn"))
+        .some(b => txt(b).indexOf("部署 Mods") >= 0));
+    } catch (e) {
+      push("f3r_EXCEPTION",
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 

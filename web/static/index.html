@@ -159,6 +159,14 @@
       </div>
 
       <div class="nav-items">
+        <!-- ★ 2026-10-25（用户要求）：新增「模组」页并作为**主页面**（首位 + 默认落地）。
+             它管**数据覆盖型 mod**（合并部署），插件管理管 D2RLoader 插件，两条线分开。 -->
+        <button class="nav-btn" data-page="mods" id="nav-mods">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 6h7l2 2h9v11H3z"/><path d="M7 13h10"/>
+          </svg>
+          模组
+        </button>
         <!-- ★ 2026-10-11（用户要求恢复独立插件管理页）：导航入口加回首位。
              页面本体（page-plugins + plugins.js）一直都在，上轮只是摘了入口。 -->
         <button class="nav-btn" data-page="plugins" id="nav-plugins">
@@ -223,6 +231,7 @@
     <main id="content">
       <!-- ★ 2026-10-11：默认激活页 = editor（配置编辑页，内含新插件管理）。
            旧 page-plugins 只是 E2E 挂具用的隐藏节点，导航无入口，用户到不了。 -->
+      <div id="page-mods" class="page"></div>
       <div id="page-plugins" class="page"></div>
       <div id="page-library" class="page"></div>
       <div id="page-editor" class="page active"></div>
@@ -259,6 +268,7 @@
   <script src="/js/app.js"></script>
   <script src="/js/plugins.js"></script>
   <script src="/js/library.js"></script>
+  <script src="/js/mods.js"></script>
   <script src="/js/editor.js"></script>
   <script src="/js/import.js"></script>
   <script src="/js/versions.js"></script>

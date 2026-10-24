@@ -514,6 +514,16 @@ def main():
           and "removeSeedFav" in _ljs16,
           "[16] ★包内 launch.js 含种子收藏（收藏/下拉/删除）")
     # ---------- 只读横幅的「允许编辑」（2026-10-22）----------
+    # ---------- 模组页（2026-10-25，新的主页面）----------
+    check("mods.js" in get(port, "/index.html") and len(get(port, "/js/mods.js")) > 2000,
+          "[18] ★包内含模组页（index.html 引用 + /js/mods.js 可访问）")
+    _mp18 = json.loads(get(port, "/api/mods-page", timeout=60))
+    check("state" in _mp18 and "mods" in _mp18,
+          f"[18] ★/api/mods-page 可用（源目录={_mp18.get('src_dir', '')[:28]}…）")
+    _idx18 = get(port, "/index.html")
+    check('data-page="mods"' in _idx18 and 'id="page-mods"' in _idx18,
+          "[18] 导航与容器都有「模组」页")
+
     _ejs17 = get(port, "/js/editor.js")
     check("toggleAllowEdit" in _ejs17 and "允许编辑" in _ejs17,
           "[17] ★包内 editor.js 含只读横幅的「允许编辑」按钮")

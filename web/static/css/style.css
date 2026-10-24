@@ -2673,3 +2673,39 @@ mark {
 }
 .lib-sel select:hover { border-color: var(--border-light); }
 .lib-sel select:focus { outline: none; border-color: var(--accent); }
+
+/* ===== 模组页（2026-10-25）：数据 mod 清单 + 合并部署 =====
+   全部带 `#page-mods` 作用域 —— 2026-10-16 那次就是因为没带作用域，
+   插件库的卡片网格串到了配置编辑页。这里只影响本页。 */
+#page-mods { display: flex; flex-direction: column; gap: var(--space-2); }
+#page-mods .mods-toolbar { padding: var(--space-2) var(--space-3); }
+#page-mods .mods-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+#page-mods .mods-row + .mods-row { margin-top: var(--space-2); }
+#page-mods .mods-gap { flex: 1 1 auto; }
+#page-mods .mods-out-label { font-size: var(--fs-caption); color: var(--text-secondary); }
+#page-mods .mods-out-input,
+#page-mods #mods-search {
+  width: 180px; padding: var(--space-1) var(--space-2);
+  font-family: var(--font-mono); font-size: var(--fs-caption);
+  background: var(--bg-input); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
+}
+#page-mods #mods-search { width: 220px; font-family: inherit; }
+#page-mods .mods-out-input:focus,
+#page-mods #mods-search:focus { border-color: var(--accent); }
+#page-mods .mods-hint { font-size: var(--fs-caption); color: var(--text-secondary); padding: 0 var(--space-2); }
+#page-mods .mods-list { display: flex; flex-direction: column; gap: var(--space-1); }
+#page-mods .mods-section {
+  display: flex; align-items: center; gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-1); padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+#page-mods .mods-sec-title { font-weight: 600; font-size: var(--fs-body); }
+#page-mods .mods-grip {
+  color: var(--text-muted); cursor: grab; user-select: none;
+  padding: 0 var(--space-1); letter-spacing: var(--space-1);
+}
+#page-mods .mods-last {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  font-size: var(--fs-caption); color: var(--text-secondary); padding: var(--space-2);
+}

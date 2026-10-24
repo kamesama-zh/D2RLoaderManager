@@ -97,7 +97,7 @@ MUST = {
     "has_Settings": "true",
     # 2026-10-11（恢复插件管理页）：导航回到 **6** 个
     # （插件管理 / 插件库 / 配置编辑 / 版本管理 / 快照 / 启动）
-    "nav_buttons": "6",
+    "nav_buttons": "7",   # 2026-10-25 新增「模组」页
     "nav_plugins_restored": "true",   # 插件管理入口存在（上轮曾摘除）
     "has_Library": "object",
     # 插件库页的两个核心控件：筛选条、与「全部勾上/全部取消勾选」按钮
@@ -197,7 +197,7 @@ MUST = {
     "f3j_hubretry_timer_cleared": "true",
     "f3j_mod_restore_ok": "true",        # 问题 2：DOM 为空时仍恢复服务端的 default_mod
     "f3j_mod_empty_ok": "true",          # 问题 2：服务端为空 → 就是「（不启用模组）」
-    "f3j_lastpage_invalid_fallback": "true",   # 问题 3：非法值回落 editor
+    "f3j_lastpage_invalid_fallback": "true",   # 非法值回落（2026-10-25 起是 mods）
     "f3j_lastpage_reads": "true",        # 问题 3：记得住上次那一页
     "f3j_lastpage_written": "true",      # 问题 3：切页就写进去
     "p3b_last_page_saved": "true",       # 问题 3：H7 重载前那页被记下
@@ -252,6 +252,16 @@ MUST = {
     "q6_relocked_class": "true",
     # 种子测试收尾必须还原启动参数（否则离开启动页会自动落盘，污染 I5 的字节级断言）
     "q5_args_restored": "true",
+    # ★ 2026-10-25（模组页 = 新主页面）
+    "q7_toolbar": "true",
+    "q7_rows": "1",                    # 沙盒里造了一个源 mod
+    "q7_first_name": "测试模组A",
+    "q7_toggled_on": "true",           # 勾选落进 state.enabled
+    "q7_section_added": "true",        # ＋添加分节标题
+    "q7_section_rendered": "true",
+    "q7_search_filters": "true",       # 搜不存在的词 → 0 条
+    "q7_search_restored": "true",
+    "q7_deploy_btn": "true",
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",
@@ -715,7 +725,7 @@ MUST = {
     "p1_resizer_unbound": "true",
     "p1_vresizer_dblclick_reset": "true",
     # ---- 2026-10-11 三轮：恢复默认布局 / 插件搜索 / 译名对照 / 详情卡 / 打开配置 ----
-    "p3_default_page_editor": "true",     # 启动默认页 = editor（非旧插件页）
+    "p3_default_page_editor": "true",     # 启动默认页（2026-10-25 起 = 模组页 mods）
     "p3_reset_layout_btn_exists": "true",
     "p3_reset_layout_restores": "true",   # 点按钮后宽度回默认 300
     "p3_side_search_exists": "true",
@@ -1629,6 +1639,17 @@ def main():
         #   重试前调用它重建。
         def _build_sandbox_seg():
             sb2 = build_sandbox()
+            # ★ 2026-10-25：模组页（F3r 组）需要一个源 mod —— 造在沙盒数据目录里。
+            #   走真实路径（mods-src/<名字>/data/...），不做任何桩。
+            try:
+                _md = os.path.join(sb2["data"], "mods-src", "测试模组A",
+                                   "data", "global", "excel")
+                os.makedirs(_md, exist_ok=True)
+                with open(os.path.join(_md, "misc.txt"), "w",
+                          encoding="utf-8", newline="") as _f:
+                    _f.write("E2E-misc")
+            except OSError:
+                pass
             h6b2 = _read_bool(sb2["h6copy"])
             api.DATA_DIR = sb2["data"]
             api.SETTINGS_PATH = os.path.join(sb2["data"], "settings.json")

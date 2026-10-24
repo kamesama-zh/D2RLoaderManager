@@ -409,7 +409,7 @@ const App = {
   scopes: [],          // 作用范围列表
 
   /** 合法的页面名（与 index.html 的 `.nav-btn[data-page]` / `#page-xxx` 一一对应）。 */
-  PAGES: ["plugins", "library", "editor", "versions", "snapshots", "launch"],
+  PAGES: ["mods", "plugins", "library", "editor", "versions", "snapshots", "launch"],
   /** 「上次所在页面」的持久化键。 */
   LAST_PAGE_KEY: "d2rl.lastPage",
 
@@ -426,7 +426,9 @@ const App = {
   rememberedPage() {
     let p = "";
     try { p = localStorage.getItem(this.LAST_PAGE_KEY) || ""; } catch (e) { /* 读不到就用默认 */ }
-    return this.PAGES.indexOf(p) >= 0 ? p : "editor";
+    // ★ 2026-10-25（用户要求）：没有"上次页面"记录时落到 **mods**（模组页 = 主页面）。
+    //   有记录仍然优先恢复上次页面（不抢用户习惯）。
+    return this.PAGES.indexOf(p) >= 0 ? p : "mods";
   },
 
   /**
@@ -688,7 +690,8 @@ async function switchScope(key) {
  */
 async function refreshCurrentPage(force) {
   const p = App.currentPage;
-  if (p === "plugins") await Plugins.load();
+  if (p === "mods" && window.Mods) await Mods.load();
+  else if (p === "plugins") await Plugins.load();
   else if (p === "library" && window.Library) await Library.load();
   else if (p === "versions") await Versions.load();
   else if (p === "snapshots") await Snapshots.load();

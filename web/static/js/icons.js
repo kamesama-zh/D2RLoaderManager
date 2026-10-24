@@ -18,6 +18,8 @@ const ICONS = {
   // —— 文件与读写 ——
   save: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3"/><rect x="8" y="13" width="8" height="5"/>',
   file: '<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4"/>',
+  // 2026-10-25：模组页「在资源管理器里打开」用（原来只有 file/pencil/trash）
+  folder: '<path d="M3 6h7l2 2h9v11H3z"/>',
   note: '<path d="M5 3h14v18H5z"/><path d="M9 8h6M9 12h6M9 16h4"/>',
   // —— 编辑 ——
   pencil: '<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 6.5l3 3"/>',

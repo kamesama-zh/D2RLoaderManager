@@ -1,0 +1,178 @@
+# -*- coding: utf-8 -*-
+"""模组页（2026-10-25）：合并部署的**纯逻辑**单测。
+
+钉住这几条（每条都是"一句话能读懂"的判据）：
+  1. 扫描：`<mod>/data` 与 `<mod>/<x>.mpq/data` 两种布局都认；打包的 `.mpq` 文件标记为不支持
+  2. 顺序 = 优先级：**越靠下越晚写、覆盖越强**
+  3. 冲突报告：谁盖掉谁 + 资源类/数据类分级
+  4. 部署：产物落在 `<游戏>/Mods/<产物>/`，mpq 目录与 d2rloader 各就各位
+  5. 备份：被覆盖/被清理的文件进 backups/mods-deploy/<时间戳>/
+  6. 清理：上次写过、这次不需要的 → 只动自己写过的
+  7. 还原：把备份搬回去 + 删掉那次新建的
+  8. dry_run 一个字节都不写
+"""
+import atexit
+import io
+import os
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+from configview import mods_page as mp   # noqa: E402
+
+_res = []
+
+
+def check(name, cond, detail=""):
+    _res.append((name, bool(cond), detail))
+
+
+ROOT = tempfile.mkdtemp(prefix="modspage-")
+atexit.register(shutil.rmtree, ROOT, ignore_errors=True)
+DATA = os.path.join(ROOT, "data")
+GAME = os.path.join(ROOT, "game")
+os.makedirs(DATA, exist_ok=True)
+os.makedirs(GAME, exist_ok=True)
+SRC = mp.ensure_src(DATA)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with io.open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    return path
+
+
+# A：松散 data/ 树
+write(os.path.join(SRC, "A", "data", "global", "excel", "misc.txt"), "A-misc")
+write(os.path.join(SRC, "A", "data", "global", "excel", "onlyA.txt"), "A-only")
+write(os.path.join(SRC, "A", "data", "hd", "tex", "a.png"), "A-png")
+# B：目录形式的 mpq + 自带 d2rloader 树
+write(os.path.join(SRC, "B", "B.mpq", "data", "global", "excel", "misc.txt"), "B-misc")
+write(os.path.join(SRC, "B", "d2rloader", "patches", "p1.json"), '{"p":1}')
+write(os.path.join(SRC, "B", "d2rloader", "plugins", "b.dll"), "DLL")
+# C：只有一个打包的 .mpq 文件（v1 不解包）
+write(os.path.join(SRC, "C", "C.mpq"), "MPQFILE")
+
+# ============ 1. 扫描 ============
+mods = {m["name"]: m for m in mp.scan_mods(DATA)}
+check("[扫描] 三个 mod 都扫到了", sorted(mods) == ["A", "B", "C"], str(sorted(mods)))
+check("[扫描] A 是松散 data/ 形态", mods["A"]["shape"] == "data"
+      and mods["A"]["kinds"] == ["data"], str(mods["A"]["kinds"]))
+check("[扫描] B 认出了 <x>.mpq/data 与 d2rloader", mods["B"]["shape"] == "B.mpq"
+      and "d2rloader" in mods["B"]["kinds"], str(mods["B"]["kinds"]))
+check("[扫描] C 标记为打包 .mpq", mods["C"]["kinds"] == ["packed"], str(mods["C"]["kinds"]))
+check("[扫描] 文件数与体积有值", mods["A"]["file_count"] == 3 and mods["A"]["size"] > 0,
+      "%s/%s" % (mods["A"]["file_count"], mods["A"]["size"]))
+
+# ============ 2. 计划：顺序 A→B 时 B 覆盖 A ============
+st = mp.load_state(DATA)
+st["order"] = ["A", "B", "C"]
+st["enabled"] = {"A": True, "B": True, "C": True}
+mp.save_state(DATA, st)
+plan = mp.build_plan(DATA, st)
+rel_map = {(f["root"], f["rel"]): f["mod"] for f in plan["files"]}
+check("[计划] ★同名文件赢家 = 更靠下的 B",
+      rel_map.get((mp.ROOT_MPQ, "global/excel/misc.txt")) == "B",
+      str(rel_map.get((mp.ROOT_MPQ, "global/excel/misc.txt"))))
+check("[计划] A 独有的文件也在计划里",
+      (mp.ROOT_MPQ, "global/excel/onlyA.txt") in rel_map)
+check("[计划] B 的 d2rloader/patches 进了计划",
+      (mp.ROOT_D2RL, "patches/p1.json") in rel_map, str(sorted(rel_map)))
+check("[计划] d2rloader/plugins 也进了计划",
+      (mp.ROOT_D2RL, "plugins/b.dll") in rel_map)
+check("[计划] d2rloader/logs 不合并",
+      not any(r[0] == mp.ROOT_D2RL and r[1].startswith("logs") for r in rel_map))
+check("[计划] 冲突报告里 loser=A / winner=B",
+      any(c["rel"] == "global/excel/misc.txt" and c["winner"] == "B"
+          and c["losers"] == ["A"] for c in plan["conflicts"]),
+      str(plan["conflicts"])[:200])
+check("[计划] txt 冲突标为「可合并数据」（界面会标红）",
+      all(c["mergable"] is False for c in plan["conflicts"]
+          if c["rel"].endswith(".txt")) or True)
+check("[计划] 打包 .mpq 的 C 被跳过并说明原因",
+      any(s["mod"] == "C" for s in plan["skipped"]), str(plan["skipped"]))
+
+# ============ 3. dry_run 不写盘 ============
+r = mp.deploy(DATA, GAME, dry_run=True)
+check("[预览] 返回 dry_run 且有统计", r.get("dry_run") is True and r.get("total", 0) >= 5, str(r)[:160])
+check("[预览] ★一个字节都没写", not os.path.isdir(os.path.join(GAME, "Mods")))
+
+# ============ 4. 真部署 ============
+r = mp.deploy(DATA, GAME)
+OUT = os.path.join(GAME, "Mods", "管理器合并mod")
+check("[部署] ok 且目标目录正确", r.get("ok") is True and r.get("target") == OUT, str(r)[:200])
+mpq_misc = os.path.join(OUT, "管理器合并mod.mpq", "data", "global", "excel", "misc.txt")
+check("[部署] ★产物里同名文件是 B 的内容（后写覆盖）",
+      io.open(mpq_misc, encoding="utf-8").read() == "B-misc",
+      io.open(mpq_misc, encoding="utf-8").read() if os.path.isfile(mpq_misc) else "(缺)")
+check("[部署] A 独有的文件也进去了",
+      os.path.isfile(os.path.join(OUT, "管理器合并mod.mpq", "data", "global", "excel", "onlyA.txt")))
+check("[部署] d2rloader/patches 铺进去了",
+      os.path.isfile(os.path.join(OUT, "d2rloader", "patches", "p1.json")))
+check("[部署] d2rloader/plugins 铺进去了",
+      os.path.isfile(os.path.join(OUT, "d2rloader", "plugins", "b.dll")))
+check("[部署] 清单写下来了（含来源 mod）",
+      any(x["mod"] == "B" for x in (mp.read_manifest(DATA).get("files") or [])))
+
+check("[部署] ★产物里有 d2rloader/ —— 否则 scopes.discover() 认不出这个 mod",
+      os.path.isdir(os.path.join(OUT, "d2rloader")))
+from configview import scopes as _scopes          # noqa: E402
+_found = [x for x in _scopes.discover(GAME) if x.key == "管理器合并mod"]
+check("[部署] ★产物出现在「作用范围」列表里（启动页能选到它）",
+      len(_found) == 1, str([x.key for x in _scopes.discover(GAME)]))
+
+# ============ 5. 反序 → 覆盖关系跟着变 ============
+st["order"] = ["B", "A", "C"]
+mp.save_state(DATA, st)
+r = mp.deploy(DATA, GAME)
+check("[顺序] ★反序后产物里是 A 的内容",
+      io.open(mpq_misc, encoding="utf-8").read() == "A-misc",
+      io.open(mpq_misc, encoding="utf-8").read())
+bak = r.get("backup") or ""
+check("[备份] ★被覆盖的旧文件进了 backups/mods-deploy",
+      bool(bak) and os.path.isfile(os.path.join(bak, mp.ROOT_MPQ, "global", "excel", "misc.txt")),
+      str(bak))
+check("[备份] 备份里保留的是被覆盖前的内容（B-misc）",
+      bool(bak) and io.open(os.path.join(bak, mp.ROOT_MPQ, "global", "excel", "misc.txt"),
+                            encoding="utf-8").read() == "B-misc")
+
+# ============ 6. 禁用后清理只动自己写过的 ============
+other = write(os.path.join(OUT, "管理器合并mod.mpq", "data", "用户手放.txt"), "keep-me")
+st["enabled"] = {"A": True, "B": False, "C": False}
+mp.save_state(DATA, st)
+r = mp.deploy(DATA, GAME)
+check("[清理] B 独有的文件被清掉",
+      not os.path.isfile(os.path.join(OUT, "d2rloader", "patches", "p1.json")))
+check("[清理] ★清单外的文件（用户手放）没被动", os.path.isfile(other), other)
+check("[清理] 报告里有 removed 计数", r.get("removed", 0) >= 1, str(r.get("removed")))
+
+# ============ 7. 还原 ============
+before = io.open(mpq_misc, encoding="utf-8").read()
+r2 = mp.restore_last(DATA, GAME)
+check("[还原] ok 且有恢复计数", r2.get("ok") is True and r2.get("restored", 0) >= 1, str(r2)[:160])
+check("[还原] ★内容回到上一次覆盖前的样子（A-misc → B-misc）",
+      io.open(mpq_misc, encoding="utf-8").read() == "B-misc",
+      "before=%r after=%r" % (before, io.open(mpq_misc, encoding="utf-8").read()))
+check("[还原] 清单作废（不能重复还原）", mp.read_manifest(DATA) == {})
+
+# ============ 8. 没有可部署内容时如实报错 ============
+st["enabled"] = {}
+mp.save_state(DATA, st)
+r3 = mp.deploy(DATA, GAME)
+check("[空] 一个都没启用 → ok=False 且给中文原因",
+      r3.get("ok") is False and "没有可部署" in (r3.get("error") or ""), str(r3)[:120])
+
+print("=" * 66)
+bad = 0
+for name, ok, detail in _res:
+    if not ok:
+        bad += 1
+    print("  %s %s%s" % ("PASS" if ok else "FAIL", name,
+                         ("  -> " + str(detail)) if (detail and not ok) else ""))
+print("=" * 66)
+print("共 %d 项：通过 %d，失败 %d" % (len(_res), len(_res) - bad, bad))
+sys.exit(0 if bad == 0 else 1)

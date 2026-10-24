@@ -62,6 +62,7 @@ from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
 from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
+from configview import mods_page  # noqa: E402
 from configview import paths as app_paths  # noqa: E402
 from configview import plugin_library as lib_mod  # noqa: E402
 from configview import plugin_package  # noqa: E402
@@ -5351,6 +5352,74 @@ async def client_log(req: dict):
     except Exception:
         pass
     return {"ok": True}
+
+
+# ==================== 模组页（2026-10-25）====================
+# 数据覆盖型 mod 的管理 + 「合并部署」：见 configview/mods_page.py 顶部的长注释。
+# ⚠ 必须写在末尾 `app.mount("/")` **之前** —— 那个兜底挂载会把后加的路由吞掉
+#   （项目血泪线里记过：给 app 加测试路由踩过同一坑）。
+class ModsPageStateReq(BaseModel):
+    state: dict
+
+
+class ModsPageDeployReq(BaseModel):
+    dry_run: bool = False
+
+
+@app.get("/api/mods-page")
+def mods_page_list():
+    """模组页首屏：源清单 + 页面状态 + 上一次部署记录。"""
+    mods_page.ensure_src(DATA_DIR)
+    return {
+        "src_dir": mods_page.src_root(DATA_DIR),
+        "mods": mods_page.scan_mods(DATA_DIR),
+        "state": mods_page.load_state(DATA_DIR),
+        "last": mods_page.read_manifest(DATA_DIR),
+        "game_dir": state.game_root() or "",
+    }
+
+
+@app.post("/api/mods-page/state")
+async def mods_page_save(req: ModsPageStateReq):
+    """保存顺序 / 启用 / 分节 / 产物名 / 各 mod 参数。
+
+    **只收认识的键** —— 前端传来脏字段不该污染状态文件。
+    """
+    keep = {}
+    for k in ("order", "enabled", "sections", "config", "output", "collapse"):
+        if k in (req.state or {}):
+            keep[k] = req.state[k]
+    cur = mods_page.load_state(DATA_DIR)
+    cur.update(keep)
+    mods_page.save_state(DATA_DIR, cur)
+    return {"ok": True, "state": cur}
+
+
+@app.post("/api/mods-page/deploy")
+async def mods_page_deploy(req: Optional[ModsPageDeployReq] = None):
+    """部署（或 `dry_run=True` 只预览）。
+
+    写的是游戏目录（`<game>/Mods/<产物名>/`），所以**游戏在跑一律拦**。
+    业务性失败（没有可部署的内容）也照常返回报告 —— 让界面能显示 conflict/skipped，
+    而不是丢一句 500。
+    """
+    dry = bool(req and req.dry_run)
+    game = state.game_root()
+    if not game:
+        raise HTTPException(400, "尚未配置游戏目录")
+    if not dry:
+        _running_guard("部署模组")
+    return mods_page.deploy(DATA_DIR, game, dry_run=dry)
+
+
+@app.post("/api/mods-page/restore")
+async def mods_page_restore():
+    """还原上一次部署（把备份搬回去、删掉那次新建的文件）。"""
+    game = state.game_root()
+    if not game:
+        raise HTTPException(400, "尚未配置游戏目录")
+    _running_guard("还原模组部署")
+    return mods_page.restore_last(DATA_DIR, game)
 
 
 # ---- 静态前端 ----
