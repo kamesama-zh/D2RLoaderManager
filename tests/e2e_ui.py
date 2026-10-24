@@ -158,6 +158,116 @@ MUST = {
     "f3i_type_split_sums": "true",       # 插件 + 补丁 == 全部（互斥且穷尽）
     "f3i_loader_sel_has_values": "true", # loader 选项非空
     "f3i_dom_matches": "true",           # 改完筛选，DOM 行数与数据一致
+    # ★ 2026-10-15（遗留清单收口）：新加的界面（加载态 / 分页 / 卡片评分日期 /
+    #   互斥提示 / 详情译文原文切换 + 更新说明）
+    "f3j_loading_shown": "true",         # 在线部分有加载态（不再「发后不管」）
+    "f3j_hubfail_shown": "true",         # Hub 连不上时界面上给一句话（不再只在详情页）
+    "f3j_card_has_rating": "true",       # 卡片上真的显示评分（C4 字面要求）
+    "f3j_card_has_date": "true",         # 卡片上真的显示更新时间
+    "f3j_more_btn": "true",              # 在线侧分页：「加载更多」按钮出现
+    "f3j_more_appended": "true",         # 点了真的会追加下一页（不是画个按钮好看）
+    "f3j_more_gone": "true",             # 拉完最后一页后按钮自己收起来
+    "f3j_excl_toast_says": "true",       # 「可更新 ↔ 仅在线」互斥时**明说一句**
+    "f3j_excl_hint_shown": "true",       # 且筛选回显里常显这条提示
+    "f3j_excl_src_cleared": "true",      # 反向：开「可更新」把来源筛选顶掉
+    "f3j_detail_raw_btn": "true",        # 详情页有翻译按钮（全局开关关着也给）
+    "f3j_detail_zh_btn_label": "true",   # ★ 而且按钮有**可读文案**（空壳按钮等于没入口）
+    "f3j_detail_starts_en": "true",      # 默认显示英文原文（全局开关关着）
+    "f3j_detail_translated": "true",     # 点一下就真的翻成中文（当场触发翻译）
+    "f3j_detail_text_translated": "true",  # ★ 简介 / 详细说明确实上屏了译文（问题 4 本体）
+    "f3j_detail_back_en": "true",        # 再点切回原文
+    "f3j_detail_has_changelog": "true",  # 版本的更新说明真的渲染出来
+    # ★ 2026-10-15（用户反馈问题 1/2/3）
+    "f3j_hubretry_btn": "true",          # 问题 1：Hub 断线时有「重试连接」按钮
+    # ★★ 下面两条是「夹具与真实同形」的判据 —— 上一轮就是因为夹具用 `_hub = null`
+    #    模拟断线（形状错），前端判据写错也照样绿，用户界面里根本没有按钮。
+    "f3j_hubdown_err_nonempty": "true",  # 真实断线：后端返回 200 + hubError
+    "f3j_hubdown_hub_not_null": "true",  # ★ 且 `_hub` **不是 null**（所以不能拿它判断线）
+    "f3j_hubdown_not_connected": "true",
+    "f3j_hubretry_scheduled": "true",    # 问题 1：断线后自动排上重连（倒计时在跑）
+    "f3j_hubretry_count_ok": "true",     # 问题 1：倒计时文案真的渲染了
+    # ★★ 用户截图里那两个画面：筛选生效 / 一条都不匹配时，重连入口都不能消失
+    "f3j_hubretry_with_filter": "true",
+    "f3j_hubretry_when_empty": "true",
+    "f3j_detail_retry_btn": "true",      # 详情页里也有重连入口（同类毛病）
+    "f3j_hubretry_still_down": "true",   # 断线时点重试：仍不通就仍显示入口 + 如实提示
+    "f3j_hubretry_reconnected": "true",  # 问题 1：恢复后点重试真的连上
+    "f3j_hubretry_alert_gone": "true",   # 连上后横幅自己收掉
+    "f3j_hubretry_toast_down": "true",   # 「还是连不上 Hub：…」如实反馈
+    "f3j_hubretry_timer_cleared": "true",
+    "f3j_mod_restore_ok": "true",        # 问题 2：DOM 为空时仍恢复服务端的 default_mod
+    "f3j_mod_empty_ok": "true",          # 问题 2：服务端为空 → 就是「（不启用模组）」
+    "f3j_lastpage_invalid_fallback": "true",   # 问题 3：非法值回落 editor
+    "f3j_lastpage_reads": "true",        # 问题 3：记得住上次那一页
+    "f3j_lastpage_written": "true",      # 问题 3：切页就写进去
+    "p3b_last_page_saved": "true",       # 问题 3：H7 重载前那页被记下
+    "p3b_last_page_restored": "true",    # ★ 问题 3：**重载后真的回到那一页**（端到端）
+    # ★★ 2026-10-16（用户反馈问题 1：加载中切页卡死 / 问题 2：选项卡片布局）
+    "q1_token_signal": "true",           # 加载令牌带 AbortSignal
+    "q1_request_aborted": "true",        # ★ 切页把上一页在途请求**真的掐掉**
+    "q1_abort_error_name": "AbortError",
+    "q1_signal_aborted": "true",
+    "q1_token_stale": "true",            # 旧令牌立刻失效（结果不再写 DOM）
+    "q1_lib_load_requests_small": "true",    # ★ 库页一次加载的请求数是个位数
+    "q1_no_per_plugin_config_state": "true", # ★ 不再逐插件打 config-state（34→0）
+    "q1_batch_endpoint_used": "true",        # 改用批量端点
+    "q1_batch_shape": "true",
+    "q1_batch_count_consistent": "true",
+    "q1_active_not_stuck": "true",       # ★ 连切 15 次后当前页**不卡在加载态**
+    "q2_editor_multicol": "true",        # 编辑页：多列 + 360px 列宽
+    "q2_library_still_grid": "true",     # 而插件库**仍是网格**（作用域没串）
+    "q2_probe_cards": "2",
+    "q2_width_adapts": "true",           # ★ 长短两张卡的宽度**确实不同**（自适应本体）
+    # ★★ 2026-10-17（用户反馈「来回切换仍要等很久」）
+    "q3_plugins_rendered": "true",
+    "q3_beginpage_keeps_content": "true",        # ★ 有内容就不许擦成加载态
+    "q3_beginpage_empty_still_loading": "true",  # 但首次进入仍要给加载态
+    "q3_poll_no_overlap": "true",                # ★ 轮询不自我叠加（原来会滚雪球）
+    "q3_lib_concurrent_ok": "true",              # ★ 并发读 /api/library 全部 200（索引写锁）
+    # ★ 2026-10-18（用户反馈：「浏览…」选完文件夹不生效）
+    "q4_datadir_input_exists": "true",
+    "q4_browse_fills_string": "true",   # ★ 后端返回**字符串**时必须填进输入框（真实形状）
+    "q4_browse_fills_object": "true",   # 兼容 {path} 形状
+    "q4_cancel_keeps_value": "true",    # 取消不能把已填的路径清掉
+    # ★ 2026-10-22（种子收藏）
+    "q5_seed_row_shown": "true",
+    "q5_seed_val_ok": "true",           # 勾上 -seed 后输入框显示参数里的值
+    "q5_seed_fav_one": "1",             # 收藏一条
+    "q5_seed_fav_two": "2",             # 再收藏一条（新的在前）
+    "q5_seed_fav_newest_first": "true",
+    "q5_seed_fav_options": "2",         # 下拉里两条
+    "q5_seed_applied": "12345678",      # 选收藏 → 填回输入框
+    "q5_seed_args_synced": "true",      # 且写进 -seed 后面的值
+    "q5_seed_unfav": "true",            # 删除生效
+    "q5_seed_unfav_kept_other": "true", # 只删选中的那条
+    # ★ 2026-10-22（只读横幅上的「允许编辑」）
+    "q6_bar_shown": "true",
+    "q6_bar_has_allow_btn": "true",     # 横幅上确实有「允许编辑」按钮
+    "q6_locked_class": "true",          # 默认是只读态
+    "q6_allow_flag": "true",            # 点了之后会话级放行
+    "q6_unlocked_class": "true",        # 只读态解除（控件不再置灰）
+    "q6_bar_has_restore_btn": "true",   # 放行后换成「恢复只读」
+    "q6_save_body_allow": "true",       # ★保存请求体带 allow_while_running
+    "q6_restore_flag": "true",          # 恢复只读生效
+    "q6_relocked_class": "true",
+    # 种子测试收尾必须还原启动参数（否则离开启动页会自动落盘，污染 I5 的字节级断言）
+    "q5_args_restored": "true",
+    # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
+    #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
+    "f3k_has_installed_state": "true",
+    "f3k_switch_btn": "true",
+    "f3k_switch_worked": "true",
+    "f3k_still_detail_after_switch": "true",   # 切完还在详情页（不被弹回列表）
+    "f3k_switch_exactly_one_row": "true",      # 恰好一行「当前安装」（同名多版本不联动）
+    # ★ 2026-10-15（遗留第 6 项）：进度**中间帧**的硬断言 —— 不再依赖
+    #   无头环境下不可靠的真实时序，改成直接喂载荷给渲染函数。
+    "f3d_mid_shown": "true",
+    "f3d_mid_phase": "下载中",
+    "f3d_mid_bar_width": "42%",
+    "f3d_mid_has_cancel": "true",
+    "f3d_end_phase": "已完成",
+    "f3d_end_bar_width": "100%",
+    "f3d_end_no_cancel": "true",         # 结束后取消按钮必须消失
     # ★ 2026-10-15（P4b）：二级详情页 + 返回保留筛选
     "f3b_row_has_key": "true",
     "f3b_detail_open": "true",          # 点条目能进详情（同页视图切换）

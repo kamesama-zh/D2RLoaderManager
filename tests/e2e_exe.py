@@ -381,6 +381,156 @@ def main():
     check(hc.get("ok") is True,
           f"[1] ★Hub 取消端点幂等（未知 token 不报错）：{str(hc)[:120]}")
 
+    # ---------- 遗留清单收口（2026-10-15）：分页语义 + 一批前端资源 ----------
+    # 为什么也要打：本轮把 unified 的**分页语义**改了（只对在线侧分页，本地侧全量），
+    # 又改了好几个前端文件。源码态绿 ≠ 打包态绿（P1 栽过），所以两处都验：
+    # ① 端点真的返回新字段；② 打进包里的 JS/CSS 真的含新代码。
+    check(all(k in uni for k in ("hubTotal", "localCount", "hubPageSize")),
+          f"[10] ★unified 返回在线侧分页字段（hubTotal/localCount/hubPageSize）："
+          f"{sorted(uni.keys())[:12]}")
+    lib_js10 = get(port, "/js/library.js")
+    check("加载更多" in lib_js10 and "_repaint" in lib_js10
+          and "hubSectionActive" in lib_js10 and "loadMoreHub" in lib_js10,
+          "[10] 包内 library.js 含在线分页 / 加载态 / _repaint（遗留清单收口）")
+    check("评分：" in lib_js10 and "lib-detail-zh" in lib_js10
+          and "dt-vlog" in lib_js10,
+          "[10] 包内 library.js 含卡片评分与详情页翻译按钮")
+    css10 = get(port, "/css/style.css")
+    check(".lib-hub-state" in css10 and ".dt-vlog" in css10,
+          "[10] 包内 style.css 含在线状态行与版本说明样式")
+    app_js10 = get(port, "/js/app.js")
+    check("pkg_dir: pkgDir" in app_js10,
+          "[10] 包内 app.js 的 libInstall 传 pkg_dir（同名多版本消歧）")
+
+    # ---------- 用户反馈 4 项问题（2026-10-15）：前端修复也要真的进包 ----------
+    check("lib-hub-retry" in lib_js10 and "_scheduleHubRetry" in lib_js10
+          and "hubAlertHtml" in lib_js10 and "hubConnected" in lib_js10
+          and "lib-detail-retry" in lib_js10,
+          "[11] 包内 library.js 含 Hub 断线「重试连接」横幅 + 自动重连 + 详情页重连")
+    check("lib-detail-zh" in lib_js10 and "toggleDetailZh" in lib_js10,
+          "[11] 包内 library.js 含详情页翻译开关（问题 4）")
+    check("rememberedPage" in app_js10 and "d2rl.lastPage" in app_js10,
+          "[11] 包内 app.js 含「记住上次所在页面」（问题 3）")
+    launch_js11 = get(port, "/js/launch.js")
+    check("this._mods || {}).default_mod" in launch_js11,
+          "[11] 包内 launch.js 的模组下拉以**服务端值**为准（问题 2）")
+    check(".lib-hub-count" in css10,
+          "[11] 包内 style.css 含重连倒计时样式")
+
+    # ---------- 用户反馈问题 1/2（2026-10-16）：切页取消 + 选项卡片自适应 ----------
+    check("beginLoad" in app_js10 and "cancelLoad" in app_js10
+          and "loadAlive" in app_js10 and "AbortController" in app_js10,
+          "[12] 包内 app.js 含导航令牌 + AbortController（切页取消在途加载）")
+    check("libConfigStates" in lib_js10,
+          "[12] 包内 library.js 改用批量 config-states 端点（不再逐插件打）")
+    check("#page-editor .group-entries" in css10
+          and "width: fit-content" in css10
+          and "#page-library .group-entries" in css10,
+          "[12] 包内 style.css 含编辑页多列自适应 + 库页网格作用域")
+    _cs12 = json.loads(get(port, "/api/library/config-states"))
+    check(_cs12.get("ok") is True and isinstance(_cs12.get("states"), dict)
+          and _cs12.get("count") == len(_cs12.get("states") or {}),
+          f"[12] ★批量配置状态端点可用（34 个请求 → 1）：{str(_cs12)[:110]}")
+
+    # ---------- 用户反馈「反复切换仍要等很久」（2026-10-17）----------
+    check("beginPage" in app_js10 and "_pollInFlight" in app_js10,
+          "[13] 包内 app.js 含「有内容就留着加载态」+ 轮询防重入")
+    # /api/version 走的是「只扫日志头部 + 记忆化」那条路：仍然要给出版本与证据源
+    _v13 = json.loads(get(port, "/api/version", timeout=30))
+    check(_v13.get("configured") is not False,
+          f"[13] /api/version 仍可用（日志扫描改造后没丢功能）：{str(_v13)[:90]}")
+    # 并发读 /api/library 不崩（那个「读端点里也会写索引」，已按路径加锁）
+    import threading as _th
+    _st13 = []
+
+    def _hit():
+        try:
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/library", timeout=60).read()
+            _st13.append(200)
+        except urllib.error.HTTPError as e:                # noqa: PERF203
+            _st13.append(e.code)
+        except Exception:                                  # noqa: BLE001
+            _st13.append(-1)
+
+    _ts = [_th.Thread(target=_hit) for _ in range(6)]
+    for _t in _ts:
+        _t.start()
+    for _t in _ts:
+        _t.join()
+    check(_st13 and all(s == 200 for s in _st13),
+          f"[13] ★6 并发读 /api/library 全部 200（索引写锁）：{sorted(_st13)}")
+
+    # ---------- 数据目录迁移（2026-10-18 用户反馈「迁移失败：Internal Server Error」）----------
+    # 病灶：端点里 `which_game_process()` 是**裸调用**（模块里只有
+    # `gameproc.which_game_process()`）→ NameError → 500 → 前端只能显示那一句。
+    # 这里用**非法目标**（盘符根）打真迁移端点：必须给出可读的 4xx，绝不能 500。
+    _c14, _b14 = post_status(port, "/api/datadir/migrate",
+                             {"path": "C:\\", "move": False})
+    check(_c14 in (400, 409) and "detail" in _b14,
+          f"[14] ★迁移端点对非法目标给可读错误而不是 500（{_c14}）：{_b14[:120]}")
+    check("Internal Server Error" not in _b14,
+          "[14] ★响应里不再出现 Internal Server Error")
+    # 「检查」阶段：非法目标要认出来，合法目标要带出**目标盘剩余空间**
+    _b14b = json.loads(post_json(port, "/api/datadir/check",
+                                 {"path": "C:\\", "move": False}))
+    check(_b14b.get("ok") is False and "盘符根" in (_b14b.get("error") or ""),
+          f"[14] 检查端点认出盘符根：{str(_b14b)[:110]}")
+    _probe_dst = os.path.join(tempfile.gettempdir(), "d2rl_e2e_probe_dst")
+    _b14c = json.loads(post_json(port, "/api/datadir/check",
+                                 {"path": _probe_dst, "move": False}))
+    check("free_human" in _b14c and "space_ok" in _b14c,
+          f"[14] ★检查结果带目标盘空间：free={_b14c.get('free_human')} "
+          f"space_ok={_b14c.get('space_ok')}")
+    check(_b14c.get("ok") is True and (_b14c.get("total_files") or 0) > 0,
+          f"[14] 检查结果列出待搬文件数：{_b14c.get('total_files')}")
+
+    # 数据目录「浏览…」：后端 `pick_folder` 返回**字符串**，前端必须按字符串处理
+    _plg14 = get(port, "/js/plugins.js")
+    # ---------- 插件库：多版本 / 多文件 / Hub 记录（2026-10-21）----------
+    _lib15 = json.loads(get(port, "/api/library"))
+    _ents15 = _lib15.get("entries") or []
+    check(bool(_ents15) and all("version" in e and "pkg_dir" in e
+                                for e in _ents15),
+          f"[15] ★库列表每条带 version + pkg_dir（同名多版本可区分）："
+          f"{len(_ents15)} 条")
+    _plg15 = get(port, "/js/library.js")
+    check("lib-version" in _plg15,
+          "[15] 包内 library.js 含「版本」编辑框（本地插件版本管理）")
+    _app15 = get(port, "/js/app.js")
+    check("pkg_dir: pkgDir" in _app15 or "pkgDir" in _app15,
+          "[15] 包内 app.js 的库操作带 pkgDir（同名多版本精确操作）")
+
+    # ---------- 启动双开 + 种子收藏（2026-10-22）----------
+    # ⚠ **不真的调用 /api/launch**（本机装着游戏，一调就可能真启动）。
+    #   改从 openapi.json 看端点契约：带了 requestBody(LaunchReq) 就说明
+    #   `force` 这个口子确实在包里，而不是只改了源码没进包。
+    _oa16 = json.loads(get(port, "/openapi.json", timeout=60))
+    _lp16 = _oa16.get("paths", {}).get("/api/launch", {}).get("post", {})
+    check("requestBody" in _lp16 and "LaunchReq" in json.dumps(_lp16),
+          "[16] ★包内 /api/launch 接受 force（可再启动一个实例）")
+    _ljs16 = get(port, "/js/launch.js")
+    check("launch-seed-fav" in _ljs16 and "saveSeedFav" in _ljs16
+          and "removeSeedFav" in _ljs16,
+          "[16] ★包内 launch.js 含种子收藏（收藏/下拉/删除）")
+    # ---------- 只读横幅的「允许编辑」（2026-10-22）----------
+    _ejs17 = get(port, "/js/editor.js")
+    check("toggleAllowEdit" in _ejs17 and "允许编辑" in _ejs17,
+          "[17] ★包内 editor.js 含只读横幅的「允许编辑」按钮")
+    check("allow_while_running" in get(port, "/js/app.js"),
+          "[17] 包内 app.js 的保存带 allow_while_running")
+    _lp17 = _oa16.get("paths", {}).get("/api/tab/{tab_id}/save", {}).get("post", {})
+    check("requestBody" in _lp17,
+          "[17] ★包内保存端点接受 allow_while_running（openapi 有 requestBody）")
+
+    _ajs16 = get(port, "/js/app.js")
+    check('launchGame(force)' in _ajs16,
+          "[16] 包内 app.js 的 launchGame 带 force 参数")
+
+    check('typeof r === "string"' in _plg14 and "browseDataDir" in _plg14,
+          "[14] ★包内 plugins.js 的 browseDataDir 兼容字符串返回"
+          "（原来只认 r.path → 选完目录输入框永远是空的）")
+
     # ---------- 第 6 轮新增：导航 5 项 / reveal 白名单 / launch 守卫 / 主题持久化 ----------
     idx6 = get(port, "/")
     check(idx6.count('class="nav-btn') >= 5 and 'id="nav-launch"' in idx6,

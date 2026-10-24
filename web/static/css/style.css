@@ -1565,6 +1565,15 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
 }
 .launch-seed-row input:focus { border-color: var(--accent); }
+/* ★ 2026-10-22：种子收藏下拉（与上面的输入框同一套观感） */
+.launch-seed-row select.launch-seed-fav {
+  max-width: 190px; padding: var(--space-2) var(--space-2);
+  font-family: var(--font-mono); font-size: var(--fs-caption);
+  background: var(--bg-input); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
+}
+.launch-seed-row select.launch-seed-fav:focus { border-color: var(--accent); }
+.launch-seed-row select.launch-seed-fav:disabled { color: var(--text-muted); }
 .launch-search { margin: var(--space-2) 0; }
 .launch-search .search-box { max-width: 320px; }
 .toml-input {
@@ -1914,6 +1923,14 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
 }
 
 /* ===== 游戏运行中的编辑器只读态（2026-10-10，UI 报告 P0）===== */
+/* ★ 2026-10-22：横幅里的按钮与「已放行」的警示态 */
+.readonly-bar { display: flex; align-items: center; gap: var(--space-2); }
+.readonly-bar > span { flex: 1 1 auto; min-width: 0; }
+.readonly-bar-warn {
+  color: var(--orange);
+  background: var(--orange-bg);
+  border-style: dashed;
+}
 .readonly-bar {
   margin: 0 0 var(--space-2);
   padding: var(--space-2) var(--space-3);

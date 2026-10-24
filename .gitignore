@@ -57,3 +57,6 @@ tests/_ui_review_shots/
 # 会话临时文件
 _ck.js
 _e2e.out
+
+# ---- 2026-10-25：用户下载的第三方模组工具（494 个文件，不入库）----
+/D2RMM Custom*/

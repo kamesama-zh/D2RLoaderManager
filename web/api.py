@@ -144,6 +144,11 @@ DEFAULT_SETTINGS = {
     "hub_base_url": "",
     # 「启动时检查更新」开关：默认**关**（只提示、绝不自动装 —— 见可行性分析 §4.4）
     "hub_check_on_start": False,
+    # ★ 2026-10-22（用户要求：种子加个可保存收藏）：收藏的固定种子列表，
+    #   形如 `[{"value": "446413409", "at": "2026-10-22T00:20:00"}]`，**新的在前**。
+    #   存在设置里（而不是 d2rloader.toml）—— 它是管理器的便利清单，不进游戏配置，
+    #   免得被「版本档案 / 快照」一起打包还原。
+    "seed_favorites": [],
 }
 
 
@@ -2333,10 +2338,49 @@ async def undo(tab_id: str):
     return {"ok": True, "data": tab.data()}
 
 
+class TabSaveReq(BaseModel):
+    """保存配置的请求。
+
+    `allow_while_running=True` = 用户**在界面上显式点了「允许编辑」**。
+    默认 False → 游戏在跑时照旧 409（老调用方零影响）。
+    """
+
+    allow_while_running: bool = False
+
+
 @app.post("/api/tab/{tab_id}/save")
-async def save_tab(tab_id: str):
+async def save_tab(tab_id: str, req: Optional[TabSaveReq] = None):
     tab = state.tab(tab_id)
-    _running_guard("保存配置")
+    # ★ 2026-10-22（用户要求：只读横幅加「允许编辑」）：
+    #   只放开**配置保存**这一条路径（dll/插件/快照那些写操作仍然一律拦住 ——
+    #   那些写坏了是"插件不加载"，配置写坏了还能从备份找回来，风险等级不同）。
+    allow = bool(getattr(req, "allow_while_running", False))
+    # ⚠ 判断"游戏在跑"必须与 `_running_guard` **用同一个来源**（它用的是
+    #   `gameproc.which_game_process()`）。用 `is_game_running()` 会在两者口径
+    #   不一致时出现「用户点了允许、却仍被 409」—— 实测踩到（单测里直接复现）。
+    running_hit = gameproc.which_game_process()
+    forced = bool(allow and running_hit)
+    if not forced:
+        _running_guard("保存配置")
+    note = ""
+    if forced:
+        # 先留一份**时间戳备份**：游戏占用下写盘可能失败，甚至写出半截文件。
+        try:
+            _d = os.path.join(DATA_DIR, "backups", "running-save")
+            os.makedirs(_d, exist_ok=True)
+            _base, _ext = os.path.splitext(os.path.basename(tab.path))
+            _nm = "%s.%s%s" % (_base, time.strftime("%Y%m%d-%H%M%S"), _ext)
+            shutil.copy2(tab.path, os.path.join(_d, _nm))
+            note = ("游戏运行中写入：已先备份到 backups/running-save/%s" % _nm)
+        except OSError as e:
+            note = "游戏运行中写入：备份失败（%s）—— 已照常保存" % e
+        # 审计：谁在什么时间强写了哪个文件
+        try:
+            with open(CLIENT_LOG, "a", encoding="utf-8") as f:
+                f.write("[%s] 游戏运行中强制保存：%s\n"
+                        % (time.strftime("%Y-%m-%d %H:%M:%S"), tab.path))
+        except OSError:
+            pass
     # .bak 首次备份（不覆盖已有）
     bak = tab.path + ".bak"
     if not os.path.exists(bak) and os.path.isfile(tab.path):
@@ -2353,8 +2397,13 @@ async def save_tab(tab_id: str):
         f.write(text)
     tab.modified = False
     tab.undo_stack.clear()
-    return {"ok": True, "bak": bak if os.path.exists(bak) else None,
-            "data": tab.data()}
+    out = {"ok": True, "bak": bak if os.path.exists(bak) else None,
+           "data": tab.data()}
+    if forced:
+        # 让界面能如实告诉用户「这次是游戏运行中写的，备份在哪」
+        out["forced_while_running"] = True
+        out["note"] = note
+    return out
 
 
 @app.post("/api/tab/{tab_id}/save-as")
@@ -3029,7 +3078,11 @@ async def set_mod_default(req: ModReq):
 
     `mod=""` = 不启用（只把该行值清空，行与注释保留）。
     """
-    _running_guard("修改默认模组")
+    # ★ 2026-10-22：**先校验输入，再查游戏状态**。
+    #   下面这些都是纯读取（找 game_root / toml / 目录是否存在），不碰文件 ——
+    #   顺序反了会出现「名字填错了，却被告知『请先退出游戏』」：
+    #   用户按提示退了游戏再试，还是「模组名不合法」（实测：exe 验收里
+    #   游戏在跑时，两条「非法模组名被拒」直接变成 409，看着像回归）。
     game = state.game_root()
     if not game:
         raise HTTPException(400, "尚未配置游戏目录")
@@ -5060,12 +5113,21 @@ async def close_game(req: CloseGameReq):
     return rep
 
 
+class LaunchReq(BaseModel):
+    """启动请求。`force=True` = 已确认「再开一个实例」。"""
+
+    # ★ 2026-10-22（用户要求「允许启动第二个游戏」）：显式确认后才放行。
+    #   默认 False → 已有实例时仍按老行为拒绝（老调用方零影响）。
+    force: bool = False
+
+
 @app.post("/api/launch")
-async def launch_game():
+async def launch_game(req: Optional[LaunchReq] = None):
     """H6：以游戏目录为 cwd 启动 D2RLoader.exe。
 
     - 找不到 exe → {ok:false, reason:"找不到 D2RLoader.exe"}；
-    - 游戏或 loader 已在运行 → 只提示、**不启动**；
+    - 游戏或 loader 已在运行 → 默认**不启动**（只提示）；带 `force=true` 时才再开一个
+      （用户 2026-10-22 要求：双开时要用这个按钮，而不是干看着被拒）；
     - 否则 subprocess.Popen（DETACHED_PROCESS：打包态无控制台不弹黑窗）。
     """
     game = state.game_root()
@@ -5074,9 +5136,13 @@ async def launch_game():
     exe = os.path.join(game, "D2RLoader.exe")
     if not os.path.isfile(exe):
         return {"ok": False, "launched": False, "reason": "找不到 D2RLoader.exe"}
-    if gameproc.is_game_running("D2R.exe") or \
-            gameproc.is_game_running("D2RLoader.exe"):
+    force = bool(getattr(req, "force", False))
+    if not force and (gameproc.is_game_running("D2R.exe")
+                      or gameproc.is_game_running("D2RLoader.exe")):
+        # 默认仍然挡住（避免误点开一堆实例）；前端会拿 `running:true` 弹确认，
+        # 用户确认后带 force=true 再来一次。
         return {"ok": False, "launched": False, "running": True,
+                "can_force": True,
                 "reason": "游戏或 loader 已在运行，未重复启动"}
     flags = 0
     if sys.platform.startswith("win"):
@@ -5088,6 +5154,8 @@ async def launch_game():
     except OSError as e:
         return {"ok": False, "launched": False, "reason": f"启动失败：{e}"}
     return {"ok": True, "launched": True, "pid": proc.pid, "exe": exe,
+            # ★ 标明这次是「已有实例的情况下又开了一个」，界面提示要区别开
+            "second": force,
             "loader_running": gameproc.is_game_running("D2RLoader.exe"),
             "game_running": gameproc.is_game_running("D2R.exe")}
 

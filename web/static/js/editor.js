@@ -267,22 +267,62 @@ const Editor = {
   applyReadonlyState() {
     const page = document.getElementById("page-editor");
     if (!page) return;
-    const ro = !!(window.App && App.gameRunning);
+    const running = !!(window.App && App.gameRunning);
+    // ★ 2026-10-22（用户要求）：横幅上加「允许编辑」—— 点了之后**本会话**放行，
+    //   但不假装没风险：横幅换成橙色警示 + 「恢复只读」，保存前后端会先留备份。
+    const allow = !!(window.App && App.editWhileRunning);
+    const ro = running && !allow;
     page.classList.toggle("readonly-in-game", ro);
     let bar = document.getElementById("editor-readonly-bar");
-    if (ro && !bar) {
+    if (running && !bar) {
       bar = document.createElement("div");
       bar.id = "editor-readonly-bar";
-      bar.className = "readonly-bar";
-      bar.textContent = "游戏运行中：配置暂时只读。等游戏退出后再改，避免写坏正在使用的文件。";
       page.insertBefore(bar, page.firstChild);
-    } else if (!ro && bar) {
+    } else if (!running && bar) {
       bar.remove();
+      bar = null;
+    }
+    if (bar) {
+      bar.className = "readonly-bar" + (allow ? " readonly-bar-warn" : "");
+      // ⚠ 界面是纯文本/内联 HTML，**不要写 markdown 星号**
+      bar.innerHTML = allow
+        ? (`<span>已允许在游戏运行时编辑：写盘可能被游戏占用而失败，`
+           + `每次保存会<b>先做一份时间戳备份</b>（backups/running-save/）。</span>`
+           + `<button class="btn sm" type="button"`
+           + ` onclick="Editor.toggleAllowEdit(false)">恢复只读</button>`)
+        : (`<span>游戏运行中：配置暂时只读。等游戏退出后再改，避免写坏正在使用的文件。</span>`
+           + `<button class="btn sm" type="button"`
+           + ` onclick="Editor.toggleAllowEdit(true)">允许编辑</button>`);
     }
     // 只置灰**选项区**的控件，搜索框与工具按钮不受影响（禁掉搜索很难受）
     page.querySelectorAll("#editor-scroll input, #editor-scroll select, "
       + "#editor-scroll textarea")
       .forEach((el) => { el.disabled = ro; });
+  },
+
+  /**
+   * 只读横幅上的「允许编辑 / 恢复只读」（2026-10-22 用户要求）。
+   *
+   * 放行是**会话级**的（`App.editWhileRunning`，不写设置）：
+   * 重启工具或切页后仍按"游戏在跑就只读"的默认走 —— 这个开关不该被遗忘成常态。
+   */
+  async toggleAllowEdit(on) {
+    if (!on) {
+      App.editWhileRunning = false;
+      this.applyReadonlyState();
+      toast("已恢复只读（游戏运行中）", "ok");
+      return;
+    }
+    const go = await confirmDialog("允许在游戏运行时编辑",
+      "游戏正在运行，现在改配置<b>可能写坏正在被占用的文件</b>，"
+      + "也可能存完立刻被游戏覆盖。<br><br>"
+      + "放行后每次保存都会<b>先复制一份时间戳备份</b>到 "
+      + "<code>backups/running-save/</code>，出问题可以从那里找回。<br>"
+      + "只在清楚风险时使用。确定允许吗？");
+    if (!go) return;
+    App.editWhileRunning = true;
+    this.applyReadonlyState();
+    toast("已允许编辑（游戏运行中：保存前会自动备份）", "warn");
   },
 
   // ---- A（2026-10-08）：左侧栏可拖宽 + 本地记忆 ----

@@ -3640,6 +3640,807 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ================================================================
+    // F3j（2026-10-15）：收口那轮的界面 + **用户反馈的 4 个问题**
+    //
+    //   ① 在线**加载态**      ② Hub 连不上时界面上给一句话
+    //   ③ 卡片上的**评分 / 更新时间**   ④ 在线**分页**：「加载更多」
+    //   ⑤ 「可更新 ↔ 仅在线」**互斥提示**   ⑥ 详情页**更新说明**（changelog）
+    //   ⑦（问题 1）Hub 断线的**手动重试 + 自动重连**
+    //   ⑧（问题 2）模组下拉**记得住上次选择**（复现「启动时 DOM 是空」那一刻）
+    //   ⑨（问题 3）默认页 = **记住上次所在页面**（端到端另有 p3b_* 那条）
+    //   ⑩（问题 4）详情页**自己的翻译开关**（全局开关关着也能翻简介/详细说明）
+    //
+    // ⚠ 放在「当前安装」那段（F3k）**之前**：此时在线侧还有 extra / slow 两个
+    //   没下载的条目，分页与在线卡片才断得到；F3k 会把 extra 装进本地。
+    // ⚠ 重新取 iframe 引用（前面的段可能重载过 #f）。
+    // ================================================================
+    try {
+      const _f12 = document.getElementById("f");
+      const w12 = _f12.contentWindow, d12 = _f12.contentDocument;
+      w12.switchPage("library");
+      await sleep(300);
+      w12.Library.filterSource = ""; w12.Library.filterTag = "";
+      w12.Library.filterState = ""; w12.Library.filterLoaded = "";
+      w12.Library.filterUpdate = false; w12.Library.filterType = "";
+      w12.Library.filterLoader = "";
+      await w12.Library.load();
+      if (w12.Library._loadHub) await w12.Library._loadHub();
+      await sleep(300);
+
+      // ---- ① 在线加载态 ----
+      w12.Library._hubLoading = true;
+      w12.Library.render();
+      const _stEl = d12.querySelector("#page-library #lib-hub-state");
+      push("f3j_loading_shown", !!_stEl);
+      push("f3j_loading_text", _stEl ? txt(_stEl).slice(0, 30) : "NONE");
+      w12.Library._hubLoading = false;
+
+      // ---- ② Hub 连不上 → 界面上给一句话 ----
+      const _hub0 = w12.Library._hub, _err0 = w12.Library.hubError;
+      w12.Library._hub = null; w12.Library.hubError = "E2E 假的连不上";
+      w12.Library.render();
+      const _warnEl = d12.querySelector("#page-library #lib-hub-state");
+      push("f3j_hubfail_shown", !!_warnEl && txt(_warnEl).indexOf("连不上") >= 0);
+      w12.Library._hub = _hub0; w12.Library.hubError = _err0;
+      w12.Library.render();
+
+      // ---- ③ 卡片上的评分 / 更新时间 ----
+      const _oc = d12.querySelector("#page-library .lib-row.hub-only");
+      push("f3j_online_card", !!_oc);
+      const _dims = _oc ? Array.from(_oc.querySelectorAll(".lib-dim")).map(txt) : [];
+      push("f3j_card_dims", _dims.join(" | ").slice(0, 120));
+      push("f3j_card_has_rating", _dims.some(t => t.indexOf("评分：") === 0));
+      push("f3j_card_has_date", _dims.some(t => t.indexOf("更新：") === 0));
+
+      // ---- ④ 分页：「加载更多」 ----
+      const _psOld = w12.Library._hubPageSize;
+      w12.Library._hubPageSize = 1;            // 一页一条 → 必然还有下一页
+      await w12.Library._loadHub();
+      await sleep(200);
+      const _more1 = d12.querySelector("#page-library #lib-hub-more");
+      push("f3j_more_btn", !!_more1);
+      push("f3j_more_text", _more1 ? txt(_more1).slice(0, 40) : "NONE");
+      push("f3j_hub_total", String(w12.Library._hubTotal));
+      const _loaded1 = w12.Library._hubLoaded;
+      if (_more1) _more1.click();              // 真交互：点界面上那个按钮
+      for (let i = 0; i < 25; i++) {
+        await sleep(150);
+        if (!d12.querySelector("#page-library #lib-hub-more")) break;
+      }
+      push("f3j_more_before_after",
+        String(_loaded1) + "->" + String(w12.Library._hubLoaded));
+      push("f3j_more_appended", w12.Library._hubLoaded > _loaded1);
+      w12.Library._hubPageSize = _psOld;
+      await w12.Library._loadHub();
+      await sleep(200);
+      push("f3j_more_gone", !d12.querySelector("#page-library #lib-hub-more"));
+
+      // ---- ⑤ 「可更新 ↔ 仅在线」互斥提示 ----
+      w12.Library.filterUpdate = false; w12.Library.filterSource = "";
+      w12.Library.setUpdateFilter();            // 打开「可更新」
+      w12.Library.setSourceFilter("hub");       // 再点「仅在线」→ 顶掉「可更新」
+      await sleep(250);
+      push("f3j_excl_upd_off", w12.Library.filterUpdate === false);
+      push("f3j_excl_src_on", w12.Library.filterSource === "hub");
+      const _toasts12 = Array.from(d12.querySelectorAll("#toast-box .toast")).map(txt);
+      push("f3j_excl_toast", _toasts12.join("|").slice(0, 60));
+      push("f3j_excl_toast_says", _toasts12.join("|").indexOf("互斥") >= 0);
+      w12.Library.setUpdateFilter();            // 反向：开「可更新」把来源顶掉
+      await sleep(250);
+      push("f3j_excl_src_cleared",
+        w12.Library.filterUpdate === true && w12.Library.filterSource === "");
+      const _af2 = d12.querySelector("#page-library #lib-active-filter");
+      push("f3j_excl_hint_text", _af2 ? txt(_af2).slice(0, 60) : "NONE");
+      push("f3j_excl_hint_shown",
+        !!_af2 && txt(_af2).indexOf("互斥") >= 0);
+      w12.Library.clearFilters();
+      await sleep(200);
+
+      // ---- ⑥ 详情页：**翻译开关**（用户反馈问题 4）+ 更新说明 ----
+      //   ⚠ 关键前提：全局「显示中文」**关着**。用户反馈的正是
+      //     「二级页面的简介/详细说明没有任何翻译手段」—— 以前按钮只在全局
+      //     开关开着时才出现，详情页里等于没有入口。现在无论全局开关如何，
+      //     详情页自己都能翻。
+      w12.Library.showHubZh = false;
+      w12.Library._detailZh = undefined;        // 未动过 → 跟随全局（= 关）
+      await w12.Library.openDetail("hub:" + hubfix.extra_slug);
+      await sleep(400);
+      const _zhBtn = d12.querySelector("#lib-detail-zh");
+      const _t0 = txt(d12.querySelector("#lib-list .detail-title"));
+      push("f3j_detail_raw_btn", !!_zhBtn);      // 「翻译成中文」按钮必须**常驻**
+      push("f3j_detail_zh_btn_text", _zhBtn ? txt(_zhBtn) : "NONE");
+      // ★ 光有按钮不够：它必须有**可读的文案**。变异验证时发现，把按钮内容
+      //   退化成空串（只留一个有 onclick 的空壳）能溜过「存在」这条断言 ——
+      //   界面上是个没法理解的空按钮，用户根本不知道能点。
+      push("f3j_detail_zh_btn_label",
+        !!_zhBtn && txt(_zhBtn).length > 0);
+      push("f3j_detail_title_en", _t0.slice(0, 40));
+      push("f3j_detail_starts_en", _t0.indexOf("中:") < 0 && _t0.length > 0);
+      if (_zhBtn) _zhBtn.click();                // 真交互：在详情页里点「翻译成中文」
+      for (let i = 0; i < 40; i++) {
+        await sleep(120);
+        if (d12.querySelector("#lib-list .detail-title .hub-zh")) break;
+      }
+      const _t1 = txt(d12.querySelector("#lib-list .detail-title"));
+      push("f3j_detail_title_zh", _t1.slice(0, 40));
+      push("f3j_detail_translated", _t1.indexOf("中:") >= 0);
+      // ★ 问题 4 的**本体**：简介 / 详细说明这两段真的要上屏译文
+      const _dtTexts = Array.from(d12.querySelectorAll("#lib-list .dt-text")).map(txt);
+      const _nZhText = d12.querySelectorAll("#lib-list .dt-text .hub-zh").length;
+      push("f3j_detail_texts", _dtTexts.join(" ¦ ").slice(0, 120));
+      push("f3j_detail_text_n", String(_dtTexts.length));
+      push("f3j_detail_text_translated",
+        _nZhText >= 2 && _dtTexts.some(t => t.indexOf("中:") >= 0));
+      const _vlogN = d12.querySelectorAll("#lib-list .dt-vlog").length;
+      push("f3j_detail_changelog_n", String(_vlogN));
+      push("f3j_detail_has_changelog", _vlogN > 0);
+      // 再点一次 → 切回英文原文
+      const _zhBtn2 = d12.querySelector("#lib-detail-zh");
+      push("f3j_detail_zh_btn_toggle_text", _zhBtn2 ? txt(_zhBtn2) : "NONE");
+      if (_zhBtn2) _zhBtn2.click();
+      await sleep(300);
+      const _t2 = txt(d12.querySelector("#lib-list .detail-title"));
+      push("f3j_detail_title_raw", _t2.slice(0, 40));
+      push("f3j_detail_back_en", _t2.indexOf("中:") < 0 && _t2.length > 0);
+      w12.Library._detailZh = undefined;
+      w12.Library.showHubZh = false;
+      w12.Library.closeDetail();
+      await sleep(200);
+
+      // ---- ⑦（用户反馈问题 1）Hub 断线：手动「重试连接」+ 自动重连 ----
+      //
+      // ★★ 这里**必须让后端真的降级**，不能像上一轮那样把 `Library._hub`
+      //   手工置成 null —— 真实断线的形状是
+      //   「**200 + hubError + 非 null 的 _hub**」（后端 catch 掉 HubError 后
+      //   照常返回本地那部分数据，见 api.library_unified）。
+      //   上一轮夹具形状抄错 → 前端判据写成 `if (!this._hub)` 也照样全绿，
+      //   而真实场景下那条分支**永远进不去** → 用户界面上既没提示也没按钮
+      //   （用户截图反馈的正是这个）。教训同《测试与验收经验》第 22 节。
+      //
+      //   现在打 `/_huboffline?on=1` 把假 Hub 换成「一律抛错」的桩 →
+      //   前端拿到的是**后端真产的降级响应**，夹具与真实同形。
+      await fetch("/_huboffline?on=1");
+      await w12.Library._loadHub();            // ← 走真实降级路径
+      await sleep(400);
+      push("f3j_hubdown_err_nonempty", !!w12.Library.hubError);
+      // ★ 这条是「夹具是否与真实同形」的判据：真断线时 `_hub` **不是** null。
+      push("f3j_hubdown_hub_not_null", !!w12.Library._hub);
+      push("f3j_hubdown_not_connected", w12.Library.hubConnected() === false);
+      push("f3j_hubdown_flag", (w12.Library.hubError || "").slice(0, 40));
+      const _retryBtn = d12.querySelector("#page-library #lib-hub-retry");
+      const _cntEl = d12.querySelector("#page-library #lib-hub-count");
+      push("f3j_hubretry_btn", !!_retryBtn);
+      push("f3j_hubretry_btn_text", _retryBtn ? txt(_retryBtn) : "NONE");
+      push("f3j_hubretry_scheduled",
+        !!w12.Library._hubRetryTimer && w12.Library._hubRetryLeft > 0);
+      push("f3j_hubretry_count_ok",
+        !!_cntEl && txt(_cntEl).indexOf("自动重试") >= 0);
+      push("f3j_hubretry_count_text", _cntEl ? txt(_cntEl) : "NONE");
+      // ★ 用户在截图里踩到的两个画面：筛选生效 / 一条都不匹配时，
+      //   「重试连接」**都不能消失**（上一版把它挂在「在线区域是否显示」后面）。
+      w12.Library.filterState = "works";
+      w12.Library.render();
+      await sleep(200);
+      push("f3j_hubretry_with_filter",
+        !!d12.querySelector("#page-library #lib-hub-retry"));
+      w12.Library.filterState = "";
+      const _sb = d12.getElementById("lib-search");
+      if (_sb) _sb.value = "绝不可能命中的关键字zzz";
+      w12.Library.render();
+      await sleep(200);
+      push("f3j_hubretry_when_empty",
+        !!d12.querySelector("#page-library .empty-state")
+        && !!d12.querySelector("#page-library #lib-hub-retry"));
+      push("f3j_hubretry_empty_text",
+        txt(d12.querySelector("#page-library .empty-state")).slice(0, 30));
+      if (_sb) _sb.value = "";
+      w12.Library.render();
+      await sleep(200);
+      // ★ 详情页也是同类毛病：原来只有一句「Hub 暂时连不上」，没有重连入口。
+      //   ⚠ 两处细节：① 必须用**本地已存在**的条目（demo）—— 纯在线条目在 Hub
+      //     不通时统一列表里压根没有它 → 详情端点 404；
+      //     ② 而且它的 key 会从 `hub:<slug>` 变成 `local:<pkgDir>/<libName>`
+      //     （远端查不到 → 归「本地独有」那一支），所以 key 得**动态取**。
+      const _de = (w12.Library.entries || []).find(
+        e => String((e.hub || {}).slug || "") === hubfix.demo_slug);
+      const _dkey = _de ? ("local:" + (_de.pkg_dir || "") + "/" + _de.lib_name) : "";
+      push("f3j_detail_key_offline", _dkey.slice(0, 44));
+      if (_dkey) await w12.Library.openDetail(_dkey);
+      await sleep(700);
+      push("f3j_detail_open_offline",
+        !!d12.querySelector("#lib-list .detail-card"));
+      push("f3j_detail_retry_btn",
+        !!d12.querySelector("#lib-list #lib-detail-retry"));
+      push("f3j_detail_hubhint",
+        txt(d12.querySelector("#lib-list .dt-hint")).slice(0, 30));
+      w12.Library.closeDetail();
+      await sleep(250);
+      // 断线时点「重试连接」→ 仍然不通 → 入口还在 + 如实提示
+      const _rBtn2 = d12.querySelector("#page-library #lib-hub-retry");
+      if (_rBtn2) _rBtn2.click();
+      await sleep(1500);
+      push("f3j_hubretry_still_down",
+        !!w12.Library.hubError
+        && !!d12.querySelector("#page-library #lib-hub-retry"));
+      // 恢复 Hub → 再点「重试连接」→ 真的连上、横幅自己收掉
+      await fetch("/_huboffline?on=0");
+      const _rBtn3 = d12.querySelector("#page-library #lib-hub-retry");
+      if (_rBtn3) _rBtn3.click();
+      for (let i = 0; i < 40; i++) {
+        await sleep(150);
+        if (w12.Library.hubConnected()) break;
+      }
+      push("f3j_hubretry_reconnected", w12.Library.hubConnected() === true);
+      push("f3j_hubretry_alert_gone",
+        !d12.querySelector("#page-library #lib-hub-retry"));
+      push("f3j_hubretry_timer_cleared", !w12.Library._hubRetryTimer);
+      const _toastsR = Array.from(d12.querySelectorAll("#toast-box .toast")).map(txt);
+      push("f3j_hubretry_toast",
+        _toastsR.join("|").indexOf("重新连上") >= 0);
+      push("f3j_hubretry_toast_down",
+        _toastsR.join("|").indexOf("还是连不上") >= 0);
+      w12.Library._clearHubRetry();
+      await w12.Library.load();                 // 复位：重拉一次干净数据
+
+      // ---- ⑧（用户反馈问题 2）模组下拉要记得住上次的选择 ----
+      //   复现启动那一刻：`#launch-mod` 里**一个 option 都没有**（index.html 是空
+      //   select），服务端记着 default_mod = Beta。老实现会把它当成「用户选到一半」
+      //   而覆盖成空 → 界面永远显示「（不启用模组）」。
+      const _modSel = d12.getElementById("launch-mod");
+      push("f3j_mod_sel_exists", !!_modSel);
+      if (_modSel && w12.Launch) {
+        const _modsBak = w12.Launch._mods;
+        w12.Launch._mods = {
+          configured: true, default_mod: "Beta",
+          mods: [{ name: "Alpha", has_scope: true }, { name: "Beta", has_scope: false }],
+        };
+        _modSel.innerHTML = "";               // ← 模拟「刚启动、DOM 是空」
+        w12.Launch._renderGlobalBar();
+        push("f3j_mod_restore_value", _modSel.value || "EMPTY");
+        push("f3j_mod_restore_ok", _modSel.value === "Beta");
+        // 反向：服务端本来就没设默认模组 → 就该是「（不启用模组）」
+        w12.Launch._mods.default_mod = "";
+        _modSel.innerHTML = "";
+        w12.Launch._renderGlobalBar();
+        push("f3j_mod_empty_ok", _modSel.value === "");
+        w12.Launch._mods = _modsBak;
+        try { w12.Launch._renderGlobalBar(); } catch (e) { /* 恢复失败不掩盖主断言 */ }
+      }
+
+      // ---- ⑨（用户反馈问题 3）默认页 = 记住上次所在页面 ----
+      push("f3j_lastpage_reads",
+        (() => {
+          try { localStorage.setItem("d2rl.lastPage", "snapshots"); } catch (e) {}
+          return w12.App.rememberedPage() === "snapshots";
+        })());
+      push("f3j_lastpage_invalid_fallback",
+        (() => {
+          try { localStorage.setItem("d2rl.lastPage", "不存在的页"); } catch (e) {}
+          return w12.App.rememberedPage() === "editor";
+        })());
+      w12.switchPage("versions");
+      await sleep(200);
+      let _lpVal = "ERR";
+      try { _lpVal = localStorage.getItem("d2rl.lastPage") || "NONE"; } catch (e) {}
+      push("f3j_lastpage_written", _lpVal === "versions");
+      push("f3j_lastpage_written_raw", _lpVal);
+      // 收尾：把页面与记忆都复位（后面的段从 library 继续）
+      w12.switchPage("library");
+      await sleep(200);
+    } catch (e) {
+      push("f3j_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3k（2026-10-15，遗留清单收口）：界面上出现「当前安装」四态
+    //   + 详情页「切换到此版本」**真的点得动**
+    //
+    // 「未下载 / 已下载 / 可更新」在 F3c/F3d 已覆盖，唯独「当前安装」缺席 ——
+    // 它只能由**启用**产生，所以走真实路径：装一个 Hub 包 → 点行上的开关启用。
+    // 顺带抓到并修掉一个真 bug：详情页「切换到此版本」调的是 `API.install`，
+    // 而 `API` 上根本没有这个方法（只有 `libInstall`）→ 一点必抛 TypeError。
+    // 既有断言只探测按钮**存在**、没人点过，所以一直没暴露。
+    //
+    // ⚠ 放在**最后**：它会新增一条本地条目并改动启用状态。
+    // ⚠ 重新取 iframe 引用。
+    // ================================================================
+    try {
+      const _f13 = document.getElementById("f");
+      const w13 = _f13.contentWindow, d13 = _f13.contentDocument;
+      w13.switchPage("library");
+      await sleep(300);
+      w13.Library.filterSource = ""; w13.Library.filterTag = "";
+      w13.Library.filterState = ""; w13.Library.filterLoaded = "";
+      w13.Library.filterUpdate = false; w13.Library.filterType = "";
+      w13.Library.filterLoader = "";
+      await w13.Library.load();
+      if (w13.Library._loadHub) await w13.Library._loadHub();
+      const _r13 = await w13.API.hubInstall(hubfix.extra_slug, "new", false, null);
+      push("f3k_install_extra_ok", !!(_r13 && _r13.ok));
+      await w13.Library.load();
+      if (w13.Library._loadHub) await w13.Library._loadHub();
+      await sleep(300);
+      const _rowA = d13.querySelector(
+        '#page-library .lib-row[data-key="hub:' + hubfix.extra_slug + '"]');
+      push("f3k_extra_row", !!_rowA);
+      const _swA = _rowA ? _rowA.querySelector(".switch") : null;
+      push("f3k_extra_switch", !!_swA);
+      if (_swA) _swA.click();                  // 真交互：点行上的开关启用它
+      await sleep(1800);
+      await w13.Library.load();
+      if (w13.Library._loadHub) await w13.Library._loadHub();
+      await sleep(300);
+      const _rowB = d13.querySelector(
+        '#page-library .lib-row[data-key="hub:' + hubfix.extra_slug + '"]');
+      const _chipB = _rowB ? _rowB.querySelector(".lib-status") : null;
+      push("f3k_installed_chip_text", _chipB ? txt(_chipB) : "NONE");
+      push("f3k_has_installed_state",
+        !!_chipB && (" " + _chipB.className + " ").indexOf(" installed ") >= 0);
+
+      // ---- 详情页「切换到此版本」：真点一下 ----
+      await w13.Library.openDetail("hub:" + hubfix.demo_slug);
+      await sleep(500);
+      const _instBefore = d13.querySelectorAll("#lib-list .lib-status.installed").length;
+      push("f3k_detail_installed_before", String(_instBefore));
+      const _swBtn = Array.from(d13.querySelectorAll("#lib-list .dt-vrow button"))
+        .find(b => txt(b).indexOf("切换到此版本") >= 0);
+      push("f3k_switch_btn", !!_swBtn);
+      if (_swBtn) _swBtn.click();
+      await sleep(2000);
+      const _instAfter = d13.querySelectorAll("#lib-list .lib-status.installed").length;
+      push("f3k_switch_installed_after", String(_instAfter));
+      // ★ 切完之后**必须还停在详情页**。详情也渲染在 #lib-list 里 ——
+      //   `_loadHub()` 若无条件 `render()`，用户点完「切换到此版本」会被弹回列表。
+      //   这是本轮抓到的**第二个真 bug**（断言原来只看「有没有 installed」，
+      //   数到的其实是**列表行**上的标签，所以它一路绿着 —— 假绿）。
+      const _stillDetail = !!d13.querySelector("#lib-list .detail-card");
+      push("f3k_still_detail_after_switch", _stillDetail);
+      // ★ 而且**恰好一行**变成「当前安装」：同名多版本不能一起被启用。
+      const _vInstN = Array.from(d13.querySelectorAll("#lib-list .dt-vrow"))
+        .filter(r => r.querySelector(".lib-status.installed")).length;
+      push("f3k_switch_installed_rows", String(_vInstN));
+      push("f3k_switch_exactly_one_row", _vInstN === 1);
+      push("f3k_switch_worked",
+        _instBefore === 0 && _instAfter >= 1 && _stillDetail && _vInstN === 1);
+      w13.Library.closeDetail();
+
+      // ⚠ 收尾：把这一段启用的插件**全部关掉**。
+      //   沙盒段末尾有一条 Python 兜底检查「全部关闭后 plugins/ 里一个 .dll 都不许剩」
+      //   （`h4_disable_all`）—— 留着会误伤它（实测：655 项里唯一的硬失败就是这条）。
+      await w13.Library.load();
+      const _ons = (w13.Library.entries || []).filter(e => w13.Library.isChecked(e));
+      for (let i = 0; i < _ons.length; i++) {
+        try {
+          await w13.API.libInstall(_ons[i].lib_name, "0", w13.scopeQuery(),
+                                   _ons[i].pkg_dir);
+        } catch (ee) { /* 清理失败不掩盖主断言 */ }
+      }
+      await w13.Library.load();
+    } catch (e) {
+      push("f3k_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3m（2026-10-16，用户反馈问题 1/2）
+    //
+    // 【问题 1】切页卡死。根因（探针 `tools/_probe_switch_freeze.py` 实测）：
+    //   · 库页一次加载发 1 + 1 + N 个请求（N=有出厂配置的插件数，实测 34：
+    //     `loadConfigStates()` 逐插件打一个 `/api/library/config-state`）；
+    //   · 后端 8 并发**串行排队**（干净基线实测逐条递增）；
+    //   · 切页**不取消**在途请求 → 快速切页 = 几十条排队 → 落地页一直转圈。
+    //   这里断三件事（都是确定性的，不依赖时序）：
+    //     ① 切页会把上一页在途请求**真的 abort 掉**（令牌 + AbortSignal）；
+    //     ② 库页加载**不再逐插件**打 config-state，改用批量端点；
+    //     ③ 库页一次加载的请求数是个位数（防风暴回归）。
+    //
+    // 【问题 2】配置编辑页的选项卡片布局。断两件事：
+    //     ① 编辑页走「多列 + 内容自适应宽度」，**插件库**仍是网格（作用域没串）；
+    //     ② 同一份 DOM 里注入一长一短两张卡 → 宽度**确实不同**（自适应本体）。
+    // ⚠ 放在**最后**：它会覆盖 `Editor.currentData`（收尾会还原）。
+    // ⚠ 重新取 iframe 引用。
+    // ================================================================
+    try {
+      const _f14 = document.getElementById("f");
+      const w14 = _f14.contentWindow, d14 = _f14.contentDocument;
+
+      // ---- ① 切页取消在途请求 ----
+      w14.switchPage("library");
+      await sleep(300);
+      const _tok = w14.App.beginLoad("library");
+      push("q1_token_signal", !!(_tok && _tok.signal));
+      let _aborted = false, _errName = "";
+      try {
+        const _pr = w14.API.get("/api/library", {signal: _tok.signal});
+        w14.switchPage("versions");            // ← 切走 = 应该把它掐掉
+        await _pr;
+      } catch (e) {
+        _errName = String(e && e.name || e);
+        _aborted = true;
+      }
+      await sleep(400);
+      push("q1_abort_error_name", _errName);
+      push("q1_request_aborted", _aborted);
+      push("q1_signal_aborted", _tok.signal.aborted === true);
+      push("q1_token_stale", w14.App.loadAlive(_tok) === false);
+
+      // ---- ② 库页不再逐插件打 config-state（改用批量端点）----
+      const _urls = [];
+      const _origFetch = w14.fetch;
+      w14.fetch = function (u, o) { _urls.push(String(u)); return _origFetch.call(this, u, o); };
+      let _batchOk = null;
+      try {
+        await w14.Library.load();
+        _batchOk = await w14.API.libConfigStates("");
+      } finally {
+        w14.fetch = _origFetch;
+      }
+      // ⚠ 必须带 `?`：`config-states`（批量）的字符串里**也含** `config-state`
+      const _perItem = _urls.filter(
+        u => u.indexOf("/api/library/config-state?") >= 0).length;
+      const _batchUsed = _urls.some(u => u.indexOf("/api/library/config-states") >= 0);
+      push("q1_lib_load_urls", String(_urls.length));
+      push("q1_lib_load_requests_small", _urls.length <= 8);
+      push("q1_no_per_plugin_config_state", _perItem === 0);
+      push("q1_batch_endpoint_used", _batchUsed);
+      push("q1_batch_shape",
+        !!(_batchOk && _batchOk.ok && _batchOk.states
+           && typeof _batchOk.states === "object"));
+      push("q1_batch_count_consistent",
+        !!(_batchOk && _batchOk.count === Object.keys(_batchOk.states || {}).length));
+
+      // ---- ③ 快速连切之后，**当前页**不能卡在加载态 ----
+      const _PAGES = ["plugins", "library", "editor", "versions", "snapshots"];
+      for (let i = 0; i < 15; i++) {
+        w14.switchPage(_PAGES[i % _PAGES.length]);
+      }
+      for (let i = 0; i < 30; i++) {
+        await sleep(200);
+        const _pg = d14.getElementById("page-" + w14.App.currentPage);
+        if (_pg && _pg.querySelectorAll(".loading-state").length === 0
+            && _pg.innerHTML.length > 200) break;
+      }
+      const _act = d14.getElementById("page-" + w14.App.currentPage);
+      push("q1_active_page", w14.App.currentPage);
+      push("q1_active_not_stuck",
+        !!_act && _act.querySelectorAll(".loading-state").length === 0);
+      push("q1_active_len", _act ? _act.innerHTML.length : -1);
+
+      // ---- ④ 问题 2：作用域 + 自适应宽度 ----
+      // 编辑页要**先打开一个配置**才有 `.group-entries`（没有配置时右侧是空态）。
+      w14.switchPage("editor");
+      for (let i = 0; i < 40; i++) {
+        await sleep(200);
+        if (w14.Editor._tree && w14.Editor._tree.length) break;
+      }
+      const _p0 = (w14.Editor._tree || [])[0];
+      if (_p0 && _p0.path) await w14.Editor.openFromTree(_p0.path);
+      for (let i = 0; i < 40; i++) {
+        await sleep(200);
+        if (d14.querySelector("#page-editor .group-entries")) break;
+      }
+      const _edGE = d14.querySelector("#page-editor .group-entries");
+      const _edCs = _edGE ? w14.getComputedStyle(_edGE) : null;
+      push("q2_editor_ge_exists", !!_edGE);
+      push("q2_editor_multicol",
+        !!_edCs && _edCs.display === "block" && _edCs.columnWidth === "360px");
+      push("q2_editor_ge_display",
+        _edCs ? (_edCs.display + "/" + _edCs.columnWidth) : "NONE");
+      // 插件库那边**必须还是网格**（作用域没串到库页）
+      w14.switchPage("library");
+      for (let i = 0; i < 40; i++) {
+        await sleep(200);
+        if (d14.querySelector("#page-library .group-entries")) break;
+      }
+      const _libGE = d14.querySelector("#page-library .group-entries");
+      const _libCs = _libGE ? w14.getComputedStyle(_libGE) : null;
+      push("q2_library_still_grid", !!_libCs && _libCs.display === "grid");
+      push("q2_library_ge_display", _libCs ? _libCs.display : "NONE");
+
+      // 回编辑页，注入一长一短两张卡：宽度必须**不一样**（宽度随内容自适应）
+      w14.switchPage("editor");
+      await sleep(400);
+      const _bakData = w14.Editor.currentData;
+      w14.Editor.currentData = w14.Editor.currentData || {data: {groups: []}};
+      w14.Editor.currentData.data = {groups: [{section: "布局探针", entries: [
+        // ⚠ 用 bool 卡当「短卡」：文本输入框本身就有 ~170px，会把短卡也撑到列宽上限
+        {idx: 0, key: "a", vtype: "bool", value: "true", comment: "", items: []},
+        {idx: 1, key: "b", vtype: "bool", value: "true",
+         comment: "这是一段刻意写很长的说明文字，用来验证卡片宽度会跟着内容变长。".repeat(12),
+         items: []},
+      ]}]};
+      w14.Editor.isJson = false;
+      w14.Editor.rerender();
+      await sleep(400);
+      const _cards = Array.from(d14.querySelectorAll("#page-editor .entry-card"));
+      const _ws = _cards.map(c => Math.round(c.getBoundingClientRect().width));
+      const _lefts = Array.from(new Set(
+        _cards.map(c => Math.round(c.getBoundingClientRect().left))));
+      push("q2_probe_cards", String(_cards.length));
+      push("q2_widths", _ws.join("/"));
+      push("q2_width_adapts",
+        _ws.length >= 2 && Math.max.apply(null, _ws) > Math.min.apply(null, _ws));
+      push("q2_lefts", String(_lefts.length));
+      w14.Editor.currentData = _bakData;        // 还原，别影响收尾
+    } catch (e) {
+      push("f3m_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3n（2026-10-17，用户反馈「来回切换页面或功能仍要等很久」）
+    //
+    //   ① 页面容器有内容时，`App.beginPage()` **不许**把它擦成加载态 ——
+    //      「反复切换每次都要等」的观感主要就来自这一擦（内容其实还在眼前）。
+    //   ② 游戏运行状态轮询**不许自我叠加**：后端慢时原来会滚雪球
+    //      （实测在途 3~4 个 /api/game/running）。
+    //   ③ `GET /api/library` 并发 8 次不崩 —— 那个**读端点里也会写索引**
+    //      （`list_entries → sync_scope → save_index`）。把只读端点改到线程池后，
+    //      并发第一次真的并行，就在 `os.replace` 上抛 WinError 32；已按索引路径加锁。
+    // ================================================================
+    try {
+      const _f15 = document.getElementById("f");
+      const w15 = _f15.contentWindow, d15 = _f15.contentDocument;
+
+      // ---- ① 有内容就留着 ----
+      w15.switchPage("plugins");
+      for (let i = 0; i < 40; i++) {
+        await sleep(200);
+        if (d15.querySelector("#page-plugins .plugin-row")) break;
+      }
+      const _pe = d15.getElementById("page-plugins");
+      const _len0 = _pe.innerHTML.length;
+      push("q3_plugins_rendered", _len0 > 200);
+      w15.App.beginPage(_pe, "不该出现");
+      push("q3_beginpage_keeps_content",
+        _pe.innerHTML.length === _len0 && !_pe.querySelector(".loading-state"));
+      // 空容器仍然要给加载态（首次进入不能一片空白）
+      const _tmpDiv = d15.createElement("div");
+      w15.App.beginPage(_tmpDiv, "首次进入");
+      push("q3_beginpage_empty_still_loading",
+        !!_tmpDiv.querySelector(".loading-state")
+        && (_tmpDiv.textContent || "").indexOf("首次进入") >= 0);
+
+      // ---- ② 轮询不自我叠加 ----
+      const _origGR = w15.API.gameRunning;
+      let _grN = 0;
+      w15.API.gameRunning = function () {
+        _grN++;
+        return new Promise(function (res) {
+          setTimeout(function () { res({running: false}); }, 400);
+        });
+      };
+      w15.pollGameRunning(); w15.pollGameRunning(); w15.pollGameRunning();
+      await sleep(1000);
+      w15.API.gameRunning = _origGR;
+      push("q3_poll_calls", String(_grN));
+      push("q3_poll_no_overlap", _grN === 1);
+
+      // ---- ③ /api/library 并发（索引写锁）----
+      const _st = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(function () {
+        return fetch("/api/library").then(function (r) { return r.status; })
+          .catch(function () { return -1; });
+      }));
+      push("q3_lib_concurrent_status", _st.join(","));
+      push("q3_lib_concurrent_ok", _st.every(function (s) { return s === 200; }));
+    } catch (e) {
+      push("f3n_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3o（2026-10-18，用户反馈：「浏览…」选完文件夹，输入框还是空的）
+    //
+    // 病灶：后端 `pick_folder` 返回的是**路径字符串**（见 web/app.py），
+    //       而 `Settings.browseDataDir()` 写的是 `if (!r || !r.path) return;`
+    //       —— 字符串永远没有 `.path`，所以**每次都直接 return**。
+    // 这里把 `Bridge.call("pick_folder")` 换成两种返回形状各跑一次：
+    //   ① 字符串（后端的真实形状）→ 输入框必须被填上；② `{path}`（兼容形状）→ 也必须。
+    // ⚠ 重新取 iframe 引用（中途重载后会分离）。
+    // ================================================================
+    try {
+      const _f16 = document.getElementById("f");
+      const w16 = _f16.contentWindow, d16 = _f16.contentDocument;
+
+      w16.Settings.open();
+      for (let i = 0; i < 40; i++) {
+        await sleep(200);
+        if (d16.getElementById("set-datadir-path")) break;
+      }
+      const _inp = d16.getElementById("set-datadir-path");
+      push("q4_datadir_input_exists", !!_inp);
+
+      const _origCall = w16.Bridge.call;
+      // ① 后端真实形状：**字符串**
+      w16.Bridge.call = function (name) {
+        if (name === "pick_folder") return Promise.resolve("C:\\d2rl_e2e_pick");
+        return _origCall.apply(this, arguments);
+      };
+      if (_inp) _inp.value = "";
+      await w16.Settings.browseDataDir();
+      await sleep(250);
+      push("q4_browse_fills_string", !!(_inp && _inp.value === "C:\\d2rl_e2e_pick"));
+      push("q4_browse_value", _inp ? _inp.value : "(no input)");
+
+      // ② 兼容形状：{path}
+      w16.Bridge.call = function (name) {
+        if (name === "pick_folder") return Promise.resolve({path: "D:\\d2rl_obj"});
+        return _origCall.apply(this, arguments);
+      };
+      if (_inp) _inp.value = "";
+      await w16.Settings.browseDataDir();
+      await sleep(250);
+      push("q4_browse_fills_object", !!(_inp && _inp.value === "D:\\d2rl_obj"));
+
+      // ③ 取消（返回 None）不能把已经填好的路径清掉
+      w16.Bridge.call = function (name) {
+        if (name === "pick_folder") return Promise.resolve(null);
+        return _origCall.apply(this, arguments);
+      };
+      const _before = _inp ? _inp.value : "";
+      await w16.Settings.browseDataDir();
+      await sleep(200);
+      push("q4_cancel_keeps_value", !!(_inp && _inp.value === _before && _before !== ""));
+
+      w16.Bridge.call = _origCall;
+      if (_inp) _inp.value = "";
+      try { w16.closeModal(); } catch (e) { /* 关不掉不影响结论 */ }
+    } catch (e) {
+      push("f3o_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3p（2026-10-22）：种子收藏
+    //   用户要求「种子加个可保存收藏」：收藏存进**设置**（不进 d2rloader.toml），
+    //   下拉里能直接选回来、能删。这里把「勾上 -seed → 收藏 → 换一个 → 应用 → 删除」
+    //   整条链路走一遍（沙盒段的设置是临时目录，随便写）。
+    // ================================================================
+    try {
+      const _f17 = document.getElementById("f");
+      const w17 = _f17.contentWindow, d17 = _f17.contentDocument;
+
+      w17.switchPage("launch");
+      for (let i = 0; i < 40; i++) {
+        await sleep(200);
+        if (d17.getElementById("launch-args")) break;
+      }
+      // ★ 记下原始参数，收尾必须还原：`Launch.close()` 有「离开启动页就把改动落盘」
+      //   的行为（产品设计），不还原就会把 -seed 测试值写进沙盒的 d2rloader.toml，
+      //   进而让后面 I5 的「只改 default_mod 一行」字节级断言多出一行改动。
+      const _origArgs17 = w17.Launch._readArgs();
+      // 直接写启动参数 + 同步勾选态（不走 checkbox 的 inline handler，避免依赖 DOM 细节）
+      w17.Launch._writeArgs("-seed 44556677");
+      w17.Launch.syncPresets();
+      await sleep(200);
+      const _wrap = d17.getElementById("launch-seed-wrap");
+      push("q5_seed_row_shown", !!(_wrap && _wrap.style.display !== "none"));
+      push("q5_seed_val", (d17.getElementById("launch-seed") || {}).value || "");
+      push("q5_seed_val_ok",
+        ((d17.getElementById("launch-seed") || {}).value || "") === "44556677");
+
+      // 收藏第一个
+      await w17.Launch.saveSeedFav();
+      await sleep(200);
+      push("q5_seed_fav_one",
+        ((w17.App.settings || {}).seed_favorites || []).length);
+
+      // 换一个种子再收藏（应该是"新的在前"）
+      d17.getElementById("launch-seed").value = "12345678";
+      await w17.Launch.saveSeedFav();
+      await sleep(200);
+      const _favs = (w17.App.settings || {}).seed_favorites || [];
+      push("q5_seed_fav_two", _favs.length);
+      push("q5_seed_fav_newest_first",
+        _favs.length === 2 && String(_favs[0].value) === "12345678");
+      push("q5_seed_fav_options",
+        d17.querySelectorAll("#launch-seed-fav option").length);
+
+      // 从下拉里应用第一条（最新的那条）→ 输入框与 -seed 的参数都要跟着变
+      const _sel = d17.getElementById("launch-seed-fav");
+      w17.Launch.applySeedFav(_sel && _sel.options[0] ? _sel.options[0].value : "");
+      await sleep(150);
+      const _inp17 = d17.getElementById("launch-seed");
+      push("q5_seed_applied", (_inp17 && _inp17.value) || "");
+      push("q5_seed_args_synced",
+        w17.Launch._readArgs().indexOf("-seed 12345678") >= 0,
+        w17.Launch._readArgs());
+
+      // 删除当前选中的那条
+      const _n0 = ((w17.App.settings || {}).seed_favorites || []).length;
+      await w17.Launch.removeSeedFav();
+      await sleep(200);
+      push("q5_seed_unfav",
+        ((w17.App.settings || {}).seed_favorites || []).length === _n0 - 1);
+      push("q5_seed_unfav_kept_other",
+        ((w17.App.settings || {}).seed_favorites || []).some(
+          f => String(f.value) === "44556677"));
+
+      // 收尾：清空收藏 + **还原启动参数**（否则离开本页时 close() 会自动落盘）
+      await w17.API.saveSettings({ seed_favorites: [] });
+      w17.App.settings.seed_favorites = [];
+      w17.Launch._refreshSeedFavs();
+      w17.Launch._writeArgs(_origArgs17);
+      w17.Launch.syncPresets();
+      await sleep(100);
+      push("q5_args_restored", w17.Launch._readArgs() === _origArgs17);
+    } catch (e) {
+      push("f3p_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3q（2026-10-22）：只读横幅上的「允许编辑」
+    //   用户要求：那条「游戏运行中：配置暂时只读」的横幅上加个按钮。
+    //   这里把「只读 → 确认放行 → 保存请求带标记 → 恢复只读」走一遍。
+    //   ⚠ 沙盒段后端打桩了「游戏在跑」，所以这里直接改前端的 App.gameRunning
+    //     来制造那条横幅（测的是**界面行为**，不是进程检测）。
+    // ================================================================
+    try {
+      const _f18 = document.getElementById("f");
+      const w18 = _f18.contentWindow, d18 = _f18.contentDocument;
+
+      w18.switchPage("editor");
+      for (let i = 0; i < 40; i++) {
+        await sleep(200);
+        if (d18.getElementById("page-editor")) break;
+      }
+      const _savedRun = w18.App.gameRunning;
+      w18.App.gameRunning = true;
+      w18.App.editWhileRunning = false;
+      w18.Editor.applyReadonlyState();
+      await sleep(200);
+
+      const _pg = d18.getElementById("page-editor");
+      const _bar = d18.getElementById("editor-readonly-bar");
+      push("q6_bar_shown", !!_bar);
+      push("q6_bar_has_allow_btn", !!(_bar && _bar.querySelector(
+        "button[onclick*='toggleAllowEdit(true)']")));
+      push("q6_locked_class", !!(_pg && _pg.classList.contains("readonly-in-game")));
+
+      // 点「允许编辑」→ confirmDialog 桩成自动同意
+      const _origConfirm = w18.confirmDialog;
+      w18.confirmDialog = () => Promise.resolve(true);
+      await w18.Editor.toggleAllowEdit(true);
+      await sleep(250);
+      push("q6_allow_flag", w18.App.editWhileRunning === true);
+      push("q6_unlocked_class",
+        !!(_pg && !_pg.classList.contains("readonly-in-game")));
+      const _bar2 = d18.getElementById("editor-readonly-bar");
+      push("q6_bar_has_restore_btn", !!(_bar2 && _bar2.querySelector(
+        "button[onclick*='toggleAllowEdit(false)']")));
+
+      // 保存请求体里必须带 allow_while_running（后端据此才放行）
+      const _origPost = w18.API.post;
+      let _body18 = null;
+      w18.API.post = function (path, body) {
+        if (/\/api\/tab\/.+\/save$/.test(path)) _body18 = body;
+        return Promise.resolve({ ok: true });
+      };
+      await w18.API.save("t1");
+      w18.API.post = _origPost;
+      push("q6_save_body_allow", !!(_body18 && _body18.allow_while_running === true),
+        JSON.stringify(_body18));
+
+      // 恢复只读
+      await w18.Editor.toggleAllowEdit(false);
+      await sleep(200);
+      push("q6_restore_flag", w18.App.editWhileRunning === false);
+      push("q6_relocked_class",
+        !!(_pg && _pg.classList.contains("readonly-in-game")));
+
+      w18.confirmDialog = _origConfirm;
+      // 收尾：还原运行状态，别污染后面的断言
+      w18.App.gameRunning = _savedRun;
+      w18.App.editWhileRunning = false;
+      w18.Editor.applyReadonlyState();
+    } catch (e) {
+      push("f3q_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     push("done", 1);
   } catch (e) {
     // ⚠ 不能只`String(e)`：FastAPI 的 422 抛的是**普通对象**

@@ -188,7 +188,16 @@ const Launch = {
           </div>
           <div class="launch-seed-row" id="launch-seed-wrap" style="display:none">
             <label for="launch-seed">种子值</label>
-            <input type="text" id="launch-seed" placeholder="例如 12345">
+            <input type="text" id="launch-seed" placeholder="例如 446413409">
+            <!-- ★ 2026-10-22（用户要求：种子加个可保存收藏）：
+                 收藏存进**设置**（不进 d2rloader.toml）—— 它是管理器的便利清单，
+                 不该被「版本档案 / 快照」当成游戏配置一起打包还原。 -->
+            <button class="btn sm" id="btn-seed-fav" type="button"
+                    title="把当前种子存进收藏（可随时从右边下拉里选）">收藏</button>
+            <select id="launch-seed-fav" class="launch-seed-fav"
+                    title="选一个收藏过的种子"></select>
+            <button class="btn-icon" id="btn-seed-unfav" type="button"
+                    title="删除当前选中的收藏">${icon("trash")}</button>
           </div>
         </div>
 
@@ -549,6 +558,73 @@ const Launch = {
     this.syncPresets();
   },
 
+  // ---------- 种子收藏（2026-10-22）----------
+
+  /** 收藏列表（新的在前）。老设置没有这个键 → 空列表，不猜。 */
+  _seedFavs() {
+    const v = (window.App && App.settings || {}).seed_favorites;
+    return Array.isArray(v) ? v.filter(x => x && x.value) : [];
+  },
+
+  /** 刷新下拉：空列表时禁用并显示「还没有收藏」。 */
+  _refreshSeedFavs() {
+    const sel = document.getElementById("launch-seed-fav");
+    const del = document.getElementById("btn-seed-unfav");
+    if (!sel) return;
+    const favs = this._seedFavs();
+    const cur = (document.getElementById("launch-seed") || {}).value?.trim() || "";
+    sel.innerHTML = favs.length
+      ? favs.map(f => `<option value="${esc2(f.value)}"${
+          f.value === cur ? " selected" : ""}>${esc2(f.value)}${
+          f.at ? "（" + esc2(String(f.at).slice(5, 10)) + "）" : ""}</option>`).join("")
+      : '<option value="">还没有收藏</option>';
+    sel.disabled = !favs.length;
+    if (del) del.disabled = !favs.length;
+  },
+
+  /** 把当前输入框里的种子存进收藏（去重、最多留 20 条、新的在前）。 */
+  async saveSeedFav() {
+    const inp = document.getElementById("launch-seed");
+    const v = (inp && inp.value || "").trim();
+    if (!v) { toast("先填一个种子值再收藏", "error"); return; }
+    if (!/^-?\d+$/.test(v)) {
+      toast("种子得是整数（例如 446413409）", "error");
+      return;
+    }
+    const favs = this._seedFavs().filter(f => String(f.value) !== v);
+    favs.unshift({ value: v, at: new Date().toISOString().slice(0, 19) });
+    const capped = favs.slice(0, 20);
+    try {
+      await API.saveSettings({ seed_favorites: capped });
+      App.settings = Object.assign({}, App.settings || {}, { seed_favorites: capped });
+      this._refreshSeedFavs();
+      toast(`已收藏种子 ${v}（共 ${capped.length} 条）`, "ok");
+    } catch (e) { toast("收藏失败：" + errText(e), "error"); }
+  },
+
+  /** 从下拉里选一条 → 填进输入框并同步到启动参数。 */
+  applySeedFav(value) {
+    const v = (value || "").trim();
+    if (!v) return;
+    const inp = document.getElementById("launch-seed");
+    if (inp) inp.value = v;
+    this.onSeedInput();       // 立刻写进 -seed 后面的值（与手输同一套逻辑）
+  },
+
+  /** 删除当前选中的那条收藏。 */
+  async removeSeedFav() {
+    const sel = document.getElementById("launch-seed-fav");
+    const v = (sel && sel.value || "").trim();
+    if (!v) { toast("先在下拉里选一条要删的收藏", "error"); return; }
+    const left = this._seedFavs().filter(f => String(f.value) !== v);
+    try {
+      await API.saveSettings({ seed_favorites: left });
+      App.settings = Object.assign({}, App.settings || {}, { seed_favorites: left });
+      this._refreshSeedFavs();
+      toast(`已从收藏里删掉 ${v}`, "ok");
+    } catch (e) { toast("删除失败：" + errText(e), "error"); }
+  },
+
   // ---------- 落盘 launch_arguments（全局） ----------
 
   async saveArgs() {
@@ -610,9 +686,28 @@ const Launch = {
     }
     // 3) 调后端启动
     try {
-      const r = await API.launchGame();
+      let r = await API.launchGame();
+      // ★★ 2026-10-22（用户要求「允许启动第二个游戏」）：
+      //   以前已有实例时只弹一句「未重复启动」就完了，双开根本没法从这个按钮走。
+      //   现在：**先确认再放行** —— 默认仍然挡住（防误点开一堆），
+      //   用户点头后带 force=true 再请求一次。
+      if (r && !r.ok && r.running) {
+        const go = await confirmDialog("已有游戏在运行",
+          "检测到游戏或 loader <b>已在运行</b>。<br><br>"
+          + "继续会<b>再开一个实例</b>（双开 / 多开）。<br>"
+          + "确定要再启动一个吗？");
+        if (!go) {
+          this._env = await API.getLaunch();
+          this._renderGlobalBar();
+          if (window.App && App.currentPage === "launch") this.render();
+          return;
+        }
+        r = await API.launchGame(true);
+      }
       if (r && r.ok) {
-        toast(`已启动 D2RLoader.exe（pid ${r.pid}）`, "ok");
+        toast(r.second
+          ? `已再启动一个实例（pid ${r.pid}）`
+          : `已启动 D2RLoader.exe（pid ${r.pid}）`, "ok");
         // 刷新环境，反映运行状态
         this._env = await API.getLaunch();
         this._renderGlobalBar();                 // ★ 顶部栏任何页面都可见
@@ -777,6 +872,14 @@ const Launch = {
     if (seed) {
       seed.addEventListener("input", () => this.onSeedInput());
       seed.addEventListener("change", () => this.onSeedInput());
+      // ★ 收藏相关（2026-10-22）
+      document.getElementById("btn-seed-fav")
+        ?.addEventListener("click", () => this.saveSeedFav());
+      document.getElementById("launch-seed-fav")
+        ?.addEventListener("change", (e) => this.applySeedFav(e.target.value));
+      document.getElementById("btn-seed-unfav")
+        ?.addEventListener("click", () => this.removeSeedFav());
+      this._refreshSeedFavs();
     }
 
     const search = document.getElementById("launch-toml-search");

@@ -46,7 +46,12 @@ const API = {
     return this.post(`/api/tab/${id}/edit`, {idx, key, comment});
   },
   undo(id) { return this.post(`/api/tab/${id}/undo`, {}); },
-  save(id) { return this.post(`/api/tab/${id}/save`, {}); },
+  // ★ 2026-10-22：带上会话级放行标志 —— 用户在只读横幅上点了「允许编辑」，
+  //   后端 save_tab 才会放行（否则游戏在跑时仍是 409）。
+  save(id) {
+    return this.post(`/api/tab/${id}/save`,
+                     {allow_while_running: !!(window.App && App.editWhileRunning)});
+  },
   saveAs(id, path) { return this.post(`/api/tab/${id}/save-as`, {path}); },
   clearCache() { return this.post("/api/cache/clear", {}); },
   // ---- C4：临时文件（导入残留）----
@@ -209,24 +214,41 @@ const API = {
   },
   // ★ F2：标签列表整表读写（标签是库的属性，存库索引里）
   libSetTags(tags) { return this.post("/api/library/tags", {tags: tags || []}); },
-  libStoreConfig(libName, scope) {
-    return this.post("/api/library/store-config" + q({scope}), {lib_name: libName});
+  libStoreConfig(libName, scope, pkgDir) {
+    // ★ 2026-10-21：带 pkg_dir —— 同名多版本时 lib_name 不唯一
+    return this.post("/api/library/store-config" + q({scope}),
+                     {lib_name: libName, pkg_dir: pkgDir || ""});
   },
   libConfigState(libName, configName, scope) {
     return this.get("/api/library/config-state"
       + q({lib_name: libName, config_name: configName, scope}));
   },
-  libRestoreConfig(libName, scope) {
-    return this.post("/api/library/restore-config" + q({scope}), {lib_name: libName});
+  /** ★ 2026-10-16（问题 1）：批量取「配置被改过没有」—— 一次请求拿全部。
+   *  原来的 `libConfigState` 是**逐插件**一个请求（库页 34 个插件就 34 个请求），
+   *  而本机实测 8 并发会串行排队 → 快速切页时请求堆积、页面一直转圈。 */
+  libConfigStates(scope, sig) {
+    return this.get("/api/library/config-states" + q({scope}),
+                    sig && {signal: sig});
   },
-  libRemove(libName) { return this.post("/api/library/remove", {lib_name: libName}); },
+  libRestoreConfig(libName, scope, pkgDir) {
+    return this.post("/api/library/restore-config" + q({scope}),
+                     {lib_name: libName, pkg_dir: pkgDir || ""});
+  },
+  libRemove(libName, pkgDir) {
+    // ★ 2026-10-21：带 pkg_dir —— 三条同名记录时，只按 lib_name 会删错那一条
+    return this.post("/api/library/remove",
+                     {lib_name: libName, pkg_dir: pkgDir || ""});
+  },
 
   // ---- 打开文件夹 / 启动（第 6 轮）----
   reveal(path) { return this.post("/api/reveal", {path}); },
-  getLaunch() { return this.get("/api/launch"); },
-  launchGame() { return this.post("/api/launch", {}); },
+  getLaunch(sig) { return this.get("/api/launch", sig && {signal: sig}); },
+  // ★ 2026-10-22：`force=true` = 用户已确认「已有实例，仍要再开一个」
+  launchGame(force) { return this.post("/api/launch", {force: !!force}); },
   // ---- 未归类（2026-10-11，需求 4）----
-  getUnclassified() { return this.get("/api/library/unclassified"); },
+  getUnclassified(sig) {
+    return this.get("/api/library/unclassified", sig && {signal: sig});
+  },
   assignUnclassified(source, name, libName) {
     return this.post("/api/library/unclassified/assign",
                      {source, name, lib_name: libName});
