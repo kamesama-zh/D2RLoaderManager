@@ -51,6 +51,39 @@ window.Mods = {
 
   isOn(name) { return !!(this.state.enabled || {})[name]; },
 
+  /**
+   * 「刷新」：重新扫源目录，并**明确回报发生了什么**。
+   *
+   * ★ 2026-10-25（用户反馈"点刷新感觉没有用"）：以前直接调 `load()`，
+   * 内容没变时界面**一点动静都没有** —— 用户无法区分"刷新了但没新东西"
+   * 和"按钮没生效"。现在：按钮变「刷新中…」→ 结束后 toast 报**数量与变化**
+   * （新增/消失），并在真有新增时把它们点出来。
+   */
+  async refresh() {
+    const before = this.items().map(m => m.name);
+    const btn = document.getElementById("btn-mods-refresh");
+    if (btn) { btn.disabled = true; btn.textContent = "↻ 刷新中…"; }
+    try {
+      await this.load();
+    } finally {
+      const b = document.getElementById("btn-mods-refresh");
+      if (b) { b.disabled = false; b.textContent = "↻ 刷新"; }
+    }
+    if (!document.getElementById("mods-list")) return;   // 已切页
+    const after = this.items().map(m => m.name);
+    const added = after.filter(n => before.indexOf(n) < 0);
+    const gone = before.filter(n => after.indexOf(n) < 0);
+    if (!after.length) {
+      toast(`已刷新：源目录里没有模组（${this.srcDir}）`, "warn");
+    } else if (added.length || gone.length) {
+      toast(`已刷新：${after.length} 个模组`
+            + (added.length ? `，新增 ${added.join("、")}` : "")
+            + (gone.length ? `，消失 ${gone.join("、")}` : ""), "ok");
+    } else {
+      toast(`已刷新：${after.length} 个模组（没有变化）`, "ok");
+    }
+  },
+
   sections() { return (this.state.sections || []).slice(); },
 
   render() {
@@ -159,7 +192,8 @@ window.Mods = {
                value="${esc2(this._q)}" oninput="Mods.onSearch(this.value)">
         <button class="btn" onclick="Mods.addSection()"
                 title="插入分组标题（纯分组，不影响加载顺序）">＋ 分节</button>
-        <button class="btn" onclick="Mods.load()" title="重新扫描 mods-src 目录">↻ 刷新</button>
+        <button class="btn" id="btn-mods-refresh" onclick="Mods.refresh()"
+                title="重新扫描 mods-src 目录">↻ 刷新</button>
         <button class="btn" onclick="Mods.help()"
                 title="加载顺序与产物说明">?</button>
         <span class="mods-gap"></span>

@@ -497,7 +497,8 @@ def _same_file(a, b):
 # ---------------------------------------------------------------------------
 # 拖拽导入（2026-10-25）
 # ---------------------------------------------------------------------------
-ARCHIVE_EXT = (".zip", ".7z")
+#: 我们能解的压缩包。`.rar` 靠**外部** 7-Zip / WinRAR（纯 Python 没有可靠实现）。
+ARCHIVE_EXT = (".zip", ".7z", ".rar")
 #: 「看起来是压缩包」的扩展名（含我们不支持的）—— 这种单文件要**明确说解不开**，
 #: 而不是当散文件塞进一个叫「导入的模组」的目录里（那会让人以为导成功了）。
 ARCHIVE_LIKE = (".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".cab")
@@ -525,26 +526,101 @@ def _unique_dir(root, name):
         i += 1
 
 
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def find_extractor():
+    """找能解 .rar 的外壳工具。返回 `(kind, exe_path)`；找不到返回 `(None, "")`。
+
+    为什么必须用外部程序：`.rar` 没有可用的纯 Python 实现（`rarfile` 底下也要
+    `unrar` 二进制；RAR5 更是如此）。本机实测 **7-Zip 解中文名的 rar 是正确的**
+    （Windows 自带的 bsdtar 也能读、但中文名会变成乱码，所以只把它当最后手段之外的说明）。
+    """
+    names = ("7z.exe",)
+    cands = []
+    for env in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(env)
+        if base:
+            cands += [os.path.join(base, "7-Zip", n) for n in names]
+    cands += [r"C:\Program Files-Zipz.exe",
+              r"C:\Program Files (x86)-Zipz.exe"]
+    for p in cands:
+        if os.path.isfile(p):
+            return "7z", p
+    for n in ("7z", "7za"):
+        p = shutil.which(n)
+        if p:
+            return "7z", p
+    for env in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(env)
+        if not base:
+            continue
+        q = os.path.join(base, "WinRAR", "UnRAR.exe")
+        if os.path.isfile(q):
+            return "unrar", q
+        q = os.path.join(base, "WinRAR", "WinRAR.exe")
+        if os.path.isfile(q):
+            return "winrar", q
+    return None, ""
+
+
+def _extract_external(path, dest):
+    """用外部工具解到 dest。返回 `(ok, note)`。"""
+    import subprocess
+    kind, exe = find_extractor()
+    if not kind:
+        return False, ("没找到 7-Zip / WinRAR —— .rar 必须靠它解。"
+                       "装一个 7-Zip（免费）后重试，或先解压成文件夹再拖")
+    if kind == "7z":
+        cmd = [exe, "x", "-y", "-o" + dest, "--", path]
+    elif kind == "unrar":
+        cmd = [exe, "x", "-y", path, dest + os.sep]
+    else:
+        cmd = [exe, "x", "-ibck", "-y", path, dest + os.sep]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=300,
+                           creationflags=_NO_WINDOW)
+    except OSError as ex:
+        return False, "调用 %s 失败：%s" % (os.path.basename(exe), ex)
+    except subprocess.TimeoutExpired:
+        return False, "解压超时（超过 5 分钟）"
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout or b"").decode("utf-8", "replace").strip()
+        tail = tail.splitlines()[-1] if tail else ("退出码 %d" % r.returncode)
+        return False, "解压失败：%s" % tail
+    return True, ""
+
+
 def _extract(path, dest):
-    """解 .zip / .7z 到 dest。返回 True=成功；不支持的类型返回 False。"""
+    """解 .zip / .7z / .rar 到 dest。返回 True=成功；不支持的类型返回 False。"""
     low = path.lower()
     if low.endswith(".zip"):
-        import zipfile
-        with zipfile.ZipFile(path) as zf:
-            base = os.path.realpath(dest)
-            for m in zf.infolist():
-                # ★ zip-slip 防护：任何成员落点必须仍在 dest 里
-                tgt = os.path.realpath(os.path.join(dest, m.filename))
-                if not (tgt == base or tgt.startswith(base + os.sep)):
-                    raise ValueError("压缩包里有非法路径：%s" % m.filename)
-            zf.extractall(dest)
-        return True
+        try:
+            import zipfile
+            with zipfile.ZipFile(path) as zf:
+                base = os.path.realpath(dest)
+                for m in zf.infolist():
+                    # ★ zip-slip 防护：任何成员落点必须仍在 dest 里
+                    tgt = os.path.realpath(os.path.join(dest, m.filename))
+                    if not (tgt == base or tgt.startswith(base + os.sep)):
+                        raise ValueError("压缩包里有非法路径：%s" % m.filename)
+                zf.extractall(dest)
+            return True, ""
+        except ValueError as ex:
+            return False, str(ex)
+        except Exception:                 # noqa: BLE001  坏包/加密 → 交给外部工具再试
+            return _extract_external(path, dest)
     if low.endswith(".7z"):
-        import py7zr
-        with py7zr.SevenZipFile(path, "r") as zf:
-            zf.extractall(dest)
-        return True
-    return False
+        try:
+            import py7zr
+            with py7zr.SevenZipFile(path, "r") as zf:
+                zf.extractall(dest)
+            return True, ""
+        except Exception:                 # noqa: BLE001  py7zr 版本差异/坏包 → 外部工具
+            return _extract_external(path, dest)
+    if low.endswith(".rar"):
+        return _extract_external(path, dest)
+    return False, "不支持的压缩格式（当前支持 .zip / .7z / .rar）"
 
 
 def import_upload(data_dir, base, saved, rel, name_hint=""):
@@ -582,16 +658,13 @@ def import_upload(data_dir, base, saved, rel, name_hint=""):
             # ② 压缩包
             tmp = tempfile.mkdtemp(prefix="modimp-")
             try:
-                ok = _extract(saved[0], tmp)
-            except ValueError as ex:
-                return {"ok": False, "error": str(ex)}
+                ok, why = _extract(saved[0], tmp)
             except Exception as ex:              # noqa: BLE001
                 return {"ok": False,
                         "error": "解压失败：%s: %s" % (type(ex).__name__, ex)}
             if not ok:
                 return {"ok": False,
-                        "error": "这个压缩包解不开（当前支持 .zip / .7z，"
-                                 "其他格式请先解压成文件夹再拖）"}
+                        "error": "这个压缩包解不开：%s" % (why or "未知原因")}
             ents = [x for x in os.listdir(tmp) if not x.startswith(".")]
             if len(ents) == 1 and os.path.isdir(os.path.join(tmp, ents[0])):
                 root = os.path.join(tmp, ents[0])

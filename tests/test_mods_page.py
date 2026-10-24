@@ -237,6 +237,48 @@ check("[导入] ★不支持的格式如实报错",
       r6.get("ok") is False and "解不开" in (r6.get("error") or ""), str(r6)[:140])
 check("[导入] 失败时不留下空目录", not os.path.isdir(os.path.join(SRC, "bad")))
 
+# ============ 10. .rar：靠外部 7-Zip / WinRAR（2026-10-25 用户反馈）============
+kind, exe = mp.find_extractor()
+check("[rar] ★找得到 rar 解包器（7-Zip / WinRAR）", bool(kind),
+      "kind=%r exe=%r" % (kind, exe))
+
+# ⑩ 坏包：有工具也要如实报"解压失败"，不能假装成功
+RB = os.path.join(ROOT, "坏rar")
+os.makedirs(RB, exist_ok=True)
+bad_rar = write(os.path.join(RB, "坏包.rar"), "this-is-not-a-rar")
+r7 = mp.import_upload(DATA, RB, [bad_rar], ["坏包.rar"])
+check("[rar] ★坏包如实报错（不静默成功）",
+      r7.get("ok") is False and "解不开" in (r7.get("error") or ""), str(r7)[:160])
+check("[rar] 坏包不留空目录", not os.path.isdir(os.path.join(SRC, "坏包")))
+
+# ⑪ 真 rar（用户当年卡住的那种）：夹具存在就真解一次，验中文名与内容
+RAR_SRC = r"I:\WJ\qq\ltjl\快速購買.rar"
+if kind and os.path.isfile(RAR_SRC):
+    RB2 = os.path.join(ROOT, "真rar")
+    os.makedirs(RB2, exist_ok=True)
+    dst = os.path.join(RB2, "快速購買.rar")
+    shutil.copy2(RAR_SRC, dst)
+    r8 = mp.import_upload(DATA, RB2, [dst], ["快速購買.rar"])
+    check("[rar] ★真 rar 能导入（中文名不乱码）",
+          r8.get("ok") is True and r8.get("name") == "快速購買", str(r8)[:200])
+    check("[rar] 真 rar 认成 data 类", (r8.get("kinds") or []) == ["data"],
+          str(r8.get("kinds")))
+    deep = os.path.join(SRC, "快速購買", "data", "global", "ui", "layouts",
+                        "vendorpanellayouthd.json")
+    check("[rar] ★解出来的目录层级正确（data/global/ui/layouts）",
+          os.path.isfile(deep), deep)
+else:
+    print("  SKIP 真 rar 夹具不可用（kind=%r / 文件存在=%r）"
+          % (kind, os.path.isfile(RAR_SRC)))
+    # 没有解包器时，报错必须**可操作**（告诉他装 7-Zip），而不是一句"解不开"
+    if not kind:
+        RB3 = os.path.join(ROOT, "无工具")
+        os.makedirs(RB3, exist_ok=True)
+        fake = write(os.path.join(RB3, "x.rar"), "x")
+        r9 = mp.import_upload(DATA, RB3, [fake], ["x.rar"])
+        check("[rar] 没装解包器时提示可操作（装 7-Zip）",
+              "7-Zip" in (r9.get("error") or ""), str(r9)[:160])
+
 print("=" * 66)
 bad = 0
 for name, ok, detail in _res:

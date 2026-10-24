@@ -277,6 +277,11 @@ MUST = {
     "q9_drop_has_file": "true",
     "q9_drop_editor_plugin": "1",
     "q9_drop_editor_not_mods": "1",
+    # ★ 2026-10-25（刷新要有明确反馈）
+    "q10_refresh_fn": "true",
+    "q10_refresh_btn": "true",
+    "q10_refresh_toast": "true",       # 点了要出现「已刷新…」
+    "q10_refresh_not_stuck": "true",   # 不能卡在「刷新中…」
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",

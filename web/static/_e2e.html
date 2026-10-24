@@ -4564,6 +4564,25 @@ async function runSandbox() {
       push("q9_has_deploy_btn",
         _btns.some(b => txt(b).indexOf("部署 Mods") >= 0));
 
+      // ★ 刷新按钮（2026-10-25 用户："点刷新感觉没有用"）：
+      //   必须有 id、点了要有**明确的"已刷新"反馈**，且不能卡在"刷新中…"。
+      push("q10_refresh_fn", typeof w21.Mods.refresh === "function");
+      const _rf = d21.getElementById("btn-mods-refresh");
+      push("q10_refresh_btn", !!_rf);
+      if (_rf) {
+        try { _rf.click(); } catch (e2) { /* 忽略 */ }
+        await sleep(1200);
+        const _tb = d21.getElementById("toast-box");
+        push("q10_refresh_toast",
+          !!(_tb && txt(_tb).indexOf("已刷新") >= 0));
+        // ⚠ 刷新会**整页重渲染** → 点击前抓到的 `_rf` 已经是游离节点，
+        //   必须重新按 id 查一次（第一版就是拿旧引用判的，假红）
+        const _rf2 = d21.getElementById("btn-mods-refresh");
+        push("q10_refresh_not_stuck",
+          !!_rf2 && (_rf2.textContent || "").indexOf("刷新中") < 0
+          && !_rf2.disabled);
+      }
+
       // ② 分流：桩住两个入口，合成一次 drop
       const _mh = w21.Mods.handleDrop, _ih = w21.Import.handleDrop;
       let _cMods = 0, _cImp = 0, _gotSnap = null;

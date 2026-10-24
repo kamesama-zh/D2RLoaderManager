@@ -530,6 +530,13 @@ def main():
     _ijs19 = get(port, "/js/import.js")
     check("collectItems" in _ijs19 and "currentPage === \"mods\"" in _ijs19,
           "[19] ★包内 import.js 的全局 drop 按页面分流")
+    # ---------- rar 导入 + 刷新反馈（2026-10-25）----------
+    check("btn-mods-refresh" in _mj19 and "refresh()" in _mj19,
+          "[20] ★包内模组页的刷新按钮带 id 与反馈逻辑")
+    _mp20 = json.loads(get(port, "/api/mods-page", timeout=60))
+    check("src_dir" in _mp20 and _mp20.get("src_dir", "").endswith("mods-src"),
+          f"[20] /api/mods-page 指向 mods-src（{_mp20.get('src_dir', '')[:40]}）")
+
     _oa19 = json.loads(get(port, "/openapi.json", timeout=60))
     check("/api/mods-page/import" in (_oa19.get("paths") or {}),
           "[19] 包内提供 /api/mods-page/import 端点")
