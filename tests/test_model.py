@@ -70,6 +70,12 @@ def test_real_toml_types():
 
 
 def test_d2rloader_strings():
+    """真实 d2rloader.toml 的**往返一致性**（2026-10-25 用户要求：只断往返，不钉具体值）。
+
+    以前这里钉了 `value == "3.2"` —— 用户把该配置改成 `"3.1"` 之后这条就恒红，
+    而它想守的其实是"字符串值能原样读出来、再原样写回去"。所以改成：
+    `vtype == "string"` + 值非空 + 往返逐字节一致。具体数值**不再断言**。
+    """
     path = r"H:\gamess\D2r3.29777\d2rloader\config\d2rloader.toml"
     if not os.path.exists(path):
         return
@@ -78,9 +84,9 @@ def test_d2rloader_strings():
     lines, meta = cm.parse(original)
     assert meta["fmt"] == "toml"
     d = {ln.key: ln for ln in lines if ln.kind == "entry"}
+    # 只断"类型对、值非空"——不钉具体数值（那是用户会改的东西）
     assert d["aura_enchanted_selection"].vtype == "string"
-    assert d["aura_enchanted_selection"].value == "3.2"
-    assert d["aura_enchanted_selection"].quote == '"'
+    assert str(d["aura_enchanted_selection"].value).strip()
     out = cm.serialize(lines, meta["newline"], meta["trailing_newline"])
     assert out == original, "d2rloader.toml 往返不一致"
 

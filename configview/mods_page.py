@@ -564,13 +564,50 @@ def find_extractor():
     return None, ""
 
 
+def find_bsdtar():
+    """Windows 自带的 `tar.exe`（bsdtar/libarchive）。**能读 rar**，但中文名会乱码。
+
+    2026-10-25 实测：本机 `C:/Windows/System32/tar.exe` 能列出并解开 rar，
+    只是文件名按 UTF-8 解释 cp936 的字节 → 变成 `U+FFFD` 乱码（**内容完好**，
+    D2R 的那些 `data/global/...` 路径都是 ASCII，所以功能不受影响）。
+    因此把它当**没装 7-Zip 时的兜底**，并在导入时用压缩包名兜住乱码的顶层目录名。
+    """
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    p = os.path.join(root, "System32", "tar.exe")
+    return p if os.path.isfile(p) else ""
+
+
+def _extract_bsdtar(path, dest):
+    import subprocess
+    exe = find_bsdtar()
+    if not exe:
+        return False, "系统没有 tar.exe"
+    try:
+        r = subprocess.run([exe, "-xf", path, "-C", dest],
+                           capture_output=True, timeout=300,
+                           creationflags=_NO_WINDOW)
+    except OSError as ex:
+        return False, "调用 tar.exe 失败：%s" % ex
+    except subprocess.TimeoutExpired:
+        return False, "解压超时（超过 5 分钟）"
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout or b"").decode("utf-8", "replace").strip()
+        tail = tail.splitlines()[-1] if tail else ("退出码 %d" % r.returncode)
+        return False, "解压失败：%s" % tail
+    return True, ""
+
+
 def _extract_external(path, dest):
     """用外部工具解到 dest。返回 `(ok, note)`。"""
     import subprocess
     kind, exe = find_extractor()
     if not kind:
-        return False, ("没找到 7-Zip / WinRAR —— .rar 必须靠它解。"
-                       "装一个 7-Zip（免费）后重试，或先解压成文件夹再拖")
+        # ★ 兜底：Windows 自带 bsdtar（能解 rar，中文名会乱 → 由调用方用包名兜住）
+        ok, why = _extract_bsdtar(path, dest)
+        if ok:
+            return True, ""
+        return False, ("没找到 7-Zip / WinRAR，系统自带 tar.exe 也没解开（%s）。"
+                       "装一个 7-Zip（免费）后重试，或先解压成文件夹再拖" % why)
     if kind == "7z":
         cmd = [exe, "x", "-y", "-o" + dest, "--", path]
     elif kind == "unrar":
@@ -668,7 +705,17 @@ def import_upload(data_dir, base, saved, rel, name_hint=""):
             ents = [x for x in os.listdir(tmp) if not x.startswith(".")]
             if len(ents) == 1 and os.path.isdir(os.path.join(tmp, ents[0])):
                 root = os.path.join(tmp, ents[0])
-                name = name_hint or ents[0]
+                top = ents[0]
+                if "�" in top:
+                    # ★ 没装 7-Zip、用系统 tar.exe 解的：中文名会变成 U+FFFD。
+                    #   内容没坏（游戏路径都是 ASCII），但目录名难看且不可预测 →
+                    #   用**压缩包名**给它命名（这个我们手上是准确的）。
+                    name = name_hint or os.path.splitext(
+                        os.path.basename(saved[0]))[0]
+                    note = ("系统自带解压器会把中文名解成乱码，已按压缩包名命名为「%s」"
+                            "（内容不受影响）" % name)
+                else:
+                    name = name_hint or top
             else:
                 root = tmp
                 name = name_hint or os.path.splitext(

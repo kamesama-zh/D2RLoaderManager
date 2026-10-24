@@ -184,6 +184,15 @@ def main():
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
+    # ★ 2026-10-25：清掉历史遗留的 `_MEI*`（PyInstaller onefile 的解包目录）。
+    #   实测这台机器上积了 127 个、2.3 GB —— 退出时删不掉是因为句柄还没释放，
+    #   只能在**下次启动**时清历史。后台线程跑，不挡首屏。
+    try:
+        from configview import tmp_cleanup
+        tmp_cleanup.sweep_async()
+    except Exception:                       # noqa: BLE001  清理失败绝不影响启动
+        pass
+
     settings = load_settings()
     port = find_free_port()
     url = f"http://127.0.0.1:{port}"
