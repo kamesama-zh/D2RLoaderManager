@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 import zipfile
 from typing import Optional
@@ -1084,6 +1085,30 @@ _VALIDATION_MSG = {
     "dict_type": "应为对象",
     "json_invalid": "不是合法 JSON",
 }
+
+
+# ---- 未预期异常：不要让用户只看到 "Internal Server Error"（2026-10-18）----
+#
+# 实测踩到：`/api/datadir/migrate` 里一个裸 NameError → FastAPI 返回纯文本
+# `Internal Server Error` → 前端 `errText()` 只能把这句话原样显示给用户
+# （截图里就是「迁移失败：Internal Server Error」），既看不出是哪一步、也无从下手。
+#
+# 这里统一兜底：**返回一句可读的中文摘要**（异常类型 + 消息），同时把完整信息
+# 记进 `client.log` 备查。⚠ 不返回堆栈（对用户没意义，也避免把内部路径铺到界面上）。
+@app.exception_handler(Exception)
+async def _on_unhandled(request: Request, exc: Exception):
+    summary = "%s：%s" % (type(exc).__name__, exc)
+    try:
+        with open(CLIENT_LOG, "a", encoding="utf-8") as f:
+            f.write("[%s] 未处理异常 %s %s → %s\n"
+                    % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                       request.method, request.url.path, summary))
+            f.write(traceback.format_exc())
+    except OSError:
+        pass
+    return JSONResponse(status_code=500,
+                        content={"detail": "内部错误（%s）。详情已记进 client.log。"
+                                           % summary})
 
 
 @app.exception_handler(RequestValidationError)
@@ -5027,7 +5052,7 @@ class DataDirReq(BaseModel):
 
 
 @app.get("/api/datadir/usage")
-async def datadir_usage():
+def datadir_usage():
     """当前数据目录里每样东西各占多少 —— 设置页显示给用户看。"""
     items = []
     total = 0
@@ -5059,7 +5084,12 @@ async def datadir_check(req: DataDirReq):
     return {"ok": True, "plan": plan.get("plan", []),
             "total_files": plan.get("total_files", 0),
             "total_bytes": plan.get("total_bytes", 0),
-            "total_human": plan.get("total_human", "")}
+            "total_human": plan.get("total_human", ""),
+            # ★ 2026-10-18：「检查」阶段就把**目标盘剩余空间**带出去 ——
+            #   不然要等真搬（复制到一半）才知道放不下。
+            "free_bytes": plan.get("free_bytes", -1),
+            "free_human": plan.get("free_human", ""),
+            "space_ok": plan.get("space_ok", True)}
 
 
 @app.post("/api/datadir/migrate")
@@ -5068,7 +5098,11 @@ async def datadir_migrate_endpoint(req: DataDirReq):
 
     搬完旧目录是**改名保留**成 `*.migrated-<时间戳>`，不删。
     """
-    if which_game_process():
+    # ★ 2026-10-18：这里原来是**裸调用** `which_game_process()`，而 api.py 里
+    #   只有 `gameproc.which_game_process()`（见 `_running_guard`）——
+    #   于是每次点「迁移到新位置」都抛 NameError → 500 "Internal Server Error"
+    #   （前端只能显示这句话，用户完全无从下手）。已改为模块限定调用。
+    if gameproc.which_game_process():
         raise HTTPException(409, "游戏正在运行：请先退出游戏再迁移数据目录")
     r = datadir_migrate.migrate_data_dir(DATA_DIR, req.path, move=req.move)
     if not r.get("ok"):

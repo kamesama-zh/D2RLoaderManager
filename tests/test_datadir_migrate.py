@@ -245,6 +245,165 @@ check("[C5] ★★源目录仍完整（没被破坏）",
       os.path.isfile(os.path.join(SRC3, "versions", "v2", "d2rloader",
                                   "d2rloader.toml")))
 
+# =============== 8. ★★真实形状：数据目录**就是**默认目录 ===============
+#
+# 2026-10-18 用户反馈「迁移失败：Internal Server Error」，查下来**三个**缺陷。
+# ★ 上面第 1~7 段的夹具里 SRC 与 SANDBOX_DEFAULT 是**两个不同**的目录 ——
+#   而真实场景是同一个（`%APPDATA%\D2RLoader管理器`），指针 `data_dir.txt`
+#   就躺在数据目录里。于是「先写指针、再改名旧目录」会把**刚写好的指针一起搬走**
+#   → 重启后 read_pointer() 返回 None → 退回新建的空默认目录
+#   → 用户看到的是「迁移完数据全没了」。上面全绿也发现不了它。
+_real_default2 = paths.default_data_dir
+try:
+    SRC8 = build_datadir(os.path.join(TMP, "default8"))
+    DST8 = os.path.join(TMP, "dst8")
+    paths.default_data_dir = lambda: SRC8           # ★ 数据目录 == 默认目录
+    r8 = dm.migrate_data_dir(SRC8, DST8)
+    check("[C5] 真实形状：迁移成功且校验通过",
+          r8["ok"] and r8["verified"], str(r8)[:160])
+    got8 = paths.read_pointer()
+    check("[C5] ★★指针读回来指向新位置",
+          bool(got8) and os.path.normcase(got8) == os.path.normcase(DST8), repr(got8))
+    check("[C5] ★★模拟重启：data_dir() 去新位置",
+          os.path.normcase(paths.data_dir()) == os.path.normcase(DST8),
+          paths.data_dir())
+    check("[C5] ★★没有退回（空的）默认目录",
+          os.path.normcase(paths.data_dir()) != os.path.normcase(SRC8))
+    check("[C5] ★★指针没被旧目录改名一起搬走",
+          bool(r8.get("old_kept"))
+          and not os.path.isfile(os.path.join(r8["old_kept"], "data_dir.txt")))
+    check("[C5] 真实形状：settings.json 在新位置",
+          os.path.isfile(os.path.join(DST8, "settings.json")))
+finally:
+    paths.default_data_dir = _real_default2
+    paths.write_pointer(None)
+
+# =============== 9. 旧目录被占用 → 改名失败，但迁移仍算成功 ===============
+# 真实环境里本程序可能还开着旧目录里的文件（日志/索引）。
+try:
+    SRC9 = build_datadir(os.path.join(TMP, "default9"))
+    DST9 = os.path.join(TMP, "dst9")
+    paths.default_data_dir = lambda: SRC9
+    _fh9 = io.open(os.path.join(SRC9, "client.log"), "a", encoding="utf-8")
+    try:
+        r9 = dm.migrate_data_dir(SRC9, DST9)
+    finally:
+        _fh9.close()
+    check("[C5] 旧目录被占用时迁移仍成功", r9["ok"] is True, str(r9)[:160])
+    check("[C5] 此时 old_kept 为空（没能改名）", r9.get("old_kept") == "")
+    check("[C5] ★note 说清原因与后续动作",
+          "没能改名" in (r9.get("note") or "")
+          and "手动删除" in (r9.get("note") or ""),
+          (r9.get("note") or "")[:90])
+    check("[C5] ★★旧目录没改名时指针也写好了",
+          os.path.normcase(paths.read_pointer() or "") == os.path.normcase(DST9),
+          repr(paths.read_pointer()))
+    check("[C5] 旧目录没改名时 data_dir() 也去新位置",
+          os.path.normcase(paths.data_dir()) == os.path.normcase(DST9))
+finally:
+    paths.default_data_dir = _real_default2
+    paths.write_pointer(None)
+
+# =============== 10. 目标盘空间不足 → 动文件前就拒绝 ===============
+_real_du = shutil.disk_usage
+
+
+class _SmallDisk:
+    free = 1024            # 1 KB，肯定放不下
+
+
+shutil.disk_usage = lambda p: _SmallDisk()
+try:
+    SRC10 = build_datadir(os.path.join(TMP, "src10"))
+    DST10 = os.path.join(TMP, "dst10")
+    r10 = dm.migrate_data_dir(SRC10, DST10)
+    check("[C5] ★空间不足被拒绝",
+          r10["ok"] is False and "空间不足" in (r10.get("error") or ""),
+          str(r10)[:130])
+    check("[C5] 空间不足时指针没被写", paths.read_pointer() is None,
+          repr(paths.read_pointer()))
+    check("[C5] 空间不足时目标目录没被建出残缺数据",
+          not os.path.exists(os.path.join(DST10, "versions")))
+    d10 = dm.migrate_data_dir(SRC10, DST10, dry_run=True)
+    check("[C5] ★只检查阶段就能看出空间不足",
+          d10.get("space_ok") is False and d10.get("free_bytes") == 1024,
+          str(d10.get("space_ok")) + "/" + str(d10.get("free_bytes")))
+finally:
+    shutil.disk_usage = _real_du
+    paths.write_pointer(None)
+
+# =============== 11. 目标不可写 / 复制中途失败 → 都不许写指针 ===============
+_real_probe = dm._write_probe
+dm._write_probe = lambda dst: "拒绝访问"
+try:
+    SRC11 = build_datadir(os.path.join(TMP, "src11"))
+    r11 = dm.migrate_data_dir(SRC11, os.path.join(TMP, "dst11"))
+    check("[C5] ★目标不可写被提前拦下",
+          r11["ok"] is False and "不可写" in (r11.get("error") or ""),
+          str(r11)[:130])
+    check("[C5] 目标不可写时指针没被写", paths.read_pointer() is None)
+finally:
+    dm._write_probe = _real_probe
+
+_real_ct2 = shutil.copytree
+
+
+def _boom_copytree(*a, **k):
+    raise OSError("[WinError 112] 磁盘空间不足。")
+
+
+shutil.copytree = _boom_copytree
+try:
+    SRC11b = build_datadir(os.path.join(TMP, "src11b"))
+    r11b = dm.migrate_data_dir(SRC11b, os.path.join(TMP, "dst11b"))
+    check("[C5] ★复制中途失败时点明「未写指针」",
+          r11b["ok"] is False and "未写指针" in (r11b.get("error") or ""),
+          str(r11b)[:150])
+    check("[C5] 复制中途失败后旧目录完好",
+          os.path.isfile(os.path.join(SRC11b, "versions", "v1", "d2rloader",
+                                      "d2rloader.toml")))
+    check("[C5] 复制中途失败后指针仍是空", paths.read_pointer() is None)
+finally:
+    shutil.copytree = _real_ct2
+    paths.write_pointer(None)
+
+# =============== 12. ★★端点层：不许再出现 500（本轮的直接病灶）===============
+#
+# 原代码 `if which_game_process():` 是**裸调用**（模块里只有
+# `gameproc.which_game_process()`）→ NameError → FastAPI 500 "Internal Server Error"
+# → 前端只能显示这一句（用户截图就是这个）。
+import asyncio                                      # noqa: E402
+from web import api                                 # noqa: E402
+from configview import gameproc                     # noqa: E402
+
+_real_hit = gameproc.which_game_process
+_real_data_dir = api.DATA_DIR
+SRC12 = build_datadir(os.path.join(TMP, "src12"))
+try:
+    api.DATA_DIR = SRC12
+    gameproc.which_game_process = lambda exe_name=None: None
+    r12 = asyncio.run(api.datadir_migrate_endpoint(
+        api.DataDirReq(path=os.path.join(TMP, "dst12"), move=False)))
+    check("[C5] ★★端点返回 ok（不再是 500）", r12.get("ok") is True, str(r12)[:170])
+    check("[C5] 端点提示需要重启", r12.get("need_restart") is True)
+
+    gameproc.which_game_process = lambda exe_name=None: "D2RLoader.exe"
+    _raised = None
+    try:
+        asyncio.run(api.datadir_migrate_endpoint(
+            api.DataDirReq(path=os.path.join(TMP, "dst12b"), move=False)))
+    except Exception as _e:                          # noqa: BLE001
+        _raised = _e
+    check("[C5] ★游戏在跑 → 409 而不是 500",
+          getattr(_raised, "status_code", None) == 409, repr(_raised))
+    check("[C5] 409 的文案可读（说清要先退游戏）",
+          "退出游戏" in str(getattr(_raised, "detail", "")),
+          str(getattr(_raised, "detail", ""))[:60])
+finally:
+    gameproc.which_game_process = _real_hit
+    api.DATA_DIR = _real_data_dir
+    paths.write_pointer(None)
+
 # =============== 汇总 ===============
 print("=" * 60)
 ok = sum(1 for _, c, _ in _results if c)

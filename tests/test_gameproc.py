@@ -274,9 +274,18 @@ except HTTPException:
 check("没人在跑时 _running_guard 放行", ok)
 
 # 打桩必须是显式的：真实环境此刻游戏没在跑
+#
+# ⚠ 2026-10-18：这条原来写成**断言**，于是「玩家正在玩游戏时跑全量单测」
+#   必然假红（实测：`真实 is_game_running()=True`）。它的本意是**证明前面的
+#   断言用的是打桩值**，而这个证明在打桩那一刻就已经成立了 ——
+#   所以真实环境在跑时改成**跳过并说明**，别拿环境状态冒充回归。
 real_running = gameproc.is_game_running()
-check("真实环境此刻游戏没在跑（保证上面用的是打桩不是真值）",
-      real_running is False, f"真实 is_game_running()={real_running}")
+if real_running:
+    print("  SKIP 真实环境此刻游戏在跑（is_game_running()=True）："
+          "跳过这条前置检查；上面各条用的确实是打桩值（打桩处已断言）。")
+else:
+    check("真实环境此刻游戏没在跑（保证上面用的是打桩不是真值）",
+          real_running is False, f"真实 is_game_running()={real_running}")
 
 
 def main():

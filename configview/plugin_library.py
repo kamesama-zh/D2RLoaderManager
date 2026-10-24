@@ -295,7 +295,21 @@ class PluginLibrary:
 
     def load_index(self):
         """读索引。任何损坏都退回空索引而不是抛错 ——
-        库是辅助设施，它坏了不该让整个工具打不开。"""
+        库是辅助设施，它坏了不该让整个工具打不开。
+
+        ★ 2026-10-18：**读也要拿同一把索引锁**。为什么：Windows 上
+          `os.replace(tmp, index)` 要求**目标文件没有别的句柄占着**（CPython 的
+          `open()` 不带 FILE_SHARE_DELETE），所以「一个读者正开着 index.json」
+          和一个「写者正在 replace」撞上就会
+          `PermissionError: [WinError 5] 拒绝访问 … index.json.tmp -> index.json`
+          （实测：exe 验收里 6 并发读 /api/library 出现过 1/6 的 500，
+            client.log 里就是这个错）。
+        索引很小（几十条），串行读的开销可以忽略。
+        """
+        with _index_lock(self.index_path):
+            return self._load_index_unlocked()
+
+    def _load_index_unlocked(self):
         if not os.path.isfile(self.index_path):
             return {"version": 1, "entries": []}
         try:
@@ -312,11 +326,25 @@ class PluginLibrary:
         return data
 
     def save_index(self, idx):
-        os.makedirs(self.dir, exist_ok=True)
-        tmp = self.index_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(idx, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.index_path)
+        # ⚠ 必须串行：临时文件固定叫 `index.json.tmp`，两个线程同时 replace 会
+        #   在 Windows 上抛 WinError 32（实测 8 并发必现）。
+        with _index_lock(self.index_path):
+            os.makedirs(self.dir, exist_ok=True)
+            tmp = self.index_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(idx, f, ensure_ascii=False, indent=2)
+            # ★ 2026-10-18：`os.replace` 可能被**外部**句柄短暂挡住（杀软扫描、
+            #   另一个进程/实例正好读到它）。这不是逻辑错误，重试几次就好；
+            #   超过 ~0.5s 仍失败才真的抛出去（那时是权限/占用问题，需要用户处理）。
+            last = None
+            for _i in range(6):
+                try:
+                    os.replace(tmp, self.index_path)
+                    return
+                except PermissionError as _e:
+                    last = _e
+                    time.sleep(0.02 * (_i + 1))
+            raise last
 
     def ensure_dirs(self):
         os.makedirs(self.dir, exist_ok=True)

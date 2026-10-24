@@ -65,6 +65,54 @@ def _human_size(n):
     return "%.2f GB" % (n / 1073741824.0)
 
 
+def _free_bytes(path):
+    """目标位置的可用字节数。目标目录还不存在时，取最近一级存在的上级。
+
+    读不到返回 -1（**未知**）—— 未知就不拦迁移，别用「查不到」当成「没有空间」。
+    """
+    p = os.path.abspath(path)
+    while p:
+        if os.path.isdir(p):
+            try:
+                return shutil.disk_usage(p).free
+            except OSError:
+                return -1
+        parent = os.path.dirname(p)
+        if parent == p:
+            return -1
+        p = parent
+    return -1
+
+
+def _space_enough(free, need):
+    """空间够不够。留 5% + 64MB 余量（复制过程中日志/临时文件还会长）。"""
+    if free is None or free < 0:
+        return True                      # 未知 → 不拦
+    margin = max(64 * 1024 * 1024, int(need * 0.05))
+    return free >= need + margin
+
+
+def _write_probe(dst):
+    """在新目录里写个探针文件再删掉：把「没有写权限」提前暴露出来。
+
+    返回空串 = 可写；否则返回错误描述。
+    为什么要它：复制 800MB 之后才在第一个文件上撞权限错误，用户体验很差，
+    而且那时目标目录已经建好了，状态更乱。
+    """
+    p = os.path.join(dst, ".d2rl_write_probe")
+    try:
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("probe")
+        os.remove(p)
+        return ""
+    except OSError as e:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+        return str(e)
+
+
 def check_target(src_dir, dst_dir):
     """迁移前的可行性检查。返回 `(ok, [问题列表])`。
 
@@ -129,15 +177,31 @@ def migrate_data_dir(src_dir, dst_dir, move=False, dry_run=False):
         plan.append({"name": name, "files": n, "bytes": size,
                      "dst_exists": os.path.exists(d)})
 
+    _need_all = sum(p["bytes"] for p in plan)
     if dry_run:
-        _b = sum(p["bytes"] for p in plan)
+        _free = _free_bytes(dst)
         return {"ok": True, "dry_run": True, "moved": [], "plan": plan,
                 "verified": False,
                 "total_files": sum(p["files"] for p in plan),
-                "total_bytes": _b,
-                "total_mb": round(_b / 1048576.0, 1),
-                "total_human": _human_size(_b),
+                "total_bytes": _need_all,
+                "total_mb": round(_need_all / 1048576.0, 1),
+                "total_human": _human_size(_need_all),
+                # ★ 空间检查在「只检查」阶段就要能看到，别等真搬的时候才失败
+                "free_bytes": _free,
+                "free_human": _human_size(_free) if _free >= 0 else "未知",
+                "space_ok": _space_enough(_free, _need_all),
                 "target": dst}
+
+    # ---- 0) 先失败在便宜的地方：空间 / 建目录 / 写权限 ----
+    _free = _free_bytes(dst)
+    if not _space_enough(_free, _need_all):
+        return {"ok": False,
+                "error": "目标盘空间不足：需要 %s（含 5%%+64MB 余量），"
+                         "而 %s 只剩 %s。换一个更大的位置，或先清理再说。"
+                         % (_human_size(_need_all), dst,
+                            _human_size(_free) if _free >= 0 else "未知"),
+                "moved": [], "verified": False, "plan": plan,
+                "free_bytes": _free, "space_ok": False}
 
     # ---- 1) 先建立目标并复制 ----
     copied = []
@@ -146,6 +210,11 @@ def migrate_data_dir(src_dir, dst_dir, move=False, dry_run=False):
     except OSError as e:
         return {"ok": False, "error": "建新目录失败：%s" % e, "moved": [],
                 "verified": False, "plan": plan}
+    _perr = _write_probe(dst)
+    if _perr:
+        return {"ok": False,
+                "error": "新目录不可写：%s（换个位置，或用管理员运行）" % _perr,
+                "moved": [], "verified": False, "plan": plan}
     for p in plan:
         s = os.path.join(src, p["name"])
         d = os.path.join(dst, p["name"])
@@ -183,34 +252,61 @@ def migrate_data_dir(src_dir, dst_dir, move=False, dry_run=False):
                          "新目录是残缺的可以删掉）：" + "；".join(diffs),
                 "moved": copied, "verified": False, "plan": plan}
 
-    # ---- 3) 校验通过才写指针 ----
+    # ---- 3) 旧目录改名保留（绝不直接删）★ 必须在**写指针之前** ----
+    #
+    # ★★ 顺序为什么反过来了（2026-10-18 实测的血泪）：
+    #   真实场景里「数据目录」**就是**默认目录 `%APPDATA%\D2RLoader管理器`，
+    #   而指针 `data_dir.txt` 也存在那里（`pointer_path()` 固定在默认目录）。
+    #   原来先写指针、再 `os.rename(src, ...)` —— 改名会把**刚写好的指针一起搬走**，
+    #   于是重启后 `read_pointer()` 返回 None → `data_dir()` 退回默认目录
+    #   （此时已被改名走，于是又新建一个**空目录**）→ 用户看到的是「迁移完数据全没了」。
+    #   实测：迁移返回 ok=True/verified=True，而 `data_dir()` 指向空目录。
+    #   ⇒ 先把旧目录挪开，再（在重新建出来的默认目录里）写指针。
+    old_kept = ""
+    note = ""
+    if not move:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        cand = "%s.migrated-%s" % (src, stamp)
+        i = 1
+        while os.path.exists(cand):
+            cand = "%s.migrated-%s(%d)" % (src, stamp, i)
+            i += 1
+        try:
+            os.rename(src, cand)
+            old_kept = cand
+        except OSError as e:
+            # 改名失败**不算迁移失败**：数据已复制+校验，指针照样能写好。
+            # 常见原因是本程序还开着里面的某个文件（日志/索引）。
+            old_kept = ""
+            note = ("旧目录没能改名（%s）。文件都已复制并校验通过，指针也写好了 ——"
+                    "**重启后不会再使用它**；等它不被占用时你可以手动删除 %s 腾出空间。"
+                    % (e, src))
+    else:
+        note = ""
+
+    # ---- 4) 写指针（最后一步），并**自检读得回来** ----
     try:
         _self.write_pointer(dst)
     except RuntimeError as e:
-        return {"ok": False, "error": str(e), "moved": copied,
-                "verified": True, "plan": plan,
-                "note": "文件已搬完且校验通过，但指针没写成 —— "
-                        "下次启动仍会用原目录（数据没丢，新目录是完整副本）"}
+        return {"ok": False,
+                "error": "文件已搬完且校验通过，但**指针没写成**：%s。"
+                         "不改的话下次启动会用回默认目录。请手动在 %s 里建一个 %s，"
+                         "内容只有一行：%s"
+                         % (e, os.path.dirname(_self.pointer_path()),
+                            os.path.basename(_self.pointer_path()), dst),
+                "moved": copied, "verified": True, "plan": plan,
+                "old_kept": old_kept, "target": dst}
 
-    # ---- 4) 旧目录改名保留（绝不直接删）----
-    old_kept = ""
-    if not move:
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        old_kept = "%s.migrated-%s" % (src, stamp)
-        i = 1
-        while os.path.exists(old_kept):
-            old_kept = "%s.migrated-%s(%d)" % (src, stamp, i)
-            i += 1
-        try:
-            os.rename(src, old_kept)
-        except OSError as e:
-            old_kept = ""
-            note = "旧目录改名失败（%s），它还留在原处；"\
-                   "确认新目录正常后请手动删/改名，否则下次启动会**又找到旧目录**" % e
-        else:
-            note = ""
-    else:
-        note = ""
+    got = _self.read_pointer()
+    if not got or os.path.normcase(os.path.abspath(got)) != os.path.normcase(dst):
+        return {"ok": False,
+                "error": "指针写入后自检失败：读到 %r，应为 %s。"
+                         "数据已复制并校验通过（在 %s），但下次启动可能仍用默认目录 ——"
+                         "请手动在 %s 里建 %s，内容写这一行：%s"
+                         % (got, dst, dst, os.path.dirname(_self.pointer_path()),
+                            os.path.basename(_self.pointer_path()), dst),
+                "moved": copied, "verified": True, "plan": plan,
+                "old_kept": old_kept, "target": dst}
 
     moved_bytes = sum(p["bytes"] for p in plan)
     return {"ok": True, "moved": copied, "verified": True, "plan": plan,

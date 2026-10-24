@@ -991,11 +991,24 @@ const Settings = {
   },
 
   async browseDataDir() {
+    // ★★ 2026-10-18（用户反馈：点「浏览…」选完文件夹，输入框还是空的）：
+    //   后端 `pick_folder` 返回的是**路径字符串**（`web/app.py`：
+    //   `return res[0] if isinstance(res, (list, tuple)) else res`，取消时返回 None），
+    //   而这里原来写的是 `if (!r || !r.path) return;` —— **字符串永远没有 `.path`**
+    //   → 每次选完都直接 return，输入框自然一直是空的。
+    //   现在同时兼容「字符串」与「{path}」两种形状（后端若哪天改成对象也不会再坏一次）。
     const r = await Bridge.call("pick_folder");
-    if (!r || !r.path) return;
+    const path = (typeof r === "string") ? r : ((r && r.path) || "");
+    if (!path) {
+      // 浏览器模式（Bridge 不可用）时静默返回会让用户以为按钮坏了 —— 给一句话。
+      if (!Bridge.ready) {
+        toast("当前是浏览器模式，无法弹出「选择文件夹」对话框，请手动填写路径", "error");
+      }
+      return;
+    }
     const inp = document.getElementById("set-datadir-path");
-    if (inp) inp.value = r.path;
-    this.checkDataDir();
+    if (inp) inp.value = path;
+    this.checkDataDir();     // 选完立刻跑一次「检查」，把要搬什么/空间够不够显示出来
   },
 
   /** 只检查不搬。列出将要搬什么、有多大。 */
@@ -1008,10 +1021,19 @@ const Settings = {
     try {
       const r = await API.datadirCheck(path);
       const plan = r.plan || [];
+      // ★ 2026-10-18：目标盘空间在这里就要看见 —— 不然要等复制到一半才失败
+      const spaceLine = (r.free_human && r.space_ok === false)
+        ? `<div style="font-size:11.5px;color:var(--red);margin-bottom:4px">
+             目标盘只剩 <b>${esc2(r.free_human)}</b>，放不下 —— 换个更大的位置。
+           </div>`
+        : (r.free_human
+           ? `<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:4px">
+                目标盘剩余 ${esc2(r.free_human)}
+              </div>` : "");
       box.innerHTML =
         `<div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:4px">
            将搬 <b>${esc2(r.total_human || "?")}</b>（${plan.length} 项）：
-         </div>` +
+         </div>` + spaceLine +
         plan.map(p => `<div style="font-size:11.5px">
             <code>${esc2(p.name)}</code>
             <span style="color:var(--text-muted)">${esc2(humanSize(p.bytes))}</span>
@@ -1043,10 +1065,12 @@ const Settings = {
     }
     try {
       const r = await API.datadirMigrate(path, false);
+      // ★ 2026-10-18：后端可能返回 note（例如旧目录被占用、没能改名）——
+      //   那是**用户需要知道**的事实（否则他以为 C 盘空间腾出来了）。
       const kept = r.old_kept
         ? `<br>旧目录已改名保留在：<br><code>${esc2(r.old_kept)}</code><br>
            确认新位置一切正常后，你可以手动删掉它。`
-        : "";
+        : (r.note ? `<br><b>注意</b>：${esc2(r.note)}` : "");
       await showModalDone("迁移完成",
         `已搬 <b>${esc2(r.total_human || "?")}</b>（${r.moved.length} 项），校验通过。${kept}
          <br><br><b>请重启工具</b>让新路径生效。`);

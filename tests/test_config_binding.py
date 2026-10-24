@@ -333,6 +333,9 @@ def test_e1_restore_via_api():
     api.state.translator.cache_path = os.path.join(ROOT, "cache.json")
     api.state.translator.cache = {}
     api.gameproc.is_game_running = lambda *a, **k: False
+    # ★ 2026-10-18：`_running_guard()` 用的是 `which_game_process()`，
+    #   只桩 `is_game_running` 盖不住它 —— 游戏一开就 409，测试假红（实测）。
+    api.gameproc.which_game_process = lambda *a, **k: None
     client = TestClient(api.app)
 
     game = os.path.join(ROOT, "game")

@@ -1394,8 +1394,18 @@ def main():
         # 设 D2RL_E2E_STUB_RUNNING_GUARD=1 就把闸门在**沙盒段内**短路掉。
         # 注意只短路沙盒段，真实段仍按原样（真实段是只读的，不受影响）。
         if os.environ.get("D2RL_E2E_STUB_RUNNING_GUARD") == "1":
+            # ★ 2026-10-18：这个开关现在覆盖**两段**（原来只覆盖沙盒段，于是
+            #   「玩家正在游戏」时还会红一条 `snap_modal_scopes`）：
+            #   `Snapshots.createFlow()` 在前端看到 `App.gameRunning` 为真时会
+            #   **直接弹提示不建弹窗** → `#snap-scope option` 数为 0，看着像回归、
+            #   其实是环境。真实段本身只读，把「游戏在跑」这个事实短路掉不会
+            #   让它去写任何东西；唯一依赖它的断言 `game_running_matches_backend`
+            #   是「前端与后端一致」，两边都被短路后依然自洽。
+            api.gameproc.is_game_running = lambda *a, **k: False
+            api.gameproc.which_game_process = lambda *a, **k: None
             print(f">> [前置检查] 检测到 {hit} 在跑；已按 "
-                  f"D2RL_E2E_STUB_RUNNING_GUARD=1 短路沙盒段的游戏闸门。")
+                  f"D2RL_E2E_STUB_RUNNING_GUARD=1 把「游戏在运行」整体短路"
+                  f"（后端闸门 + 前端守卫来源；真实段只读，不受影响）。")
         else:
             print("=" * 64)
             print(f"✗ 拒绝运行：检测到 {hit} 正在运行。")
@@ -1500,6 +1510,17 @@ def main():
             api.state.translator.settings = api.state.settings
             api.state._pm_cache.clear()
             api.state.tabs.clear()
+            # ★ 2026-10-18：`D2RL_E2E_STUB_RUNNING_GUARD=1` 时，**沙盒段**把
+            #   「游戏在运行」整个短路掉（后端闸门 + 前端轮询来源）。
+            #   为什么必须两处都短路：后端闸门只管写入类接口，而前端还有自己的守卫 ——
+            #   例如 `Snapshots.createFlow()` 在 `App.gameRunning` 为真时**直接弹提示
+            #   不建弹窗**，于是 `snap_modal_scopes` 变成 0（实测：玩家正在游戏时
+            #   跑 E2E 就红这一条，看着像回归、其实是环境）。沙盒是临时目录，
+            #   与正在运行的游戏毫无关系，短路它是对的。
+            #   ⚠ 只短路沙盒段；真实段（只读）照旧。
+            if os.environ.get("D2RL_E2E_STUB_RUNNING_GUARD") == "1":
+                api.gameproc.is_game_running = lambda *a, **k: False
+                api.gameproc.which_game_process = lambda *a, **k: None
             # 翻译缓存桩（只塞内存；cache_path 已指向临时目录，见上方）
             # ⚠️ 先清空：否则上一轮留下的译文会让「未命中」断言假绿。
             api.state.translator.cache = {}
