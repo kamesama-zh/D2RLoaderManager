@@ -269,6 +269,14 @@ MUST = {
     "q8_back_to_mods": "page-mods",
     # 几何（1280x800 无头窗口）：工具条矮（单行）、列表吃掉剩余高度
     "q8_toolbar_compact": "true",
+    # ★ 2026-10-25（拖拽导入按页面分流 + 去掉多余「运行 D2R」）
+    "q9_no_run_btn": "true",
+    "q9_has_deploy_btn": "true",
+    "q9_drop_mods_called": "1",
+    "q9_drop_plugin_not_called": "0",
+    "q9_drop_has_file": "true",
+    "q9_drop_editor_plugin": "1",
+    "q9_drop_editor_not_mods": "1",
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",

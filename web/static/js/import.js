@@ -91,6 +91,21 @@ const Import = {
     this.analyzeFiles(files);
   },
 
+  /**
+   * 把一次拖拽快照转成「可上传的条目」（支持目录树）。**只收集，不解析。**
+   *
+   * 2026-10-25：模组页也要拖拽导入，但它**不能**走插件的解析链路
+   * （那会弹插件弹窗、按插件规则分类）。所以把"收集"这一步抽出来共用，
+   * 由调用方决定往哪条后端送。
+   */
+  async collectItems(snap) {
+    if (snap && snap.entries && snap.entries.length) {
+      const got = await collectEntryFiles(snap.entries);
+      return got || [];
+    }
+    return ((snap && snap.files) || []).map(f => ({file: f, path: f.name}));
+  },
+
   /** 拖文件夹：递归读目录树 → 带相对路径上传 → 复用同一条解析链路。 */
   async analyzeEntries(entries) {
     this.showBusy("正在读取文件夹…");
@@ -597,6 +612,15 @@ window.Import = Import;
     // ★ 同步快照后再 open()：open() 会重绘弹窗，而条目对象必须现在就取。
     const snap = snapshotDataTransfer(dt);
     if (!snap.entries.length && !(snap.files && snap.files.length)) return;
+    // ★★ 2026-10-25（用户反馈）：**按所在页面分流**。
+    //   模组页拖进来的是 mod，不该复用导入插件的链路 ——
+    //   以前这里无条件 `Import.handleDrop()`，于是在模组页拖一个 mod 会弹出
+    //   「导入插件」弹窗、按插件规则分类，文案和行为都对不上页面。
+    if (window.App && App.currentPage === "mods"
+        && window.Mods && typeof Mods.handleDrop === "function") {
+      Mods.handleDrop(snap);
+      return;
+    }
     Import.handleDrop(snap, true);
   }, false);
 })();

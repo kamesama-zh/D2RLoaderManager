@@ -285,6 +285,23 @@ const API = {
    * 文件名里的目录部分。所以**另发一个 `rel_paths` 字段**（JSON 数组，
    * 与 `files` 同序），服务端据此重建目录结构。
    */
+  /** 模组页拖拽导入：把这次上传落地成 `mods-src/<名字>/`（不走插件解析）。 */
+  modsImport(items, name) {
+    const fd = new FormData();
+    const relPaths = [];
+    (items || []).forEach(it => {
+      if (it && it.file) {
+        fd.append("files", it.file, it.file.name);
+        relPaths.push(it.path || it.file.name);
+      } else {
+        fd.append("files", it);
+        relPaths.push(it.name);
+      }
+    });
+    fd.append("rel_paths", JSON.stringify(relPaths));
+    return this.post(`/api/mods-page/import${name ? "?name=" + encodeURIComponent(name) : ""}`, fd, true);
+  },
+
   uploadImport(items, scope) {
     const fd = new FormData();
     const relPaths = [];

@@ -5412,6 +5412,28 @@ async def mods_page_deploy(req: Optional[ModsPageDeployReq] = None):
     return mods_page.deploy(DATA_DIR, game, dry_run=dry)
 
 
+@app.post("/api/mods-page/import")
+async def mods_page_import(request: Request, name: Optional[str] = None):
+    """拖拽导入**模组**（模组页专用的一条入口）。
+
+    ★ 2026-10-25（用户反馈）：以前在模组页拖文件走的是 `/api/import/upload`
+    —— 那是**导入插件**的解析链路（会弹插件导入弹窗、按插件规则分类），
+    与"这一页管的是数据 mod"完全对不上。现在模组页的拖拽走这里：
+    只做"把这次上传落地成 `mods-src/<名字>/`"，不解析插件、不弹插件弹窗。
+
+    三种形态都接（目录树 / 单个 .zip|.7z / 散文件），同名**不覆盖**（自动 ` (2)`）。
+    """
+    files, rel_paths = await _read_upload_form(request)
+    if not files:
+        raise HTTPException(400, "没有收到文件")
+    rel = _parse_rel_paths(rel_paths, len(files))
+    saved, base = await _save_uploads(files, rel)
+    r = mods_page.import_upload(DATA_DIR, base, saved, rel, name_hint=name or "")
+    if not r.get("ok"):
+        raise HTTPException(400, r.get("error") or "导入失败")
+    return r
+
+
 @app.post("/api/mods-page/restore")
 async def mods_page_restore():
     """还原上一次部署（把备份搬回去、删掉那次新建的文件）。"""

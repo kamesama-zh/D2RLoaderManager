@@ -520,6 +520,20 @@ def main():
     _mp18 = json.loads(get(port, "/api/mods-page", timeout=60))
     check("state" in _mp18 and "mods" in _mp18,
           f"[18] ★/api/mods-page 可用（源目录={_mp18.get('src_dir', '')[:28]}…）")
+    # ---------- 模组页拖拽导入分流 + 去冗余按钮（2026-10-25）----------
+    _mj19 = get(port, "/js/mods.js")
+    check("handleDrop" in _mj19 and "运行 D2R" not in _mj19,
+          "[19] ★包内 mods.js 有模组导入入口、且没有冗余的「运行 D2R」")
+    _ajs19 = get(port, "/js/app.js")
+    check("modsImport" in _ajs19,
+          "[19] 包内 app.js 有 modsImport（走 /api/mods-page/import）")
+    _ijs19 = get(port, "/js/import.js")
+    check("collectItems" in _ijs19 and "currentPage === \"mods\"" in _ijs19,
+          "[19] ★包内 import.js 的全局 drop 按页面分流")
+    _oa19 = json.loads(get(port, "/openapi.json", timeout=60))
+    check("/api/mods-page/import" in (_oa19.get("paths") or {}),
+          "[19] 包内提供 /api/mods-page/import 端点")
+
     _idx18 = get(port, "/index.html")
     check('data-page="mods"' in _idx18 and 'id="page-mods"' in _idx18,
           "[18] 导航与容器都有「模组」页")

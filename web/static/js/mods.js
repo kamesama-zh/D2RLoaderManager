@@ -173,12 +173,12 @@ window.Mods = {
                 title="只算不写：看看会写哪些文件、谁覆盖谁">预览</button>
         <button class="btn primary" onclick="Mods.deploy()"
                 title="按顺序把已启用的 mod 叠加进产物目录（会先备份被覆盖的文件）">部署 Mods</button>
-        <button class="btn" onclick="Mods.runGame()" title="用 D2RLoader 启动游戏">▶ 运行 D2R</button>
       </div>
       <div class="mods-list" id="mods-list">
         ${rowsHtml || `<div class="empty-state mods-empty">
            <div class="icon">📦</div><div class="title">还没有模组</div>
-           <div class="desc">把 mod 文件夹放进 <code>${esc2(this.srcDir)}</code> 后点「刷新」。</div>
+           <div class="desc">把 mod 文件夹（或 .zip / .7z）<b>直接拖到本页</b>，<br>
+             或者放进 <code>${esc2(this.srcDir)}</code> 后点「刷新」。</div>
            <button class="btn" onclick="Mods.openSrc()">打开源目录</button></div>`}
       </div>`;
     this.applySearch();
@@ -385,9 +385,56 @@ window.Mods = {
     } catch (e) { toast("还原失败：" + errText(e), "error"); }
   },
 
-  runGame() {
-    // 复用启动页那套（含「已有实例时确认再开一个」）
-    if (window.Launch) Launch.launchFlow();
-    else toast("启动模块未加载", "error");
+  /**
+   * 在**模组页**拖入文件 / 文件夹 / 压缩包 → 导入成源 mod。
+   *
+   * ★ 2026-10-25（用户反馈）：以前全局 drop 无条件走 `Import.handleDrop`，
+   * 于是模组页拖一个 mod 会弹出「导入插件」弹窗、按插件规则分类 ——
+   * 入口判断与页面分类不一致。现在 `import.js` 的全局 drop 按 `App.currentPage`
+   * 分流到这里：**只做"落地成 mods-src/<名字>/"，不做插件解析、不弹插件弹窗**。
+   */
+  async handleDrop(snap) {
+    let items = [];
+    try {
+      items = await Import.collectItems(snap);
+    } catch (e) {
+      toast("读取拖入内容失败：" + errText(e), "error");
+      return;
+    }
+    if (!items.length) {
+      toast("没读到内容。文件夹拖拽需要桌面版；也可以先压成 .zip 再拖。", "error");
+      return;
+    }
+    // 名字：单个压缩包 → 去扩展名；目录树 → 顶层目录名；都不是就问一次
+    let name = "";
+    const first = (items[0] && items[0].path) || "";
+    const arch = items.length === 1 && /\.(zip|7z)$/i.test(first);
+    if (arch) {
+      name = first.replace(/\.(zip|7z)$/i, "").split("/").pop();
+    } else {
+      const p0 = first.replace(/\\/g, "/");
+      if (p0.indexOf("/") > 0) {
+        const top = p0.split("/")[0];
+        // 拖的是 mod 的**内容**（顶层就是 data/ 等）→ 让它去问名字
+        if (["data", "d2rloader", "mod.json", "mod.js"].indexOf(top.toLowerCase()) < 0) {
+          name = top;
+        }
+      }
+    }
+    if (!name) {
+      const v = prompt("导入为模组（会放进源目录）", "导入的模组");
+      if (v == null) return;
+      name = (v || "").trim();
+    }
+    toast(`正在导入 ${items.length} 个文件…`, "ok");
+    try {
+      const r = await API.modsImport(items, name || "");
+      if (!r || r.ok === false) { toast((r && r.error) || "导入失败", "error"); return; }
+      const kinds = (r.kinds || []).join(" + ") || "未识别内容（既无 data/ 也无 d2rloader/）";
+      toast(`已导入「${r.name}」：${r.files} 个文件（${kinds}）`
+            + (r.note ? "；" + r.note : ""), "ok");
+      await this.load();
+    } catch (e) { toast("导入失败：" + errText(e), "error"); }
   },
+
 };

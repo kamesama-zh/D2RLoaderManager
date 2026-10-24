@@ -4542,6 +4542,66 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ================================================================
+    // F3t（2026-10-25）：拖拽导入**按页面分流** + 去掉多余的「运行 D2R」
+    //
+    // 用户反馈：在模组页拖文件进来，走的是**导入插件**的链路（弹插件弹窗、
+    // 按插件规则分类）—— 入口判断和页面分类不一致。
+    // 这里用**合成 drop 事件**真的丢一个文件下去，验证：
+    //   · 模组页  → 走 Mods.handleDrop，且**不**走 Import.handleDrop；
+    //   · 编辑页  → 仍然走 Import.handleDrop（插件导入没被误伤）。
+    // ================================================================
+    try {
+      const _f21 = document.getElementById("f");
+      const w21 = _f21.contentWindow, d21 = _f21.contentDocument;
+
+      // ① 模组页不该再有「运行 D2R」（顶部栏已有全局启动按钮）
+      w21.switchPage("mods");
+      await sleep(900);
+      const _btns = Array.from(d21.querySelectorAll("#page-mods .btn"));
+      push("q9_no_run_btn",
+        !_btns.some(b => txt(b).indexOf("运行 D2R") >= 0));
+      push("q9_has_deploy_btn",
+        _btns.some(b => txt(b).indexOf("部署 Mods") >= 0));
+
+      // ② 分流：桩住两个入口，合成一次 drop
+      const _mh = w21.Mods.handleDrop, _ih = w21.Import.handleDrop;
+      let _cMods = 0, _cImp = 0, _gotSnap = null;
+      w21.Mods.handleDrop = (snap) => { _cMods += 1; _gotSnap = snap; };
+      w21.Import.handleDrop = () => { _cImp += 1; };
+      const _drop = () => {
+        const dt = new w21.DataTransfer();
+        dt.items.add(new w21.File(["x"], "测试拖入.zip",
+                                  {type: "application/zip"}));
+        return new w21.DragEvent("drop", {dataTransfer: dt,
+                                          bubbles: true, cancelable: true});
+      };
+      try { w21.dispatchEvent(_drop()); } catch (e2) {
+        push("q9_drop_exception", String(e2 && e2.message || e2));
+      }
+      await sleep(400);
+      push("q9_drop_mods_called", _cMods);
+      push("q9_drop_plugin_not_called", _cImp);
+      push("q9_drop_has_file",
+        !!(_gotSnap && (_gotSnap.files || []).length === 1));
+
+      // ③ 换到编辑页再丢一次 → 仍应走插件导入（别把插件导入误伤了）
+      w21.switchPage("editor");
+      await sleep(900);
+      try { w21.dispatchEvent(_drop()); } catch (e2) { /* 忽略 */ }
+      await sleep(400);
+      push("q9_drop_editor_plugin", _cImp);
+      push("q9_drop_editor_not_mods", _cMods);
+
+      w21.Mods.handleDrop = _mh;
+      w21.Import.handleDrop = _ih;
+      w21.switchPage("mods");
+      await sleep(600);
+    } catch (e) {
+      push("f3t_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     push("done", 1);
   } catch (e) {
     // ⚠ 不能只`String(e)`：FastAPI 的 422 抛的是**普通对象**

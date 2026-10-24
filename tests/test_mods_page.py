@@ -166,6 +166,77 @@ r3 = mp.deploy(DATA, GAME)
 check("[空] 一个都没启用 → ok=False 且给中文原因",
       r3.get("ok") is False and "没有可部署" in (r3.get("error") or ""), str(r3)[:120])
 
+# ============ 9. 拖拽导入（import_upload）：三种形态 + 同名不覆盖 ============
+import zipfile                                    # noqa: E402
+
+# ① 拖**目录树**：rel 带 "/"，顶层目录名 = mod 名
+IB = os.path.join(ROOT, "impbase")
+os.makedirs(os.path.join(IB, "树形模组", "data", "global", "excel"), exist_ok=True)
+write(os.path.join(IB, "树形模组", "data", "global", "excel", "a.txt"), "tree-a")
+os.makedirs(os.path.join(IB, "树形模组", "d2rloader", "patches"), exist_ok=True)
+write(os.path.join(IB, "树形模组", "d2rloader", "patches", "p.json"), "{}")
+r = mp.import_upload(DATA, IB,
+                     [os.path.join(IB, "树形模组", "data", "global", "excel", "a.txt")],
+                     ["树形模组/data/global/excel/a.txt",
+                      "树形模组/d2rloader/patches/p.json"])
+check("[导入] ★目录树：用顶层目录名建 mod",
+      r.get("ok") is True and r.get("name") == "树形模组", str(r)[:160])
+check("[导入] 目录树：认出了 data + d2rloader 两类",
+      set(r.get("kinds") or []) == {"data", "d2rloader"}, str(r.get("kinds")))
+check("[导入] 目录树：文件真的落地了",
+      os.path.isfile(os.path.join(SRC, "树形模组", "data", "global", "excel", "a.txt")))
+
+# ② 拖**单个 .zip**：解开后只有一个顶层目录 → 用它当名字
+ZB = os.path.join(ROOT, "zipbase")
+os.makedirs(ZB, exist_ok=True)
+zpath = os.path.join(ZB, "压缩模组.zip")
+with zipfile.ZipFile(zpath, "w") as zf:
+    zf.writestr("压缩模组/data/global/excel/b.txt", "zip-b")
+r2 = mp.import_upload(DATA, ZB, [zpath], ["压缩模组.zip"])
+check("[导入] ★单个 zip：解开成 mod",
+      r2.get("ok") is True and r2.get("name") == "压缩模组", str(r2)[:160])
+check("[导入] zip：内容落地",
+      os.path.isfile(os.path.join(SRC, "压缩模组", "data", "global", "excel", "b.txt")))
+
+# ③ 拖**散文件** → 用 name_hint 建目录
+SB = os.path.join(ROOT, "散base")
+os.makedirs(SB, exist_ok=True)
+write(os.path.join(SB, "loose.txt"), "loose")
+r3 = mp.import_upload(DATA, SB, [os.path.join(SB, "loose.txt")], ["loose.txt"],
+                      name_hint="散装模组")
+check("[导入] ★散文件：用给定名字建目录",
+      r3.get("ok") is True and r3.get("name") == "散装模组", str(r3)[:160])
+check("[导入] 散文件：落地了", os.path.isfile(os.path.join(SRC, "散装模组", "loose.txt")))
+
+# ④ **同名不覆盖** → 变成 (2)
+r4 = mp.import_upload(DATA, SB, [os.path.join(SB, "loose.txt")], ["loose.txt"],
+                      name_hint="散装模组")
+check("[导入] ★同名不覆盖，自动改成 (2)",
+      r4.get("name") == "散装模组 (2)", str(r4.get("name")))
+check("[导入] 覆盖提示如实说明", "同名已存在" in (r4.get("note") or ""), str(r4.get("note")))
+check("[导入] 原目录还在（没被吃掉）",
+      os.path.isfile(os.path.join(SRC, "散装模组", "loose.txt")))
+
+# ⑤ 拖的是**内容**（顶层就是 data/）→ 新建目录收进去，而不是叫 "data"
+CB = os.path.join(ROOT, "内容base")
+os.makedirs(os.path.join(CB, "data", "global"), exist_ok=True)
+write(os.path.join(CB, "data", "global", "c.txt"), "content-c")
+r5 = mp.import_upload(DATA, CB, [os.path.join(CB, "data", "global", "c.txt")],
+                      ["data/global/c.txt"], name_hint="内容模组")
+check("[导入] ★顶层是 data/ 时不当成 mod 名",
+      r5.get("ok") is True and r5.get("name") == "内容模组", str(r5)[:160])
+check("[导入] 这种情况会提示「已新建目录收进去」",
+      "已新建目录收进去" in (r5.get("note") or ""), str(r5.get("note")))
+
+# ⑥ 不支持的压缩包 → 如实报错，不写半个目录
+UB = os.path.join(ROOT, "坏包")
+os.makedirs(UB, exist_ok=True)
+bad = write(os.path.join(UB, "bad.rar"), "not-an-archive")
+r6 = mp.import_upload(DATA, UB, [bad], ["bad.rar"])
+check("[导入] ★不支持的格式如实报错",
+      r6.get("ok") is False and "解不开" in (r6.get("error") or ""), str(r6)[:140])
+check("[导入] 失败时不留下空目录", not os.path.isdir(os.path.join(SRC, "bad")))
+
 print("=" * 66)
 bad = 0
 for name, ok, detail in _res:

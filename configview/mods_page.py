@@ -492,3 +492,150 @@ def _same_file(a, b):
                     return True
     except OSError:
         return False
+
+
+# ---------------------------------------------------------------------------
+# 拖拽导入（2026-10-25）
+# ---------------------------------------------------------------------------
+ARCHIVE_EXT = (".zip", ".7z")
+#: 「看起来是压缩包」的扩展名（含我们不支持的）—— 这种单文件要**明确说解不开**，
+#: 而不是当散文件塞进一个叫「导入的模组」的目录里（那会让人以为导成功了）。
+ARCHIVE_LIKE = (".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".cab")
+#: 顶层就叫这些名字时，说明用户拖的是「mod 的**内容**」而不是「mod 文件夹」
+_CONTENT_TOP = ("data", "d2rloader", "mod.json", "mod.js", "mod.ts")
+
+
+def _unique_dir(root, name):
+    """在 `root` 下要一个不冲突的目录名（同名已存在就加 ` (2)`）。
+
+    **绝不覆盖**已有的源 mod —— 用户可能是拖了个新版本，覆盖会把旧的吃掉
+    （我们又没有"源 mod 备份"这一层）。宁可他看到两条、自己删一条。
+    """
+    name = (name or "导入的模组").strip().strip(".")
+    safe = "".join(c for c in name if c not in r'\/:*?"<>|').strip() or "导入的模组"
+    p = os.path.join(root, safe)
+    if not os.path.exists(p):
+        return p, safe
+    i = 2
+    while True:
+        cand = "%s (%d)" % (safe, i)
+        p = os.path.join(root, cand)
+        if not os.path.exists(p):
+            return p, cand
+        i += 1
+
+
+def _extract(path, dest):
+    """解 .zip / .7z 到 dest。返回 True=成功；不支持的类型返回 False。"""
+    low = path.lower()
+    if low.endswith(".zip"):
+        import zipfile
+        with zipfile.ZipFile(path) as zf:
+            base = os.path.realpath(dest)
+            for m in zf.infolist():
+                # ★ zip-slip 防护：任何成员落点必须仍在 dest 里
+                tgt = os.path.realpath(os.path.join(dest, m.filename))
+                if not (tgt == base or tgt.startswith(base + os.sep)):
+                    raise ValueError("压缩包里有非法路径：%s" % m.filename)
+            zf.extractall(dest)
+        return True
+    if low.endswith(".7z"):
+        import py7zr
+        with py7zr.SevenZipFile(path, "r") as zf:
+            zf.extractall(dest)
+        return True
+    return False
+
+
+def import_upload(data_dir, base, saved, rel, name_hint=""):
+    """把**一次拖拽上传**落地成 `mods-src/<名字>/`。
+
+    `base` / `saved` / `rel` 来自 `api._save_uploads()` + `_parse_rel_paths()`：
+    `base` 是本次请求专属的临时目录，`rel` 是每个文件要落的相对路径。
+
+    三种形态都接：
+      ① 拖**文件夹**（rel 带 `/`）→ 顶层目录名当 mod 名，整棵树搬进 `mods-src/<名>/`；
+      ② 拖**单个压缩包**（.zip/.7z）→ 解开后若只有一个顶层目录就用它，否则用包名；
+      ③ 拖**若干散文件** → 用 `name_hint`（或「导入的模组」）建一个目录收进去。
+
+    **同名不覆盖**：已存在就叫 `<名> (2)`，并在返回值里如实说明。
+    """
+    import tempfile
+    rel = rel or []
+    norm = [str(p).replace("\\", "/") for p in rel if p]
+    name_hint = (name_hint or "").strip()
+    tmp = ""
+    note = ""
+    try:
+        tops = [p.split("/")[0] for p in norm if "/" in p]
+        tree = bool(tops) and tops[0].lower() not in _CONTENT_TOP
+        if tree:
+            # ① 目录树：顶层目录 = mod 名
+            root = os.path.join(base, tops[0])
+            name = name_hint or tops[0]
+        elif norm and tops and tops[0].lower() in _CONTENT_TOP:
+            # 用户拖的是 mod 的**内容**（data/… 直接在顶层）→ 包一层新目录
+            root = base
+            name = name_hint or "导入的模组"
+            note = "拖入的是 mod 的内容（顶层就是 data/ 等），已新建目录收进去"
+        elif len(saved) == 1 and saved[0].lower().endswith(ARCHIVE_EXT):
+            # ② 压缩包
+            tmp = tempfile.mkdtemp(prefix="modimp-")
+            try:
+                ok = _extract(saved[0], tmp)
+            except ValueError as ex:
+                return {"ok": False, "error": str(ex)}
+            except Exception as ex:              # noqa: BLE001
+                return {"ok": False,
+                        "error": "解压失败：%s: %s" % (type(ex).__name__, ex)}
+            if not ok:
+                return {"ok": False,
+                        "error": "这个压缩包解不开（当前支持 .zip / .7z，"
+                                 "其他格式请先解压成文件夹再拖）"}
+            ents = [x for x in os.listdir(tmp) if not x.startswith(".")]
+            if len(ents) == 1 and os.path.isdir(os.path.join(tmp, ents[0])):
+                root = os.path.join(tmp, ents[0])
+                name = name_hint or ents[0]
+            else:
+                root = tmp
+                name = name_hint or os.path.splitext(
+                    os.path.basename(saved[0]))[0]
+        elif len(saved) == 1 and saved[0].lower().endswith(ARCHIVE_LIKE):
+            # ②b 看起来是压缩包但我们解不开（.rar/.tar/…）→ 明确拒绝
+            return {"ok": False,
+                    "error": "这个压缩包解不开（当前支持 .zip / .7z；"
+                             "%s 请先解压成文件夹再拖）"
+                             % os.path.splitext(saved[0])[1].lower()}
+        else:
+            # ③ 散文件
+            root = base
+            name = name_hint or "导入的模组"
+            note = "拖入的是散文件，已新建目录收进去"
+
+        if not os.path.isdir(root):
+            return {"ok": False, "error": "没读到可导入的内容"}
+        src = ensure_src(data_dir)
+        dest, final_name = _unique_dir(src, name)
+        if os.path.realpath(root) == os.path.realpath(dest):
+            return {"ok": False, "error": "源与目标同一个目录，已取消"}
+        shutil.copytree(root, dest)
+        if final_name != name:
+            note = ((note + "；") if note else "") + \
+                "同名已存在，本次存为「%s」" % final_name
+        data_root, shape = _find_data_root(dest)
+        kinds = []
+        if data_root:
+            kinds.append("data")
+        if os.path.isdir(os.path.join(dest, "d2rloader")):
+            kinds.append("d2rloader")
+        if os.path.isfile(os.path.join(dest, "mod.json")):
+            kinds.append("d2rmm")
+        n, size = _dir_usage(dest)
+        return {"ok": True, "name": final_name, "path": dest,
+                "files": n, "size": size, "kinds": kinds, "note": note,
+                "shape": shape}
+    except OSError as ex:
+        return {"ok": False, "error": "写入失败：%s" % ex}
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
