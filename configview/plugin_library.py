@@ -427,7 +427,8 @@ class PluginLibrary:
     def import_file(self, src_path, name_hint=None, tags=None,
                     plugin_id=None, author=None, state=ST_UNKNOWN,
                     mod_scope="", game_build="", loader_version="",
-                    extras=None, hub=None):
+                    extras=None, hub=None, version=None,
+                    version_source=""):
         """把一个插件文件收进库。返回条目 dict。
 
         入库后**只存在于库里**，不会自动出现在任何使用目录 —— 要用得
@@ -461,33 +462,26 @@ class PluginLibrary:
         size = os.path.getsize(target)
         mtime = int(os.path.getmtime(target))
 
+        # ★ 2026-10-21（用户反馈问题 2）：**版本**。同名多版本要靠它区分，
+        #   界面也要能显示「这条是 1.1.0 还是 1.1.1」。
+        #   来源优先级：显式传入（Hub 的 release 版本 / 用户手填）> Hub 记录 >
+        #   dll 自己的版本资源（PE FileVersion）> 留空（界面显示「未标注」）。
+        if version is None:
+            _hv = (hub or {}).get("version") if isinstance(hub, dict) else None
+            if _hv:
+                version, version_source = str(_hv), "hub"
+            else:
+                try:
+                    from . import versioning as _vg
+                    version = _vg.read_file_version(target) or ""
+                    version_source = "file" if version else ""
+                except Exception:                 # noqa: BLE001
+                    version, version_source = "", ""
+        else:
+            version_source = version_source or "manual"
+
         # 附属物跟着进同一个文件夹（B1 的核心：整包在一起）
-        extra_manifest = []
-        for it in (extras or []):
-            src = it.get("path")
-            name = it.get("name")
-            if not src or not name:
-                continue
-            dst = os.path.join(pkg_dir, name)
-            try:
-                if it.get("shape") == "dir" or os.path.isdir(src):
-                    if os.path.isdir(dst):
-                        shutil.rmtree(dst, ignore_errors=True)
-                    shutil.copytree(src, dst)
-                    n = sum(len(f) for _, _, f in os.walk(dst))
-                    size_extra = n
-                else:
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    shutil.copy2(src, dst)
-                    size_extra = os.path.getsize(dst)
-                extra_manifest.append({
-                    "name": name, "shape": "dir" if os.path.isdir(dst) else "file",
-                    "target": it.get("target"), "role": it.get("role"),
-                    "size": size_extra})
-            except OSError as ex:
-                extra_manifest.append({
-                    "name": name, "role": it.get("role"),
-                    "target": it.get("target"), "error": str(ex)})
+        extra_manifest = self._copy_extras_into_pkg(pkg_dir, extras)
 
         idx = self.load_index()
         entry = {
@@ -507,6 +501,9 @@ class PluginLibrary:
             "manual_state": None,   # 手动填的状态，优先于日志判定
             "config_name": None,
             "config_basename": None,  # 出厂配置在 config/ 下的真实文件名
+            # ★ 版本（同名多版本靠它区分）与来源：hub / file / manual / ""
+            "version": str(version or ""),
+            "version_source": version_source or "",
             "extras": extra_manifest,  # 该插件包含哪些附属文件
             "installed": {},        # {scope_key: {"state":"enabled"/"disabled"}}
             # ★ 2026-10-15（Hub 融合 P2）：来源溯源。非 hub 来源为 None；
@@ -517,21 +514,41 @@ class PluginLibrary:
         self.save_index(idx)
         return entry
 
-    def set_hub_info(self, lib_name, hub):
+    def set_hub_info(self, lib_name, hub, pkg_dir=None):
         """给已有条目补写 / 更新 `hub{}`（P3 安装与更新时用）。
 
         找不到条目返回 None（不新建条目 —— 「入库」是 `import_file` 的职责，
         这里只做溯源信息的登记）。`hub=None` 表示清空（比如改成了手工安装）。
         """
         idx = self.load_index()
-        e = self.find_entry(idx, lib_name)
+        e = self.find_entry(idx, lib_name, pkg_dir)
         if not e:
             return None
         e["hub"] = dict(hub) if isinstance(hub, dict) else None
+        # ★ 2026-10-21：Hub 的 release 版本要落到条目的 `version` 上 —— 否则
+        #   「本地插件版本管理」对 hub 来的条目永远是空的，界面只能显示「未标注」。
+        hv = (hub or {}).get("version") if isinstance(hub, dict) else None
+        if hv:
+            e["version"] = str(hv)
+            e["version_source"] = "hub"
         self.save_index(idx)
         return e
 
-    def find_entry(self, idx, lib_name):
+    def find_entry(self, idx, lib_name, pkg_dir=None):
+        """按 `lib_name`（文件名）找条目；给了 `pkg_dir` 就按它**精确定位**。
+
+        ★ 2026-10-21：`lib_name` 不唯一（同名多版本），只按它找会命中**第一条**
+        —— 于是「启用新版本」操作到旧条目上、Hub 溯源记到别的版本上。
+        新代码请一律传 `pkg_dir`（前端从列表项的 `pkg_dir` 带回来）。
+        不传时行为与以前完全一致（老调用方零影响）。
+        """
+        if pkg_dir:
+            for e in idx["entries"]:
+                if e.get("pkg_dir") == pkg_dir and \
+                        (not lib_name or e.get("lib_name") == lib_name):
+                    return e
+            # pkg_dir 给了但对不上 → 宁可找不到，也别退化成"随便给一条"
+            return None
         for e in idx["entries"]:
             if e.get("lib_name") == lib_name:
                 return e
@@ -1044,6 +1061,29 @@ class PluginLibrary:
                                     "action": "已从 disabled/ 移除旧副本"})
                 except OSError:
                     pass
+            # ★★ 2026-10-21（用户反馈问题 2：「无法在加载时选择指定版本」）：
+            #   同名插件的**多个版本只能有一个生效**。旧实现不做这件事 ——
+            #   启用了新版本，旧版本的文件还留在使用目录里（两份 dll 同时被
+            #   loader 加载，行为不可预期），而且状态上两条都是 enabled。
+            #   这里先把它**显式停用**并如实报告，用户就知道「切版本」发生了什么。
+            for _cand in list(idx.get("entries") or []):
+                if _cand.get("pkg_dir") == entry.get("pkg_dir"):
+                    continue
+                if (_cand.get("stem") or "") != stem:
+                    continue
+                if ((_cand.get("installed") or {}).get("state")) != "enabled":
+                    continue
+                _r = self.set_installed(
+                    _cand.get("lib_name"), False, plugins_dir,
+                    move_extras=move_extras, config_dir=config_dir,
+                    target_dirs=target_dirs, pkg_dir=_cand.get("pkg_dir"))
+                actions.append({
+                    "file": _cand.get("lib_name"),
+                    "action": "已先停用同名的另一版本（%s，pkg=%s）"
+                              % (_cand.get("version") or "版本未标注",
+                                 _cand.get("pkg_dir") or "?")})
+                actions.extend(_r.get("actions") or [])
+
             # ★ A3：本体**不一定进 plugins** —— 内存补丁去 patches\，
             #   数据表去 data\。写死 plugins 会让这类插件装上也不生效。
             prim_target = entry.get("target") or TARGET_PLUGINS
@@ -1070,17 +1110,36 @@ class PluginLibrary:
                 return {"ok": False,
                         "error": "目标目录 %s 建不了：%s" % (prim_target, ex),
                         "actions": actions}
+            # ★★ 2026-10-21（用户反馈问题 1「文件被乱放」）：**同名 = 同一个插件**。
+            #   旧实现分两种情况，都不对：
+            #     · 已存在 → 「跳过」：切版本时磁盘上还是旧版字节（用户以为切了）；
+            #     · 不存在 → `unique_path`：启用另一个版本会塞出 `xxx (2).dll`，
+            #       loader 会**同时加载两份**，退订时也认不出来。
+            #   现在：内容一致就跳过；不一致**先备份旧文件再覆盖**（可回滚）。
             dst = os.path.join(prim_dir, entry["lib_name"])
+            _same = False
             if os.path.isfile(dst):
+                try:
+                    _same = sha256_of(dst) == sha256_of(src)
+                except OSError:
+                    _same = False
+            if _same:
                 actions.append({"file": entry["lib_name"],
-                                "action": "已存在，跳过"})
+                                "action": "内容一致，已就位"})
             else:
-                dst = unique_path(prim_dir, entry["lib_name"])
+                _bak = self._backup_file(dst, backup_dir) \
+                    if os.path.isfile(dst) else None
                 # 库本体是「原件」，启用是**复制**不是移动 ——
                 # 移动会把库掏空，下次启用就没得复制了。
                 shutil.copy2(src, dst)
-                actions.append({"file": os.path.basename(dst),
-                                "action": "已复制到 %s\\" % prim_target})
+                if _bak:
+                    actions.append({
+                        "file": entry["lib_name"],
+                        "action": "已替换为库里的版本（原文件备份到 backup/%s）"
+                                  % _bak})
+                else:
+                    actions.append({"file": entry["lib_name"],
+                                    "action": "已复制到 %s\\" % prim_target})
             # 本体也要进清单，否则停用时只回收附属物、把本体漏掉。
             placed = [{"target": prim_target,
                        "name": os.path.basename(dst)}]
@@ -1100,7 +1159,8 @@ class PluginLibrary:
                 placed.append({"target": TARGET_CONFIG,
                                "name": a.get("file")})
             # A2：记账。停用就照这张清单回收，不再靠「名字对不对得上」猜。
-            self._manifest_set(plugins_dir, entry["lib_name"], placed)
+            # ★ 2026-10-21：按 `pkg_dir` 记账 —— 同名多版本各有各的清单
+            self._manifest_set(plugins_dir, entry, placed)
             if used_variant:
                 actions.append({"file": entry["lib_name"],
                                 "action": "用的是%s版本" % (
@@ -1139,7 +1199,10 @@ class PluginLibrary:
             if config_dir:
                 td.setdefault(TARGET_CONFIG, config_dir)
             man = self._manifest_load(plugins_dir)
-            rec = man.get(lib_name)
+            # ★ 2026-10-21：清单现在按 `pkg_dir` 记账（同名多版本不串），
+            #   这里必须按同一口径取，否则**停用时找不到清单** → 只回收 plugins、
+            #   把 patches\ 里的附属物留在原地（实测：A3 的补丁回收全红）。
+            rec = man.get(entry_key(entry)) or man.get(lib_name)
             if rec:
                 actions += self._reclaim_by_manifest(
                     rec.get("files") or [], td, backup_dir)
@@ -1151,7 +1214,10 @@ class PluginLibrary:
             #   不再是「改名成无后缀」或「移到 disabled/」。
             #   为什么必须删干净：改名/移动都会留下同名或无后缀的副本，
             #   界面就变成「同一个插件一开一关两条」（实测踩过）。
-            actions += self._remove_from_scope(entry, plugins_dir, backup_dir)
+            # ★ 2026-10-21：把 target_dirs 一起传下去 —— 清单缺失时，
+            #   `_remove_from_scope` 也要能扫到 patches/ 等其它目标目录。
+            actions += self._remove_from_scope(entry, plugins_dir, backup_dir,
+                                              target_dirs=td)
             if move_extras:
                 actions += self._move_extras(
                     stem, plugins_dir, disabled_dir, enable=False,
@@ -1191,6 +1257,129 @@ class PluginLibrary:
         return {"ok": True, "actions": actions}
 
     # ---------- B2 的删除 / 整包复制辅助 ----------
+
+    def find_by_sha(self, idx, sha256):
+        """按内容哈希找**已有的**库条目（同一份字节不重复入库）。
+
+        ★ 2026-10-21：实测库里 buff-panel 有两条 sha256 完全相同的记录
+        （一条 hub 下载、一条「挪到插件库」收的）→ hub 溯源只挂在其中一条上，
+        在线卡片状态随之飘。同一份字节只该有一条。
+        """
+        h = (sha256 or "").strip().lower()
+        if not h:
+            return None
+        for e in idx.get("entries") or []:
+            if (e.get("sha256") or "").strip().lower() == h:
+                return e
+        return None
+
+    def merge_extras(self, entry, extras):
+        """把新发现的附属物**并进**已有条目（同一份字节重复入库时用）。
+
+        返回合并后的 extras 列表（新增的才算，已有的按 `name` 跳过）。
+        """
+        pkg = self.entry_dir(entry)
+        if not pkg:
+            return entry.get("extras") or []
+        idx = self.load_index()
+        real = self.find_entry(idx, entry.get("lib_name"), entry.get("pkg_dir")) \
+            or entry
+        have = {it.get("name") for it in (real.get("extras") or [])
+                if isinstance(it, dict)}
+        added = self._copy_extras_into_pkg(pkg, extras)
+        changed = False
+        for it in added:
+            if it.get("name") and it["name"] not in have and not it.get("error"):
+                real.setdefault("extras", []).append(it)
+                have.add(it["name"])
+                changed = True
+        if changed:
+            self.save_index(idx)
+        return real.get("extras") or []
+
+    def _copy_extras_into_pkg(self, pkg_dir, extras):
+        """把附属物复制进 `pkg_dir`，返回登记用清单（不含"已经有"的）。"""
+        extra_manifest = []
+        for it in (extras or []):
+            src = it.get("path")
+            name = it.get("name")
+            if not src or not name:
+                continue
+            dst = os.path.join(pkg_dir, name)
+            try:
+                if it.get("shape") == "dir" or os.path.isdir(src):
+                    if os.path.isdir(dst):
+                        shutil.rmtree(dst, ignore_errors=True)
+                    shutil.copytree(src, dst)
+                    size_extra = sum(len(f) for _, _, f in os.walk(dst))
+                else:
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+                    size_extra = os.path.getsize(dst)
+                extra_manifest.append({
+                    "name": name, "shape": "dir" if os.path.isdir(dst) else "file",
+                    "target": it.get("target"), "role": it.get("role"),
+                    "size": size_extra})
+            except OSError as ex:
+                extra_manifest.append({
+                    "name": name, "role": it.get("role"),
+                    "target": it.get("target"), "error": str(ex)})
+        return extra_manifest
+
+    def collect_entry_files(self, entry, plugins_dir, target_dirs=None):
+        """这个插件在**使用目录**里到底有哪些文件（按目标目录逐个列出）。
+
+        返回 `[{"target","name","path","exists"}]`（去重）。
+
+        三个来源取**并集**（★ 2026-10-21，用户反馈「没把相关文件全搬走」）：
+
+          ① **安装清单**记的 —— 最权威：启用当时真把哪个文件放到哪个目录了；
+          ② 条目自身：本体（`lib_name` + `target`）+ `extras`（含各自 `target`）；
+          ③ 各目标目录里 **stem 同名** 的文件 —— 兜住老条目 / 清单丢失的情况。
+
+        ⚠ `config` 目标**不参与 ③ 的同名扫描**，也不在回收范围内：配置是用户的
+        调参成果，关闭/挪库都不该带走（用户 2026-10-07 拍板）。
+        """
+        td = dict(target_dirs or {})
+        td.setdefault(TARGET_PLUGINS, plugins_dir)
+        seen = {}
+
+        def _add(tgt, name):
+            if not tgt or not name:
+                return
+            k = (tgt, name)
+            if k in seen:
+                return
+            d = td.get(tgt)
+            p = os.path.join(d, name) if d else ""
+            seen[k] = {"target": tgt, "name": name, "path": p,
+                       "exists": bool(p and os.path.exists(p))}
+
+        for it in (self.manifest_files(plugins_dir, entry) or []):
+            if isinstance(it, dict):
+                _add(it.get("target"), it.get("name"))
+        if entry.get("lib_name"):
+            _add(entry.get("target") or TARGET_PLUGINS, entry.get("lib_name"))
+        for it in (entry.get("extras") or []):
+            if not isinstance(it, dict):
+                continue
+            _t = it.get("target") or TARGET_PLUGINS
+            # ★ 2026-10-21：`data` 这类**手工目标**工具从不自动落盘，
+            #   所以也不能在「挪库/删除」时把它带走（实测：会删掉用户手工
+            #   合并过的数据表 —— A3 的老断言当场变红）。
+            if _t in MANUAL_TARGETS:
+                continue
+            _add(_t, it.get("name"))
+        stem = entry.get("stem") or os.path.splitext(
+            entry.get("lib_name") or "")[0]
+        for tgt, d in td.items():
+            # config（调参成果）与 MANUAL_TARGETS（数据表等「工具不自动落盘」的
+            # 目标）都不参与同名扫描：工具没放过的东西，工具也不该认领/删除。
+            if tgt == TARGET_CONFIG or tgt in MANUAL_TARGETS:
+                continue
+            for fn in self._all_scope_files(d, stem):
+                _add(tgt, fn)
+        return [v for v in seen.values() if v["name"]]
 
     def _all_scope_files(self, directory, stem):
         """某目录下属于这个 stem 的所有文件/目录名。
@@ -1274,21 +1463,52 @@ class PluginLibrary:
         except OSError:
             return False
 
-    def _manifest_set(self, plugins_dir, lib_name, files):
+    def _manifest_set(self, plugins_dir, entry_or_key, files):
         """记下某个插件这次启用到底放了哪些文件到哪。
 
         `files` 形如 `[{"target": "config", "name": "gold-pet.toml"}]`。
+
+        ★ 2026-10-21（用户反馈问题 1：状态记录不准）：**键改成 `entry_key`**
+        （= `pkg_dir`）。旧实现用 `lib_name` 记账，而同名多版本的 `lib_name`
+        完全一样 → 三个版本共用一条清单、互相覆盖 → 停用时照错的清单回收。
         """
+        key = entry_key(entry_or_key)
         d = self._manifest_load(plugins_dir)
-        d[lib_name] = {"files": files}
+        rec = {"files": files, "at": int(time.time())}
+        if isinstance(entry_or_key, dict):
+            rec["lib_name"] = entry_or_key.get("lib_name") or ""
+            rec["pkg_dir"] = entry_or_key.get("pkg_dir") or ""
+            rec["version"] = entry_or_key.get("version") or ""
+        d[key] = rec
         return self._manifest_save(plugins_dir, d)
 
-    def _manifest_drop(self, plugins_dir, lib_name):
+    def _manifest_drop(self, plugins_dir, entry_or_key):
+        """摘掉某个插件的清单记录（键或条目都行；同时兼容老的 `lib_name` 键）。"""
+        key = entry_key(entry_or_key)
+        names = {key}
+        if isinstance(entry_or_key, dict):
+            if entry_or_key.get("lib_name"):
+                names.add(entry_or_key["lib_name"])
+        else:
+            names.add(str(entry_or_key))
         d = self._manifest_load(plugins_dir)
-        if lib_name in d:
-            d.pop(lib_name)
+        hit = False
+        for n in list(names):
+            if n in d:
+                d.pop(n, None)
+                hit = True
+        if hit:
             self._manifest_save(plugins_dir, d)
         return d
+
+    def manifest_files(self, plugins_dir, entry):
+        """这个条目在这个范围里**登记过**的文件（新键优先，兼容老 `lib_name` 键）。"""
+        d = self._manifest_load(plugins_dir)
+        for k in (entry_key(entry), (entry or {}).get("lib_name") or ""):
+            rec = d.get(k) if k else None
+            if isinstance(rec, dict) and isinstance(rec.get("files"), list):
+                return rec["files"]
+        return []
 
     def _manifest_drop_all(self, lib_name):
         """从**所有范围**的安装清单里摘掉某个插件（`remove()` 用）。
@@ -1373,15 +1593,27 @@ class PluginLibrary:
                                          if bk else "")})
         return actions
 
-    def _remove_from_scope(self, entry, plugins_dir, backup_dir):
-        """从使用目录删除这个插件的所有文件（dll + 同名 mpq + 无后缀副本）。
+    def _remove_from_scope(self, entry, plugins_dir, backup_dir,
+                           target_dirs=None, drop_manifest=True):
+        """把这个插件的**所有**文件从使用目录移走（先备份）。
+
+        ★ 2026-10-21（用户反馈问题 1）：旧实现只按 stem 扫 plugins 目录 **顶层** ——
+        于是「挪到插件库」会漏掉：放在 `patches/` · `data/` 的附属物、
+        名字与 stem 不同的文件、以及清单里登记过但已被改名的副本。
+        现在统一走 `collect_entry_files()`（清单 + 条目 + 各目标目录同名），
+        只排除 `config`（配置是用户的调参成果，不搬）。
 
         返回 actions 列表（逐个文件一条，供界面如实显示）。
         """
-        stem = entry.get("stem") or ""
+        td = dict(target_dirs or {})
+        td.setdefault(TARGET_PLUGINS, plugins_dir)
         actions = []
-        for fn in self._all_scope_files(plugins_dir, stem):
-            p = os.path.join(plugins_dir, fn)
+        for it in self.collect_entry_files(entry, plugins_dir, td):
+            if it.get("target") == TARGET_CONFIG or it.get("target") in MANUAL_TARGETS:
+                continue
+            p = it.get("path")
+            if not p or not os.path.exists(p):
+                continue
             is_dir = os.path.isdir(p)
             bk = self._backup_file(p, backup_dir, is_dir=is_dir)
             try:
@@ -1390,12 +1622,16 @@ class PluginLibrary:
                 else:
                     os.remove(p)
             except OSError as ex:
-                actions.append({"file": fn, "action": "删除失败：%s" % ex})
+                actions.append({"file": it["name"],
+                                "action": "删除失败：%s" % ex})
                 continue
             actions.append({
-                "file": fn,
-                "action": "已删除%s"
-                          % ("（备份到 backup/%s）" % bk if bk else "")})
+                "file": it["name"],
+                "action": "已移走（%s）%s"
+                          % (it.get("target") or TARGET_PLUGINS,
+                             "（备份到 backup/%s）" % bk if bk else "")})
+        if drop_manifest:
+            self._manifest_drop(plugins_dir, entry)
         return actions
 
     def _copy_pkg_extras(self, entry, plugins_dir, target_dirs=None):

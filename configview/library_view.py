@@ -205,7 +205,10 @@ def merge_items(local_entries, remote_items):
             "loaderVersion": _s((rel or {}).get("loaderVersion")
                                 or ((r.get("loaderVersion") or {}).get("version")
                                     if isinstance(r.get("loaderVersion"), dict) else "")),
-            "version": {"local": _s((((newest or {}).get("hub") or {}) or {}).get("version")),
+            # ★ 2026-10-21：本地版本优先取**条目的 `version`**（本地导入的插件
+            #   没有 hub 记录，以前只能显示「—」），hub 版本作为补充。
+            "version": {"local": _s((newest or {}).get("version"))
+                                 or _s((((newest or {}).get("hub") or {}) or {}).get("version")),
                         "remote": _s(rel.get("version"))},
             "sizeBytes": rel.get("sizeBytes"),
             "downloads": r.get("downloadCount"),
@@ -220,7 +223,9 @@ def merge_items(local_entries, remote_items):
             "localVersions": [{
                 "libName": _s(e.get("lib_name")),
                 "pkgDir": _s(e.get("pkg_dir")),
-                "version": _s(((e.get("hub") or {}) or {}).get("version")),
+                "version": _s(e.get("version"))
+                           or _s(((e.get("hub") or {}) or {}).get("version")),
+                "versionSource": _s(e.get("version_source")),
                 "sha256": _s(((e.get("hub") or {}) or {}).get("sha256")),
                 "fetchedAt": _s(((e.get("hub") or {}) or {}).get("fetchedAt")),
                 "enabled": _local_state(e) == "enabled",
@@ -254,7 +259,9 @@ def _local_only_item(e, slug="", remote_gone=False):
         "tags": list(e.get("tags") or []),
         "type": local_type(e),
         "loaderVersion": _s(e.get("loader_version")),
-        "version": {"local": _s(hub.get("version")), "remote": ""},
+        "version": {"local": _s(e.get("version")) or _s(hub.get("version")),
+                    "remote": ""},
+        "versionSource": _s(e.get("version_source")),
         "sizeBytes": e.get("size"),
         "downloads": None,
         "rating": None,
@@ -268,7 +275,8 @@ def _local_only_item(e, slug="", remote_gone=False):
         "localVersions": [{
             "libName": _s(e.get("lib_name")),
             "pkgDir": _s(e.get("pkg_dir")),
-            "version": _s(hub.get("version")),
+            "version": _s(e.get("version")) or _s(hub.get("version")),
+            "versionSource": _s(e.get("version_source")),
             "sha256": _s(hub.get("sha256")),
             "fetchedAt": _s(hub.get("fetchedAt")),
             "enabled": _local_state(e) == "enabled",

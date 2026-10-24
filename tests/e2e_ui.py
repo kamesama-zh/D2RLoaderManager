@@ -1370,6 +1370,23 @@ def main():
     from web import api
 
     real_data = os.path.join(os.environ.get("APPDATA", ""), "D2RLoader管理器")
+    # ★★ 2026-10-21：用户**合法迁移过数据目录**时，真实段必须**跟着指针走**。
+    #   否则它读的是迁空后的默认目录（只剩一个 data_dir.txt）：
+    #   库里 0 条目、版本档案 0 个 → `lib_entries_n=0` / `h2_packs_checked=0` /
+    #   元数据弹窗点不开，一批断言无辜变红（实测：用户把数据迁到 H: 之后，
+    #   本轮 E2E 就红了 3 条，全是这个原因）。
+    #   指针在**默认目录**里（`paths.pointer_path()` 的定义），源码态下
+    #   `default_data_dir()` 是项目根，所以这里按 APPDATA 直接读指针文件。
+    _ptr = os.path.join(real_data, "data_dir.txt")
+    if os.path.isfile(_ptr):
+        try:
+            with open(_ptr, "r", encoding="utf-8") as _f:
+                _t = _f.read().strip()
+        except OSError:
+            _t = ""
+        if _t and os.path.isdir(_t):
+            print(f">> [真实段] 数据目录已自定义（读到指针）：{_t}")
+            real_data = _t
     if not os.path.isdir(real_data):
         print("找不到真实数据目录：", real_data)
         return 1

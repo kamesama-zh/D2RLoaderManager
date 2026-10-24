@@ -878,6 +878,9 @@ const Library = {
             ${row("启用状态", esc(loc.installed_state === "enabled" ? "已启用"
                               : loc.installed_state === "disabled" ? "已停用" : "未启用"))}
             ${row("名称来源", esc(loc.name_source === "override" ? "你手工改过" : "自动"))}
+            ${row("版本", esc(loc.version || "未标注") + (loc.version_source === "hub"
+                  ? "（Hub）" : loc.version_source === "file" ? "（读自文件）"
+                  : loc.version_source === "manual" ? "（你填的）" : ""))}
             ${row("游戏 / 模组 / loader",
                   esc([loc.game_build, loc.mod_scope, loc.loader_version].filter(Boolean).join(" · ")))}
             ${row("配置", esc(loc.config_basename || ""))}
@@ -900,11 +903,19 @@ const Library = {
   async switchToVersion(pkgDir, libName) {
     const it = (this._detail || {}).item || {};
     try {
+      // ★★ 2026-10-15（遗留清单收口时抓到的**真 bug**）：这里原来写的是
+      //   `API.install(...)` —— 而 `API` 上**根本没有 `install` 这个方法**
+      //   （只有 `libInstall`）→ 一点「切换到此版本」就抛
+      //   `TypeError: API.install is not a function`，整个按钮从来没生效过。
+      //   既有断言只探测了按钮**存在**（`f3b_detail_version_probe`），
+      //   没有人**点过它**，所以一直没暴露。
+      //   修法：改用 `API.libInstall`，并把 `pkg_dir` 带上 —— 同名多版本
+      //   必须靠它消歧（后端 P3 加的 `pkg_dir`，以前从界面根本传不进去）。
       const cur = (it.localVersions || []).find(v => v.enabled);
       if (cur && cur.pkgDir !== pkgDir) {
-        await API.install(cur.libName, "0", cur.pkgDir);
+        await API.libInstall(cur.libName, "0", scopeQuery(), cur.pkgDir);
       }
-      const r = await API.install(libName, "1", pkgDir);
+      const r = await API.libInstall(libName, "1", scopeQuery(), pkgDir);
       if (!r || !r.ok) {
         toast("切换失败：" + ((r && r.error) || "未知原因"), "error");
       } else {
@@ -1524,10 +1535,17 @@ const Library = {
           </div>
           ${this.summaryHtml(e)}
           <div class="lib-dims">
-            ${hub ? `<span class="lib-dim" title="库内版本 / Hub 上的最新版本">版本：${
-              esc2((hub.version || {}).local || "—")}${
-              (hub.version || {}).remote && hub.version.remote !== hub.version.local
-                ? " → " + esc2(hub.version.remote) : ""}</span>` : ""}
+            <span class="lib-dim" title="库内版本：同名插件可以有多个版本，各占一条，勾选哪个就用哪个">版本：${
+              esc2(e.version || "未标注")}${
+              e.version_source === "hub" ? "（Hub）"
+                : e.version_source === "file" ? "（读自文件）"
+                : e.version_source === "manual" ? "（你填的）" : ""}</span>
+            ${hub && (hub.version || {}).remote && (hub.version || {}).remote !== (e.version || "")
+              ? `<span class="lib-dim" title="Hub 上的最新版本（可点「更新」）">Hub：${
+                  esc2(hub.version.remote)}</span>` : ""}
+            ${hub && this._shortDate(hub.updatedAt)
+              ? `<span class="lib-dim" title="Hub 上的最近更新时间">更新：${
+                  esc2(this._shortDate(hub.updatedAt))}</span>` : ""}
             ${this.dim("游戏", e.game_build, e.game_build_source)}
             ${this.dim("模组", e.mod_scope, e.mod_scope_source)}
             ${this.dim("loader", e.loader_version, e.loader_version_source)}
@@ -2066,7 +2084,12 @@ const Library = {
     if (!e.lib_exists) { toast("库本体文件缺失，无法勾选：" + e.lib_name, "error"); return; }
     const want = !this.isChecked(e);
     try {
-      const r = await API.libInstall(e.lib_name, want ? "1" : "0", scopeQuery());
+      // ★ 2026-10-15：`pkg_dir` 必须带上 —— 同名多版本（同 lib_name、不同 pkg_dir）
+      //   时，后端 `find_entry` 是「第一个命中就返回」：不带就只能操作到第一条。
+      //   表现是「点第二条的开关，动的是第一条」。后端 P3 加了 `pkg_dir` 消歧，
+      //   但界面这一路一直没传（实测踩到）。空串是 falsy → 行为与以前一致。
+      const r = await API.libInstall(e.lib_name, want ? "1" : "0",
+                                     scopeQuery(), e.pkg_dir);
       await this.reload();
       const extra = (r.actions || []).filter(a => /恢复出厂配置/.test(a.action || ""));
       if (want && extra.length) toast(extra[0].action + "：" + extra[0].file, "ok");
@@ -2178,6 +2201,20 @@ const Library = {
             <option value="unknown"${st === "unknown" ? " selected" : ""}>还不知道</option>
           </select>
           <div class="modal-hint">手动填的<b>优先于</b>日志读出来的；选「不指定」即清空手填值。</div>
+        </div>
+        <div class="modal-field">
+          <label>版本</label>
+          <div class="field-row">
+            <input type="text" id="lib-version" placeholder="留空 = 未标注（如 1.1.1）"
+                   value="${esc2(e.version || "")}">
+          </div>
+          <div class="modal-hint">
+            同名插件的多个版本在库里是<b>各自一条</b>；勾选哪条就用哪条（会先停用另一版）。<br>
+            ${e.version_source === "file" ? "当前值<b>读自插件文件的版本资源</b>。"
+              : e.version_source === "hub" ? "当前值来自 <b>Hub 上的 release 版本</b>。"
+              : e.version_source === "manual" ? "当前值是你<b>手填</b>的。"
+              : "库里没有版本信息，建议手填一个，方便区分版本。"}
+          </div>
         </div>
         <div class="modal-field">
           <label>作者</label>
@@ -2343,6 +2380,9 @@ const Library = {
     // 把曾经手填过的游戏版本改回跟随日志。
     const body = {
       lib_name: e.lib_name,
+      // ★ 2026-10-21：同名多版本要靠 pkg_dir 认条目；version 是本地插件版本
+      pkg_dir: e.pkg_dir || "",
+      version: (document.getElementById("lib-version") || {}).value?.trim() || "",
       tags: document.getElementById("lib-tags").value,
       manual_state: document.getElementById("lib-manual-state").value,
       game_build: document.getElementById("lib-game-build").value.trim(),
@@ -2369,7 +2409,7 @@ const Library = {
     const e = (this.entries || [])[i];
     if (!e) return;
     try {
-      const r = await API.libStoreConfig(e.lib_name, scopeQuery());
+      const r = await API.libStoreConfig(e.lib_name, scopeQuery(), e.pkg_dir);
       await this.reload();
       toast(`已把「${r.source}」存为出厂原始版`, "ok");
     } catch (err) { toast("存入失败：" + errText(err), "error"); }
@@ -2382,7 +2422,7 @@ const Library = {
         `将用库里的出厂原始版覆盖使用目录中的「${esc2(e.config_basename || "")}」。` +
         `你在使用目录里改过的<b>内容会丢失</b>（使用目录那份会先备份）。确定？`)) return;
     try {
-      const r = await API.libRestoreConfig(e.lib_name, scopeQuery());
+      const r = await API.libRestoreConfig(e.lib_name, scopeQuery(), e.pkg_dir);
       await this.reload();
       toast(`已恢复 ${r.restored}`, "ok");
     } catch (err) { toast("恢复失败：" + errText(err), "error"); }
@@ -2588,7 +2628,7 @@ const Library = {
         `<br><br>这是<b>唯一不可逆</b>的操作：使用目录里那份不受影响，但库里就没有原件了。` +
         `<br>文件会先复制到 backups\\library-removed\\ 再删。确定？`)) return;
     try {
-      const r = await API.libRemove(e.lib_name);
+      const r = await API.libRemove(e.lib_name, e.pkg_dir);
       await this.reload();
       toast(`已移除 ${r.removed}（备份：${r.backup || "无"}）`, "ok");
     } catch (err) { toast("移除失败：" + errText(err), "error"); }

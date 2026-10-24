@@ -24,7 +24,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from configview.plugin_library import PluginLibrary, library_dir  # noqa: E402
+from configview.plugin_library import (PluginLibrary, entry_key,
+                                      library_dir)  # noqa: E402
 from configview.plugin_manager import PLUGIN_EXT, PluginManager  # noqa: E402
 
 # ---------------- 迷你断言框架 ----------------
@@ -241,7 +242,7 @@ check("★ 不同范围各有各的清单（互不串）",
 # 重新启用一次，确认清单会被重新写回（停用不删清单，只是照它回收）
 LIB.set_installed(entry["lib_name"], True, pm2.plugins_dir,
                   config_dir=pm2.config_dir, target_dirs=TD2)
-_rec2 = LIB._manifest_load(pm2.plugins_dir).get(entry["lib_name"])
+_rec2 = LIB._manifest_load(pm2.plugins_dir).get(entry_key(entry))
 check("★ 重新启用后 pm2 的清单里又有了记录", _rec2 is not None,
       str(LIB._manifest_load(pm2.plugins_dir)))
 _tgts = sorted((x or {}).get("target") for x in (_rec2 or {}).get("files") or [])
@@ -249,7 +250,7 @@ _tgts = sorted((x or {}).get("target") for x in (_rec2 or {}).get("files") or []
 check("★ 清单记了 3 类目标（含 dll 本体，不含 _doc，也不含没放的 data）",
       _tgts == ["config", "patches", "plugins"], str(_tgts))
 # pm3 那份没给 target_dirs，所以它只有 plugins —— 反证「没目标就不记账」
-_rec3 = LIB._manifest_load(pm3.plugins_dir).get(entry["lib_name"])
+_rec3 = LIB._manifest_load(pm3.plugins_dir).get(entry_key(entry))
 _tgts3 = sorted((x or {}).get("target") for x in (_rec3 or {}).get("files") or [])
 check("★ 没给目标目录的范围，清单里也只记 plugins（不会假装放过了）",
       _tgts3 == ["plugins"], str(_tgts3))

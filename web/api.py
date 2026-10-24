@@ -917,6 +917,10 @@ class LibMetaReq(BaseModel):
     而内联事件最容易犯这个错（踩过：`/api/tab/{id}/update` 传 JS 布尔 → 全失败）。
     """
     lib_name: str
+    # ★ 2026-10-21：同名多版本靠 `pkg_dir` 消歧（`lib_name` 是文件名，不唯一）
+    pkg_dir: Optional[str] = None
+    # ★ 2026-10-21（用户反馈问题 2）：本地插件的**版本**（空串 = 未标注）
+    version: Optional[str] = None
     tags: Optional[str] = None            # 逗号分隔的标签串
     manual_state: Optional[str] = None    # works | broken | unknown | ""（清空）
     game_build: Optional[str] = None
@@ -1318,12 +1322,24 @@ def _lib_view(entries, logs_dir):
         #   界面的「类型」筛选只读这个字段 —— 判定规则留在 library_view 一处，
         #   不在前端复制一份（复制必然漂移）。
         item["lib_type"] = library_view.local_type(e)
+        # ★ 2026-10-21：老索引没有 `version` / `version_source` 这两个键 ——
+        #   归一成空串，让**接口形状统一**（前端 `e.version || "未标注"` 照常工作，
+        #   但外部消费者/断言不必区分「键不存在」和「值为空」）。
+        item.setdefault("version", "")
+        item.setdefault("version_source", "")
         out.append(item)
     return out
 
 
+# ⚠ 2026-10-17（用户反馈「反复切换页面仍要等很久」）：本文件里**只读的 GET 端点
+#   一律声明成 `def`（同步）而不是 `async def`** —— FastAPI 会把同步端点丢到
+#   **anyio 线程池**（默认 40 线程）执行；而 `async def` 端点跑在事件循环上，
+#   里面做阻塞式文件 I/O（读 toml / 扫目录 / 读 exe 版本资源…）会把**整个循环占住**，
+#   于是所有请求**串行排队**（探针实测：8 并发 = 8 × 单次耗时，逐条递增）。
+#   ⇒ 新增只读端点时请照此办理：**同步读用 `def`，只有真正 await I/O 的才用 `async def`**。
+#   （会改 state / 落盘 / 开标签的端点、以及所有 POST 保持原样，别混。）
 @app.get("/api/library/summaries")
-async def library_summaries(scope: Optional[str] = None):
+def library_summaries(scope: Optional[str] = None):
     """库条目的中文摘要（A9）。
 
     **不复用 `/api/plugins/summaries`**：那个端点扫的是使用目录
@@ -1573,9 +1589,10 @@ async def library_meta(req: LibMetaReq):
     """改标签 / 状态 / 三个版本维度 / **作者**。传空串 = 清空该项。"""
     lib = _library()
     idx = lib.load_index()
-    e = lib.find_entry(idx, req.lib_name)
+    e = lib.find_entry(idx, req.lib_name, req.pkg_dir)
     if e is None:
-        raise HTTPException(404, "库里没有这个插件：%s" % req.lib_name)
+        raise HTTPException(404, "库里没有这个插件：%s（pkg=%s）"
+                            % (req.lib_name, req.pkg_dir or "-"))
     if req.tags is not None:
         raw = req.tags.replace("，", ",")
         e["tags"] = [t.strip() for t in raw.split(",") if t.strip()]
@@ -1588,13 +1605,17 @@ async def library_meta(req: LibMetaReq):
         val = getattr(req, field)
         if val is not None:
             e[field] = val.strip()
+    # ★ 2026-10-21：版本。手填的标 source=manual（界面要能看出这条是读出来的还是填的）
+    if req.version is not None:
+        e["version"] = req.version.strip()
+        e["version_source"] = "manual" if req.version.strip() else ""
     lib.save_index(idx)
-    e2 = lib.find_entry(lib.load_index(), req.lib_name)
+    e2 = lib.find_entry(lib.load_index(), req.lib_name, req.pkg_dir)
     return {"ok": True, "entry": e2}
 
 
 @app.get("/api/library/tags")
-async def library_tags_get():
+def library_tags_get():
     """读标签列表（没设置过时返回内置默认）。"""
     lib = _library()
     return {"ok": True, "tags": lib.get_tags()}
@@ -1953,9 +1974,10 @@ async def library_store_config(req: LibMetaReq, scope: Optional[str] = None):
     if pm is None:
         raise HTTPException(400, "未配置 D2RLoader 目录")
     idx = lib.load_index()
-    e = lib.find_entry(idx, req.lib_name)
+    e = lib.find_entry(idx, req.lib_name, req.pkg_dir)
     if e is None:
-        raise HTTPException(404, "库里没有这个插件：%s" % req.lib_name)
+        raise HTTPException(404, "库里没有这个插件：%s（pkg=%s）"
+                            % (req.lib_name, req.pkg_dir or "-"))
     # 找该 stem 对应的配置文件。**必须用 `pm.match_config(stem)` 而不是自己遍历
     # `available_configs()`** —— 后者返回的是**文件名**（不是完整路径），
     # 当成路径用会永远找不到；而且 `match_config` 已经处理了手动关联、
@@ -2018,15 +2040,55 @@ def _config_state_one(pm, scope, config_name):
             "changed_keys": sorted(diff)[:20]}
 
 
+@app.get("/api/library/config-state")
+def library_config_state(lib_name: str, config_name: str,
+                               scope: Optional[str] = None):
+    """判断「这份配置被用户改过没有」（第 3 节第 10 条）。单个条目版。"""
+    lib = _library()
+    idx = lib.load_index()
+    e = lib.find_entry(idx, lib_name)
+    if e is None:
+        raise HTTPException(404, "库里没有这个插件：%s" % lib_name)
+    return _config_state_one(state.get_pm(scope), scope, config_name)
+
+
+@app.get("/api/library/config-states")
+def library_config_states(scope: Optional[str] = None):
+    """★ 2026-10-16（用户反馈问题 1）：**批量**取所有条目的配置改动状态。
+
+    为什么加它：库页原来对**每个**「有出厂配置」的条目各打一次
+    `/api/library/config-state`（本机实测 34 个 → 34 个并发请求）。而本机实测
+    后端的 8 并发是**串行排队**的（干净基线：单请求 ~150ms，8 并发 ≈ 8×），
+    叠加「切页不取消」→ 快速切页时请求堆积几十条、落地的页面一直转圈。
+
+    改成一次请求后：**请求数 34 → 1**，而且索引只读一遍。
+    返回 `{"ok": True, "states": {lib_name: {...}}}`（形状与单个端点一致）。
+    """
+    lib = _library()
+    idx = lib.load_index()
+    pm = state.get_pm(scope)
+    out = {}
+    for e in (idx.get("entries") or []):
+        if not isinstance(e, dict):
+            continue
+        name = e.get("lib_name") or ""
+        cfg = e.get("config_basename") or ""
+        if not (name and cfg and e.get("factory_config_exists")):
+            continue
+        out[name] = _config_state_one(pm, scope, cfg)
+    return {"ok": True, "states": out, "count": len(out)}
+
+
 @app.post("/api/library/restore-config")
 async def library_restore_config(req: LibMetaReq, scope: Optional[str] = None):
     """从库的出厂原始版恢复一份配置到使用目录（第 3 节第 11 条）。"""
     _running_guard("恢复出厂配置")
     lib = _library()
     idx = lib.load_index()
-    e = lib.find_entry(idx, req.lib_name)
+    e = lib.find_entry(idx, req.lib_name, req.pkg_dir)
     if e is None:
-        raise HTTPException(404, "库里没有这个插件：%s" % req.lib_name)
+        raise HTTPException(404, "库里没有这个插件：%s（pkg=%s）"
+                            % (req.lib_name, req.pkg_dir or "-"))
     src = lib.factory_config_path(e)
     if not src:
         raise HTTPException(404, "库里没有这个插件的出厂配置")
@@ -3651,17 +3713,25 @@ async def plugin_to_library(req: LibNameReq, scope: Optional[str] = None):
     lib = _library()
     lib.ensure_dirs()
 
-    # 在使用目录里找这个 stem 的所有文件（dll + 同名 mpq 目录/文件）
-    found = {}
-    for fn in os.listdir(pm.plugins_dir):
-        if os.path.splitext(fn)[0] != req.stem:
-            continue
-        found[fn] = os.path.join(pm.plugins_dir, fn)
+    # ★★ 2026-10-21（用户反馈问题 1「没把相关文件全搬走」）：
+    #   旧实现只扫 `plugins\` **顶层**、按 stem 猜文件名 —— 于是放在
+    #   `patches\` / `data\` 的附属物、名字与 stem 不同的文件全漏掉，
+    #   挪完库再装回去就"乱放"（mpq 留在原地、dll 变成唯一副本）。
+    #   现在按 **各目标目录** 逐个数，并记下每个文件属于哪个 target，
+    #   装回去时能原样归位。
+    target_dirs = dict(pm.target_dirs() or {})
+    target_dirs.setdefault(lib_mod.TARGET_PLUGINS, pm.plugins_dir)
+    found = []          # [(target, name, path)]
+    for _tgt, _d in target_dirs.items():
+        if _tgt == lib_mod.TARGET_CONFIG:
+            continue          # 配置不搬（用户的调参成果，关闭/挪库都留着）
+        for _fn in lib._all_scope_files(_d, req.stem):
+            found.append((_tgt, _fn, os.path.join(_d, _fn)))
     if not found:
         raise HTTPException(404, "使用目录里没有这个插件：%s" % req.stem)
 
     dll = None
-    for fn, p in found.items():
+    for _tgt, fn, p in found:
         if fn.lower().endswith(".dll"):
             dll = p
             break
@@ -3677,17 +3747,38 @@ async def plugin_to_library(req: LibNameReq, scope: Optional[str] = None):
         for e in idx0["entries"])
 
     extras = []
-    for fn, p in found.items():
+    for _tgt, fn, p in found:
         if p == dll:
             continue
         extras.append({"name": fn, "path": p,
                        "shape": "dir" if os.path.isdir(p) else "file",
-                       "target": "plugins", "role": "附属物"})
-    entry = lib.import_file(dll, name_hint=req.stem, extras=extras)
+                       "target": _tgt, "role": "附属物"})
+
+    # ★ 2026-10-21：**同一份字节只留一条记录**。旧实现无条件 append，
+    #   所以「hub 下载的那份」与「挪库收的同一份」变成两条 —— hub 溯源
+    #   只挂在其中一条上，在线卡片状态就看运气（实测三条 buff 记录里两条 sha 相同）。
+    try:
+        _h = lib_mod.sha256_of(dll)
+    except Exception:                            # noqa: BLE001
+        _h = ""
+    same = lib.find_by_sha(lib.load_index(), _h) if _h else None
+    if same is not None:
+        entry = dict(same)
+        lib.merge_extras(same, extras)
+        existed = True
+    else:
+        entry = lib.import_file(dll, name_hint=req.stem, extras=extras)
 
     # 从使用目录移除（先备份）—— 入库成功后才做，避免"库没存上、用的也没了"
     bkp = os.path.join(pm.plugins_dir, DEFAULT_BACKUP_DIRNAME)
-    acts = lib._remove_from_scope(entry, pm.plugins_dir, bkp)
+    acts = lib._remove_from_scope(entry, pm.plugins_dir, bkp,
+                                  target_dirs=target_dirs)
+
+    # 同名多版本共用一个 stem：把**所有**同名条目的清单都摘掉（文件已不在盘上，
+    # 留着旧清单只会让以后「停用」照一张过期的账去动别的版本的文件）。
+    for _cand in lib.load_index().get("entries") or []:
+        if (_cand.get("stem") or "") == req.stem:
+            lib._manifest_drop(pm.plugins_dir, _cand)
     return {"ok": True, "lib_name": entry["lib_name"],
             "pkg_dir": entry.get("pkg_dir"),
             "existed_in_lib": existed, "actions": acts}
@@ -4525,7 +4616,7 @@ def hub_install(req: HubInstallReq):
     # 旧条目原本是不是「启用中」——决定了 replace 之后要不要把启用状态切过去
     old_enabled = False
     if old:
-        oe = lib.find_entry(idx, old.get("lib_name"))
+        oe = lib.find_entry(idx, old.get("lib_name"), old.get("pkg_dir"))
         if oe is not None:
             old_enabled = _lib_installed_state(oe.get("installed")) == "enabled"
 

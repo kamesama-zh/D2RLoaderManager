@@ -190,8 +190,13 @@ const API = {
   // A4：库健康检查。scan 是 GET（只读），clean 只把东西移到备份目录、不删除
   libHealth() { return this.get("/api/library/health"); },
   libHealthClean(picks) { return this.post("/api/library/health/clean", {picks}); },
-  libInstall(libName, value, scope) {
-    return this.post("/api/library/install", {lib_name: libName, value, scope});
+  // ★ 2026-10-15 修复：`pkg_dir` 是**同名不同版本**的唯一消歧键
+  //   （同 lib_name、不同 pkg_dir）。不传就只能命中查询到的第一条 ——
+  //   那正是「切换到此版本」点不动 / 切了还是旧版 的根因。
+  libInstall(libName, value, scope, pkgDir) {
+    return this.post("/api/library/install", {
+      lib_name: libName, value, scope, pkg_dir: pkgDir || null,
+    });
   },
   libBulk(enable, scope) {
     return this.post("/api/library/bulk", {enable: !!enable, scope});

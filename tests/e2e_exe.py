@@ -185,6 +185,19 @@ def main():
         return 1
 
     data_dir = os.path.join(os.environ.get("APPDATA", ""), APP_NAME)
+    # ★ 2026-10-21：用户**合法迁移过数据目录**时要跟着指针走 —— 否则这里断言的是
+    #   迁空的默认目录：`[1] 数据目录为持久位置` 与 `/api/reveal` 的白名单都会错
+    #   （实测：迁到 H: 之后这两条无辜变红）。
+    _ptr = os.path.join(data_dir, "data_dir.txt")
+    if os.path.isfile(_ptr):
+        try:
+            with open(_ptr, "r", encoding="utf-8") as _f:
+                _t = _f.read().strip()
+        except OSError:
+            _t = ""
+        if _t and os.path.isdir(_t):
+            print(f">> [前置] 数据目录已自定义（读到指针）：{_t}")
+            data_dir = _t
 
     # ---------- 第 0 步：确认没有残留进程 ----------
     # 有残留时「重启后设置仍在」会变成假阳性（读到的其实是旧进程），
