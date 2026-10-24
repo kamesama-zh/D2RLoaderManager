@@ -123,9 +123,87 @@ if truncated:
 else:
     ok.append("扫描了 %d 处 `return <模板>`，全部干净结束" % scanned)
 
+# ------------------------------------------- ③ 用户可见文案里不许有 markdown 星号
+# 来源（2026-10-15，遗留清单第 7 项）：好几处文案写了 `**粗体**` 的 markdown，
+# 但界面是**纯文本 / 内联 HTML** 渲染 —— 星号会**原样显示**（截图里就是
+# `**游戏目录**`）。注释里的星号无所谓（不渲染），所以要先把三类注释去掉：
+#   ① /* … */（含 JSDoc） ② <!-- … -->（模板里的 HTML 注释，不渲染）
+#   ③ // 行注释（只认前面不是 `:` 的 `//`，免得把 `https://` 当注释起点）
+def _visible_src(s):
+    # ⚠ 抹掉注释时**保留原有换行数** —— 否则报出来的行号会与真实文件错位，
+    #   定位时得自己数，容易误伤（第一版就报了错位的行号）。
+    def _blank(m):
+        return "\n" * m.group(0).count("\n")
+    s = re.sub(r"/\*.*?\*/", _blank, s, flags=re.S)
+    s = re.sub(r"<!--.*?-->", _blank, s, flags=re.S)
+    lines = []
+    for ln in s.split("\n"):
+        for m in re.finditer(r"(?<!:)//", ln):
+            if ln[:m.start()].count('"') % 2 == 0 and \
+                    ln[:m.start()].count("'") % 2 == 0:
+                ln = ln[:m.start()]
+                break
+        lines.append(ln)
+    return "\n".join(lines)
+
+
+star_hits = []
+for path in all_js():
+    s = _visible_src(io.open(path, encoding="utf-8").read())
+    for m in re.finditer(r"\*\*", s):
+        ln = s[:m.start()].count("\n") + 1
+        star_hits.append("%s:%d" % (os.path.basename(path), ln))
+if star_hits:
+    bad.append("用户可见文案里出现了 markdown 星号（会原样显示，界面不解析 "
+               "markdown）：%s —— 要加粗用 <b>（HTML 渲染）或改用「」"
+               % "、".join(sorted(set(star_hits))))
+else:
+    ok.append("用户可见文案里没有 markdown 星号（注释里的不计）")
+
+# ------------------------------------------- ④ `API.xxx(` 必须是 API 上真实存在的方法
+# 来源（2026-10-15，收口遗留时抓到的**真 bug**）：`library.js` 里写了
+# `API.install(...)`，而 `app.js` 的 `API` 对象上**根本没有 `install` 这个方法**
+# （只有 `libInstall`）→ 一点「切换到此版本」就抛
+# `TypeError: API.install is not a function`，按钮从来没生效过。
+# 既有断言只探测按钮**存在**，没人点过它，所以一直没暴露。
+# → 静态扫一遍：所有 `API.<name>(` 里的 name 必须能在 app.js 的 API 字面量里找到。
+_app_js = io.open(os.path.join(JS, "app.js"), encoding="utf-8").read()
+# API 字面量：`const API = {` 到与之配对的 `};`（按大括号配平截取）
+_apos = _app_js.index("const API")
+_b0 = _app_js.index("{", _apos)
+_d, _i = 0, _b0
+while _i < len(_app_js):
+    if _app_js[_i] == "{":
+        _d += 1
+    elif _app_js[_i] == "}":
+        _d -= 1
+        if _d == 0:
+            break
+    _i += 1
+_api_lit = _app_js[_b0:_i]
+# 方法名：`name(...) {` 或 `name: function` 或 `name: (...)=>`
+_api_members = set(re.findall(r"(?:^|[,{\s])([A-Za-z_$][\w$]*)\s*\(", _api_lit))
+_api_members |= set(re.findall(r"([A-Za-z_$][\w$]*)\s*:", _api_lit))
+
+missing = []
+for path in all_js():
+    if os.path.basename(path) == "app.js":
+        continue
+    s = _visible_src(io.open(path, encoding="utf-8").read())
+    for m in re.finditer(r"\bAPI\.([A-Za-z_$][\w$]*)\s*\(", s):
+        if m.group(1) not in _api_members:
+            ln = s[:m.start()].count("\n") + 1
+            missing.append("%s:%d（API.%s）" % (os.path.basename(path), ln, m.group(1)))
+if missing:
+    bad.append("调用了 API 上**不存在**的方法（运行时必然 TypeError）：%s"
+               % "、".join(sorted(set(missing))))
+else:
+    ok.append("所有 `API.xxx(` 都是 API 上真实存在的方法")
+
 for line in ok:
     print("  PASS " + line)
 for line in bad:
     print("  FAIL " + line)
 print("\nJS 静态守卫：%d 项通过，%d 项失败" % (len(ok), len(bad)))
 sys.exit(1 if bad else 0)
+

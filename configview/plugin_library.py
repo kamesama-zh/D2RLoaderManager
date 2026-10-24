@@ -54,6 +54,7 @@
 把「没测过」显示成「不能用」会让用户误删插件，是不可逆的破坏。
 """
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -63,6 +64,7 @@ import shutil
 import time
 import zipfile
 import tempfile
+import threading
 
 # ⚠️ 安装目标常量（TARGET_* / DATA_EXCEL_RELDIR）**定义在 plugin_manager 里**，
 #    这里只是引入再用。路径常量只留一份，避免「改了存没改读」（本项目已踩过两次）。
@@ -225,6 +227,51 @@ def _variant_same(lib, entry, path):
                 and sha256_of(path) == sha256_of(orig))
     except OSError:
         return False
+
+
+#: 索引文件的写锁（按索引路径分）。★ 见 `_index_lock` 的注释：并发下必须有它。
+_IDX_LOCKS = {}
+_IDX_LOCKS_GUARD = threading.Lock()
+
+
+def _index_lock(path):
+    """取某个索引文件的写锁（模块级、按路径 —— 每个请求都会 new 一个
+    `PluginLibrary` 实例，实例锁管不住跨请求的并发）。"""
+    with _IDX_LOCKS_GUARD:
+        lk = _IDX_LOCKS.get(path)
+        if lk is None:
+            lk = _IDX_LOCKS[path] = threading.RLock()
+        return lk
+
+
+def _serialized_on_index(method):
+    """把「读-改-写索引」的方法按索引路径串行化。
+
+    ★ 2026-10-17：为什么需要 —— `GET /api/library` 会走
+      `list_entries() → sync_scope()`，那里是读-改-写（load → 改 `installed` → save）。
+      **只读端点里也会落盘**，这件事看着意外，但它是有意的（用实际盘点结果回填
+      「装了没有」）。以前所有端点跑在事件循环上（串行），竞态被掩盖；只读端点改到
+      线程池之后，8 并发必现 `PermissionError(WinError 32)` 于 `os.replace`。
+    """
+    @functools.wraps(method)
+    def wrapper(self, *a, **kw):
+        with _index_lock(self.index_path):
+            return method(self, *a, **kw)
+    return wrapper
+
+
+def entry_key(entry):
+    """库条目的**稳定主键** = `pkg_dir`（老索引回落 `lib_name`）。
+
+    ★ 2026-10-21：为什么需要它 —— `lib_name` 是**文件名**，同一个插件的多个版本
+    在库里是多个 `pkg_dir`，`lib_name` 完全相同（实测：buff-panel 三条记录
+    `d2rl-buff-panel` / `(2)` / `(3)` 的 `lib_name` 都是 `d2rl-buff-panel.dll`）。
+    凡是「要精确指某一条」的地方（安装清单、启用/停用、Hub 溯源、删除）都必须用它。
+    """
+    e = entry or {}
+    if isinstance(e, str):
+        return e
+    return str(e.get("pkg_dir") or "") or str(e.get("lib_name") or "")
 
 
 class PluginLibrary:
@@ -803,6 +850,7 @@ class PluginLibrary:
 
     # ---------- 与使用目录对齐 ----------
 
+    @_serialized_on_index
     def sync_scope(self, plugins_dir, target_dirs=None):
         """把某个使用目录的现状回写到索引（`installed` 字段）。
 

@@ -5,11 +5,11 @@ const Versions = {
   async load() {
     const page = document.getElementById("page-versions");
     if (!page) return;
-    page.innerHTML = `
-      <div class="loading-state"><div class="spinner"></div>
-        <div class="title">正在读取版本信息…</div></div>`;
+    const tok = App.beginLoad("versions");    // 取消上一次 + 本次令牌（问题 1）
+    App.beginPage(page, "正在读取版本信息…");   // 有内容就留着，别擦（见 App.beginPage）
     let v = null, packs = null;
-    try { v = await API.version(); } catch (e) {}
+    try { v = await API.version(tok.signal); } catch (e) { if (!App.loadAlive(tok)) return; }
+    if (!App.loadAlive(tok)) return;
     if (!v || !v.configured) {
       page.innerHTML = `
         <div class="empty-state">
@@ -20,7 +20,8 @@ const Versions = {
         </div>`;
       return;
     }
-    try { packs = await API.statePacks(); } catch (e) {}
+    try { packs = await API.statePacks(tok.signal); } catch (e) {}
+    if (!App.loadAlive(tok)) return;
     this.version = v;
     this._packsResponse = packs;
     this._versionsDir = packs && packs.versions_dir;
@@ -52,10 +53,10 @@ const Versions = {
     const conflict = both && ver.consistent === false;
     let sourceNote = "";
     if (stale) {
-      sourceNote = `文件版本资源为 ${esc2(ver.file)}；日志里的 ${esc2(ver.runtime)} 是**过期记录**
+      sourceNote = `文件版本资源为 ${esc2(ver.file)}；日志里的 ${esc2(ver.runtime)} 是<b>过期记录</b>
         （日志时间早于三件套落地时间），因此以文件版本资源为准。`;
     } else if (conflict) {
-      sourceNote = `两个来源**不一致**：文件版本资源 ${esc2(ver.file)} / 运行时自报 ${esc2(ver.runtime)}。
+      sourceNote = `两个来源<b>不一致</b>：文件版本资源 ${esc2(ver.file)} / 运行时自报 ${esc2(ver.runtime)}。
         以运行时自报为准（日志晚于文件落地）。`;
     } else if (ver.file && !ver.runtime) {
       sourceNote = "只有文件版本资源可读（还没有运行时日志）。";

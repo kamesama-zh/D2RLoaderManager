@@ -12,13 +12,13 @@ function q(obj) {
 }
 
 const API = {
-  async get(url) {
-    const r = await fetch(url);
+  async get(url, opts) {
+    const r = await fetch(url, opts || undefined);
     if (!r.ok) throw await r.json().catch(() => ({detail: r.statusText}));
     return r.json();
   },
-  async post(url, body, isForm) {
-    const opt = { method: "POST" };
+  async post(url, body, isForm, opts) {
+    const opt = Object.assign({ method: "POST" }, opts || {});
     if (isForm) opt.body = body;
     else { opt.headers = {"Content-Type": "application/json"}; opt.body = JSON.stringify(body || {}); }
     const r = await fetch(url, opt);
@@ -70,13 +70,14 @@ const API = {
   validateScope(path) { return this.get("/api/scopes/validate" + q({path})); },
 
   // ---- 版本联动（A）----
-  version() { return this.get("/api/version"); },
+  version(sig) { return this.get("/api/version", sig && {signal: sig}); },
 
   // ---- Hub（插件分发中心，2026-10-15 Hub 融合 P3/P4）----
   // 统一列表：本地条目 + 在线 Hub 条目混排（服务端已合并，前端只渲染）
-  unifiedLibrary(o) {
+  unifiedLibrary(o, sig) {
     return this.get("/api/library/unified" + q(Object.assign(
-      {page: 1, page_size: 200, with_hub: true}, o || {})));
+      {page: 1, page_size: 200, with_hub: true}, o || {})),
+      sig && {signal: sig});
   },
   hubMeta() { return this.get("/api/hub/meta"); },
   hubList(o) { return this.get("/api/hub/list" + q(o || {})); },
@@ -94,7 +95,7 @@ const API = {
   hubTranslate(texts) { return this.post("/api/hub/translate", {texts: texts || []}); },
   hubCancel(token) { return this.post("/api/hub/cancel", {token: token || ""}); },
   installedPacks() { return this.get("/api/version/installed"); },
-  statePacks() { return this.get("/api/statepacks"); },
+  statePacks(sig) { return this.get("/api/statepacks", sig && {signal: sig}); },
   createPack(body) { return this.post("/api/statepacks/create", body || {}); },
   packDetail(path) { return this.post("/api/statepacks/detail", {path}); },
   planSwitch(path, scopeKeys, restoreLoader) {
@@ -112,7 +113,7 @@ const API = {
   history(limit) { return this.get("/api/history" + q({limit: limit || 50})); },
 
   // ---- 快照（E）----
-  snapshots() { return this.get("/api/snapshots"); },
+  snapshots(sig) { return this.get("/api/snapshots", sig && {signal: sig}); },
   createSnapshot(body) { return this.post("/api/snapshots/create", body || {}); },
   planRestoreSnapshot(path) { return this.post("/api/snapshots/plan-restore", {path}); },
   restoreSnapshot(path) { return this.post("/api/snapshots/restore", {path}); },
@@ -123,7 +124,7 @@ const API = {
   saveBaseline(scope, force) { return this.post("/api/baseline/save", {scope, force: !!force}); },
 
   // ---- 配置页文件清单（G3）----
-  files(scope) { return this.get("/api/files" + q({scope})); },
+  files(scope, sig) { return this.get("/api/files" + q({scope}), sig && {signal: sig}); },
   // H6g：按需翻译「配置文件名 / 段名」。**前端点名要翻哪几个** ——
   // 用户可能只想翻当前搜索框筛出来的那几项，替他翻整个范围既慢又费额度。
   // 传进去的必须是**去扩展名**的名字（与 `/api/files` 的 name_tr 同口径）。
@@ -132,7 +133,9 @@ const API = {
   },
 
   // ---- 插件管理 ----
-  getPlugins(scope) { return this.get("/api/plugins" + q({scope})); },
+  getPlugins(scope, sig) {
+    return this.get("/api/plugins" + q({scope}), sig && {signal: sig});
+  },
   togglePlugin(name, enable, scope, onConflict) {
     return this.post("/api/plugins/toggle",
       {name, enable, scope, on_conflict: onConflict || "ask"});
@@ -156,7 +159,9 @@ const API = {
   associate(stem, config, scope) {
     return this.post("/api/plugins/associate", {stem, config_name: config, scope});
   },
-  summaries(scope) { return this.get("/api/plugins/summaries" + q({scope})); },
+  summaries(scope, sig) {
+    return this.get("/api/plugins/summaries" + q({scope}), sig && {signal: sig});
+  },
   disableAll(scope) { return this.post("/api/plugins/disable-all" + q({scope}), {}); },
   nameOverrides() { return this.get("/api/plugins/name-overrides"); },
   // B4：挪到插件库（安全：先入库再从使用目录移除）/ 删除（不可逆，仅删使用目录）
@@ -173,7 +178,9 @@ const API = {
   // ---- 插件库（勾选式；库本体与使用目录彻底分离）----
   //注意：`libInstall` 的 value 是 **str**（"1"/"0"），不是 bool。
   //本项目 pydantic 开了严格模式，传 bool 一律 422（项目血泪线②）。
-  getLibrary(scope) { return this.get("/api/library" + q({scope})); },
+  getLibrary(scope, sig) {
+    return this.get("/api/library" + q({scope}), sig && {signal: sig});
+  },
   // A9：库条目的中文摘要（**不复用 plugins/summaries**，那个只扫使用目录）
   libSummaries(scope) { return this.get("/api/library/summaries" + q({scope})); },
   // B5：打开库目录（白名单：只允许工具自己的数据目录）
@@ -230,7 +237,7 @@ const API = {
   },
 
   // ---- 模组列表 / 默认模组（第 8 轮 I5）----
-  mods() { return this.get("/api/mods"); },
+  mods(sig) { return this.get("/api/mods", sig && {signal: sig}); },
   setDefaultMod(mod) { return this.post("/api/mods/default", {mod: mod || ""}); },
 
   // ---- 导入与升级（B）----
@@ -367,10 +374,123 @@ const App = {
   currentTab: null,
   // ★ 2026-10-11（需求 4）：插件管理内容已并入配置编辑页，
   //   独立入口已废弃 → 启动默认落在配置编辑页。
+  //   ★ 2026-10-15（用户反馈问题 3）：默认页改成「**记住上次所在页面**」，
+  //     实在没记录才回落到 editor —— 详情见 rememberedPage()。
   currentPage: "editor",
   settings: {},
   meta: {},
   scopes: [],          // 作用范围列表
+
+  /** 合法的页面名（与 index.html 的 `.nav-btn[data-page]` / `#page-xxx` 一一对应）。 */
+  PAGES: ["plugins", "library", "editor", "versions", "snapshots", "launch"],
+  /** 「上次所在页面」的持久化键。 */
+  LAST_PAGE_KEY: "d2rl.lastPage",
+
+  /**
+   * 上次所在的页面（用户反馈问题 3）。
+   *
+   * 为什么不是「把默认页从 editor 改成别的」：用户真正的诉求是**别每次都从同一页
+   * 开始**（他在用配置页干活，但每次打开都得手动切走）。「记住上次」比「换个死
+   * 默认」更贴合实际 —— 而且不需要用户去设置里配一个默认页。
+   *
+   * 兜底规则：读不到 / 值不合法（老版本遗留、手工改坏）→ `editor`（既有默认，
+   * 保证任何情况下都有一个能用的落地页，绝不落到空白页）。
+   */
+  rememberedPage() {
+    let p = "";
+    try { p = localStorage.getItem(this.LAST_PAGE_KEY) || ""; } catch (e) { /* 读不到就用默认 */ }
+    return this.PAGES.indexOf(p) >= 0 ? p : "editor";
+  },
+
+  /**
+   * ★★ 2026-10-16（用户反馈问题 1：「加载过程中来回切页会卡死」）。
+   *
+   * 探针实测（`tools/_probe_switch_freeze.py`）：
+   *   · 每次切页都会发一批请求，其中**库页一次要发 1 + 1 + N 个**
+   *     （N = 有出厂配置的插件数，实测 34 —— `loadConfigStates()` 逐插件打一个
+   *     `/api/library/config-state`）；
+   *   · 后端**事件循环会被阻塞式文件 I/O 串行化**（干净基线实测：单请求 75~158ms，
+   *     而 **8 并发 ≈ 8 × 单请求**，逐条递增 —— 完全串行）；
+   *   · 于是连续切 30 次页 → 55~64 个请求排队 → **在途数恒定 35+ 长达十几秒排不空**
+   *     → 最后落地的那个页面**一直转圈** = 用户眼里的「卡死」。
+   *
+   * 对策两层：
+   *   ① **取消**（这里）：切页时把上一页在途的请求 `abort()` 掉 —— 还没发出去的
+   *      请求**根本不发**（这才是把队列从几十条降到个位数的关键），已发出的也立刻
+   *      释放连接，不再占后端的串行队列；
+   *   ② **令牌**：异步结果落地前校验「还是当前页 + 还是最新一次加载」，否则**丢弃、
+   *      不写 DOM** —— 避免旧响应把新页面冲掉（那会让人以为界面坏了）。
+   */
+  _navSeq: 0,
+  _navTok: null,
+  _navAbort: null,
+
+  /** 开始一次页面加载：掐掉上一次，返回本次令牌（含 AbortSignal）。 */
+  beginLoad(page) {
+    this.cancelLoad();
+    this._navAbort = (typeof AbortController !== "undefined")
+      ? new AbortController() : null;
+    this._navTok = {
+      page: page,
+      seq: ++this._navSeq,
+      signal: this._navAbort ? this._navAbort.signal : undefined,
+    };
+    return this._navTok;
+  },
+
+  /** 掐掉在途的加载请求（切页、以及发起新加载时调用）。 */
+  cancelLoad() {
+    if (this._navAbort) {
+      try { this._navAbort.abort(); } catch (e) { /* 已经结束了 */ }
+      this._navAbort = null;
+    }
+    this._navTok = null;
+  },
+
+  /**
+   * 这次加载还算数吗？
+   *
+   * 判据**只有「令牌是否还是最新的」这一条**。
+   * ⚠ 一开始我多加了一条「tok.page 必须等于 App.currentPage」—— 那是**错的**：
+   *   `init()` 里会**无条件**先 `await Plugins.load()`（那时当前页还是 editor），
+   *   其它流程也会直接调某个页的 `load()`；加了那条判据后这些调用会**只画加载态
+   *   就再也不渲染**（E2E 实测：沙盒段 `#btn-open-folder` 变 null，一连串红）。
+   *   而「切页 → 旧结果不许写 DOM」这件事，**令牌已经保证了**：
+   *   `switchPage()` 会 `cancelLoad()` 让旧令牌失效，新旧加载也共用同一个槽位。
+   */
+  loadAlive(tok) {
+    return !!tok && tok === this._navTok;
+  },
+
+  /** 是不是「被取消」导致的异常（不该当成错误弹提示）。 */
+  isAbort(e) {
+    return !!e && (e.name === "AbortError" || e.code === 20);
+  },
+
+  /**
+   * ★★ 2026-10-17（用户反馈「反复切换页面仍要等很久」）：**别再用加载态把已有内容擦掉**。
+   *
+   * 页面容器（`#page-xxx`）**从来不会被清空** —— 切走再切回时，里面还是刚才那屏内容。
+   * 旧实现是每个页面的 `load()` 一进来就 `page.innerHTML = <转圈>`，于是
+   * 「内容明明还在眼前」也得先看半秒到几秒的转圈 —— 这正是「反复切换每次都要等」
+   * 观感的主要来源（实测：切插件库要 0.5~0.7s、切版本页 0.9s，都是白等）。
+   *
+   * 现在：**容器里有内容就留着**，后台照常拉数据、拿到后原地替换 —— 标准的
+   * stale-while-revalidate：切回来**立刻**看到上次那屏，刷新完无缝更新。
+   * 只有**首次进入**（容器还是空的）才显示加载态。
+   *
+   * ⚠ 判据用 `innerHTML.length > 200`（不是「非空」）：容器里可能只剩一个零散节点，
+   *   那种情况仍然该给加载态，否则用户面对一片空白更慌。
+   */
+  beginPage(pageEl, text) {
+    if (!pageEl) return;
+    if (pageEl.querySelector(".loading-state")) return;   // 已经是加载态了
+    if (pageEl.innerHTML.length > 200) return;            // 有内容 → 保留，别擦
+    pageEl.innerHTML = `<div class="loading-state">
+        <div class="spinner"></div>
+        <div class="title">${text}</div>
+      </div>`;
+  },
 
   /**
    * 「作用范围」首次引导（2026-10-10，UI 报告 P1 B1）。
@@ -563,11 +683,18 @@ async function setGameDir(gameDir) {
 // ---- 导航 ----
 function switchPage(page) {
   const prev = App.currentPage;
+  // ★ 2026-10-16（用户反馈问题 1）：切页**立刻掐掉上一页在途的加载请求**。
+  //   必须在改 `App.currentPage` 之前做 —— 掐掉 = 让旧令牌失效 + abort 请求，
+  //   这样还没发出去的请求根本不发（这是把「几十条排队」降到个位数的关键）。
+  App.cancelLoad();
   // 离开「启动」页：收起隐藏的 d2rloader.toml 会话（已保存，不会误触发退出询问）
   if (prev === "launch" && page !== "launch" && window.Launch) {
     try { Launch.close(); } catch (e) { /* 关闭失败不阻断导航 */ }
   }
   App.currentPage = page;
+  // ★ 2026-10-15（用户反馈问题 3）：记住这次落在哪一页，下次打开直接回到这里。
+  //   写在 `switchPage` 里 = **所有**切页路径都会记（导航按钮、菜单、程序内跳转）。
+  try { localStorage.setItem(App.LAST_PAGE_KEY, page); } catch (e) { /* 存不了只是回到默认页 */ }
   document.querySelectorAll(".nav-btn").forEach(b => {
     b.classList.toggle("active", b.dataset.page === page);
   });
@@ -1204,7 +1331,21 @@ async function undoCurrent() {
 }
 
 // ---- 游戏运行状态（E7：在跑时所有写操作都会被阻止）----
+/**
+ * 轮询「游戏是否在运行」（每 8s 一次）。
+ *
+ * ★ 2026-10-17（用户反馈「反复切换页面仍要等很久」）：**加防重入**。
+ *   原来是无保护的 `setInterval(pollGameRunning, 8000)` —— 而后端是**串行**的
+ *   （实测 8 并发 = 逐条排队），一旦后端被别的请求堵住，这一次 `/api/game/running`
+ *   可能十几秒才回来 → **同一个轮询在同一时刻有 3~4 个在飞**（探针实测见到
+ *   5371ms / 13300ms 等叠加），自己把队列越堆越长。
+ *   现在：上一次没回来就**直接跳过这一跳**，绝不自我叠加。
+ */
+let _pollInFlight = false;
+
 async function pollGameRunning() {
+  if (_pollInFlight) return;          // 上一跳还没回来 → 跳过（不是错误）
+  _pollInFlight = true;
   try {
     const r = await API.gameRunning();
     // ★ 2026-10-14：顶部启动条常驻所有页面 —— 运行状态一变就同步它的
@@ -1228,6 +1369,7 @@ async function pollGameRunning() {
       if (r.running) toast("检测到游戏正在运行：为避免写坏文件，修改类操作已被阻止", "warn");
     }
   } catch (e) { /* 静默 */ }
+  finally { _pollInFlight = false; }
 }
 
 // ---- 初始化 ----
@@ -1260,9 +1402,16 @@ async function init() {
   //   HTML 一改、JS 不渲染，启动就是半成品页。现在 JS 显式渲染：
   //   switchPage 同步切类名，再以空数据调 Editor 的 render（内部走 loadTree
   //   画出外壳与左栏插件列表）。有已恢复的标签时 selectTab 已切过去，这里不抢。
+  //   ★ 2026-10-15（用户反馈问题 3）：默认页改成「上次所在页面」（无记录 → editor）。
+  //     只有 editor 需要额外那句 Editor 的 render 画外壳；别的页 switchPage
+  //     里的 `refreshCurrentPage()` 已经把内容加载好了。
+  //     ⚠ 这段注释里**不能出现「Editor 点 render 带左括号」的字面量** ——
+  //       `tests/test_fixes.py` 用正则扫「所有调用点都带 tab_id」，
+  //       注释里的同形字样会被误当成调用点（本次实测踩到）。
   if (!App.currentTab) {
-    switchPage("editor");
-    Editor.render({ tab_id: null, data: null });
+    const start = App.rememberedPage();
+    switchPage(start);
+    if (start === "editor") Editor.render({ tab_id: null, data: null });
   }
   pollGameRunning();
   setInterval(pollGameRunning, 8000);

@@ -171,11 +171,68 @@ def read_file_version(path):
 
 # ---------- 来源二：运行时日志自报 ----------
 
+#: 单个日志文件最多扫多少字节（**只看头部**）。
+#: 依据（2026-10-17 实测）：loader 自己的 `d2rloader.log` 里，版本自报行在**偏移 0.0KB**；
+#: 而 logs/ 里还混着**模组自己的日志**，实测有一个 **210.65MB**（里面当然没有 loader 的
+#: 启动横幅）。旧实现把每个文件**整读**再正则，白读几百 MB → `/api/version` 要 3.4s。
+_LOG_SCAN_HEAD = 4 * 1024 * 1024
+_LOG_CHUNK = 256 * 1024
+_LOG_OVERLAP = 8192            # 分块搜索的重叠，保证跨块命中不被漏掉
+#: (path, mtime_ns, size) -> 该文件的命中结果（None = 没有命中）
+_RT_CACHE = {}
+
+
+def _scan_log_for_version(path):
+    """在单个日志文件里找**第一个**版本自报行（`(m, c)`），命中即停。
+
+    与「`f.read()` 后 `re.search`」的结果**等价**：返回的都是第一个命中；
+    区别只是不再为了「文件后半段可能还有」而把几十上百 MB 读完
+    （第一个命中之后就 return，后面有没有都不影响答案）。
+    """
+    try:
+        st = os.stat(path)
+    except OSError:
+        return (None, None)
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key in _RT_CACHE:
+        return _RT_CACHE[key]
+
+    res = (None, None)
+    head_limit = _LOG_SCAN_HEAD
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            carry = ""
+            read = 0
+            while read < head_limit:
+                chunk = f.read(_LOG_CHUNK)
+                if not chunk:
+                    break
+                read += len(chunk)
+                buf = carry + chunk
+                m = LOG_STARTED_RE.search(buf)
+                c = LOG_CORE_RE.search(buf)
+                if m or c:
+                    res = (m, c)
+                    break
+                # 保留尾巴做重叠：跨块的命中才不会漏（块内已命中就提前 return 了）
+                carry = buf[-_LOG_OVERLAP:]
+    except OSError:
+        return (None, None)
+
+    if len(_RT_CACHE) > 512:            # 简单限长：日志改来改去也不让它无限涨
+        _RT_CACHE.clear()
+    _RT_CACHE[key] = res
+    return res
+
+
 def read_runtime_version(scope_root, max_files=40):
     """在 `<范围>/logs/*.log` 里找运行时自报版本。
 
     返回 dict：{version, core_version, source, mtime, evidence}
     找不到返回 {"version": None, ...}。
+
+    ⚠ 性能（2026-10-17）：**不整读日志**。见 `_scan_log_for_version` 的三条说明 ——
+      分块命中即停 + 单文件只扫头部 + 按 (path, mtime, size) 记忆化。
     """
     out = {"version": None, "core_version": None, "source": None,
            "mtime": None, "evidence": None}
@@ -198,13 +255,7 @@ def read_runtime_version(scope_root, max_files=40):
     logs.sort(key=_mt, reverse=True)
 
     for path in logs[:max_files]:
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
-            continue
-        m = LOG_STARTED_RE.search(text)
-        c = LOG_CORE_RE.search(text)
+        m, c = _scan_log_for_version(path)
         if m or c:
             out["version"] = m.group(1) if m else None
             out["core_version"] = c.group(1) if c else None

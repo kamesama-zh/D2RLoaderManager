@@ -512,8 +512,60 @@ def test_frontend_contract():
     check(not missing, f"[9] index.html 引用的静态资源均存在（缺: {missing}）")
 
 
+def test_no_bare_module_calls():
+    """静态守卫：`api.py` 里对 `gameproc` 那几个函数的调用**必须带模块前缀**。
+
+    ★ 2026-10-18 实测事故：`if which_game_process():` 少写了 `gameproc.` ——
+      于是每次点「迁移到新位置」都抛 `NameError` → FastAPI 返回纯文本 500
+      （用户截图：`迁移失败：Internal Server Error`），
+      而**没有任何测试覆盖过那个端点**，缺陷一直活着。
+      pyflakes/pylint 这类工具项目里没跑；那就用一条 10 行的正则守卫补上。
+    """
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(os.path.join(root, "web", "api.py"), encoding="utf-8").read()
+    # ★ 先**去掉注释**再扫 —— 否则注释里提到 `which_game_process()` 就会假红
+    #   （本项目老坑：静态守卫被注释里的代码字样骗到，见经验第 31 节同一类）。
+    #   用 tokenize 把注释字符替换成空格：长度与行号都不变，报告位置仍然准。
+    import io as _io
+    import tokenize as _tk
+    lines = src.splitlines(keepends=True)
+    starts = [0]
+    for _ln in lines:
+        starts.append(starts[-1] + len(_ln))
+    buf = list(src)
+    try:
+        for tok in _tk.generate_tokens(_io.StringIO(src).readline):
+            if tok.type != _tk.COMMENT:
+                continue
+            (sr, sc), (er, ec) = tok.start, tok.end
+            for r in range(sr, er + 1):
+                b = starts[r - 1]
+                c0 = sc if r == sr else 0
+                c1 = ec if r == er else len(lines[r - 1].rstrip("\r\n"))
+                for i in range(b + c0, b + c1):
+                    buf[i] = " "
+    except Exception:                       # noqa: BLE001  tokenize 失败就别拦着
+        pass
+    code = "".join(buf)
+
+    names = ("which_game_process", "is_game_running", "assert_not_running",
+             "list_game_processes", "terminate_game_processes",
+             "last_error")
+    bare = []
+    for m in re.finditer(r"(?<![\w.])(%s)\s*\(" % "|".join(names), code):
+        start = max(0, m.start() - 9)
+        if code[start:m.start()].endswith("gameproc."):
+            continue                        # 正确写法：gameproc.xxx(
+        line = code[:m.start()].count("\n") + 1
+        bare.append("%s（第 %d 行）" % (m.group(1), line))
+    check(not bare,
+          "[9] api.py 里对 gameproc 函数的调用都带 `gameproc.` 前缀（裸调用会 NameError→500）：%s"
+          % (bare or "无"))
+
+
 def main():
     test_paths()
+    test_no_bare_module_calls()
     test_settings_persist()
     test_ws_translate()
     test_edit_and_undo()

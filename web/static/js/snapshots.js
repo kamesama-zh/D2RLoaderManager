@@ -10,11 +10,11 @@ const Snapshots = {
   async load() {
     const page = document.getElementById("page-snapshots");
     if (!page) return;
-    page.innerHTML = `
-      <div class="loading-state"><div class="spinner"></div>
-        <div class="title">正在读取快照…</div></div>`;
+    const tok = App.beginLoad("snapshots");   // 取消上一次 + 本次令牌（问题 1）
+    App.beginPage(page, "正在读取快照…");       // 有内容就留着，别擦（见 App.beginPage）
     let d = null;
-    try { d = await API.snapshots(); } catch (e) {}
+    try { d = await API.snapshots(tok.signal); } catch (e) { d = null; }
+    if (!App.loadAlive(tok)) return;
     if (!d) {
       page.innerHTML = `
         <div class="empty-state">

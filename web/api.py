@@ -1329,7 +1329,7 @@ async def library_summaries(scope: Optional[str] = None):
 
 
 @app.get("/api/library/rules")
-async def library_rules():
+def library_rules():
     """导入规则模块列表（B6 的卡片 UI 数据源）。
 
     每个模块一张卡、每条规则一条，**并带上 README 原文出处** ——
@@ -1406,7 +1406,7 @@ def _reveal_whitelist_check(target):
 
 
 @app.get("/api/library")
-async def library_list(scope: Optional[str] = None):
+def library_list(scope: Optional[str] = None):
     """插件库列表：条目 + 三维度 + 三态 + 按作者分组。"""
     lib = _library()
     plugins_dir, logs_dir = _lib_scope_paths(scope)
@@ -1944,31 +1944,27 @@ async def library_store_config(req: LibMetaReq, scope: Optional[str] = None):
     return {"ok": True, "config_name": rel, "source": os.path.basename(src)}
 
 
-@app.get("/api/library/config-state")
-async def library_config_state(lib_name: str, config_name: str,
-                               scope: Optional[str] = None):
-    """判断「这份配置被用户改过没有」（第 3 节第 10 条）。
+def _config_state_one(pm, scope, config_name):
+    """「这份配置被用户改过没有」的**单个**判定（第 3 节第 10 条）。
 
     用现成的 `statepack.baseline_values()`：拿基线与当前那份逐键比对。
-    比不出来（没基线 / 解析失败）返回 `unknown` 而不是「未改动」——
+    比不出来（没基线 / 解析失败）返回 `changed=None` 而不是「未改动」——
     「不知道有没有改」和「确认没改」不是一回事。
+
+    ★ 2026-10-16（用户反馈问题 1）：这段从端点里抽出来，**批量端点复用同一份逻辑**
+      —— 逐插件一个请求正是「切页请求风暴」的最大来源（34 个插件 = 34 个请求）。
     """
-    lib = _library()
-    idx = lib.load_index()
-    e = lib.find_entry(idx, lib_name)
-    if e is None:
-        raise HTTPException(404, "库里没有这个插件：%s" % lib_name)
-    pm = state.get_pm(scope)
     if pm is None:
-        raise HTTPException(400, "未配置 D2RLoader 目录")
+        return {"ok": True, "changed": None, "reason": "未配置 D2RLoader 目录",
+                "keys_total": 0, "keys_changed": 0}
     cur = os.path.join(pm.config_dir, config_name) \
         if hasattr(pm, "config_dir") else None
     cur = cur or os.path.join(pm.root, "config", config_name)
     if not os.path.isfile(cur):
         return {"ok": True, "changed": None, "reason": "使用目录里没有这份配置",
                 "keys_total": 0, "keys_changed": 0}
-    s = state.get_scope(scope)
-    scope_key = s.key if s else "global"
+    sc = state.get_scope(scope)
+    scope_key = sc.key if sc else "global"
     base = statepack.baseline_values(DATA_DIR, scope_key, config_name)
     if base is None:
         return {"ok": True, "changed": None, "reason": "没有可比对的出厂基线",
@@ -1986,7 +1982,7 @@ async def library_config_state(lib_name: str, config_name: str,
         else:
             lines, _ = _cm.parse(text)
             vals = {ln.key: ln.value for ln in lines if ln.kind == "entry"}
-    except Exception as ex:
+    except Exception as ex:                       # noqa: BLE001
         return {"ok": True, "changed": None,
                 "reason": "当前配置解析失败：%s" % ex,
                 "keys_total": 0, "keys_changed": 0}
@@ -2054,7 +2050,7 @@ class LibAssignReq(BaseModel):
 
 
 @app.get("/api/library/unclassified")
-async def library_unclassified():
+def library_unclassified():
     """未归类记录（按来源包 → 类型分组）。
 
     需求 4：导入时认不出来的文件以前只在弹窗里闪一下就没了，
@@ -2503,7 +2499,7 @@ def _scope_brief(s):
 
 
 @app.get("/api/scopes")
-async def list_scopes():
+def list_scopes():
     lst, game = state.scope_list()
     s, _, _ = state.find_scope(None)
     return {
@@ -2540,7 +2536,7 @@ async def discover_scopes(req: DiscoverReq):
 
 
 @app.get("/api/scopes/validate")
-async def validate_scope_path(path: str):
+def validate_scope_path(path: str):
     """校验任意目录是不是一个可用的作用范围（兼容「填游戏目录」的旧习惯）。"""
     sc = _legacy_scope(path)
     if sc is None:
@@ -2630,7 +2626,7 @@ def _detect_version():
 
 
 @app.get("/api/version")
-async def get_version():
+def get_version():
     """A1 双源版本识别 + A6 各模组版本标记 + 「当前装的是哪份档案」。"""
     v, s, lst, game, rts = _detect_version()
     if v is None:
@@ -2659,7 +2655,7 @@ async def get_version():
 
 
 @app.get("/api/version/installed")
-async def installed_packs():
+def installed_packs():
     """把当前安装态与全部档案做哈希比对，供档案列表标出「当前使用中」。"""
     game = state.game_root()
     if not game:
@@ -2670,7 +2666,7 @@ async def installed_packs():
 # ==================== 完整状态包（A2/A3/A4/A11/A12/A13） ====================
 
 @app.get("/api/statepacks")
-async def list_state_packs():
+def list_state_packs():
     packs = statepack.list_state_packs(DATA_DIR)
     autos = [p for p in packs if p.get("kind") == statepack.KIND_AUTO]
     states = [p for p in packs if p.get("kind") != statepack.KIND_AUTO]
@@ -2877,7 +2873,7 @@ async def rename_state_pack(req: RenamePackReq):
 
 
 @app.get("/api/history")
-async def get_history(limit: int = 50):
+def get_history(limit: int = 50):
     return {"history": statepack.read_history(DATA_DIR, limit)}
 
 
@@ -2907,7 +2903,7 @@ async def set_pack_note(req: PackNoteReq):
 
 
 @app.get("/api/mods")
-async def list_mods():
+def list_mods():
     """I5：列 `Mods\\` 下**全部目录**（不论有没有 `d2rloader\\`）+ 当前 `default_mod`。
 
     与 `scopes.discover()` 的区别：这里**不按 `d2rloader\\` 过滤** —— 没有独立配置的
@@ -2959,6 +2955,7 @@ async def set_mod_default(req: ModReq):
             raise HTTPException(400, "模组名不合法")
         if not os.path.isdir(os.path.join(game, scope_mod.MODS_DIRNAME, mod)):
             raise HTTPException(400, f"Mods\\ 下没有模组：{mod}")
+    _running_guard("修改默认模组")     # ← 只有真要写盘时才查游戏
     try:
         r = plugin_manager.set_default_mod(toml, mod)
     except ValueError as e:
@@ -2971,7 +2968,7 @@ async def set_mod_default(req: ModReq):
 # ==================== 单范围快照（E 节） ====================
 
 @app.get("/api/snapshots")
-async def list_snapshots(scope: Optional[str] = None):
+def list_snapshots(scope: Optional[str] = None):
     lst, _ = state.scope_list()
     s, _, _ = state.find_scope(scope)
     out = statepack.list_snapshots(DATA_DIR, None)
@@ -3088,7 +3085,7 @@ async def delete_snapshot(req: PackPathReq):
 # ==================== 出厂基线（A4/A5） ====================
 
 @app.get("/api/baseline")
-async def get_baseline(scope: Optional[str] = None):
+def get_baseline(scope: Optional[str] = None):
     s, _, _ = state.find_scope(scope)
     if s is None:
         return {"configured": False}
@@ -3120,7 +3117,7 @@ async def save_baseline(req: BaselineReq):
 # ==================== 插件管理（按范围隔离） ====================
 
 @app.get("/api/plugins")
-async def list_plugins(scope: Optional[str] = None):
+def list_plugins(scope: Optional[str] = None):
     pm = state.get_pm(scope)
     if pm is None:
         return {"configured": False, "plugins": [], "stats": {}}
@@ -3522,7 +3519,7 @@ async def add_plugins_paths(req: AddPathsReq):
 
 
 @app.get("/api/plugins/summaries")
-async def plugin_summaries(scope: Optional[str] = None):
+def plugin_summaries(scope: Optional[str] = None):
     """插件名的中文摘要。
 
     H3：**只把「名字部分（rest）」送翻译**，作者名绝不进 `texts`；
@@ -3559,7 +3556,7 @@ async def plugin_summaries(scope: Optional[str] = None):
 
 
 @app.get("/api/plugins/configs")
-async def list_configs(scope: Optional[str] = None):
+def list_configs(scope: Optional[str] = None):
     pm = state.get_pm(scope)
     if pm is None:
         return {"configs": [], "patches": [], "files": []}
@@ -3724,7 +3721,7 @@ def _cached_name_tr(text):
 
 
 @app.get("/api/files")
-async def list_scope_files(scope: Optional[str] = None):
+def list_scope_files(scope: Optional[str] = None):
     """配置页的文件树：列出该范围内全部可编辑文件（G3 会标出所属范围）。"""
     pm = state.get_pm(scope)
     s = state.get_scope(scope)
@@ -3885,7 +3882,7 @@ async def translate_file_names(req: TranslateNamesReq):
 # ==================== 设置 ====================
 
 @app.get("/api/settings")
-async def get_settings():
+def get_settings():
     s = dict(state.settings)
     if s.get("baidu_secret"):
         s["baidu_secret_masked"] = "*" * len(s["baidu_secret"])
@@ -4693,13 +4690,23 @@ LIB_SORTS = library_view.SORTS
 LIB_TYPES = library_view.TYPES
 LIB_SOURCES = library_view.SOURCES
 
+#: 「不分页」的哨兵值：本地侧条目有界（= 库里条目数），一次给全。
+#: 用它而不是 `0`（`query()` 里 `0` 会被 `max(1, ...)` 夹成 1，反而只剩一条）。
+_NO_PAGE_LIMIT = 10 ** 9
+
 
 @app.get("/api/library/unified")
-async def library_unified(q: str = "", type: str = "", tag: str = "",
+def library_unified(q: str = "", type: str = "", tag: str = "",
                           source: str = "", sort: str = "newest",
                           page: int = 1, page_size: int = 50,
                           with_hub: bool = True, scope: Optional[str] = None):
-    """插件库的统一列表：本地条目 + 在线 Hub 条目（混排）。"""
+    """插件库的统一列表：本地条目 + 在线 Hub 条目（混排）。
+
+    **分页语义（2026-10-15 调整）**：`page` / `page_size` 只作用于**在线侧**；
+    本地侧始终全量返回（有界）。理由见函数体里的长注释 —— 对合并表整体分页会把
+    没有更新时间的本地条目整体截到最后几页，导致本地行的状态标签消失。
+    响应里 `hubTotal` 是过滤后的在线总数，`pageSize` 是每页在线条数。
+    """
     if sort not in LIB_SORTS:
         raise HTTPException(400, "不支持的排序方式：%s（可用：%s）"
                             % (sort, "、".join(LIB_SORTS)))
@@ -4732,9 +4739,29 @@ async def library_unified(q: str = "", type: str = "", tag: str = "",
             hub_error = "%s: %s" % (type(e).__name__, e)
 
     merged = library_view.merge_items(entries, hub_items)
-    page_data = library_view.query(merged, q=q, type=type, tag=tag,
-                                   source=source, sort=sort,
-                                   page=page, page_size=page_size)
+
+    # ★ 2026-10-15（遗留清单第 1 项）：**分页只作用于在线侧**。
+    #
+    # 为什么不能像原来那样对「合并后的整张表」分页：合并表按更新时间倒序，
+    # 而**本地条目大多没有更新时间**（纯本地条目 updatedAt 为空 → 排最后）。
+    # 一旦 page_size 小于总数，本地条目就全被截到最后一页 —— 前端拿不到它们
+    # 对应的统一条目 → `_hubFor()` 落空 → 本地行的「当前安装 / 可更新 / 已下载」
+    # 标签**集体消失**（这是把 page_size 调小后立刻能复现的坑）。
+    #
+    # 分开就干净了：本地侧条目数 = 库里条目数（有界，几十条），一次给全；
+    # 在线侧才是会长到几千条的那一边，由 page / page_size 按页取。
+    # ⚠ 注意这里**不减少**对 Hub 的请求量（配对要拿全量远端列表才能算状态），
+    #   减少的是**发给浏览器的体积与渲染量**。
+    local_side = [x for x in merged if x.get("source") != "hub"]
+    hub_side = [x for x in merged if x.get("source") == "hub"]
+    if source == "hub":
+        local_side = []                    # 只看在线
+    elif source == "local":
+        hub_side = []                      # 只看本地（"both" 归本地侧：它本地有副本）
+    lp = library_view.query(local_side, q=q, type=type, tag=tag, source="",
+                            sort=sort, page=1, page_size=_NO_PAGE_LIMIT)
+    hp = library_view.query(hub_side, q=q, type=type, tag=tag, source="",
+                            sort=sort, page=page, page_size=page_size)
     tags = sorted({t for it in merged for t in (it.get("tags") or []) if t})
     return {
         "ok": True,
@@ -4744,12 +4771,20 @@ async def library_unified(q: str = "", type: str = "", tag: str = "",
         "tags": tags,                              # 远端 + 本地标签合并后的筛选项
         "libTags": lib.get_tags(),                 # 本地自己维护的标签（增删用）
         "libDir": lib.dir,
-        **page_data,
+        "items": lp["items"] + hp["items"],
+        "total": lp["total"] + hp["total"],
+        "page": page,
+        "pageSize": page_size,
+        # 在线侧（过滤后）的总数 —— 前端据此判断「还有没有下一页」
+        "hubTotal": hp["total"],
+        "hubPage": page,
+        "hubPageSize": page_size,
+        "localCount": lp["total"],
     }
 
 
 @app.get("/api/library/detail")
-async def library_detail(key: str = "", scope: Optional[str] = None):
+def library_detail(key: str = "", scope: Optional[str] = None):
     """单个条目的完整信息（库页二级详情用，2026-10-15 Hub 融合 P4b）。
 
     `key` 就是统一列表里那条的 `key`（`hub:<slug>` 或 `local:<pkgDir>/<libName>`），
@@ -4831,7 +4866,7 @@ async def library_detail(key: str = "", scope: Optional[str] = None):
 # ==================== 环境与进程 ====================
 
 @app.get("/api/game/running")
-async def game_running():
+def game_running():
     """E7：游戏是否在运行（在跑时所有写操作都会被阻止）。"""
     return {"running": gameproc.is_game_running()}
 
@@ -4876,7 +4911,7 @@ def _launch_env():
 
 
 @app.get("/api/launch")
-async def get_launch():
+def get_launch():
     """H6：启动页环境信息。"""
     return _launch_env()
 
@@ -4953,7 +4988,7 @@ def _read_app_version():
 
 
 @app.get("/api/meta")
-async def meta():
+def meta():
     """运行环境元信息，供界面显示数据目录、缓存条数，排查配置丢失问题。"""
     try:
         cache_count = len(state.translator.cache or {})

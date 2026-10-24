@@ -421,9 +421,9 @@ const Import = {
         <div class="modal-hint">
           会做三件事：① 建一份<b>仅含三件套</b>的版本档案
           （只从包内取 D2RLoader.exe / D2RCore.dll / d2rloader.mpq，不抓当前插件与配置，避免新旧错配）；
-          ② 把包内默认 <code>d2rloader.toml</code> 存为该范围的**出厂基线**（A4）；
+          ② 把包内默认 <code>d2rloader.toml</code> 存为该范围的<b>出厂基线</b>（A4）；
           ③ 出现「恢复默认」时可一键回到出厂状态。
-          <br>注意：这一步**不会**把三件套写进游戏目录 —— 要切换请到「版本管理」页。
+          <br>注意：这一步<b>不会</b>把三件套写进游戏目录 —— 要切换请到「版本管理」页。
         </div>
       </div>
       <div class="modal-footer">

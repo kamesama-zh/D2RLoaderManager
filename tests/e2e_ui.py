@@ -1087,9 +1087,12 @@ class _FakeHubForE2E(object):
 
     #: 这些文案要能在**翻译桩白名单**里命中（P4d 的确定性前提）。
     #: 刻意包含**作者名** —— 用来做「作者不翻」的正向对照（见 e2e_ui 里的注释）。
+    #: ★ 2026-10-15（用户反馈问题 4）：加 `description` —— 详情页的**详细说明**
+    #:   也要有可断的译文（否则那一段在界面上压根不渲染，断言只能空转）。
     STUB_TEXTS = ("E2E Demo 插件", "E2E Same 插件", "E2E Extra 插件",
                   "E2E Slow 插件", "E2E Upd2 插件", "沙盒里的假 Hub 条目",
-                  "E2E 标签", "E2E 作者")
+                  "E2E 标签", "E2E 作者",
+                  "E2E 详细说明：这条说明用来验证详情页的翻译开关。")
 
     @classmethod
     def fixture_manifest(cls):
@@ -1112,14 +1115,20 @@ class _FakeHubForE2E(object):
         def _rel(stem, rid, ver, payload, when, stored=False):
             data, sha = _hub_e2e_blob(stem, payload, stored=stored)
             blobs[rid] = data
+            # ★ 2026-10-15（遗留清单第 5 项）：带 `changelog` ——
+            #   详情页的版本行要把它显示出来；夹具没有这个字段就断不了。
             return {"id": rid, "version": ver, "sha256": sha,
                     "fileName": rid + ".zip", "sizeBytes": len(data),
-                    "publishedAt": when}
+                    "publishedAt": when,
+                    "changelog": "E2E 更新说明 %s：修了若干问题。" % ver}
 
         def _plugin(slug, name, releases):
             return {
                 "id": "pid-" + slug, "slug": slug, "name": name,
                 "summary": "沙盒里的假 Hub 条目", "type": "plugin",
+                # ★ 2026-10-15（问题 4）：详细说明也要有 —— 详情页的
+                #   「详细说明」区块只在这个字段非空时渲染。
+                "description": "E2E 详细说明：这条说明用来验证详情页的翻译开关。",
                 # ★ 故意用**真实列表接口的形状**：`author` 是**纯字符串**
                 #   （实测 `/plugins` 返回 `"MadMike"`；对象形状是**详情**接口才有的）。
                 #   夹具用错形状，会让「列表上作者显示成未知作者」这种缺陷测不出来。
@@ -1411,6 +1420,41 @@ def main():
     #   新版插件库页会打 /api/library/unified，而那个端点会去拉 Hub；
     #   真连 d2rloader.net 会既慢又不确定，还违反「测试不联网」。
     api.HUB_CLIENT_STUB = _FakeHubForE2E()
+
+    # ★★ 2026-10-15（用户反馈「没有重新连接的选项」后补）：**按需让假 Hub 失败**。
+    #
+    # 为什么必须加这个开关：前端「断线」分支的**真实触发形状**不是「请求失败」，
+    # 而是后端**优雅降级** —— `/api/library/unified` catch 掉 HubError，
+    # 返回 **HTTP 200 + hubError + 本地那部分数据**（外网不通不该让插件库打不开）。
+    # 上一轮 E2E 用「把 `Library._hub` 置成 null」模拟断线 —— **形状是错的**，
+    # 于是前端判据写成 `if (!this._hub)` 也照样全绿，而真实场景下那条分支
+    # **永远进不去**（`_hub` 是个非 null 的对象）→ 用户界面上既没提示也没按钮。
+    # 现在改成打这个端点切桩 → 前端拿到的是**后端真产的降级响应**，夹具与真实同形。
+    class _OfflineHubForE2E(object):
+        """一切请求都抛 HubError —— 逼后端走它的降级返回路径。"""
+
+        @staticmethod
+        def _boom(*_a, **_kw):
+            raise hub_client.HubOfflineError("E2E 模拟：Hub 连不上")
+
+        list_all_plugins = _boom
+        plugin_detail = _boom
+        meta = _boom
+        check_updates = _boom
+        download_release = _boom
+
+    # ⚠ 用**中间件**而不是新加路由：`web/api.py` 末尾有 `app.mount("/", StaticFiles)`
+    #   这个兜底挂载 —— 它是 import 时就注册好的，**后加的路由会排在它后面被吞掉**
+    #   （实测：`/_huboffline` 走成了静态文件 404，`hubError` 一直是空的）。
+    #   中间件跑在**路由之前**，与注册顺序无关。
+    @api.app.middleware("http")
+    async def _hub_offline_toggle(request, call_next):
+        if request.url.path == "/_huboffline":
+            from fastapi.responses import JSONResponse
+            on = request.query_params.get("on") == "1"
+            api.HUB_CLIENT_STUB = _OfflineHubForE2E() if on else _FakeHubForE2E()
+            return JSONResponse({"ok": True, "offline": on})
+        return await call_next(request)
 
     port = free_port()
     server = start_server(port)

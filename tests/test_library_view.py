@@ -389,6 +389,48 @@ def test_endpoint_paging_and_filters_passthrough():
     assert d2["total"] == 1 and d2["items"][0]["source"] == "both", d2
 
 
+def test_endpoint_paging_applies_to_hub_side_only():
+    """★ 2026-10-15（遗留清单第 1 项）：`page` / `page_size` **只作用于在线侧**。
+
+    为什么必须这样（这条就是那个坑的复现）：合并表按更新时间倒序，而**纯本地条目
+    没有更新时间**（updatedAt 为空 → 排最后）。如果对合并表整体分页，page_size
+    一旦小于总数，本地条目就全被截到最后一页 → 前端 `_hubFor()` 拿不到对应的统一
+    条目 → 本地行的「当前安装 / 可更新 / 已下载」标签**集体消失**。
+    """
+    _fresh([local("a.dll", "a", "alpha", enabled=True), local("solo.dll", "solo")],
+           FakeHub([remote("alpha"), remote("beta"), remote("gamma")]))
+    d = client.get("/api/library/unified?page=1&page_size=1").json()
+    assert d["hubTotal"] == 2, d            # 在线侧：beta + gamma（alpha 已配对，归本地侧）
+    assert d["hubPage"] == 1 and d["hubPageSize"] == 1, d
+    assert d["localCount"] == 2, d          # 本地侧两条
+    assert d["total"] == 4, d
+    keys = [i["key"] for i in d["items"]]
+    # ★ 本地侧**一条都不能少** —— 被截掉的正是这两条
+    assert "local:solo/solo.dll" in keys, keys
+    assert "hub:alpha" in keys, keys
+    h1 = [i["slug"] for i in d["items"] if i["source"] == "hub"]
+    assert len(h1) == 1, h1                 # 在线侧只给一页
+    d2 = client.get("/api/library/unified?page=2&page_size=1").json()
+    h2 = [i["slug"] for i in d2["items"] if i["source"] == "hub"]
+    assert len(h2) == 1 and h2 != h1, (h1, h2)
+    # 两页拼起来 = 全部在线条目，且不重复（前端「加载更多」就是这么拼的）
+    assert set(h1) | set(h2) == {"beta", "gamma"}, (h1, h2)
+    # 本地侧**每一页都在**（分页只cut在线侧）
+    assert "local:solo/solo.dll" in [i["key"] for i in d2["items"]], d2
+
+
+def test_endpoint_source_filter_splits_sides():
+    """`source=local` → 只留本地侧；`source=hub` → 只留在线侧（纯远端）。"""
+    _fresh([local("a.dll", "a", "alpha"), local("solo.dll", "solo")],
+           FakeHub([remote("alpha"), remote("beta")]))
+    dl = client.get("/api/library/unified?source=local").json()
+    srcs = {i["source"] for i in dl["items"]}
+    assert srcs == {"local", "both"} and dl["hubTotal"] == 0, dl
+    dh = client.get("/api/library/unified?source=hub").json()
+    assert [i["source"] for i in dh["items"]] == ["hub"], dh
+    assert dh["localCount"] == 0 and dh["hubTotal"] == 1, dh
+
+
 
 # ==========================================================================
 # P4b：版本清单（纯函数）+ 详情端点

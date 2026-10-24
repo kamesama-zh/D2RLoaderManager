@@ -46,12 +46,14 @@ const Launch = {
   async load() {
     const page = document.getElementById("page-launch");
     if (!page) return;
-    page.innerHTML = `<div class="loading-state"><div class="spinner"></div>
-      <div class="title">正在读取启动环境…</div></div>`;
+    const tok = App.beginLoad("launch");      // 取消上一次 + 本次令牌（问题 1）
+    App.beginPage(page, "正在读取启动环境…");   // 有内容就留着，别擦（见 App.beginPage）
 
     try {
-      this._env = await API.getLaunch();
+      this._env = await API.getLaunch(tok.signal);
+      if (!App.loadAlive(tok)) return;
     } catch (e) {
+      if (!App.loadAlive(tok)) return;
       this._env = { configured: false };
       page.innerHTML = `<div class="empty-state">
         <div class="icon">⚠</div>
@@ -63,8 +65,9 @@ const Launch = {
     }
 
     // I5：模组清单（失败降级为空，不影响启动页其它功能）
-    try { this._mods = await API.mods(); }
+    try { this._mods = await API.mods(tok.signal); }
     catch (e) { this._mods = { configured: false, mods: [], default_mod: null }; }
+    if (!App.loadAlive(tok)) return;
 
     // ★ 2026-10-14：顶部启动条与页面同源刷新（控件本体在 menubar 里，全局常驻）
     this._renderGlobalBar();
@@ -725,12 +728,24 @@ const Launch = {
 
     const sel = document.getElementById("launch-mod");
     if (sel) {
-      // 用户可能正选到一半：重画选项后尽量保住当前值
-      const cur = sel.value;
+      // ★★ 2026-10-15 修复（用户反馈问题 2：「选了模组，下次打开没记住」）。
+      //
+      // 根因：这里原来把**重画前的 DOM 值**当成准 ——
+      //     const cur = sel.value;
+      //     sel.innerHTML = this._modOptions();   // 选项里带 `<option ... selected>`
+      //     if (keep) sel.value = cur;            // ← 把刚画好的 selected 又覆盖回去
+      // 而**应用刚启动时 `#launch-mod` 里一个 option 都没有**（index.html 是空
+      // select），`cur` 恒为 `""` → `keep` 恒为 true → 服务端记着的 `default_mod`
+      // 被**当场覆盖成「（不启用模组）」**。于是每次打开都像「没记住」。
+      //
+      // 现在以**服务端值**为唯一准（`setMod()` 成功后也会就地更新 `this._mods`），
+      // 不再看 DOM 的旧值 —— 那个值本来就不是事实来源。
+      const cur = ((this._mods || {}).default_mod) || "";
       sel.disabled = !env.configured;
       sel.innerHTML = this._modOptions();
-      const keep = Array.from(sel.options).some(o => o.value === cur);
-      if (keep) sel.value = cur;
+      // `_modOptions()` 已给对应项加了 selected；这里再显式赋一次，
+      // 顺便覆盖「服务端值不在选项里」的兜底项也能被选中。
+      if (Array.from(sel.options).some(o => o.value === cur)) sel.value = cur;
     }
   },
 

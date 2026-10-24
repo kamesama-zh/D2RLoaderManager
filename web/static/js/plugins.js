@@ -5,14 +5,12 @@ const Plugins = {
   async load() {
     const page = document.getElementById("page-plugins");
     if (!page) return;
+    const tok = App.beginLoad("plugins");     // 取消上一次 + 本次令牌（问题 1）
     // 先渲染加载态：接口慢时不能是一片空白，那看起来就像程序坏了
-    page.innerHTML = `
-      <div class="loading-state">
-        <div class="spinner"></div>
-        <div class="title">正在读取插件列表…</div>
-      </div>`;
+    App.beginPage(page, "正在读取插件列表…");   // 有内容就留着，别擦（见 App.beginPage）
     try {
-      const data = await API.getPlugins(scopeQuery());
+      const data = await API.getPlugins(scopeQuery(), tok.signal);
+      if (!App.loadAlive(tok)) return;    // 已切页 → 丢弃
 
       if (!data.configured) {
         const missing = (data.missing || []).length
@@ -57,8 +55,9 @@ const Plugins = {
       this.plugins = data.plugins;
       this.renderList(data.plugins);
       this.bindEvents();
-      this.loadSummaries();
+      this.loadSummaries(tok);
     } catch (e) {
+      if (!App.loadAlive(tok)) return;
       page.innerHTML = `
         <div class="empty-state">
           <div class="icon">⚠</div>
@@ -367,9 +366,10 @@ const Plugins = {
   },
 
   // 插件名中文摘要：走翻译引擎（命中缓存即时返回），失败静默不打断列表
-  async loadSummaries() {
+  async loadSummaries(tok) {
     try {
-      const r = await API.summaries(scopeQuery());
+      const r = await API.summaries(scopeQuery(), tok && tok.signal);
+      if (tok && !App.loadAlive(tok)) return;
       if (r.error) return;
       const map = r.summaries || {};
       (this.plugins || []).forEach(p => { p.summary = map[p.name] || ""; });
@@ -456,7 +456,7 @@ const Plugins = {
     showModal(`
       <div class="modal-title">同名文件冲突</div>
       <div class="confirm-msg">
-        「${esc2(p.name)}」${enable ? "启用" : "禁用"}后的目标文件名已被占用，且**内容不同**。<br>
+        「${esc2(p.name)}」${enable ? "启用" : "禁用"}后的目标文件名已被占用，且<b>内容不同</b>。<br>
         请选择处理方式（原始文件都会先归档到 backups\\plugins\\，不会直接删掉）：
       </div>
       <div class="modal-footer">
@@ -923,7 +923,7 @@ const Settings = {
         const hint = document.getElementById("set-game-hint");
         hint.className = "modal-hint warn";
         hint.textContent = "检测到旧设置：D2RLoader 目录 = " + s.d2r_root +
-          "（仍可使用）。建议改成上层的**游戏目录**，这样能自动发现各模组。";
+          "（仍可使用）。建议改成上层的「游戏目录」，这样能自动发现各模组。";
       }
       // I1：初值 = 回填进 DOM 后的当前值（不是服务端返回值的快照）——两处必然一致
       this._initial = this._snapshot();
@@ -1123,7 +1123,7 @@ const Settings = {
         return true;
       }
       hint.className = "modal-hint warn";
-      hint.textContent = "✗ 没找到 d2rloader 目录。请确认选的是**游戏根目录**" +
+      hint.textContent = "✗ 没找到 d2rloader 目录。请确认选的是「游戏根目录」" +
         "（里面能看到 d2rloader\\、Mods\\、D2RLoader.exe）。";
       return false;
     } catch (e) {

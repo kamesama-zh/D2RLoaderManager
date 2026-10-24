@@ -2968,6 +2968,31 @@ async function runSandbox() {
     push("h7_bg_after_reload", w3.getComputedStyle(d3.body).backgroundColor);
     push("h7_theme_persisted", d3.documentElement.getAttribute("data-theme") === "light");
 
+    // ★ 2026-10-15（用户反馈问题 3）：**「记住上次所在页面」的端到端证明**。
+    //   H7 上面刚 `switchPage("plugins")` 才重载的 iframe —— 如果应用真的记住了
+    //   「上次所在页面」，重载后必须**自己回到 plugins**（而不是老行为里的 editor）。
+    //   这是最省事也最硬的一条：不用另造夹具，重载就是真实启动路径。
+    let _lpSaved = "ERR";
+    try { _lpSaved = localStorage.getItem("d2rl.lastPage") || "NONE"; } catch (e) {}
+    push("p3b_last_page_saved", _lpSaved === "plugins");
+    push("p3b_last_page_raw", _lpSaved);
+    const _pe = d3.getElementById("page-editor"), _pp = d3.getElementById("page-plugins");
+    push("p3b_last_page_restored",
+      !!_pp && _pp.classList.contains("active")
+      && !!_pe && !_pe.classList.contains("active"));
+    push("p3b_active_page", _pp && _pp.classList.contains("active") ? "plugins"
+      : (_pe && _pe.classList.contains("active") ? "editor" : "?"));
+    // 复原：历史行为里「H7 重载后落在 editor」，后面的段按那个前提等
+    // `#editor-main`（它由 Editor.render 生成）。不复原的话会在 `plugins` 页上
+    // 白等满 10s 的轮询，而且不必要地改变后续段的起点。
+    try {
+      const _wa2 = d3.defaultView;
+      if (_wa2 && _wa2.switchPage) {
+        _wa2.switchPage("editor");
+        if (_wa2.Editor) _wa2.Editor.render({ tab_id: null, data: null });
+      }
+    } catch (e) { /* 复原失败不掩盖上面的主断言 */ }
+
     // ---- 2026-10-13 UI 体检三件套：H1 空态 / H2 按钮不换行 / H3 seed 转义 ----
     //   ⚠ 位置刻意放在**整个脚本的最后**（H7 之后、done 之前）：这一组要切页、
     //     还会改 `App.currentTab`，放在中段会让后面的断言在错误的页面上等元素
@@ -3290,6 +3315,33 @@ async function runSandbox() {
       const _left = (w4.Library.entries || []).filter(
         e => String((e.hub || {}).slug || "") === hubfix.slow_slug).length;
       push("f3d_cancel_no_entry", _left === 0);
+
+      // ---- ★ 2026-10-15（遗留清单第 6 项）：**中间帧渲染**的硬断言 ----
+      // 以前中间帧是「永远挂着的遗留」：真实时序在无头环境下观察不到（虚拟时钟
+      // 在未决 fetch 时冻住，见上面那段注释）。但「进度条怎么渲染」本身是
+      // **确定性的** —— 直接喂一个载荷给渲染函数，把「百分比进 DOM、取消按钮
+      // 的显隐」钉死，完全不依赖时序。这样中间帧就不再是遗留了。
+      w4.Library._renderHubProgress({token: "tMid", slug: "中间帧演示",
+        phase: "downloading", done: 42 * 1048576, total: 100 * 1048576,
+        percent: 42});
+      const _mid = d4.querySelector("#lib-hub-progress .lib-progress");
+      push("f3d_mid_shown", !!_mid);
+      push("f3d_mid_phase", _mid ? txt(_mid.querySelector(".lp-phase")) : "NONE");
+      push("f3d_mid_num", _mid ? txt(_mid.querySelector(".lp-num")) : "NONE");
+      const _midBar = _mid ? _mid.querySelector(".lp-bar > i") : null;
+      push("f3d_mid_bar_width", _midBar ? String(_midBar.style.width) : "NONE");
+      push("f3d_mid_has_cancel",
+        !!(_mid && _mid.querySelector(".lp-head button")));
+      // 结束帧：100% + done → 取消按钮必须**消失**（留着会让人以为「没生效」）
+      w4.Library._renderHubProgress({token: "tEnd", slug: "结束帧演示",
+        phase: "done", done: 100 * 1048576, total: 100 * 1048576, percent: 100});
+      const _end = d4.querySelector("#lib-hub-progress .lib-progress");
+      push("f3d_end_phase", _end ? txt(_end.querySelector(".lp-phase")) : "NONE");
+      push("f3d_end_bar_width",
+        _end ? String(_end.querySelector(".lp-bar > i").style.width) : "NONE");
+      push("f3d_end_no_cancel",
+        !!(_end && !_end.querySelector(".lp-head button")));
+      w4.Library._renderHubProgress(null);   // 收掉，别留给后面的段
     } catch (e) {
       push("f3d_EXCEPTION",
         e && e.message ? String(e.message).slice(0, 200) : String(e));

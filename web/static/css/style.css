@@ -676,6 +676,39 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .plugin-row .name .btn-icon,
 .lib-row .name .btn-icon { margin-left: var(--space-2); vertical-align: middle; }
 
+/* ===================================================================
+   2026-10-16（用户反馈问题 2）：配置编辑页的**选项卡片自适应布局**
+   ===================================================================
+   旧状：上面那条 `.group-entries` 网格把编辑页也套上了等宽列
+        （`minmax(320px, 1fr)`）—— 卡片宽度与内容无关：
+        · 注释/译文长的（如 gold-pet 里的说明）被挤进同样宽的一列 → 又高又窄；
+        · 内容只有「键名 + 一个数字框」的 → 右边留一大片空白；
+        · 网格按行对齐 → 高卡片旁边必然留纵向空洞。
+   现在：
+        ① **宽度按内容自适应** —— `width: fit-content`：短内容的卡片窄、
+           长内容的卡片宽（上限 = 一列宽，防止长文本把列撑爆）；
+        ② **按列紧凑堆叠** —— 多列 + `break-inside: avoid`：纵向不留空洞
+           （代价：阅读顺序变成「先上下再左右」，这是紧凑堆叠的必然取舍）。
+   ⚠ 只作用于配置编辑页（`#page-editor`）；插件库那套网格已由 `#page-library` 限定。
+   =================================================================== */
+#page-editor .group-entries {
+  display: block;                  /* 关掉库页那套 grid 的影响，改走多列 */
+  columns: 360px;
+  column-gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+#page-editor .entry-card {
+  break-inside: avoid;             /* 卡片不许被拦腰截断到两列 */
+  -webkit-column-break-inside: avoid;
+  /* 多列容器里 `gap` 不生效，纵向间距只能靠 margin（配合上面的 break-inside） */
+  margin-bottom: var(--space-2);
+  width: fit-content;              /* ★ 宽度随内容：短则窄、长则宽 */
+  min-width: 260px;
+  max-width: 100%;
+}
+/* 窄卡片里「键名 + 控件 + 图标」挤一行会互相压：允许换行 */
+#page-editor .entry-row { flex-wrap: wrap; }
+
 /* ===== 手动关联配置：可搜索的候选列表（2026-10-08 新增，替掉原生 <select>）=====
    原生 select 没法搜索，配置一多就找不到。改成「输入框 + 过滤后的候选行」，
    点一行即选中（选中态 .picked）。候选行用 <div> 不是 <li>：弹窗里不套
@@ -2478,6 +2511,15 @@ mark {
 .dt-vsrc, .dt-vsize, .dt-vtime {
   flex: 0 0 auto; font-size: var(--fs-micro); color: var(--text-muted);
 }
+/* 2026-10-15（遗留清单第 5 项）：版本行的**更新说明**（changelog）。
+   hover 有完整原文；这里给一行摘要。flex:1 0 100% 让它独占一行、不掉出卡片。 */
+.dt-vlog {
+  flex: 1 0 100%;
+  font-size: var(--fs-micro);
+  color: var(--text-muted);
+  line-height: 1.5;
+  word-break: break-word;
+}
 .lib-row .name { cursor: pointer; }
 .lib-row.hub-only .info { cursor: pointer; }
 
@@ -2487,8 +2529,11 @@ mark {
    2026-10-15（Hub 融合 P4b-2 · 第 1 轮）：插件库卡片网格 + 头像位
    —— 只动视觉：控件位置与 class 全部保留，所以既有断言
       （.lib-row/.lib-dim/.lib-tag/.switch/[data-lib]…）不受影响。
+   ⚠ 2026-10-16：选择器加了 `#page-library` 限定 —— 原来是不带作用域的
+      `.group-entries`，把**配置编辑页**的选项卡片也一起改成了等宽网格
+      （本该只有插件库用），正是问题 2 的根因之一。
    =================================================================== */
-.group-entries {
+#page-library .group-entries {
   display: grid;
   gap: var(--space-2);
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -2565,6 +2610,23 @@ mark {
    =================================================================== */
 /* 选中时给个醒目色（默认 .lib-chip.on 是 accent，这里用 yellow 区分语义） */
 .lib-chip.upd.on { background: var(--yellow-bg); border-color: var(--yellow); color: var(--yellow); }
+
+/* ===================================================================
+   2026-10-15（遗留清单第 1、2 项）：在线区域的**状态行**
+   —— 加载中（转圈）/ Hub 连不上（黄色）/ 「加载更多」（按钮），三选一
+   =================================================================== */
+.lib-hub-state {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+.lib-hub-state.warn { color: var(--yellow); }
+/* 断线时的自动重连倒计时（问题 1）：跟提示同一行，字号再小一档、不抢注意力 */
+.lib-hub-state .lib-hub-count { color: var(--text-muted); font-size: var(--fs-micro); }
+.lib-hub-state.warn .lib-hub-count { color: var(--text-muted); }
+/* 状态行里的转圈要比整页加载态小一号（它只是列表尾部的一行） */
+.spinner.sm { width: 14px; height: 14px; border-width: 2px; }
 
 /* ⚠️ 必须显式写这条：`.btn` 与 `.lib-chips` 都设了 `display: inline-flex`，
    **作者样式会盖掉浏览器默认的 `[hidden] { display: none }`** ——

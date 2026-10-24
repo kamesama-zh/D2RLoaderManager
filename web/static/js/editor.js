@@ -132,15 +132,23 @@ const Editor = {
       this.renderShell();
       return;
     }
-    // 正在读，且已有列表 → 不重复请求（避免切页时反复打后端）
-    if (this._scanning && this._tree && this._tree.length) return;
-    page.innerHTML = `
-      <div class="loading-state"><div class="spinner"></div>
-        <div class="title">正在读取配置文件列表…</div></div>`;
+    // ★ 正在扫描 → **不重复请求**（这是切页时反复打后端的一处来源）。
+    //   注意判据只认 `_scanning`：以前写成「在扫 **且** 已有列表」，于是
+    //   「在扫但列表还空着」（第一次进来）时会**再发一次** /api/files。
+    if (this._scanning) return;
+    const tok = App.beginLoad("editor");      // 取消上一次 + 本次令牌（问题 1）
+    App.beginPage(page, "正在读取配置文件列表…");   // 有内容就留着，别擦
     let d = null;
     this._scanning = true;
-    try { d = await API.files(scopeQuery()); } catch (e) {}
-    this._scanning = false;
+    try {
+      d = await API.files(scopeQuery(), tok.signal);
+    } catch (e) {
+      d = null;
+    } finally {
+      // ★ 必须无条件放开：被取消时如果不清，页面会**永远停在加载态**
+      this._scanning = false;
+    }
+    if (!App.loadAlive(tok)) return;          // 已切页 → 不写 DOM
     if (!d || !d.configured) {
       page.innerHTML = `
         <div class="empty-state">

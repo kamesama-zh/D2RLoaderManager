@@ -50,24 +50,33 @@ const Library = {
   hubTr: {},         // 原文 -> 译文（本会话内的展示缓存）
   _hubTrBusy: false,
   _zhInit: false,
+  // ★ 2026-10-15（用户反馈问题 4）：详情页的**简介 / 详细说明**翻译开关。
+  //   以前这一页没有任何翻译入口 —— 全局「显示中文」那个开关在**筛选条**上，
+  //   用户在二级详情页里根本想不到它管这里，截图反馈就是「英文原文、没法翻」。
+  //   现在详情页自带一个按钮：`undefined` = 跟随全局开关；true/false = 本页显式指定。
+  _detailZh: undefined,
 
   // ---------- 主流程 ----------
 
   async load() {
     const page = document.getElementById("page-library");
     if (!page) return;
-    page.innerHTML = `
-      <div class="loading-state">
-        <div class="spinner"></div>
-        <div class="title">正在读取插件库…</div>
-      </div>`;
+    // ★ 2026-10-16（用户反馈问题 1）：掐掉上一次在途的加载 + 拿本次令牌。
+    //   切页时 `App.cancelLoad()` 会 abort 掉这个 signal —— 还没发出去的请求
+    //   就不发了（这才是把「几十条排队」降到个位数的关键），发出去的也立刻放连接。
+    const tok = App.beginLoad("library");
+    // 重新进页面：先停掉上一轮挂着的自动重连，并让它从头开始退避
+    this._clearHubRetry();
+    this._hubRetryCount = 0;
+    App.beginPage(page, "正在读取插件库…");     // 有内容就留着，别擦（见 App.beginPage）
     try {
-      const data = await API.getLibrary(scopeQuery());
+      const data = await API.getLibrary(scopeQuery(), tok.signal);
+      if (!App.loadAlive(tok)) return;      // 已切页 / 已被新一轮顶掉 → 丢弃
       this.data = data;
       this.entries = data.entries || [];
       this._hub = null;
       this.initHubZh();         // P4d：读一次「显示中文」的持久化开关
-      this._loadHub();          // 拉在线部分（失败就静默降级，见 _loadHub）
+      this._loadHub(true, tok); // 拉在线部分（失败就静默降级，见 _loadHub）
       if (!data.configured) {
         page.innerHTML = `
           <div class="empty-state">
@@ -81,9 +90,10 @@ const Library = {
       page.innerHTML = this.shell();
       this.bindEvents();
       this.render();
-      this.loadConfigStates();
-      this.loadUnclassified();
+      this.loadConfigStates(tok);
+      this.loadUnclassified(tok);
     } catch (e) {
+      if (!App.loadAlive(tok)) return;   // 被取消/已切页 → 不是错误，什么都不做
       page.innerHTML = `
         <div class="empty-state">
           <div class="icon">⚠</div>
@@ -208,7 +218,7 @@ const Library = {
         <span class="lib-chips" id="lib-upd-chips"${this.updatableItems().length
           ? "" : " hidden"}>
           <span class="lib-chip upd${this.filterUpdate ? " on" : ""}" id="lib-upd-chip"
-                title="只看 Hub 上有新版的插件"
+                title="只看 Hub 上有新版的插件。与「仅在线」互斥 —— 一个看本地、一个看在线，同时开只会得到空列表，所以点其中一个会自动取消另一个"
                 onclick="Library.setUpdateFilter()">可更新 ${this.updatableItems().length}</span>
           <button class="btn sm" id="lib-btn-update-all"
                   title="把全部可更新的插件更新到最新版（新版本入库并接替启用；旧版本保留在库里可随时切回）"
@@ -299,21 +309,245 @@ const Library = {
 
   // ---------- Hub：在线部分与状态（P4a） ----------
 
+  // ★ 2026-10-15（遗留清单第 1、2 项）：在线侧**分页** + **加载态**。
+  //   一次只取一页（默认 60 条），「加载更多」再取下一页并追加；
+  //   拉取过程中在线区域显示「正在读取…」（以前是「发后不管」，一片空白）。
+  //   本地侧由后端始终全量返回，所以状态标签与分页无关。
+  _hubPageSize: 60,
+  _hubPage: 1,
+  _hubTotal: 0,        // 过滤后的在线总数（后端给）
+  _hubLoaded: 0,       // 当前已在内存里的在线条目数
+  _hubLoading: false,
+  _hubMoreBusy: false,
+  // ★ 2026-10-15（用户反馈问题 1）：**断线自动重连**。
+  //   退避 5s → 15s → 30s，用完就停（不做无限重试）；手动「重试连接」会重置。
+  _HUB_RETRY_BACKOFF: [5, 15, 30],
+  _hubRetryTimer: null,
+  _hubRetryLeft: 0,
+  _hubRetryCount: 0,
+
   /**
-   * 拉统一列表（本地 + 在线混排）。**不 await、失败静默降级**：
-   * Hub 不通时页面照常显示本地那部分 —— 外网问题不该让插件库打不开。
+   * 拉统一列表（本地 + 在线混排）。
+   *
+   * `reset=true`（默认）取第 1 页并**替换**在线数据；`reset=false` 取下一页并**追加**。
+   * **不 await、失败静默降级**：Hub 不通时页面照常显示本地那部分。
    */
-  async _loadHub() {
+  async _loadHub(reset = true, tok) {
+    // tok 为空 = 非页面加载路径（E2E / 手动刷新）：不做取消，行为与以前一致
+    const alive = () => (!tok || App.loadAlive(tok));
+    if (reset) {
+      this._hubPage = 1;
+      this._hubLoaded = 0;
+      this._hubLoading = true;
+      // 在线区域立刻显示加载态。⚠ 详情开着时**别动** —— 详情也在 #lib-list 里，
+      //   重画成列表会把用户正看着的详情冲掉（见 _repaint 的注释）。
+      if (!this._detail && alive()) this.render();
+    }
     try {
-      const d = await API.unifiedLibrary({ with_hub: true, page_size: 200 });
-      this._hub = d;
+      const d = await API.unifiedLibrary({
+        with_hub: true, page: this._hubPage, page_size: this._hubPageSize,
+      }, tok && tok.signal);
+      if (!alive()) { this._hubLoading = false; return; }
+      if (reset || !this._hub) {
+        this._hub = d;
+      } else {
+        // 追加新一页。按 key 去重 —— 后端按「更新时间倒序」分页，
+        // 同一时间戳跨页重复时不会把同一条插两次。
+        const old = this._hub.items || [];
+        const seen = {};
+        old.forEach(x => { seen[x.key] = 1; });
+        const extra = (d.items || []).filter(x => !seen[x.key]);
+        this._hub = Object.assign({}, d, { items: old.concat(extra) });
+      }
       this.hubError = d.hubError || "";
+      this._hubTotal = d.hubTotal == null ? 0 : d.hubTotal;
+      this._hubLoaded = (this._hub.items || []).filter(
+        x => x.source === "hub").length;
+      // 连上了：清掉自动重连（退避计数也归零，下次断线从头开始）
+      if (this.hubConnected()) { this._clearHubRetry(); this._hubRetryCount = 0; }
     } catch (e) {
-      this._hub = null;
+      if (!alive()) { this._hubLoading = false; return; }
+      if (reset || !this._hub) this._hub = null;
       this.hubError = window.errText ? errText(e) : String(e);
     }
+    if (!alive()) { this._hubLoading = false; return; }
+    // ★ 问题 1：断了就排队自动重连（手动「重试连接」走 retryHub，会先清掉这里）。
+    //   ⚠ 判据用 hubConnected()，不是 `!this._hub` —— 后端降级回到的是
+    //     「200 + hubError + 非 null 的 _hub 对象」（见 hubConnected 的注释）。
+    if (!this.hubConnected() && this.hubError) this._scheduleHubRetry();
+    this._hubLoading = false;
     await this._loadMeta();   // 筛选项的字典（失败静默，见函数处注释）
-    this.render();            // 拿到后重画：补状态标签与在线条目
+    if (!alive()) return;
+    this._repaint();          // 拿到后重画：补状态标签与在线条目
+  },
+
+  /**
+   * 重画**当前视图**（列表 or 详情）。
+   *
+   * ⚠ 详情页也渲染在 `#lib-list` 里 —— 直接调 `render()` 会把详情**冲掉换成列表**。
+   *   P4d 边翻边重画时已经踩过一次（当时的规避是「详情开着就只调 renderDetail」）；
+   *   但「切换到此版本 / 下载此版本」这两条路径结尾会调 `_loadHub()`，而
+   *   `_loadHub()` 里是无条件 `render()` → 用户在详情页点完切换，会被**弹回列表**。
+   *   所以凡是「可能发生在详情开着时」的重画，一律走这里。
+   */
+  _repaint() {
+    if (this._detail) this.renderDetail(); else this.render();
+  },
+
+  /** 在线侧还有没有下一页。 */
+  hasMoreHub() {
+    return this._hubLoaded < this._hubTotal;
+  },
+
+  /** 「加载更多」：取下一页在线条目并追加（不重复拉已加载的页）。 */
+  async loadMoreHub() {
+    if (this._hubMoreBusy || !this.hasMoreHub()) return;
+    this._hubMoreBusy = true;
+    this._hubPage += 1;
+    this._repaint();                  // 按钮先变成「加载中…」
+    await this._loadHub(false);
+    this._hubMoreBusy = false;
+    this._repaint();
+  },
+
+  /**
+   * 在线区域此刻该不该出现。
+   *
+   * 「已加载 / 未加载」「三态」「可更新」说的都是**本地**状态，
+   * 「仅本地」更是明确只看本地 —— 这些筛选生效时把在线部分收起来，
+   * 否则混在里面只会让人困惑（它们既不是已加载也不是未加载）。
+   */
+  hubSectionActive() {
+    return !(this.filterSource === "local"
+             || this.filterLoaded || this.filterState || this.filterUpdate);
+  },
+
+  /**
+   * Hub 此刻算不算「连上了」。
+   *
+   * ★★ 判据必须是**后端返回的 `hubError`**，**不能**看 `this._hub` 是不是 null。
+   *   为什么（2026-10-15 用户实测反馈「没有重新连接的选项」后定位）：
+   *   `/api/library/unified` 对 Hub 故障是**优雅降级**的 —— 它 catch 掉
+   *   `HubError`，然后返回 **HTTP 200 + `hubError:"…"` + 本地那部分数据**
+   *   （设计如此：外网不通不该让插件库打不开）。
+   *   所以 Hub 明明连不上，`_hub` 也是**非 null 的一个对象** ——
+   *   上一版用 `if (!this._hub)` 判「断线」，那条分支**永远进不去** →
+   *   界面上一句提示都没有、按钮也不出现（用户看到的就是这个）。
+   *   ⚠ 教训：判「成功/失败」要看**响应里的业务字段**，不要看「请求有没有拿到响应」。
+   */
+  hubConnected() {
+    return !!this._hub && !this.hubError;
+  },
+
+  /**
+   * 在线区域的**状态行**（加载中 / 还有下一页；两者都没有时返回空串、不占位）。
+   *
+   * ⚠ 断线提示**不在这里** —— 它在 `hubAlertHtml()`，**不受任何筛选影响**
+   *   （筛掉在线条目不代表用户不想重连），当见则见。
+   */
+  hubStatusHtml() {
+    if (this._hubLoading) {
+      return `<div class="lib-hub-state" id="lib-hub-state">
+        <span class="spinner sm"></span>
+        <span>正在读取 Hub 在线插件…</span></div>`;
+    }
+    if (!this.hubConnected()) return "";          // 断线由横幅负责
+    if (!this.hubSectionActive()) return "";
+    if (!this.hasMoreHub()) return "";
+    const more = Math.max(0, this._hubTotal - this._hubLoaded);
+    return `<div class="lib-hub-state" id="lib-hub-state">
+      <button class="btn sm" id="lib-hub-more" onclick="Library.loadMoreHub()">${
+        this._hubMoreBusy ? "加载中…"
+          : "加载更多（还有 " + more + " 个在线插件）"}</button></div>`;
+  },
+
+  /**
+   * Hub **断线横幅**（用户反馈问题 1；2026-10-15 修）。
+   *
+   * 三条「必须」：
+   *   ① 判据是 `hubError`（见 hubConnected），不是 `_hub` 是否为空；
+   *   ② **不受任何筛选影响** —— 上一版把它挂在 `hubSectionActive()` 后面，
+   *      用户一开「三态 / 已加载 / 可更新 / 仅本地」筛选，横幅连同「重试连接」
+   *      一起消失 → 又是「没有重连选项」；
+   *   ③ **置顶显示**（render 里拼在最前），不跟在列表末尾 ——
+   *      35 条本地条目下面那个按钮等于看不到。
+   *
+   * 手动「重试连接」按钮常驻；自动重连按 5s→15s→30s 退避（用完即止），
+   * 倒计时就显示在按钮旁边。
+   */
+  hubAlertHtml() {
+    if (this._hubLoading || this.hubConnected()) return "";
+    if (!this.hubError) return "";                // 还没拉过 → 不误报
+    const left = this._hubRetryLeft > 0
+      ? `<span class="lib-hub-count" id="lib-hub-count">（${this._hubRetryLeft}s 后自动重试）</span>`
+      : `<span class="lib-hub-count" id="lib-hub-count"></span>`;
+    const exhausted = this._hubRetryCount >= this._HUB_RETRY_BACKOFF.length;
+    return `<div class="lib-hub-state warn" id="lib-hub-state">
+      <span title="${esc2(this.hubError)}">Hub 暂时连不上 —— 只显示本地插件</span>
+      <button class="btn sm" id="lib-hub-retry"
+              title="立刻重新连接 Hub（详情页的简介/说明等在线信息也会一起恢复）"
+              onclick="Library.retryHub()">重试连接</button>
+      ${exhausted
+        ? `<span class="lib-hub-count">已自动重试 ${this._HUB_RETRY_BACKOFF.length} 次，仍连不上 —— 可点左侧按钮手动重试</span>`
+        : left}
+    </div>`;
+  },
+
+  /**
+   * 安排一次**自动重连**（退避 5s→15s→30s，用完即止 —— 不做无限重试）。
+   *
+   * ⚠ 只用 `setInterval`，**不用 setTimeout**：E2E 的收尾会按 id 区间清掉
+   *   iframe 里的所有 interval，而 pending 的 timeout 会把无头虚拟时钟拖慢。
+   *   这一个 interval 同时负责「每秒刷新倒计时」和「到点重连」。
+   */
+  _scheduleHubRetry() {
+    if (this._hubRetryTimer) return;                    // 已排好，别叠加
+    if (this._hubRetryCount >= this._HUB_RETRY_BACKOFF.length) return;
+    this._hubRetryLeft = this._HUB_RETRY_BACKOFF[this._hubRetryCount];
+    this._hubRetryCount += 1;
+    this._hubRetryTimer = setInterval(() => {
+      this._hubRetryLeft -= 1;
+      if (this._hubRetryLeft > 0) {
+        // 只改倒计时那一小段文字：整页重画会重置滚动位置，得不偿失
+        const el = document.getElementById("lib-hub-count");
+        if (el) el.textContent = `（${this._hubRetryLeft}s 后自动重试）`;
+        return;
+      }
+      this._clearHubRetry();
+      this._loadHub();                                  // 失败会再排下一次
+    }, 1000);
+  },
+
+  /** 停掉挂起的自动重连（连上了 / 用户手点了 / 离开页面都要停）。 */
+  _clearHubRetry() {
+    if (this._hubRetryTimer) {
+      clearInterval(this._hubRetryTimer);
+      this._hubRetryTimer = null;
+    }
+    this._hubRetryLeft = 0;
+  },
+
+  /**
+   * 详情页里的「重试连接」（用户反馈问题 1 的**同类入口**）。
+   *
+   * 详情页原来也只有一句「Hub 暂时连不上」，没有按钮 —— 与列表页是同一个毛病。
+   * 这里重连后**重新拉一次详情**（`_detail` 还是断线时那份旧数据，光重画没用）。
+   */
+  async retryHubFromDetail() {
+    await this.retryHub();
+    if (this._detailKey) await this.openDetail(this._detailKey);
+  },
+
+  /** 「重试连接」：立刻重连一次，并把结果如实告诉用户。 */
+  async retryHub() {
+    this._clearHubRetry();
+    this._hubRetryCount = 0;          // 手动重试 = 重新给一轮自动重试的机会
+    await this._loadHub();
+    if (!this.hubConnected()) {
+      toast("还是连不上 Hub：" + (this.hubError || "未知原因"), "error");
+    } else {
+      toast("已重新连上 Hub", "ok");
+    }
   },
 
   /**
@@ -365,12 +599,8 @@ const Library = {
 
   /** 只在 Hub 上、本地还没下载的条目（要作为卡片混排在同一个列表里）。 */
   onlineItems() {
-    // 「已加载 / 未加载」「三态」说的都是**本地**状态：这两种筛选生效时，
-    // 在线条目既不是已加载也不是未加载，混在里面只会让人困惑 → 先收起来。
-    // 「仅本地」同理。
-    // 「可更新」说的也是**本地**条目的状态 → 同样把在线条目收起来。
-    if (!this._hub || this.filterSource === "local"
-        || this.filterLoaded || this.filterState || this.filterUpdate) return [];
+    // 本地维度筛选生效时先收起来 —— 判据见 hubSectionActive()
+    if (!this.hubSectionActive() || !this.hubConnected()) return [];
     const items = this._hub.items || [];
     let out = items.filter(it => it.status === "not_downloaded");
     const kw = (document.getElementById("lib-search")?.value || "").trim().toLowerCase();
@@ -386,8 +616,12 @@ const Library = {
   /** 「来源」筛选（全部 / 仅本地 / 仅在线）。 */
   setSourceFilter(v) {
     this.filterSource = (this.filterSource === v) ? "" : v;
-    // 与「可更新」互斥：一个看在线、一个看本地，同时开只会得到空列表
-    if (this.filterSource) this.filterUpdate = false;
+    // 与「可更新」互斥：一个看在线、一个看本地，同时开只会得到空列表。
+    // ★ 遗留清单第 8 项：顶掉对方时**明说一句**（以前是静默顶掉，像 bug）。
+    if (this.filterSource && this.filterUpdate) {
+      this.filterUpdate = false;
+      toast("「仅在线 / 仅本地」与「可更新」互斥，已自动取消「可更新」筛选");
+    }
     this.render();
     this.refreshChips();
   },
@@ -395,7 +629,10 @@ const Library = {
   /** 「可更新」筛选：只看 Hub 上有新版的本地条目（再点一次取消）。与「仅在线」互斥。 */
   setUpdateFilter() {
     this.filterUpdate = !this.filterUpdate;
-    if (this.filterUpdate) this.filterSource = "";
+    if (this.filterUpdate && this.filterSource) {
+      this.filterSource = "";
+      toast("「可更新」与「仅在线 / 仅本地」互斥，已自动取消来源筛选");
+    }
     this.refreshChips();
     this.render();
   },
@@ -499,6 +736,39 @@ const Library = {
     this.render();
   },
 
+  /**
+   * 详情页此刻是否显示中文。
+   *
+   * `_detailZh` 没被本页动过时（undefined）**跟随全局**「显示中文」；
+   * 动过就按本页的来 —— 这样「在筛选条开了全局中文 → 进详情看原文」
+   * 与「全局关着 → 直接在详情里点翻译」两条路都走得通。
+   */
+  detailZhOn() {
+    return this._detailZh == null ? !!this.showHubZh : !!this._detailZh;
+  },
+
+  /**
+   * 详情页在「中文译文 / 英文原文」之间切换（用户反馈问题 4）。
+   *
+   * 打开时**当场触发翻译**（不等筛选条上的全局开关）：先把按钮与文案切过去
+   * 给人反馈，再 `ensureHubZh()` 按需拉译文（内部按 20 条一批、翻完重画）。
+   * 翻译失败只是提示，界面继续显示英文。
+   */
+  async toggleDetailZh() {
+    const turnOn = !this.detailZhOn();
+    this._detailZh = turnOn;
+    this.renderDetail();                       // 先给反馈（按钮文案立刻变）
+    if (!turnOn) return;
+    await this.ensureHubZh();
+    if (this._detail) this.renderDetail();     // 译文到齐后再画一次
+  },
+
+  /** 长文本截断（带省略号）。用于版本说明这类可能很长的远端文本。 */
+  _clip(s, n) {
+    const t = String(s == null ? "" : s);
+    return t.length > n ? t.slice(0, n) + "…" : t;
+  },
+
   /** 详情页渲染。远端正文一律**按纯文本转义**渲染（不把外部内容当 HTML 注入）。 */
   renderDetail() {
     const box = document.getElementById("lib-list");
@@ -509,13 +779,30 @@ const Library = {
     const loc = d.local || {};
     const esc = (x) => esc2(x == null ? "" : String(x));
     const plain = (x) => esc(x).replace(/\n/g, "<br>");
-    // P4d：远端长文本走译文（仍是纯文本渲染、换行保留；原文进 title）
+    // ★ 2026-10-15（用户反馈问题 4）：详情页要能**自己切换翻译**。
+    //   以前译文只能悬浮（title）看回原文，而且入口是筛选条上的全局开关 ——
+    //   在二级详情页里既看不到、也想不到。现在详情栏常驻一个按钮：
+    //   `detailZhOn()` 决定这一页显示译文还是原文，切到原文就没有虚线底标记。
+    const zhOn = this.detailZhOn();
+    const zhOf = (s) => {
+      const src = String(s == null ? "" : s);
+      if (!zhOn || !src) return src;
+      return (this.hubTr || {})[src] || src;
+    };
     const plainZh = (x) => {
       const src = String(x == null ? "" : x);
-      const zh = this.hubZh(src);
+      const zh = zhOf(src);
       const body = esc2(zh).replace(/\n/g, "<br>");
       return (zh === src) ? body
         : `<span class="hub-zh" title="原文：${esc2(src)}">${body}</span>`;
+    };
+    // 详情里的短文本（名称 / 标签）：同一套「译文 or 原文」口径
+    const zhHtml = (s) => {
+      const src = String(s == null ? "" : s);
+      if (!src) return "";
+      const zh = zhOf(src);
+      return (zh === src) ? esc2(src)
+        : `<span class="hub-zh" title="原文：${esc2(src)}">${esc2(zh)}</span>`;
     };
 
     const kb = (n) => (n || n === 0) ? (Math.round(n / 1024) + " KB") : "—";
@@ -523,7 +810,7 @@ const Library = {
       ? `<div class="dt-row"${tip ? ` title="${esc(tip)}"` : ""}><span class="dt-k">${k}</span><span class="dt-v">${v}</span></div>`
       : "";
 
-    const tags = (it.tags || []).map(t => `<span class="lib-tag">${this.hubZhHtml(t)}</span>`).join("");
+    const tags = (it.tags || []).map(t => `<span class="lib-tag">${zhHtml(t)}</span>`).join("");
 
     const vrows = (d.versions || []).map(v => {
       const chip = this.statusChip({
@@ -546,6 +833,8 @@ const Library = {
         <span class="dt-vsize">${kb(v.sizeBytes)}</span>
         <span class="dt-vtime">${esc(when)}</span>
         ${act}
+        ${v.changelog ? `<div class="dt-vlog" title="该版本的更新说明（原文，不翻译）">${
+          esc(this._clip(v.changelog, 200))}</div>` : ""}
       </div>`;
     }).join("");
 
@@ -553,11 +842,15 @@ const Library = {
       <div class="detail-wrap">
         <div class="detail-bar">
           <button class="btn sm" onclick="Library.closeDetail()">← 返回列表</button>
+          <button class="btn sm" id="lib-detail-zh"
+            title="把这条的简介与详细说明翻成中文（按需翻译并缓存；作者名不翻译）"
+            onclick="Library.toggleDetailZh()">${
+              this.detailZhOn() ? "看英文原文" : "翻译成中文"}</button>
           <span class="lib-meta src">筛选条件保持不变</span>
         </div>
         <div class="detail-card">
           <div class="detail-head">
-            <div class="detail-title">${this.hubZhHtml(it.name || it.libName || it.slug)}
+            <div class="detail-title">${zhHtml(it.name || it.libName || it.slug)}
               ${this.statusChip(it)}
               ${it.remoteGone ? '<span class="lib-status notdown" title="库里有来源记录，但 Hub 上已经查不到这个插件了">Hub 上已下架</span>' : ""}
             </div>
@@ -596,7 +889,9 @@ const Library = {
             ${vrows || '<div class="lib-meta src">没有可显示的版本</div>'}
           </div>
           ${d.hubError ? `<div class="dt-hint">⚠ Hub 暂时连不上（${esc(d.hubError)}）——
-            上面只显示了本地已有的信息。</div>` : ""}
+            上面只显示了本地已有的信息。<button class="btn sm" id="lib-detail-retry"
+            title="立刻重新连接 Hub，连上后这条的简介 / 说明 / 版本历史会补全"
+            onclick="Library.retryHubFromDetail()">重试连接</button></div>` : ""}
         </div>
       </div>`;
   },
@@ -1083,14 +1378,24 @@ const Library = {
     this._syncUpdControls();
     const list = this.filtered();
     const online = this.onlineItems();
-    if (!list.length && !online.length) {
-      box.innerHTML = `<div class="empty-state">
+    // ★ 2026-10-15：断线横幅**置顶**（不受筛选、不受列表是否为空影响）。
+    const alertHtml = this.hubAlertHtml();
+    // 在线区域的状态行（加载中 / 加载更多）—— 只跟在线列表有关，跟在末尾
+    const statusHtml = this.hubStatusHtml();
+    const emptyHtml = `<div class="empty-state">
         <div class="title">${(this.entries || []).length ? "没有匹配的插件" : "库里还没有插件"}</div>
         <div class="desc">${(this.entries || []).length
           ? "换个筛选条件试试" : "用「＋ 导入进库」把插件收进来；收进来的插件默认不启用，勾上才生效"}</div>
       </div>`;
+    if (!list.length && !online.length) {
+      // ⚠ 在线部分还在拉的时候**不能**显示「没有匹配的插件」—— 那是在撒谎
+      //   （本地确实没命中，但远端还没到）。
+      // ★ 但**断线横幅必须留下**：否则用户看到的是「没有匹配的插件」+ 什么都没有，
+      //   连重连入口都没有（用户实测反馈的正是这个画面）。
+      box.innerHTML = (this._hubLoading ? statusHtml : (emptyHtml + alertHtml + statusHtml));
       return;
     }
+    // 非空：横幅置顶 → 内容 → 状态行
     if (this.groupMode === "author") {
       const groups = {};
       list.forEach(e => {
@@ -1098,7 +1403,7 @@ const Library = {
         (groups[a] = groups[a] || []).push(e);
       });
       const keys = Object.keys(groups).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
-      box.innerHTML = keys.map(a => {
+      box.innerHTML = alertHtml + keys.map(a => {
         // H1：分组名不进 onclick，用作者名在 this._authors 里的下标寻址
         const gi = (this._authors = this._authors || []);
         let idx = gi.indexOf(a);
@@ -1118,13 +1423,26 @@ const Library = {
                <span>来自 Hub（还没下载）</span>
                <span class="count">${online.length} 个</span></div>
              <div class="group-entries">${online.map(it => this.onlineCard(it)).join("")}</div>
-           </div>` : "");
+           </div>` : "") + statusHtml;
     } else {
-      box.innerHTML = list.map(e => this.row(e)).join("") +
-        online.map(it => this.onlineCard(it)).join("");
+      box.innerHTML = alertHtml + list.map(e => this.row(e)).join("") +
+        online.map(it => this.onlineCard(it)).join("") + statusHtml;
     }
     const st = document.getElementById("lib-stats");
     if (st) st.innerHTML = this.renderStats();
+  },
+
+  /**
+   * ISO 时间串 → 只留**日期**（`YYYY-MM-DD`）。
+   *
+   * ★ 2026-10-15（遗留清单第 3 项）：卡片上要显示「更新」日期，但整条 ISO 串
+   * （`2026-10-12T00:00:00Z`）在卡片那一行里又长又吵 —— 日期足够。
+   * 解析不了的（空/异常形状）返回空串，调用方据此**不渲染**该项（不显示空壳）。
+   */
+  _shortDate(s) {
+    const t = String(s == null ? "" : s).trim();
+    if (!t) return "";
+    return t.slice(0, 10);
   },
 
   /**
@@ -1158,6 +1476,8 @@ const Library = {
             <span class="lib-dim" title="Hub 上的最新版本">版本：${esc2((it.version || {}).remote || "—")}</span>
             <span class="lib-dim" title="包大小">大小：${esc2(kb)}</span>
             ${it.downloads != null ? `<span class="lib-dim" title="Hub 下载数">下载：${esc2(it.downloads)}</span>` : ""}
+            ${it.rating != null ? `<span class="lib-dim" title="Hub 用户评分（只读展示，不做评分 / 评论功能）">评分：${esc2(it.rating)}</span>` : ""}
+            ${this._shortDate(it.updatedAt) ? `<span class="lib-dim" title="Hub 上的最近更新时间">更新：${esc2(this._shortDate(it.updatedAt))}</span>` : ""}
             ${it.loaderVersion ? `<span class="lib-dim" title="Hub 标注的目标 loader 版本">loader：${esc2(it.loaderVersion)}</span>` : ""}
           </div>
           <div class="lib-tags">${tags}</div>
@@ -1326,20 +1646,26 @@ const Library = {
     this.loadConfigStates();
   },
 
-  /** 批量取「配置有没有被改过」。逐个请求但**并发**，避免 33 个插件串行等。 */
-  async loadConfigStates() {
-    const targets = (this.entries || []).filter(e =>
-      e.factory_config_exists && e.config_basename);
+  /**
+   * 批量取「配置有没有被改过」。
+   *
+   * ★★ 2026-10-16（用户反馈问题 1）：原来是**逐插件一个请求**
+   *   （`Promise.all` 打 N 个 `/api/library/config-state`，本机实测 N=34），
+   *   而实测后端 8 并发是**串行排队**的 —— 这 34 个请求正好是「切页请求风暴」
+   *   的最大来源。改成**一个批量端点**：请求数 34 → 1，索引也只读一遍。
+   */
+  async loadConfigStates(tok) {
     this.cfgState = {};
     this.render();
-    await Promise.all(targets.map(async (e) => {
-      try {
-        const r = await API.libConfigState(e.lib_name, e.config_basename, scopeQuery());
-        this.cfgState[e.lib_name] = r;
-      } catch (err) {
-        this.cfgState[e.lib_name] = {changed: null, reason: errText(err)};
-      }
-    }));
+    try {
+      const r = await API.libConfigStates(scopeQuery(), tok && tok.signal);
+      if (tok && !App.loadAlive(tok)) return;
+      this.cfgState = (r && r.states) || {};
+    } catch (e) {
+      if (tok && !App.loadAlive(tok)) return;
+      // 取不到不改整体可用性：各条目按「还不知道」显示（原先也是这个兜底）
+      this.cfgState = {};
+    }
     this.render();
   },
 
@@ -1448,13 +1774,15 @@ const Library = {
    *
    * 注意：拉取**失败**只提示、不挡住整页 —— 库本体才是主功能。
    */
-  async loadUnclassified() {
+  async loadUnclassified(tok) {
     const host = document.getElementById("unclassified-box");
     if (!host) return;
     try {
-      const r = await API.getUnclassified();
+      const r = await API.getUnclassified(tok && tok.signal);
+      if (tok && !App.loadAlive(tok)) return;
       this.unclassified = r.groups || [];
     } catch (e) {
+      if (tok && !App.loadAlive(tok)) return;
       host.innerHTML = `<div class="unc-err">未归类记录读取失败：${
         esc2(errText(e))}</div>`;
       return;
@@ -1644,7 +1972,11 @@ const Library = {
     if (this.filterLoaded) parts.push(this.filterLoaded === "yes" ? "已加载" : "未加载");
     if (this.filterTag) parts.push("标签：" + this.filterTag);
     if (this.filterSource) parts.push(this.filterSource === "local" ? "仅本地" : "仅在线");
-    if (this.filterUpdate) parts.push("可更新");
+    // ★ 2026-10-15（遗留清单第 8 项）：把「互斥」这件事**写在界面上**。
+    //   行为是刻意的（一个看本地、一个看在线，同时开只会得到空列表），
+    //   但以前界面上一句提示都没有 —— 用户点了「仅在线」发现「可更新」自己没了，
+    //   只会以为出了 bug。这里随「筛选中」那行常显，不需要悬浮。
+    if (this.filterUpdate) parts.push("可更新（只看本地有新版；与「仅在线」互斥）");
     if (this.filterType) parts.push("类型：" + (this.filterType === "patch" ? "补丁" : "插件"));
     if (this.filterLoader) parts.push("loader：" + this.filterLoader);
     if (!parts.length) return "";

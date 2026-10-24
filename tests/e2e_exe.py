@@ -48,7 +48,16 @@ def check(cond, m):
     (ok if cond else bad)(m)
 
 
-def get(port, path, timeout=4):
+def get(port, path, timeout=15):
+    """GET 一个端点。
+
+    ⚠ 默认超时从 4s 放宽到 15s（2026-10-16 实测）：
+      `/api/version` 在**本机真实环境**要 **4.2~5.2 秒**（它会读各模组
+      `D2RLoader.exe` 的版本资源，而 `H:` 盘慢，4 个作用范围各读一次）——
+      原来 4s 的超时卡在它的耗时边缘，于是**时红时绿**（本轮就撞上两次假红）。
+      端点本身的慢是**既有问题**，已记进遗留；但测试的超时不该那么紧。
+      真要排查「端点挂住」时，把 timeout 显式传小即可。
+    """
     with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
 
@@ -65,6 +74,23 @@ def post_json(port, path, body, timeout=10):
         # 把错误体也返回，交由断言判定，避免整条脚本崩掉
         return e.read().decode("utf-8", "replace") or json.dumps(
             {"ok": False, "status": e.code, "detail": e.reason})
+
+
+def post_status(port, path, body, timeout=30):
+    """POST 并返回 `(状态码, 响应体)`。
+
+    为什么单独一个：`post_json` 在 4xx 时只回错误体、**丢了状态码**，
+    而「必须是 4xx、绝不能 500」这类断言正需要状态码。
+    """
+    data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}", data=data,
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
 
 
 def answers(port):
@@ -543,7 +569,9 @@ def main():
           "[8] 包内 versions.js 含备注入口与「仅三件套」徽标（I3/I4）")
     check("launch-mod" in launch_js and "setMod" in launch_js,
           "[8] 包内 launch.js 含 mod 下拉与写入（I5）")
-    check(all(k in app_js for k in ("setPackNote", "setDefaultMod", "mods()")),
+    # ⚠ 用 `mods(` 而不是 `mods()` —— 该包装现在带可选参数（`mods(sig)`），
+    #   写死 `()` 会假红（2026-10-16 实测：改签名后这条误报失败）。
+    check(all(k in app_js for k in ("setPackNote", "setDefaultMod", "mods(")),
           "[8] 包内 app.js 含备注/mod 的 API 包装（I3/I5）")
     # 只读接口：必须列出 Mods\ 下的真实目录（含没有 d2rloader\ 的那些）
     mods8 = json.loads(get(port, "/api/mods"))
