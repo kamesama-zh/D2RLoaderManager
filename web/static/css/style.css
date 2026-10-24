@@ -2674,38 +2674,59 @@ mark {
 .lib-sel select:hover { border-color: var(--border-light); }
 .lib-sel select:focus { outline: none; border-color: var(--accent); }
 
-/* ===== 模组页（2026-10-25）：数据 mod 清单 + 合并部署 =====
-   全部带 `#page-mods` 作用域 —— 2026-10-16 那次就是因为没带作用域，
-   插件库的卡片网格串到了配置编辑页。这里只影响本页。 */
-#page-mods { display: flex; flex-direction: column; gap: var(--space-2); }
-#page-mods .mods-toolbar { padding: var(--space-2) var(--space-3); }
-#page-mods .mods-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-#page-mods .mods-row + .mods-row { margin-top: var(--space-2); }
+/* ===== 模组页（2026-10-25；同日二次重排）=====
+   ⚠⚠ 这里**必须**只在 `.active` 上给 display：上一版写成 `#page-mods { display:flex }`，
+   id 选择器压过了 `.page { display:none }` → 模组页**永远可见**，和当前页上下叠在一起
+   （用户截图里“上下分割、互相遮挡”就是这么来的）。
+   纪律：**页面容器的显隐只归 `.page / .page.active` 管**，页面自己的规则不碰 display。 */
+#page-mods.active { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
+
+/* 单行工具条：不再是“上面一个窗口卡片 + 下面另一个列表窗口” */
+#page-mods .mods-toolbar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2);
+  flex-wrap: wrap; padding: var(--space-2) var(--space-3);
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+}
 #page-mods .mods-gap { flex: 1 1 auto; }
 #page-mods .mods-out-label { font-size: var(--fs-caption); color: var(--text-secondary); }
 #page-mods .mods-out-input,
 #page-mods #mods-search {
-  width: 180px; padding: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2);
   font-family: var(--font-mono); font-size: var(--fs-caption);
   background: var(--bg-input); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
 }
-#page-mods #mods-search { width: 220px; font-family: inherit; }
+#page-mods .mods-out-input { width: 170px; }
+#page-mods #mods-search { width: 200px; font-family: inherit; }
 #page-mods .mods-out-input:focus,
 #page-mods #mods-search:focus { border-color: var(--accent); }
-#page-mods .mods-hint { font-size: var(--fs-caption); color: var(--text-secondary); padding: 0 var(--space-2); }
-#page-mods .mods-list { display: flex; flex-direction: column; gap: var(--space-1); }
+
+/* 列表占满剩余高度、内部滚动 —— 内容少时也不会出现一大块空白“窗口” */
+#page-mods .mods-list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--space-1);
+  padding-right: var(--space-1);
+}
+#page-mods .mods-empty { margin: auto; }
+
+/* 分节标题：可折叠（▾/▸），显示组内数量 */
 #page-mods .mods-section {
   display: flex; align-items: center; gap: var(--space-2);
   margin: var(--space-2) 0 var(--space-1); padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border);
 }
+#page-mods .mods-sec-toggle {
+  background: none; border: none; cursor: pointer;
+  color: var(--text-secondary); font-size: var(--fs-body);
+  padding: 0 var(--space-1);
+}
+#page-mods .mods-sec-toggle:hover { color: var(--accent); }
 #page-mods .mods-sec-title { font-weight: 600; font-size: var(--fs-body); }
+#page-mods .mods-sec-count { font-size: var(--fs-caption); color: var(--text-muted); }
+#page-mods .mods-hidden { display: none; }
+
 #page-mods .mods-grip {
   color: var(--text-muted); cursor: grab; user-select: none;
   padding: 0 var(--space-1); letter-spacing: var(--space-1);
 }
-#page-mods .mods-last {
-  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
-  font-size: var(--fs-caption); color: var(--text-secondary); padding: var(--space-2);
-}
+#page-mods .mods-last { display: inline-flex; align-items: center; gap: var(--space-1); }

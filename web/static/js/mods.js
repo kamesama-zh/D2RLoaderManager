@@ -59,24 +59,43 @@ window.Mods = {
     const list = this.items();
     const out = this.state.output || "管理器合并mod";
     const onCount = list.filter(m => this.isOn(m.name)).length;
+    const collapse = this.state.collapse || {};
 
-    const rows = [];
-    const secBefore = {};
+    // 把「分节标题 + mod 行」拍平成一维序列：分节是**锚点**（插在某个 mod 之前），
+    // 它管辖的范围 = 从自己开始、到下一个分节为止。折叠时把这段里的 mod 行藏起来。
+    const anchors = {};
     this.sections().forEach(s => {
       const k = s.before || "__end__";
-      (secBefore[k] = secBefore[k] || []).push(s);
+      (anchors[k] = anchors[k] || []).push(s);
     });
-    const secHtml = (s) => `
-      <div class="mods-section" data-sec="${esc2(s.id)}">
-        <span class="mods-sec-title">${esc2(s.title || "分组")}</span>
-        <button class="btn-icon" title="重命名分组"
-                onclick="Mods.renameSection('${esc2(s.id)}')">${icon("pencil")}</button>
-        <button class="btn-icon" title="删除分组（不影响 mod）"
-                onclick="Mods.delSection('${esc2(s.id)}')">${icon("trash")}</button>
-      </div>`;
+    const seq = [];
+    const countBySec = {};
+    let cur = null;
+    list.forEach(m => {
+      (anchors[m.name] || []).forEach(s => { cur = s; seq.push({type: "sec", sec: s}); });
+      seq.push({type: "mod", m, sec: cur});
+      if (cur) countBySec[cur.id] = (countBySec[cur.id] || 0) + 1;
+    });
+    (anchors["__end__"] || []).forEach(s => seq.push({type: "sec", sec: s}));
 
-    list.forEach((m, i) => {
-      (secBefore[m.name] || []).forEach(s => rows.push(secHtml(s)));
+    const secHtml = (s) => {
+      const col = !!collapse[s.id];
+      const n = countBySec[s.id] || 0;
+      return `
+        <div class="mods-section${col ? " collapsed" : ""}" data-sec="${esc2(s.id)}">
+          <button class="mods-sec-toggle" type="button"
+                  title="${col ? "展开" : "折叠"}「${esc2(s.title || "分组")}」"
+                  onclick="Mods.toggleSection('${esc2(s.id)}')">${col ? "▸" : "▾"}</button>
+          <span class="mods-sec-title">${esc2(s.title || "分组")}</span>
+          <span class="mods-sec-count">${n} 个</span>
+          <button class="btn-icon" title="重命名分组"
+                  onclick="Mods.renameSection('${esc2(s.id)}')">${icon("pencil")}</button>
+          <button class="btn-icon" title="删除分组（不影响 mod）"
+                  onclick="Mods.delSection('${esc2(s.id)}')">${icon("trash")}</button>
+        </div>`;
+    };
+
+    const rowHtml = (m, i, hidden) => {
       const on = this.isOn(m.name);
       const badges = [];
       if (m.kinds.indexOf("data") >= 0) {
@@ -96,9 +115,9 @@ window.Mods = {
       if (m.author) meta.push(esc2(m.author));
       meta.push(`${m.file_count} 个文件`);
       meta.push(this.kb(m.size));
-      rows.push(`
-        <div class="lib-row${on ? "" : " off"}" draggable="true"
-             data-mod="${esc2(m.name)}" data-i="${i}"
+      return `
+        <div class="lib-row${on ? "" : " off"}${hidden ? " mods-hidden" : ""}"
+             draggable="true" data-mod="${esc2(m.name)}" data-i="${i}"
              ondragstart="Mods.dragStart(event)" ondragover="Mods.dragOver(event)"
              ondrop="Mods.drop(event)" ondragend="Mods.dragEnd(event)">
           <div class="switch ${on ? "on" : ""}"
@@ -114,56 +133,78 @@ window.Mods = {
             </div>
             <div class="lib-dims">${meta.map(t => `<span class="lib-dim">${t}</span>`).join("")}</div>
           </div>
-          <span class="mods-grip" title="拖动调整加载顺序（越靠下覆盖越强）">⋮⋮</span>
-        </div>`);
-    });
-    (secBefore["__end__"] || []).forEach(s => rows.push(secHtml(s)));
+          <span class="mods-grip" title="拖动调整加载顺序：从上到下依次应用，越靠下越晚写、覆盖越强">⋮⋮</span>
+        </div>`;
+    };
 
-    const last = this.last && this.last.at ? `
-      <div class="mods-last">
-        上次部署：${esc2(this.last.at)} → <code>${esc2(this.last.target || "")}</code>
-        （${(this.last.files || []).length} 个文件；启用 ${(this.last.mods || []).length} 个 mod）
-        ${this.last.backup ? `<span class="lib-meta src">已备份</span>` : ""}
-        <button class="btn sm" onclick="Mods.restore()"
-                title="把上一次部署撤掉（备份搬回去、删掉那次新建的文件）">还原上次部署</button>
-      </div>` : "";
+    let rowsHtml = "";
+    let i = -1;
+    seq.forEach((it) => {
+      if (it.type === "sec") { rowsHtml += secHtml(it.sec); return; }
+      i += 1;
+      const hidden = !!(it.sec && collapse[it.sec.id]);
+      rowsHtml += rowHtml(it.m, i, hidden);
+    });
+
+    // 「上次部署」压成工具条里的一枚小徽标（原来是单独一条，白占一行高度）
+    const lastBit = (this.last && this.last.at) ? `
+      <span class="mods-last" title="上次部署到 ${esc2(this.last.target || "")}（${(this.last.files || []).length} 个文件、启用 ${(this.last.mods || []).length} 个 mod）">
+        <span class="lib-meta src">上次 ${esc2(String(this.last.at).slice(5, 16))}</span>
+        <button class="btn sm" onclick="Mods.restore()" title="还原上一次部署">还原</button>
+      </span>` : "";
 
     page.innerHTML = `
-      <div class="card mods-toolbar">
-        <div class="mods-row">
-          <input type="search" id="mods-search" class="search-input" placeholder="搜索模组…"
-                 value="${esc2(this._q)}" oninput="Mods.onSearch(this.value)">
-          <button class="btn" onclick="Mods.addSection()" title="插入一个分组标题（纯分组，不影响加载顺序）">＋ 添加分节标题</button>
-          <button class="btn" onclick="Mods.load()" title="重新扫描 mods-src 目录">↻ 刷新</button>
-          <span class="mods-gap"></span>
-          <label class="mods-out-label" for="mods-out">产物名</label>
-          <input type="text" id="mods-out" class="mods-out-input" value="${esc2(out)}"
-                 title="部署到 <游戏>/Mods/<产物名>，启动时用 -mod <产物名>"
-                 onchange="Mods.setOutput(this.value)">
-        </div>
-        <div class="mods-row">
-          <span class="lib-meta src">源目录：<code>${esc2(this.srcDir)}</code></span>
-          <button class="btn sm" onclick="Mods.openSrc()">打开源目录</button>
-          <span class="mods-gap"></span>
-          <span class="lib-meta">已启用 <b>${onCount}</b> / ${list.length}</span>
-          <button class="btn" onclick="Mods.preview()" title="只算不写：看看会写哪些文件、谁覆盖谁">预览</button>
-          <button class="btn primary" onclick="Mods.deploy()"
-                  title="按顺序把已启用的 mod 叠加进产物目录（会先备份被覆盖的文件）">部署 Mods</button>
-          <button class="btn" onclick="Mods.runGame()" title="用 D2RLoader 启动游戏">▶ 运行 D2R</button>
-        </div>
-      </div>
-      <div class="mods-hint">
-        加载顺序：<b>从上到下依次应用，越靠下越晚写、覆盖越强</b>。
-        零散的数据 mod 建议放在最上面，让专门的 mod 压过它。
+      <div class="mods-toolbar">
+        <input type="search" id="mods-search" placeholder="搜索模组…"
+               value="${esc2(this._q)}" oninput="Mods.onSearch(this.value)">
+        <button class="btn" onclick="Mods.addSection()"
+                title="插入分组标题（纯分组，不影响加载顺序）">＋ 分节</button>
+        <button class="btn" onclick="Mods.load()" title="重新扫描 mods-src 目录">↻ 刷新</button>
+        <button class="btn" onclick="Mods.help()"
+                title="加载顺序与产物说明">?</button>
+        <span class="mods-gap"></span>
+        ${lastBit}
+        <label class="mods-out-label" for="mods-out">产物名</label>
+        <input type="text" id="mods-out" class="mods-out-input" value="${esc2(out)}"
+               title="部署到 &lt;游戏&gt;/Mods/&lt;产物名&gt;，启动时用 -mod &lt;产物名&gt;"
+               onchange="Mods.setOutput(this.value)">
+        <span class="lib-meta">已启用 <b>${onCount}</b>/${list.length}</span>
+        <button class="btn" onclick="Mods.preview()"
+                title="只算不写：看看会写哪些文件、谁覆盖谁">预览</button>
+        <button class="btn primary" onclick="Mods.deploy()"
+                title="按顺序把已启用的 mod 叠加进产物目录（会先备份被覆盖的文件）">部署 Mods</button>
+        <button class="btn" onclick="Mods.runGame()" title="用 D2RLoader 启动游戏">▶ 运行 D2R</button>
       </div>
       <div class="mods-list" id="mods-list">
-        ${rows.length ? rows.join("") : `<div class="empty-state">
+        ${rowsHtml || `<div class="empty-state mods-empty">
            <div class="icon">📦</div><div class="title">还没有模组</div>
            <div class="desc">把 mod 文件夹放进 <code>${esc2(this.srcDir)}</code> 后点「刷新」。</div>
            <button class="btn" onclick="Mods.openSrc()">打开源目录</button></div>`}
-      </div>
-      ${last}`;
+      </div>`;
     this.applySearch();
+  },
+
+  /** 折叠 / 展开一个分组（状态存进 state.collapse，刷新后保持）。 */
+  toggleSection(id) {
+    const col = Object.assign({}, this.state.collapse || {});
+    col[id] = !col[id];
+    this.state.collapse = col;
+    this.save({collapse: col});
+    this.render();
+  },
+
+  /** 工具条上那个「?」：把加载顺序与产物的说明讲清楚（原来是一整行常驻文字）。 */
+  help() {
+    confirmDialog("模组页怎么用",
+      esc2("1）把 mod 文件夹放进源目录（点「打开源目录」），点「刷新」。") + "<br>" +
+      esc2("2）勾选要生效的 mod；拖动 ⋮⋮ 调顺序。") + "<br>" +
+      "<b>" + esc2("顺序 = 优先级：从上到下依次应用，越靠下越晚写、覆盖越强。") + "</b><br>" +
+      esc2("   零散的数据 mod 建议放最上面，让专门的 mod 压过它。") + "<br>" +
+      esc2("3）点「预览」看会写哪些文件、谁覆盖谁（不写盘）。") + "<br>" +
+      esc2("4）点「部署 Mods」合成产物：<游戏>/Mods/<产物名>/ ，") +
+      esc2("启动页的模组下拉里就能选到它。") + "<br>" +
+      esc2("5）覆盖前会自动备份，随时可「还原」。") + "<br><br>" +
+      "<span class='lib-meta src'>" + esc2("源目录：") + esc2(this.srcDir) + "</span>");
   },
 
   kb(n) {

@@ -262,6 +262,13 @@ MUST = {
     "q7_search_filters": "true",       # 搜不存在的词 → 0 条
     "q7_search_restored": "true",
     "q7_deploy_btn": "true",
+    # ★ 2026-10-25：类级守卫 —— 任何时刻只有一个 .page 可见（专治"页面容器 display 被改"）
+    "q8_only_one_page_mods": "page-mods",
+    "q8_only_one_page_plugins": "page-plugins",
+    "q8_only_one_page_editor": "page-editor",
+    "q8_back_to_mods": "page-mods",
+    # 几何（1280x800 无头窗口）：工具条矮（单行）、列表吃掉剩余高度
+    "q8_toolbar_compact": "true",
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",
@@ -773,6 +780,9 @@ NONEMPTY = [
 # 数值下限断言（真实环境下的量化要求）。这些是真正抓到过缺陷的断言：
 # 只填过旧设置 d2r_root 的机器上，模组范围曾经完全不被发现。
 MIN = {
+    # ★ 2026-10-25：模组页列表要吃掉剩余高度（实测 747px / 800 高窗口），
+    #   防「又退回上下分割、把列表挤成一条缝」
+    "q8_list_h": 300,
     "settings_scope_rows": 3,       # 真实目录下应发现 全局 + 两个模组
     # ---- 以下四项的前提在 2026-10-06「选项 B 迁移」后已经变了----
     # 迁移把插件从 `plugins/` 顶层移进了 `%APPDATA%` 的库里（需求稿

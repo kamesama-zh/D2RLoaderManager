@@ -4500,6 +4500,48 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ================================================================
+    // F3s（2026-10-25）：★ 类级守卫 —— 任何时刻**只有一个** `.page` 可见。
+    //
+    // 为什么必须有这条：上一版给 `#page-mods` 写了 `#page-mods { display: flex }`，
+    // **id 选择器压过 `.page { display:none }`** → 模组页永远可见，和当前页
+    // （插件管理 / 配置编辑）上下叠在一起、互相挤占（用户截图反馈的就是这个）。
+    // 页面多了以后这类"容器 display 被页面自己规则改掉"的坑还会再来，
+    // 所以这里对**每个页面**都断一遍，而不是只断模组页。
+    // ================================================================
+    try {
+      const _f20 = document.getElementById("f");
+      const w20 = _f20.contentWindow, d20 = _f20.contentDocument;
+      const _vis = () => Array.from(d20.querySelectorAll("#content > .page"))
+        .filter(el => w20.getComputedStyle(el).display !== "none")
+        .map(el => el.id);
+
+      w20.switchPage("mods");
+      await sleep(900);
+      push("q8_only_one_page_mods", _vis().join(","));
+      w20.switchPage("plugins");
+      await sleep(900);
+      push("q8_only_one_page_plugins", _vis().join(","));
+      w20.switchPage("editor");
+      await sleep(900);
+      push("q8_only_one_page_editor", _vis().join(","));
+      w20.switchPage("mods");
+      await sleep(900);
+      push("q8_back_to_mods", _vis().join(","));
+
+      // 几何：工具条应当**矮**（单行/两行内），列表应当**吃掉剩余高度** ——
+      // 这两条钉住「不要再退回上下分割、也不要把列表挤成一条缝」。
+      const _tb = d20.querySelector("#page-mods .mods-toolbar");
+      const _ls = d20.getElementById("mods-list");
+      push("q8_toolbar_h", _tb ? Math.round(_tb.getBoundingClientRect().height) : -1);
+      push("q8_list_h", _ls ? Math.round(_ls.getBoundingClientRect().height) : -1);
+      push("q8_toolbar_compact",
+        !!(_tb && _tb.getBoundingClientRect().height <= 120));
+    } catch (e) {
+      push("f3s_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     push("done", 1);
   } catch (e) {
     // ⚠ 不能只`String(e)`：FastAPI 的 422 抛的是**普通对象**
