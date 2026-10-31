@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "target": "d2rloader.toml",
+  "title": "启动器设置",
+  "hide_keys": ["default_mod", "launch_arguments"],
+  "groups": [
+    {
+      "id": "lang",
+      "name": "语言与显示",
+      "advanced": false,
+      "options": [
+        {"key": "text_locale", "label": "游戏文本语言", "type": "select",
+         "desc": "游戏界面和文字用哪种语言；选「跟随游戏设置」则不改游戏本身的设置。",
+         "choices": [
+           {"value": "", "label": "跟随游戏设置"},
+           {"value": "zhCN", "label": "简体中文"},
+           {"value": "zhTW", "label": "繁體中文"},
+           {"value": "enUS", "label": "English（英语）"},
+           {"value": "deDE", "label": "Deutsch（德语）"},
+           {"value": "esES", "label": "Español（西班牙语）"},
+           {"value": "frFR", "label": "Français（法语）"},
+           {"value": "itIT", "label": "Italiano（意大利语）"},
+           {"value": "koKR", "label": "한국어（韩语）"},
+           {"value": "plPL", "label": "Polski（波兰语）"},
+           {"value": "ruRU", "label": "Русский（俄语）"},
+           {"value": "esMX", "label": "Español（拉丁美洲）"},
+           {"value": "jaJP", "label": "日本語（日语）"},
+           {"value": "ptBR", "label": "Português（巴西）"}
+         ]},
+        {"key": "audio_locale", "label": "游戏语音语言", "type": "select",
+         "desc": "角色配音用哪种语言；留空跟随游戏设置。",
+         "choices": [
+           {"value": "", "label": "跟随游戏设置"},
+           {"value": "zhCN", "label": "简体中文"},
+           {"value": "enUS", "label": "English（英语）"},
+           {"value": "jaJP", "label": "日本語（日语）"},
+           {"value": "koKR", "label": "한국어（韩语）"},
+           {"value": "deDE", "label": "Deutsch（德语）"},
+           {"value": "frFR", "label": "Français（法语）"},
+           {"value": "ruRU", "label": "Русский（俄语）"}
+         ]}
+      ]
+    },
+    {
+      "id": "launch",
+      "name": "启动行为",
+      "advanced": false,
+      "options": [
+        {"key": "skip_title_screen", "label": "跳过标题画面", "type": "bool",
+         "desc": "启动后直接进主菜单，不再停留 titlescreen。"},
+        {"key": "show_tcpip_button", "label": "主菜单显示联机按钮", "type": "bool",
+         "desc": "在「开始游戏」旁显示 TCP/IP 联机入口；部分替换主菜单的模组需要打开它才能联机。"},
+        {"key": "check_for_updates", "label": "检查启动器更新", "type": "bool",
+         "desc": "启动时到 d2rloader.net 检查有没有新版本（只提示，不自动下载）。"},
+        {"key": "always_generate_new_maps", "label": "每次读档都重新生成地图", "type": "bool",
+         "warn": true,
+         "desc": "开启后每个离线角色每次进游戏地图都是新的；关闭则保留角色当前的地图布局。想固定刷同一张图就关掉它。"}
+      ]
+    },
+    {
+      "id": "automap",
+      "name": "小地图显示",
+      "advanced": false,
+      "options": [
+        {"key": "show_area_name", "label": "显示当前区域名称", "type": "bool"},
+        {"key": "show_game_difficulty", "label": "显示当前难度", "type": "bool"},
+        {"key": "show_game_version", "label": "显示游戏版本号", "type": "bool"},
+        {"key": "show_game_id", "label": "在游戏名下方显示房间 ID", "type": "bool",
+         "desc": "朋友加入你的房间时需要报这个 ID。"},
+        {"key": "show_current_mod", "label": "显示当前加载的模组名", "type": "bool",
+         "desc": "在小地图信息后面附上 D2RLoader 或当前模组的名字。"},
+        {"key": "show_game_ip_address", "label": "显示本机 IP 地址", "type": "bool",
+         "desc": "仅局域网 / 直连建房时显示；公共列表里的房间不会暴露你的地址。"},
+        {"key": "show_game_type_expansion", "label": "显示游戏类型标识", "type": "bool",
+         "desc": "在小地图上显示 EXPANSION 之类的类型字样。"}
+      ]
+    },
+    {
+      "id": "items",
+      "name": "物品显示",
+      "advanced": false,
+      "options": [
+        {"key": "show_ground_sockets", "label": "地面物品显示孔数", "type": "bool",
+         "desc": "普通和超优质物品掉在地上时，名字旁直接标出已开孔数。"},
+        {"key": "floor_item_display_limit", "label": "地面物品名称同时显示上限", "type": "number",
+         "min": 1, "max": 128, "unit": "个",
+         "desc": "同屏最多显示多少条物品名字；原版 32，最大 128。调太高会挡视野。"},
+        {"key": "display_item_levels", "label": "显示物品等级", "type": "bool",
+         "desc": "在武器、护甲、戒指、项链、护身符和珠宝上显示物品等级（ilvl）。"},
+        {"key": "item_stat_ranges", "label": "显示词缀数值波动范围", "type": "bool",
+         "desc": "按住 Ctrl（手柄按住右扳机）可查看装备每条词缀可能出现的数值区间。"},
+        {"key": "maximum_sockets", "label": "显示最大可开孔数", "type": "bool",
+         "desc": "显示这件物品最多能开几个孔，方便判断值不值得去拉苏克那里打孔。"}
+      ]
+    },
+    {
+      "id": "player",
+      "name": "角色",
+      "advanced": false,
+      "options": [
+        {"key": "enable_respec", "label": "允许快速洗点", "type": "bool",
+         "desc": "按住 Alt 点击属性点即可重置属性；不会额外增加卡拉处的洗点次数。"},
+        {"key": "always_enable_rotw_legacy_graphics_keybind", "label": "RotW 角色始终可用画面切换键", "type": "bool",
+         "advanced": true,
+         "desc": "让「切换新旧画面」的快捷键在回望（RotW）角色上也保持可用。"}
+      ]
+    },
+    {
+      "id": "stash",
+      "name": "仓库",
+      "advanced": false,
+      "options": [
+        {"key": "add_shared_tabs", "label": "共享仓库额外标签页数量", "type": "number",
+         "min": 0, "max": 995, "unit": "页",
+         "desc": "在原版标签后面追加共享仓库页；游戏内设置滑条最高只到 200，这里可以更高。注意：正版 D2R 开超过约 500 页可能崩溃。"},
+        {"key": "set_materials_limit", "label": "高级仓库材料堆叠上限", "type": "number",
+         "min": 1, "max": 255, "unit": "个",
+         "desc": "材料一格最多叠多少个；原版 99，最大 255。"}
+      ]
+    },
+    {
+      "id": "backups",
+      "name": "存档备份",
+      "advanced": false,
+      "options": [
+        {"key": "d2rloader.backups.enabled", "label": "自动备份离线角色", "type": "bool",
+         "desc": "每个角色每次游戏**首次存档前**自动备份一份。恢复方法：关游戏后到「存档目录\\D2RLoader Backups」把备份文件拷回去。"},
+        {"key": "retained_sessions", "label": "每个角色保留的备份份数", "type": "number",
+         "min": 1, "max": 100, "unit": "份"},
+        {"key": "shared_stashes", "label": "同时备份共享仓库", "type": "bool",
+         "desc": "普通和专家模式的共享仓库分别备份，与角色备份分开存放。"}
+      ]
+    },
+    {
+      "id": "advanced",
+      "name": "更多选项（高级）",
+      "advanced": true,
+      "options": [
+        {"key": "game_port", "label": "TCP/IP 联机端口", "type": "number",
+         "min": 1024, "max": 65535,
+         "desc": "建房和加入都用这个端口；改了默认端口时，所有一起玩的人必须填同一个值。"},
+        {"key": "automatic_port_mapping", "label": "自动向路由器申请端口映射", "type": "bool",
+         "desc": "关闭时，局域网联机或手动设置路由器端口转发仍然可以建房。"},
+        {"key": "hosting_check", "label": "从外网检测端口是否可达", "type": "bool",
+         "desc": "联机排障用：检测你填的端口在外网看通不通。"},
+        {"key": "allow_global_extensions", "label": "允许加载全局插件与补丁", "type": "bool",
+         "desc": "全局插件来自游戏共享目录 <游戏>\\d2rloader\\plugins 与 patches。"},
+        {"key": "allow_mod_extensions", "label": "允许加载模组自带的插件与补丁", "type": "bool",
+         "desc": "来自模组自己的 d2rloader 目录；关掉可排查「模组行为异常」时是不是它带的东西在作怪。"},
+        {"key": "write_crash_dumps", "label": "崩溃时写入诊断转储", "type": "bool",
+         "desc": "向作者报告可复现崩溃时才需要开；平时开着会占磁盘。"},
+        {"key": "enable_console", "label": "启用开发者控制台", "type": "bool",
+         "desc": "游戏内按 Ctrl + ` 打开；输入 debug_mode 启用调试工具。"},
+        {"key": "assert_dialog_mode", "label": "断言时弹出对话框", "type": "bool",
+         "desc": "模组作者测试时建议开启；普通玩家建议关闭，免得弹窗打断游戏。"},
+        {"key": "d2rloader.developer.logs.enabled", "label": "启用开发者日志", "type": "bool",
+         "desc": "总开关：关掉它，下面所有日志类别都不记录。"},
+        {"key": "native_blizzard", "label": "记录暴雪原生诊断信息", "type": "bool",
+         "desc": "信息量大，排查模组问题时可能有用。"},
+        {"key": "hosting", "label": "记录联机建房全过程", "type": "bool",
+         "desc": "从建房到加入的完整链路；包含输入的文字与角色信息（密码会打码）。"},
+        {"key": "json_resources", "label": "记录 JSON 资源加载", "type": "bool"},
+        {"key": "widget_panels", "label": "记录界面面板创建", "type": "bool"},
+        {"key": "excel_files", "label": "记录数据表加载与编译", "type": "bool",
+         "desc": "记录 Excel/TXT 数据表加载，以及每张表编译出多少行。"},
+        {"key": "bin_validation", "label": "记录 BIN 校验与编译明细", "type": "bool"},
+        {"key": "fonts", "label": "记录字体加载", "type": "bool"},
+        {"key": "sprites", "label": "记录界面贴图加载", "type": "bool"},
+        {"key": "chat_messages", "label": "记录联机聊天与系统消息", "type": "bool"},
+        {"key": "models", "label": "记录模型实例创建", "type": "bool"},
+        {"key": "extension_details", "label": "记录插件与补丁发现明细", "type": "bool",
+         "desc": "含多人模式指纹组件哈希；排查插件没加载时看它。"},
+        {"key": "character_environment", "label": "记录角色环境检测", "type": "bool",
+         "desc": "记录存档环境识别、兼容标记与伴随文件写入。"},
+        {"key": "archive_mounts", "label": "记录档案挂载明细", "type": "bool",
+         "desc": "记录存档/模组覆盖的挂载过程；挂载失败时无论如何都会记下错误。"},
+        {"key": "casc_fetch_decisions", "label": "记录 CASC 数据获取决策", "type": "bool",
+         "desc": "非常刷屏；仅在排查启动数据准备问题时开启。"},
+        {"key": "casc_files", "label": "记录 CASC 文件加载诊断", "type": "bool",
+         "desc": "非常刷屏；仅在排查文件缺失时开启。"}
+      ]
+    }
+  ]
+}

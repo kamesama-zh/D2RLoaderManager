@@ -52,6 +52,11 @@ except Exception:
 # 「打开文件 / 导入进库」**一直报错**（源码态却完全正常）——
 # 这就是「漏收依赖只在打包态炸」的标准案例（见文件头）。
 extra_datas.append(("configview/rules", "configview/rules"))
+# 2026-10-31：玩家选项内置声明（player_options_builtin/*.json）同为**数据文件**，
+# 由 player_options.builtin_dir() 用 os.path.join(bundle_dir(), ...) 读取 ——
+# 不显式收的话打包态声明为空，玩家模式「全部未适配」，源码态却一切正常。
+extra_datas.append(("configview/player_options_builtin",
+                    "configview/player_options_builtin"))
 # 2026-10-11：应用版本号随包收录（/api/meta 的 app_version 从这里读）。
 # 递增规则见 tools/bump_version.py 文件头；改完版本号要重新打包才生效。
 extra_datas.append(("assets/VERSION", "assets"))

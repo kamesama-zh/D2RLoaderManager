@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "target": "ruffneckk-mapsense.toml",
+  "title": "地图标记与开图（MapSense）",
+  "hide_keys": ["schema_version"],
+  "groups": [
+    {
+      "id": "basic",
+      "name": "常用功能",
+      "advanced": false,
+      "options": [
+        {"key": "general.enabled", "label": "启用地图增强", "type": "bool",
+         "desc": "MapSense 总开关；关掉后游戏回到原版小地图。"},
+        {"key": "general.reveal_map", "label": "自动展开全图（开图）", "type": "bool",
+         "desc": "进入新区域时自动把整张地图点亮，不用再跑图探路。"},
+        {"key": "monsters.enabled", "label": "在小地图上显示怪物标记", "type": "bool",
+         "desc": "把附近怪物的位置画在小地图上；下面可以按怪物类型分别调整样式。"},
+        {"key": "missiles.enabled", "label": "标记飞行物（投射物）", "type": "bool",
+         "desc": "把飞行的箭矢、法术等投射物按元素类型标在小地图上。"},
+        {"key": "objects.enabled", "label": "标记场景物体", "type": "bool",
+         "desc": "标出箱子、路障点、神龛、武器架等可交互物体。"}
+      ]
+    },
+    {
+      "id": "monsters",
+      "name": "怪物标记样式",
+      "advanced": false,
+      "options": [
+        {"key": "monsters.normal.shape", "label": "普通怪物标记形状", "type": "select",
+         "choices": [
+           {"value": "dot", "label": "圆点"},
+           {"value": "player_cross", "label": "十字"},
+           {"value": "x", "label": "叉号"}
+         ]},
+        {"key": "monsters.normal.color", "label": "普通怪物标记颜色", "type": "color"},
+        {"key": "monsters.normal.size", "label": "普通怪物标记大小", "type": "number",
+         "min": 2, "max": 40},
+        {"key": "monsters.unique.size", "label": "精英怪物标记大小", "type": "number",
+         "min": 2, "max": 60,
+         "desc": "金色（_unique）怪物标记的大小；越大越醒目。"},
+        {"key": "monsters.super_unique_boss.show_names", "label": "显示小头目名称", "type": "bool",
+         "desc": "在地图上直接写出小头目（super unique）的名字。"}
+      ]
+    },
+    {
+      "id": "nav",
+      "name": "导航路线",
+      "advanced": false,
+      "options": [
+        {"key": "navigation.progression.enabled", "label": "显示剧情推进路线", "type": "bool",
+         "desc": "沿剧情走向自动画出「下一步该去哪」的路线。"},
+        {"key": "navigation.quests.enabled", "label": "显示任务目标路线", "type": "bool"},
+        {"key": "navigation.waypoint.enabled", "label": "显示去路障点的路线", "type": "bool",
+         "desc": "标出当前位置到各个出口 / 路障点（waypoint）的连线。"},
+        {"key": "navigation.line_thickness", "label": "路线线条粗细", "type": "number",
+         "min": 1, "max": 8}
+      ]
+    },
+    {
+      "id": "overlay",
+      "name": "地图外观",
+      "advanced": false,
+      "options": [
+        {"key": "overlay.opacity", "label": "地图不透明度", "type": "number",
+         "min": 0.1, "max": 1.0,
+         "desc": "数值越低地图越透明，越能看见底下的游戏画面。"},
+        {"key": "overlay.scale", "label": "地图缩放", "type": "number",
+         "min": 0.5, "max": 3.0},
+        {"key": "overlay.frame_rate", "label": "地图刷新帧率", "type": "number",
+         "min": 10, "max": 144, "unit": "fps",
+         "desc": "低配机器可以调低来省性能。"},
+        {"key": "menu.visible", "label": "显示 MapSense 菜单", "type": "bool",
+         "desc": "游戏内的设置菜单开关；关掉后仍可按快捷键唤出。"}
+      ]
+    },
+    {
+      "id": "adv",
+      "name": "更多选项（高级）",
+      "advanced": true,
+      "options": [
+        {"key": "monsters.minion.color", "label": "随从怪物标记颜色", "type": "color"},
+        {"key": "monsters.champion.color", "label": "冠军怪物标记颜色", "type": "color"},
+        {"key": "monsters.unique.color", "label": "精英怪物标记颜色", "type": "color"},
+        {"key": "monsters.super_unique_boss.color", "label": "小头目标记颜色", "type": "color"},
+        {"key": "monsters.super_unique_boss.name_color", "label": "小头目名称颜色", "type": "color"},
+        {"key": "immunities.enabled", "label": "标记怪物抗性光环", "type": "bool",
+         "desc": "在免疫某种伤害的怪物头上画一圈对应元素颜色的光环。"},
+        {"key": "immunities.indicator_size", "label": "抗性光环大小", "type": "number",
+         "min": 4, "max": 40},
+        {"key": "objects.exit_labels.enabled", "label": "显示出口名称标签", "type": "bool"},
+        {"key": "objects.waypoint_labels.enabled", "label": "显示路障点名称标签", "type": "bool"},
+        {"key": "objects.shrine_labels.enabled", "label": "显示神龛名称标签", "type": "bool"},
+        {"key": "objects.chests.size", "label": "宝箱标记大小", "type": "number", "min": 8, "max": 80},
+        {"key": "overlay.follow_native_automap", "label": "跟随原版小地图位置", "type": "bool",
+         "desc": "开：覆盖层贴着游戏原生小地图走；关：可自由摆放。"},
+        {"key": "overlay.diagnostic_preview", "label": "覆盖层诊断预览", "type": "bool",
+         "desc": "排查地图错位时才开，会在屏幕上画辅助参考线。"},
+        {"key": "diagnostics.enabled", "label": "诊断模式", "type": "bool",
+         "desc": "输出 MapSense 运行诊断信息；向作者反馈问题时才需要开。"},
+        {"key": "menu.theme", "label": "菜单主题", "type": "select",
+         "advanced": true,
+         "choices": [
+           {"value": "high_contrast", "label": "高对比"},
+           {"value": "dark", "label": "深色"},
+           {"value": "light", "label": "浅色"}
+         ]},
+        {"key": "navigation.custom_levels.enabled", "label": "自定义目标路线", "type": "bool",
+         "advanced": true,
+         "desc": "对指定区域常驻画导航线；目标列表需按文件内注释的格式编辑 targets 数组，改完重启游戏生效。"},
+        {"key": "navigation.routing.adapt_to_mod_connections", "label": "路线适配模组地图连接", "type": "bool",
+         "advanced": true},
+        {"key": "navigation.routing.town_shortcuts", "label": "启用城镇捷径", "type": "bool",
+         "advanced": true}
+      ]
+    }
+  ]
+}

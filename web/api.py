@@ -68,6 +68,7 @@ from configview import plugin_library as lib_mod  # noqa: E402
 from configview import plugin_package  # noqa: E402
 from configview import plugin_manager  # noqa: E402
 from configview import plugin_observe as observe  # noqa: E402
+from configview import player_options  # noqa: E402
 from configview import plugin_rules  # noqa: E402
 from configview import scopes as scope_mod  # noqa: E402
 from configview import statepack  # noqa: E402
@@ -2224,6 +2225,42 @@ async def library_health_clean(req: LibHealthCleanReq):
                              os.path.join(DATA_DIR, "backups"))
     return r
 
+
+
+# ==================== 玩家模式：选项声明视图 ====================
+
+@app.get("/api/player/options")
+def player_options_view(path: str):
+    """玩家模式：按「玩家选项声明」渲染一个配置文件（**只读**，同步 def）。
+
+    声明 = 开发者维护的「母」：哪些键给玩家看、中文名、控件类型、
+    是否折叠进「更多选项」（详见 configview/player_options.py 文件头）。
+    声明按**配置文件名**匹配（用户目录 player-options/ 优先，内置兜底）。
+
+    返回：
+    - 命中声明：``{ok:true, source, title, target, groups:[...]}``，
+      每个选项带 value/vtype/idx/present —— idx 供写值时复用现有
+      ``/api/open + /api/tab/{id}/update + save`` 无损链路；
+    - 未命中：``{ok:false, reason:"no_decl"}`` —— 前端走机翻兼容显示；
+    - 声明存在但非法：400（开发者的声明坏了必须立刻看见，不静默）。
+    """
+    if not path or not os.path.isfile(path):
+        raise HTTPException(404, f"文件不存在: {path}")
+    decl, source, err = player_options.load_decl(
+        os.path.basename(path), DATA_DIR)
+    if err:
+        raise HTTPException(400, err)
+    if decl is None:
+        return {"ok": False, "reason": "no_decl",
+                "targets": player_options.list_targets(DATA_DIR)}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise HTTPException(500, f"读取配置失败: {e}")
+    view = player_options.build_view(text, decl)
+    view["source"] = source
+    return view
 
 
 # ==================== 配置文件编辑 ====================
