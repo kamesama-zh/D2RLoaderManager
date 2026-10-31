@@ -2730,3 +2730,34 @@ mark {
   padding: 0 var(--space-1); letter-spacing: var(--space-1);
 }
 #page-mods .mods-last { display: inline-flex; align-items: center; gap: var(--space-1); }
+
+/* ===== 环境档案页（2026-10-31）：合并原「版本管理」+「快照」 =====
+   ⚠⚠ 只在 `.active` 上给 display —— 2026-10-25 那次就是写成
+   `#page-mods { display:flex }`，id 选择器压过 `.page { display:none }`，
+   让那个页永远可见、与当前页上下叠成一片（用户截图）。
+   纪律：页面容器的显隐只归 `.page / .page.active` 管。 */
+#page-packs.active { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
+#page-packs .toolbar-packs {
+  flex: 0 0 auto; display: flex; align-items: center;
+  gap: var(--space-2); flex-wrap: wrap;
+}
+#page-packs .packs-search {
+  width: 220px; padding: var(--space-1) var(--space-2);
+  background: var(--bg-input); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
+}
+#page-packs .packs-search:focus { border-color: var(--accent); }
+#page-packs .packs-gap { flex: 1 1 auto; }
+#page-packs .packs-count { font-size: var(--fs-caption); color: var(--text-secondary); }
+/* 工具条固定、分组区自己滚 —— 内容多时整页不跟着滚 */
+#page-packs .packs-groups {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--space-2);
+  padding-right: var(--space-1);
+}
+#page-packs .packs-sec-toggle {
+  background: none; border: none; cursor: pointer;
+  padding: 0 var(--space-1); margin-right: var(--space-1);
+  color: var(--text-secondary); font-size: var(--fs-body); line-height: 1;
+}
+#page-packs .packs-sec-toggle:hover { color: var(--accent); }

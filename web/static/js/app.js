@@ -116,6 +116,20 @@ const API = {
   restoreSnapshot(path) { return this.post("/api/snapshots/restore", {path}); },
   deleteSnapshot(path) { return this.post("/api/snapshots/delete", {path}); },
 
+  // ---- 合并端点 /api/packs（2026-10-31）：上面那 13 个是绞杀者模式下的旧端点，
+  //      新页面 `packs.js` 只用这 7 个；等旧页面删掉后再清理旧方法。----
+  packs(scope, sig) {
+    return this.get("/api/packs"
+      + (scope ? "?scope=" + encodeURIComponent(scope) : ""),
+      sig && {signal: sig});
+  },
+  packsCreate(body) { return this.post("/api/packs/create", body || {}); },
+  packsDetail(path) { return this.post("/api/packs/detail", {path}); },
+  packsPlanApply(body) { return this.post("/api/packs/plan-apply", body || {}); },
+  packsApply(body) { return this.post("/api/packs/apply", body || {}); },
+  packsMeta(body) { return this.post("/api/packs/meta", body || {}); },
+  packsDelete(path) { return this.post("/api/packs/delete", {path}); },
+
   // ---- 基线（A4/A5）----
 
   // ---- 配置页文件清单（G3）----
@@ -410,7 +424,9 @@ const App = {
   scopes: [],          // 作用范围列表
 
   /** 合法的页面名（与 index.html 的 `.nav-btn[data-page]` / `#page-xxx` 一一对应）。 */
-  PAGES: ["mods", "plugins", "library", "editor", "versions", "snapshots", "launch"],
+  // ★ 2026-10-31：versions + snapshots 合并成 packs（环境档案）。
+  //   旧页面的 js 与容器都还留着（可一行回滚），只是不再挂导航。
+  PAGES: ["mods", "plugins", "library", "editor", "packs", "launch"],
   /** 「上次所在页面」的持久化键。 */
   LAST_PAGE_KEY: "d2rl.lastPage",
 
@@ -753,8 +769,9 @@ async function refreshCurrentPage(force) {
   if (p === "mods" && window.Mods) await Mods.load();
   else if (p === "plugins") await Plugins.load();
   else if (p === "library" && window.Library) await Library.load();
-  else if (p === "versions") await Versions.load();
-  else if (p === "snapshots") await Snapshots.load();
+  else if (p === "packs" && window.Packs) await Packs.load();
+  else if (p === "versions" && window.Versions) await Versions.load();     // 旧页面，仅回滚时用
+  else if (p === "snapshots" && window.Snapshots) await Snapshots.load();  // 同上
   else if (p === "editor") await Editor.loadTree(force);
   else if (p === "launch" && window.Launch) await Launch.load();
 }
@@ -1302,9 +1319,11 @@ async function menuAction(name) {
       break;
     case "shortcuts": showShortcuts(); break;
     case "import-archive": Import.open(); break;
-    case "create-pack": await Versions.createFlow(); break;
-    case "switch-pack": await Versions.switchFlow(); break;
-    case "create-snapshot": await Snapshots.createFlow(); break;
+    // 2026-10-31：三个动作入口收敛成"跳到环境档案页"，动作在页内点
+    case "open-packs": switchPage("packs"); break;
+    case "create-pack": switchPage("packs"); break;          // 旧快捷键兼容
+    case "switch-pack": switchPage("packs"); break;
+    case "create-snapshot": switchPage("packs"); break;
     case "translate-all":
       if (App.currentTab) Editor.translateAll(); else toast("请先打开配置文件");
       break;

@@ -533,6 +533,24 @@ def main():
     # ---------- rar 导入 + 刷新反馈（2026-10-25）----------
     check("btn-mods-refresh" in _mj19 and "refresh()" in _mj19,
           "[20] ★包内模组页的刷新按钮带 id 与反馈逻辑")
+    # ---------- 环境档案页（合并版本 + 快照，2026-10-31）----------
+    _pk21 = get(port, "/js/packs.js")
+    check("Packs" in _pk21 and "packs-groups" in _pk21 and len(_pk21) > 8000,
+          "[21] ★包内含环境档案页（packs.js 可访问且内容完整）")
+    _idx21 = get(port, "/index.html")
+    check('data-page="packs"' in _idx21 and 'id="page-packs"' in _idx21,
+          "[21] ★导航与容器都是「环境档案」")
+    check('data-page="versions"' not in _idx21 and 'data-page="snapshots"' not in _idx21,
+          "[21] 旧的两个导航入口已撤（合并生效）")
+    _oa21 = json.loads(get(port, "/openapi.json", timeout=60))
+    _pp21 = (_oa21.get("paths") or {})
+    _pk_paths = [k for k in _pp21 if k.startswith("/api/packs")]
+    check(len(_pk_paths) == 7,
+          f"[21] ★包内提供 7 个 /api/packs 端点（实际 {len(_pk_paths)}）")
+    _pl21 = json.loads(get(port, "/api/packs", timeout=60))
+    check("packs" in _pl21 and "counts" in _pl21 and "dirs" in _pl21,
+          f"[21] /api/packs 可读（{_pl21.get('counts')}）")
+
     _mp20 = json.loads(get(port, "/api/mods-page", timeout=60))
     check("src_dir" in _mp20 and _mp20.get("src_dir", "").endswith("mods-src"),
           f"[20] /api/mods-page 指向 mods-src（{_mp20.get('src_dir', '')[:40]}）")

@@ -97,7 +97,7 @@ MUST = {
     "has_Settings": "true",
     # 2026-10-11（恢复插件管理页）：导航回到 **6** 个
     # （插件管理 / 插件库 / 配置编辑 / 版本管理 / 快照 / 启动）
-    "nav_buttons": "7",   # 2026-10-25 新增「模组」页
+    "nav_buttons": "6",   # 2026-10-31：版本+快照合并成「环境档案」
     "nav_plugins_restored": "true",   # 插件管理入口存在（上轮曾摘除）
     "has_Library": "object",
     # 插件库页的两个核心控件：筛选条、与「全部勾上/全部取消勾选」按钮
@@ -285,6 +285,16 @@ MUST = {
     # ★ 2026-10-31（P0-3）：刷新反馈（空 loader 验证函数行为，不发请求）
     "q11_refresh_fn": "true",
     "q11_refresh_toast": "true",       # 调用后必须产出「已刷新」反馈
+    # ★ 2026-10-31：「环境档案」页（版本 + 快照合并）
+    "q12_packs_visible": "true",
+    "q12_toolbar": "true",
+    "q12_groups": "3",                 # 完整环境 / 单范围快照 / 自动存档
+    "q12_loaded": "true",              # /api/packs 的数据到位
+    "q12_nav_count": "6",
+    "q12_no_old_nav": "true",          # 旧的两个导航入口已撤
+    "q12_create_btn": "true",
+    "q12_create_modal": "true",
+    "q12_mode_switch": "true",         # 选「单范围快照」时范围下拉要出现
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",

@@ -189,9 +189,11 @@ async function run() {
       ? btns.join("/") : "MISSING:" + btns.join("/"));
     const vmenu = d.getElementById("menu-version");
     const vtxt = txt(vmenu);
+    // ★ 2026-10-31（有意改动）：这个菜单原来是「建档 / 切档 / 建快照」三个**动作**
+    //   入口，与左栏两个页面重复（同一件事三个入口）—— 这正是本轮「双导航收敛」
+    //   要修的。现在只剩一条**跳页**快捷键，动作统一在「环境档案」页里点。
     push("menu_version_actions",
-      ["建立当前版本档案", "切换版本档案", "为当前范围建快照"].every(t => vtxt.indexOf(t) >= 0)
-        ? 1 : "MISSING:" + vtxt);
+      vtxt.indexOf("打开环境档案") >= 0 ? 1 : "MISSING:" + vtxt);
     push("sidebar_import_btn", !!d.getElementById("btn-import-archive"));
 
     // ---------- C. 设置：只剩「游戏目录」，其余自动发现（G5）----------
@@ -1560,10 +1562,10 @@ async function runSandbox() {
     w.switchPage("launch");
     await sleep(2600);
     const lp = d.getElementById("page-launch");
-    // ★ 导航按钮现在是 **7** 个（模组 / 插件管理 / 插件库 / 配置编辑 /
-    //   版本管理 / 快照 / 启动）—— 2026-10-25 新增「模组」页并作为主页面。
+    // ★ 导航按钮现在是 **6** 个（模组 / 插件管理 / 插件库 / 配置编辑 /
+    //   环境档案 / 启动）—— 2026-10-31 把「版本管理」+「快照」合并成「环境档案」。
     push("h6_nav_and_page",
-      d.querySelectorAll(".nav-btn").length === 7 &&
+      d.querySelectorAll(".nav-btn").length === 6 &&
       !!lp && txt(lp).length > 0 && !!d.getElementById("launch-args"));
 
     // ---- H6：临时副本上改一项，只有该行变（注释/顺序一字未动）----
@@ -3912,10 +3914,13 @@ async function runSandbox() {
       }
 
       // ---- ⑨（用户反馈问题 3）默认页 = 记住上次所在页面 ----
+      // ★ 2026-10-31：这里原本用 "snapshots" 当样本页，但该页已并入「环境档案」、
+      //   不在 PAGES 里了（rememberedPage 会判非法并回落）。测的是「记住上次页面」
+      //   这个能力，用哪个页面当样本都一样 → 换成 packs。
       push("f3j_lastpage_reads",
         (() => {
-          try { localStorage.setItem("d2rl.lastPage", "snapshots"); } catch (e) {}
-          return w12.App.rememberedPage() === "snapshots";
+          try { localStorage.setItem("d2rl.lastPage", "packs"); } catch (e) {}
+          return w12.App.rememberedPage() === "packs";
         })());
       push("f3j_lastpage_invalid_fallback",
         (() => {
@@ -4637,6 +4642,56 @@ async function runSandbox() {
       await sleep(600);
     } catch (e) {
       push("f3t_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ================================================================
+    // F3u（2026-10-31）：「环境档案」页 —— 原「版本管理」+「快照」合并后的页面
+    //
+    // 这段只做**DOM 与数据**断言，不点「应用」（那会真改沙盒文件、还会触发
+    // 自动存档，把后面的段落依赖的状态搅乱）。应用链路由单测
+    // tests/test_api_packs.py 的 46 条覆盖（含「应用前后 auto +1」）。
+    // ================================================================
+    try {
+      const _f23 = document.getElementById("f");
+      const w23 = _f23.contentWindow, d23 = _f23.contentDocument;
+
+      w23.switchPage("packs");
+      await sleep(2000);       // 该页要读 /api/packs（本地只读，很快）
+
+      push("q12_packs_visible",
+        !!d23.getElementById("page-packs")
+        && d23.getElementById("page-packs").classList.contains("active"));
+      push("q12_toolbar", !!d23.querySelector("#page-packs .toolbar-packs"));
+      push("q12_groups", d23.querySelectorAll("#page-packs .packs-group").length);
+      push("q12_loaded",
+        !!(w23.Packs && w23.Packs.data && w23.Packs.data.packs));
+      // 合并的证据：导航里不再有旧的两个入口
+      push("q12_nav_count", d23.querySelectorAll(".nav-btn").length);
+      push("q12_no_old_nav",
+        !d23.getElementById("nav-versions") && !d23.getElementById("nav-snapshots"));
+
+      // 新建对话框：类型切换要能联动「范围」下拉
+      const _cb = Array.from(d23.querySelectorAll("#page-packs .btn"))
+        .find(b => txt(b).indexOf("新建档案") >= 0);
+      push("q12_create_btn", !!_cb);
+      if (_cb) {
+        _cb.click();
+        await sleep(400);
+        push("q12_create_modal", !!d23.getElementById("packs-mode"));
+        const _sel = d23.getElementById("packs-mode");
+        if (_sel) {
+          _sel.value = "scope";
+          w23.Packs.syncMode();
+          const _row = d23.getElementById("packs-scope-row");
+          push("q12_mode_switch",
+            !!_row && _row.style.display !== "none");
+        }
+        if (w23.closeModal) w23.closeModal();
+        await sleep(200);
+      }
+    } catch (e) {
+      push("f3u_EXCEPTION",
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
