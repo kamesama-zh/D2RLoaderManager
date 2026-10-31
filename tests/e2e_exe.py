@@ -965,6 +965,55 @@ def main():
           f"[3] {data_dir}\\settings.json 落盘存在")
     check(not os.path.isfile(os.path.join(data_dir, "crash.log")),
           "[3] 无 crash.log")
+
+    # ---------- 第 4 步：玩家模式（2026-10-31 步骤④，打包态在场证明） ----------
+    # 静态资源与**内置声明**漏收只在打包态暴露：源码运行永远测不出来
+    # （与 [9]/[10] 静态资源段的教训同源）。这里逐项查：
+    _pth = get(port, "/player.html")
+    _pjs = get(port, "/js/player.js")
+    _pcss = get(port, "/css/player.css")
+    check('id="pd-app"' in _pth and "/js/player.js" in _pth
+          and "/css/player.css" in _pth,
+          "[11] player.html 进了包且引用了 player.js / player.css")
+    check("saveSeedFav" in _pjs and "rebuildArgs" in _pjs
+          and "writeArgs" in _pjs and "ensureTab" in _pjs,
+          "[11] player.js 进了包（种子收藏 / 参数重组 / 写回 / tab 缓存在）")
+    check('data-skin="glass"' in _pcss and ".pd-row" in _pcss,
+          "[11] player.css 进了包（四皮肤块 + 列表行样式在）")
+
+    _root_dev = get(port, "/")
+    check('id="sidebar"' in _root_dev,
+          "[11] 根路由默认返回开发者页（改造前行为不变）")
+    post_json(port, "/api/mode", {"mode": "player"})
+    time.sleep(0.2)
+    _root_ply = get(port, "/")
+    check('id="pd-app"' in _root_ply,
+          "[11] POST /api/mode 后根路由返回玩家页（打包态双模式生效）")
+    post_json(port, "/api/mode", {"mode": "dev"})
+    time.sleep(0.2)
+    check('id="sidebar"' in get(port, "/"),
+          "[11] 切回 dev 后根路由恢复开发者页（模式已还原，不留副作用）")
+
+    # 内置声明是否随包：拿真实全局 d2rloader.toml 打玩家视图端点。
+    _game = st.get("game_dir") or ""
+    _gtoml = os.path.join(_game, "d2rloader", "config", "d2rloader.toml") if _game else ""
+    if _gtoml and os.path.isfile(_gtoml):
+        try:
+            _pv = json.loads(get(
+                port, "/api/player/options?path=" + urllib.parse.quote(_gtoml),
+                timeout=20))
+        except Exception as e:                       # noqa: BLE001
+            _pv = {"ok": False, "error": str(e)}
+        check(_pv.get("ok") is True and (len(_pv.get("groups") or []) >= 1),
+              "[11] 打包态玩家声明视图可用（ok=%s，groups=%s）"
+              % (_pv.get("ok"), len(_pv.get("groups") or [])))
+        _srcs = _pv.get("source")
+        check(_srcs in ("builtin", "user"),
+              "[11] 声明来源可识别（%s）—— 内置声明已随包（spec 收录生效）"
+              % _srcs)
+    else:
+        check(True, "[11] 本机无全局 d2rloader.toml，跳过声明视图断言")
+
     stop(proc2)
 
     print(f"\n{len(PASS)}/{len(PASS) + len(FAIL)} passed")

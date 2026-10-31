@@ -230,7 +230,9 @@
       this._chain = this._chain.then(async function () {
         try {
           var t = await self.ensureTab(path);
-          await Api.post("/api/tab/" + t.id + "/update", {idx: idx, value: String(value)});
+          var r = await Api.post("/api/tab/" + t.id + "/update",
+                                 {idx: idx, value: String(value)});
+          if (r && r.data) t.data = r.data;   // 同步页面缓存（否则重渲染显示旧值）
           await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
           return true;
         } catch (e) {
@@ -299,6 +301,28 @@
         }
       });
       return out.join(" ");
+    },
+    /** 把新的 launch_arguments 写回 toml（行级改值 + 立即落盘）。
+     *  注意（2026-10-31）：这个函数曾被一次批量替换误删（重建 rebuildArgs 时
+     *  连带删掉了它与 togglePreset 之间的整段），症状是点开关毫无反应、
+     *  连 toast 都没有（inline onchange 里 TypeError 被浏览器吞掉）。
+     *  E2E 玩家段把它钉住：args0 → args1 = args0 + " -ns" → args2 = args0。 */
+    writeArgs: function (next) {
+      var self = this;
+      if (this._argsIdx < 0) { this.toast("找不到启动参数行", "err"); return; }
+      if (!this.guardWrite()) return;
+      this._argsRaw = next;
+      this._chain = this._chain.then(async function () {
+        try {
+          var t = await self.ensureTab(self._tomlPath);
+          var r = await Api.post("/api/tab/" + t.id + "/update",
+                                 {idx: self._argsIdx, value: next});
+          if (r && r.data) t.data = r.data;   // 同步页面缓存（否则重渲染显示旧值）
+          await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
+        } catch (e) {
+          self.toast("保存启动参数失败：" + errText(e), "err");
+        }
+      }).catch(function () {});
     },
 
     togglePreset: function (id) {

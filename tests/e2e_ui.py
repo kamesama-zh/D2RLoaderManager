@@ -2132,7 +2132,100 @@ def main():
             bad.append(f"[e2e_profile] 旧固定 profile 仍存在：{fixed_prof}"
                        "（说明还有别处在用它）")
 
-        print(f"\n共断言 {len(res)} 项；硬性断言失败 {len(bad)} 项")
+        # ---------- 第 3 段：玩家模式（同一沙盒；2026-10-31 步骤④） ----------
+        # 独立挂具 _e2e_player.html：iframe 加载 player.html，输出 RESULT||k=v。
+        # 覆盖：四页结构 / 顶栏模组下拉 / 语言卡 / 参数预置 / 种子收藏三件套 /
+        #       更多选项折叠 / 四皮肤切换 / 三页真实渲染 / 双模式根路由 /
+        #       玩家声明视图端点 / inline 交互（开关改参数、收藏存取）。
+        print("\n=== [3/3] 玩家模式段（player.html + 双模式根路由）")
+        n_pc = 0
+        res3 = {}
+        try:
+            dom3 = run_e2e(f"http://127.0.0.1:{port}/_e2e_player.html")
+            res3 = parse_dom(dom3) or {}
+        except subprocess.TimeoutExpired:
+            res3 = {}
+        for k in sorted(res3):
+            print(f"  {k} = {str(res3[k])[:120]}")
+
+        def _pc(name, cond, detail=""):
+            """玩家段断言计数（每项都计入总数，失败进 bad）。"""
+            nonlocal n_pc
+            n_pc += 1
+            if not cond:
+                bad.append(f"[player] {name}" + (f"（{detail}）" if detail else ""))
+
+        if not res3:
+            bad.append("[player] 挂具没有产出 RESULT（脚本异常或超时）")
+        else:
+            _pc("页面异常", "EXCEPTION" not in res3, res3.get("EXCEPTION", ""))
+            _pc("PD 已就绪", res3.get("pd_ready") == "1")
+            _pc("四页容器", res3.get("pages_n") == "4", res3.get("pages_n", ""))
+            _pc("顶栏模组下拉存在", res3.get("modpick_exists") == "1")
+            _pc("顶栏模组下拉选项数=2（Alpha/Beta）",
+                res3.get("modpick_opts") == "2", res3.get("modpick_opts", ""))
+            _pc("语言卡两个下拉", res3.get("lang_selects") == "2",
+                res3.get("lang_selects", ""))
+            _pc("启动参数预置 6 个开关（种子为输入框）",
+                res3.get("preset_toggles") == "6", res3.get("preset_toggles", ""))
+            _pc("种子收藏三件套+输入框共 4 个控件",
+                res3.get("seed_controls") == "4", res3.get("seed_controls", ""))
+            _pc("更多选项折叠容器", res3.get("more_collapse") == "1")
+            _pc("更多选项分组 ≥1",
+                (res3.get("more_groups") or "0").isdigit()
+                and int(res3["more_groups"]) >= 1, res3.get("more_groups", ""))
+            _pc("默认皮肤=暗色专注", res3.get("skin_attr0") == "focus",
+                res3.get("skin_attr0", ""))
+            _pc("切到极简留白生效", res3.get("skin_attr1") == "minimal",
+                res3.get("skin_attr1", ""))
+            _pc("切回暗色专注生效", res3.get("skin_attr2") == "focus",
+                res3.get("skin_attr2", ""))
+            _pc("插件页渲染 ≥30 行",
+                (res3.get("plugin_rows") or "0").isdigit()
+                and int(res3["plugin_rows"]) >= 30, res3.get("plugin_rows", ""))
+            _pc("插件页搜索框", res3.get("plugin_search") == "1")
+            _pc("配置页插件下拉", res3.get("cfg_pick") == "1")
+            _pc("配置页下拉选项 ≥1",
+                (res3.get("cfg_opts") or "0").isdigit()
+                and int(res3["cfg_opts"]) >= 1, res3.get("cfg_opts", ""))
+            _pc("配置页视图已渲染", res3.get("cfg_view") == "1")
+            # 模组页：沙盒 data/mods-src 里实有 1 个模组（前面段落建的），
+            # 断言渲染出行而不是空态；mods_empty 保留为诊断输出不参与判定。
+            _pc("模组页渲染列表行 ≥1",
+                (res3.get("mods_rows") or "0").isdigit()
+                and int(res3["mods_rows"]) >= 1, res3.get("mods_rows", ""))
+            _pc("根路由默认开发者页", res3.get("root_default_dev") == "1")
+            _pc("根路由默认不是玩家页", res3.get("root_default_is_player") == "0")
+            _pc("POST /api/mode 后根路由=玩家页",
+                res3.get("root_after_switch_player") == "1")
+            _pc("切回 dev 后根路由=开发者页",
+                res3.get("root_after_back_dev") == "1")
+            _pc("d2rloader.toml 路径推导", res3.get("toml_path_ok") == "1")
+            _pc("声明视图端点 ok", res3.get("decl_ok") == "1")
+            _pc("声明视图分组 ≥1",
+                (res3.get("decl_groups") or "0").isdigit()
+                and int(res3["decl_groups"]) >= 1, res3.get("decl_groups", ""))
+            _pc("声明视图有命中现值的选项",
+                (res3.get("decl_present") or "0").isdigit()
+                and int(res3["decl_present"]) >= 1, res3.get("decl_present", ""))
+            # 参数交互（方向自适应）：args0=关闭态基线；args1_ns_on=打开后（应="args0 -ns"，
+            # 即**追加在末尾、不重排**）；args2_back=再关闭后（应与基线逐字相同）。
+            _a0 = res3.get("args0") or ""
+            _a1 = res3.get("args1_ns_on") or ""
+            _a2 = res3.get("args2_back") or ""
+            _pc("模式切换 POST 返回 200", res3.get("mode_post_status") == "200",
+                res3.get("mode_post_status", ""))
+            _pc("开「无声音」→ 末尾追加 -ns（不重排）",
+                _a1 == ((_a0 + " -ns") if _a0 else "-ns"), f"{_a0!r} -> {_a1!r}")
+            _pc("关「无声音」→ 参数完全复原", _a2 == _a0, f"{_a0!r} vs {_a2!r}")
+            _pc("种子收藏写入 1 条", res3.get("seed_saved_n") == "1",
+                res3.get("seed_saved_n", ""))
+            _pc("种子收藏值正确", res3.get("seed_saved_val") == "98765",
+                res3.get("seed_saved_val", ""))
+            _pc("删除收藏后归零", res3.get("seed_after_del_n") == "0",
+                res3.get("seed_after_del_n", ""))
+
+        print(f"\n共断言 {len(res) + n_pc} 项；硬性断言失败 {len(bad)} 项")
         for b in bad:
             print("  ✗ " + b)
         if bad:

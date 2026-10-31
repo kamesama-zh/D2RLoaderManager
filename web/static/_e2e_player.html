@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>E2E · 玩家模式</title></head>
+<body>
+<div id="out">running</div>
+<iframe id="f" src="/player.html" style="width:1400px;height:900px;border:0"></iframe>
+<script>
+// 玩家模式 E2E 挂具（2026-10-31，步骤④）。
+// 与 _e2e.html 同款：dump-dom 一次拿结果，输出 `RESULT||k=v||k2=v2`。
+// 覆盖：四页结构 / 顶栏模组下拉 / 语言卡 / 参数预置 / 种子收藏三件套 /
+//       更多选项折叠 / 四皮肤切换 / 三页真实渲染 / 双模式根路由 /
+//       玩家声明视图端点 / inline 交互（开关改参数、种子收藏）。
+const log = [];
+const push = (k, v) => { log.push(k + "=" + v); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const out = document.getElementById("out");
+function done() {
+  out.textContent = "RESULT||" + log.join("||");
+}
+
+(async function () {
+  let w, d;
+  try {
+    const fr = document.getElementById("f");
+    // 等 iframe 内的玩家页 JS 完成首屏渲染（PD 挂上 + 种子输入框出现）
+    for (let i = 0; i < 100; i++) {
+      w = fr.contentWindow;
+      d = fr.contentDocument;
+      if (w && w.PD && d && d.getElementById("pd-seed")) break;
+      await sleep(120);
+    }
+    if (!w || !w.PD) { push("EXCEPTION", "PD 未就绪（player.js 加载失败？）"); return done(); }
+    const q = s => d.querySelectorAll(s);
+    const one = s => d.querySelector(s);
+
+    push("pd_ready", 1);
+    push("pages_n", q(".pd-page").length);
+    push("skin_attr0", d.documentElement.getAttribute("data-skin") || "(无)");
+
+    // ---- 顶栏：模组下拉（沙盒 Mods\ 下有 Alpha / Beta 两个目录） ----
+    const pick = d.getElementById("pd-mod-pick");
+    push("modpick_exists", pick ? 1 : 0);
+    push("modpick_opts", pick ? pick.options.length : -1);
+    push("modpick_txt", pick ? Array.prototype.map.call(pick.options, o => o.value).join(",") : "");
+
+    // ---- 首页：语言卡 / 参数预置 / 种子三件套 / 更多选项 ----
+    push("lang_selects", q("#pd-home-body select.pd-select[data-opt]").length);
+    push("preset_toggles", q("[data-preset-toggle]").length);
+    push("seed_controls",
+      (d.getElementById("pd-seed") ? 1 : 0) +
+      (d.getElementById("pd-seed-fav-btn") ? 1 : 0) +
+      (d.getElementById("pd-seed-favs") ? 1 : 0) +
+      (d.getElementById("pd-seed-unfav-btn") ? 1 : 0));
+    push("more_collapse", d.getElementById("pd-more") ? 1 : 0);
+    push("args_idx", w.PD ? w.PD._argsIdx : "-999");
+    push("toml_path", (w.PD && w.PD._tomlPath) || "");
+    push("more_groups", q("#pd-more .pd-grp").length);
+
+    // ---- inline 交互①：无声音开关 → 追加 -ns / 关闭复原（方向自适应） ----
+    // 沙盒段前面的断言已经改过 launch_arguments（可能含 -ns），所以先归一到「关」，
+    // 再验证「开 → 末尾追加」与「关 → 完全复原」。等待给足 2s：每次点击都要
+    // update+save+重渲染一整圈。
+    let ns = one('[data-preset-toggle="noSound"]');
+    if (ns) {
+      if (ns.checked) { ns.click(); await sleep(2000); }
+      push("toast1", ((d.getElementById("pd-toasts") || {}).textContent || "").slice(0, 80));
+      push("args0", (d.getElementById("pd-args-raw") || {}).value || "");
+      ns = one('[data-preset-toggle="noSound"]');
+      ns.click();
+      await sleep(2000);
+      push("args1_ns_on", (d.getElementById("pd-args-raw") || {}).value || "");
+      ns = one('[data-preset-toggle="noSound"]');
+      if (ns && ns.checked) { ns.click(); await sleep(2000); }
+      push("args2_back", (d.getElementById("pd-args-raw") || {}).value || "");
+    } else {
+      push("EXCEPTION", "找不到「无声音」开关");
+    }
+
+    // ---- inline 交互②：种子收藏（收藏 → 断言设置里出现 → 删除回空） ----
+    const seed = d.getElementById("pd-seed");
+    const favBtn = d.getElementById("pd-seed-fav-btn");
+    if (seed && favBtn) {
+      seed.value = "98765";
+      favBtn.click();
+      await sleep(900);
+      const st = await (await fetch("/api/settings", {cache: "no-store"})).json();
+      const favs = Array.isArray(st.seed_favorites) ? st.seed_favorites : [];
+      push("seed_saved_n", favs.length);
+      push("seed_saved_val", favs.length ? favs[0].value : "");
+      // 删除：选中下拉里的那条再点删除
+      const sel = d.getElementById("pd-seed-favs");
+      const unfav = d.getElementById("pd-seed-unfav-btn");
+      if (sel && unfav && sel.options.length) {
+        sel.value = sel.options[0].value;
+        unfav.click();
+        await sleep(900);
+        const st2 = await (await fetch("/api/settings", {cache: "no-store"})).json();
+        push("seed_after_del_n", (st2.seed_favorites || []).length);
+      } else {
+        push("EXCEPTION", "收藏后下拉仍是空的（收藏没生效？）");
+      }
+    }
+
+    // ---- 四皮肤切换（切到极简留白再切回暗色） ----
+    const dotMin = one('.pd-skin-dot[data-skin="minimal"]');
+    const dotFocus = one('.pd-skin-dot[data-skin="focus"]');
+    if (dotMin) { dotMin.click(); await sleep(300); }
+    push("skin_attr1", d.documentElement.getAttribute("data-skin"));
+    if (dotFocus) { dotFocus.click(); await sleep(300); }
+    push("skin_attr2", d.documentElement.getAttribute("data-skin"));
+
+    // ---- 页切换：插件 / 配置 / 模组 ----
+    one('.pd-nav[data-page="plugins"]').click();
+    await sleep(2600);
+    push("plugin_rows", q("[data-plugin]").length);
+    push("plugin_search", d.getElementById("pd-plugin-search") ? 1 : 0);
+
+    one('.pd-nav[data-page="config"]').click();
+    await sleep(2600);
+    const cfgPick = d.getElementById("pd-cfg-pick");
+    push("cfg_pick", cfgPick ? 1 : 0);
+    push("cfg_opts", cfgPick ? cfgPick.options.length : -1);
+    push("cfg_view", d.getElementById("pd-cfg-view")
+      ? (d.getElementById("pd-cfg-view").children.length ? 1 : 0) : 0);
+
+    one('.pd-nav[data-page="mods"]').click();
+    await sleep(2600);
+    push("mods_empty", d.querySelector("#pd-mods-body .pd-empty") ? 1 : 0);
+    const mb = d.getElementById("pd-mods-body");
+    push("mods_html", mb ? mb.innerHTML.replace(/\s+/g, " ").slice(0, 100) : "(null)");
+    push("mods_rows", d.querySelectorAll("[data-mod]").length);
+
+    // ---- 双模式根路由 + 玩家声明视图端点 ----
+    const rIdx = await (await fetch("/", {cache: "no-store"})).text();
+    push("root_default_dev", rIdx.indexOf('id="sidebar"') >= 0 ? 1 : 0);
+    push("root_default_is_player", rIdx.indexOf('id="pd-app"') >= 0 ? 1 : 0);
+    const modeR = await fetch("/api/mode", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({mode: "player"})
+    });
+    push("mode_post_status", modeR.status);
+    const rPly = await (await fetch("/", {cache: "no-store"})).text();
+    push("root_after_switch_player", rPly.indexOf('id="pd-app"') >= 0 ? 1 : 0);
+    await fetch("/api/mode", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({mode: "dev"})
+    });
+    const rDev = await (await fetch("/", {cache: "no-store"})).text();
+    push("root_after_back_dev", rDev.indexOf('id="sidebar"') >= 0 ? 1 : 0);
+
+    const tpath = w.PD.tomlPath();
+    push("toml_path_ok", tpath && tpath.indexOf("d2rloader.toml") >= 0 ? 1 : 0);
+    const v = await (await fetch("/api/player/options?path=" +
+        encodeURIComponent(tpath))).json();
+    push("decl_ok", v.ok === true ? 1 : 0);
+    push("decl_groups", (v.groups || []).length);
+    let presentN = 0, optN = 0;
+    (v.groups || []).forEach(g => (g.options || []).forEach(o => {
+      optN++; if (o.present) presentN++;
+    }));
+    push("decl_opts", optN);
+    push("decl_present", presentN);
+  } catch (e) {
+    push("EXCEPTION", String((e && e.stack) || e).slice(0, 300));
+  } finally {
+    // 收尾清静：玩家页每 4s 轮询状态，必须停掉，否则虚拟时钟等不到空闲、dump 卡死
+    try { if (w && w.PD && w.PD._pollTimer) clearInterval(w.PD._pollTimer); } catch (e) {}
+    done();
+  }
+})();
+</script>
+</body>
+</html>
