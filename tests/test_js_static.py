@@ -299,6 +299,35 @@ elif len(_fake_lv) != 2:
 else:
     ok.append("表单校验类提示都用 warn（error 只留给真实失败；含反向对照）")
 
+# --------------- ⑧ 顶层函数名不许跨文件重复（2026-10-31，本轮踩到的真坑）
+# 真实事故：给 F5 快捷键写了个 `refreshCurrentPage()`，而 app.js 第 812 行
+# **本来就有**一个同名函数 —— 它是 `switchPage()` 用来加载当前页的。
+# 后声明的函数声明会**静默覆盖**前者（预解析提升），于是：
+#     switchPage() → refreshCurrentPage() 变成"点一下刷新按钮"（或直接 toast 提示）
+#     → **页面根本不再加载** → 各页空白 → 一连串 Cannot read properties of null
+# `node --check` 完全通过（语法合法！），单测也全绿，只有 E2E 会崩，
+# 而且崩的地方离真因很远（版本页的一个按钮）。所以必须有这条静态守卫。
+_decl = {}
+for path in all_js():
+    base = os.path.basename(path)
+    src = _visible_src(io.open(path, encoding="utf-8").read())
+    for m in re.finditer(r"(?m)^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", src):
+        _decl.setdefault(m.group(1), []).append(base)
+_dup = {k: v for k, v in _decl.items() if len(v) > 1}
+# 反向对照：合成的重复声明必须被抓到
+_fake_dup = {}
+for m in re.finditer(r"(?m)^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(",
+                     "function dupThing() {}" + chr(10)
+                     + "async function dupThing() {}"):
+    _fake_dup.setdefault(m.group(1), []).append("x")
+if _dup:
+    bad.append("顶层函数名跨文件重复（后声明的会**静默覆盖**前一个）：%s"
+               % "、".join("%s(%s)" % (k, "/".join(v)) for k, v in sorted(_dup.items())[:6]))
+elif len(_fake_dup) != 1:
+    bad.append("★反向对照失败：合成的重复函数声明应被抓到（守卫失效）")
+else:
+    ok.append("顶层函数名没有跨文件重复（不会静默覆盖，含反向对照）")
+
 for line in ok:
     print("  PASS " + line)
 for line in bad:

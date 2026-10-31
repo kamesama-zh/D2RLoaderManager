@@ -330,6 +330,13 @@ MUST = {
     "q18_error_class": "true",
     "q18_warn_not_error": "true",       # warn 不能被渲染成 error
     "q18_color_differs": "true",        # 两档颜色必须不同（否则分级无意义）
+    # ★ 2026-10-31（#51）：三个跨页通用快捷键（合成 KeyboardEvent 真派发）
+    "q19_ctrl_f_mods": "true",          # 焦点落在**当前页**的搜索框
+    "q19_ctrl_f_packs": "true",         # 换一页也对（不是"全文档第一个"）
+    "q19_ctrl_f_no_search": "true",     # 没有搜索框时如实提示
+    "q19_ctrl_f_warn_level": "true",    # 而且是 warn（不是 error）
+    "q19_esc_clear_search": "true",     # 搜索框里 Esc = 清空
+    "q19_esc_close_detail": "true",     # 库详情 Esc = 回列表
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",
@@ -855,6 +862,8 @@ MAX = {
     "q14_restored_delta": 2,
     # ★ #38：三个空组合计高度上限（以前三张大空态卡轻松破 400px）
     "q17_empty_groups_h": 260,   # 实测 207（三行标题）；以前三张大空态卡轻松破 400
+    # ★ #51：F5 必须真的调到当前页的刷新（桩计数）
+    "q19_f5_refresh": 1,
 }
 
 MIN = {

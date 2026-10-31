@@ -1228,7 +1228,34 @@ document.getElementById("btn-open-file").addEventListener("click", openFileViaPi
 document.getElementById("btn-settings").addEventListener("click", () => Settings.open());
 document.getElementById("btn-import-archive")?.addEventListener("click", () => Import.open());
 
-// 快捷键
+// ---- 快捷键（2026-10-31，UI 审核 #51：从"只有编辑页有"扩到三个跨页通用键）----
+//
+// ★ 为什么集中在这两张表里，而不是每页自己绑：
+//   原来 Ctrl+F 是 `document.querySelector(".search-box input").focus()` ——
+//   取的是**全文档第一个**搜索框，而各页的搜索框根本不在同一个位置
+//   （模组页 #mods-search、库 #lib-search、档案 #packs-search…）。
+//   于是"在模组页按 Ctrl+F 把焦点塞给了隐藏着的库搜索框"，打字毫无反应。
+//   一张表按 `App.currentPage` 取，才不会串页。
+const PAGE_SEARCH = {
+  mods: "#mods-search",
+  plugins: "#plugin-search",
+  library: "#lib-search",
+  editor: "#editor-search",
+  packs: "#packs-search",
+};
+/** Ctrl+F：聚焦**当前页**的搜索框（并选中已有内容，方便直接覆盖）。 */
+function focusPageSearch() {
+  const sel = PAGE_SEARCH[App.currentPage];
+  const box = sel ? document.querySelector(sel) : null;
+  if (!box) {
+    toast("这一页没有搜索框（Ctrl+F 只在有列表的页面可用）", "warn");
+    return false;
+  }
+  box.focus();
+  try { box.select(); } catch (e) { /* 部分 input 不支持 select，忽略 */ }
+  return true;
+}
+
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey) {
     if (e.key === "o") { e.preventDefault(); openFileViaPicker(); }
@@ -1236,12 +1263,57 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "S" && App.currentTab) { e.preventDefault(); saveAsCurrent(); }
     if (e.key === "w" && App.currentTab) { e.preventDefault(); requestCloseTab(App.currentTab); }
     if (e.key === "z" && App.currentTab) { e.preventDefault(); undoCurrent(); }
-    if (e.key === "f") { e.preventDefault(); document.querySelector(".search-box input")?.focus(); }
+    if (e.key === "f") { e.preventDefault(); focusPageSearch(); }
     if (e.key === "i") { e.preventDefault(); Import.open(); }
     if (e.key === ",") { e.preventDefault(); Settings.open(); }
+    return;
   }
-  if (e.key === "F5" && App.currentTab) { e.preventDefault(); Editor.translateAll(); }
+  // F5：原来绑的是"翻译全部选项名"（且只在有标签页时生效）——
+  // 这是个**页内动作**却占了全局最常见的"刷新"键位。现在 F5 = 刷新当前页
+  // （复用第 812 行那个 `refreshCurrentPage`，switchPage 也用它，口径一致），
+  // 翻译改到 Alt+T（只在编辑页生效），按钮的 title 里也写明了。
+  //
+  // ★★ 血泪：本轮第一版在这里**另写了一个同名函数** `refreshCurrentPage()` ——
+  //   函数声明会提升并**覆盖**上面那个，于是 `switchPage()` 切页时不再加载页面，
+  //   各页全空、一连串 `Cannot read properties of null`。
+  //   `node --check` 完全通过（语法合法），单测也全绿。守卫见 test_js_static 规则⑧。
+  if (e.key === "F5") { e.preventDefault(); refreshCurrentPage(); return; }
+  if (e.altKey && (e.key === "t" || e.key === "T")
+      && App.currentPage === "editor" && App.currentTab) {
+    e.preventDefault();
+    Editor.translateAll();
+  }
 });
+
+/**
+ * Esc 的第二层含义（第一层是关弹窗，见上面那段）。
+ *
+ * 顺序刻意如此：
+ *   ① 弹窗开着 → 交给上面那个处理器（它含脏检查钩子），这里直接返回；
+ *   ② 光标在**当前页的搜索框**里 → 清空（搜索框按 Esc 清空是标准行为）；
+ *   ③ 插件库正在看详情 → 回列表（详情是页内视图，没有"关闭"按钮可点）；
+ *   ④ 其它情况什么都不做 —— 别把 Esc 变成"随机干点什么"。
+ */
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  // ⚠ 上面那个处理器先执行：它关掉弹窗后 `_modalOpen()` 立刻变假，
+  //   如果这里只看 `_modalOpen()`，同一次按键会**顺带**把搜索词清掉/详情关掉。
+  //   `defaultPrevented` 才是"已经有人处理过"的可信信号。
+  if (e.defaultPrevented || _modalOpen()) return;
+  const sel = PAGE_SEARCH[App.currentPage];
+  const box = sel ? document.querySelector(sel) : null;
+  if (box && document.activeElement === box && box.value) {
+    box.value = "";
+    box.dispatchEvent(new Event("input", {bubbles: true}));
+    e.preventDefault();
+    return;
+  }
+  if (App.currentPage === "library" && window.Library && Library._detail) {
+    Library.closeDetail();
+    e.preventDefault();
+  }
+});
+
 
 /**
  * 搜索框防抖（UI 报告 P1「大列表：搜索每键全量重建无防抖」）。
@@ -1259,9 +1331,9 @@ function debounceInput(fn, ms) {
 }
 
 // ---- 顶部菜单栏 ----
-function closeMenus() {
-  document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
-}
+// ⚠ 这里原来还有一份同名的 `closeMenus()`（只摘 class、不维护 aria-expanded），
+//   被下面那份带 ARIA 的**静默覆盖**掉了 —— 属于死代码，2026-10-31 删除。
+//   保留的是下面那份（关闭时把 aria-expanded 一起复位）。
 
 /**
  * 开关一个下拉菜单，并维护 ARIA 状态。

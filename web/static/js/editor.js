@@ -82,7 +82,8 @@ const Editor = {
         <button class="btn" onclick="saveAsCurrent()" title="另存为 (Ctrl+Shift+S)">${icon("file")} 另存为</button>
         <div class="spacer"></div>
         <button class="btn" id="btn-refresh-file" title="放弃界面上的改动，重新从磁盘读取">↻ 重新载入</button>
-        <button class="btn" id="btn-translate-all">${icon("globe")} 翻译全部</button>
+        <button class="btn" id="btn-translate-all"
+                title="把选项名/注释翻译成中文（Alt+T）。F5 现在是「刷新当前页」，不再绑翻译">${icon("globe")} 翻译全部</button>
         <button class="btn" id="btn-writeback-all">${icon("note")} 写回全部</button>
       </div>
       ${this.isJson ? `<div class="notice info">

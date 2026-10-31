@@ -534,6 +534,16 @@ async function run() {
       cs(vpage.querySelector(".mini-table")) && cs(vpage.querySelector(".mini-table")).borderCollapse);
 
     // 建档弹窗（只看不建，避免写 100M）
+    // ★ 2026-10-31：`/api/version` 要读各模组 exe 的版本资源（本机 H: 盘实测 4~5s），
+    //   固定 sleep 很容易在 version 还没到位时就点进来 —— 那样 createFlow 里
+    //   `this.version.version` 会空指针，**把整个真实段带崩**（后面全"没产出"）。
+    //   这里轮询等它就绪，同时也让"页面到底有没有加载好"这件事有据可查。
+    let _verReady = false;
+    for (let i = 0; i < 40; i++) {
+      if (w.Versions && w.Versions.version) { _verReady = true; break; }
+      await sleep(200);
+    }
+    push("versions_ready_for_create", _verReady);
     await w.Versions.createFlow();
     await sleep(400);
     push("pack_modal_scopes", d.querySelectorAll("#modal-box .pack-scope").length);
@@ -1494,15 +1504,28 @@ async function runSandbox() {
     }
 
     // ---- H4（版本页/快照页）：打开当前文件夹 ----
+    // ★ 2026-10-31：原来固定 `sleep(1600)` 后**直接** `.click()`，没有等待也没有兜底。
+    //   实测：app.js 稍许变大后这点余量就不够 —— 版本页还在加载态、工具栏按钮还没
+    //   渲染出来，`getElementById(...)` 为 null，**整个沙盒段**抛 TypeError 崩在 217 项，
+    //   后面 600 多项全变成"没产出"。改成**轮询等按钮出现**（项目里其它段落都是这写法），
+    //   拿不到就如实记一条，别让一个按钮把整段测试带走。
     w.switchPage("versions");
-    await sleep(1600);
-    d.getElementById("btn-open-folder-versions").click();
-    await sleep(80);
+    let _verBtn = null;
+    for (let i = 0; i < 40; i++) {
+      await sleep(150);
+      _verBtn = d.getElementById("btn-open-folder-versions");
+      if (_verBtn) break;
+    }
+    push("h4_versions_folder_btn", !!_verBtn);
+    if (_verBtn) { _verBtn.click(); await sleep(80); }
     w.switchPage("snapshots");
-    await sleep(1600);
-    const snapBtn = d.getElementById("btn-open-folder-snapshots");
-    if (snapBtn) snapBtn.click();
-    await sleep(80);
+    let snapBtn = null;
+    for (let i = 0; i < 40; i++) {
+      await sleep(150);
+      snapBtn = d.getElementById("btn-open-folder-snapshots");
+      if (snapBtn) break;
+    }
+    if (snapBtn) { snapBtn.click(); await sleep(80); }
 
     const scopes = await w.API.scopes();
     const g = (scopes.scopes || []).find(s => s.key === "global") || {};
@@ -3412,6 +3435,105 @@ async function runSandbox() {
       if (_b) _b.remove();
     } catch (e) {
       push("q18_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 2026-10-31（UI 审核 #51）：三个跨页通用快捷键 ----------
+    //   Ctrl+F 原来取**全文档第一个** `.search-box input` —— 各页搜索框不在同一处，
+    //   于是"在模组页按 Ctrl+F 把焦点塞给了隐藏着的库搜索框"，打字毫无反应。
+    //   F5 原来绑的是「翻译全部选项名」（页内动作），占了全局最常用的刷新键位。
+    //   Esc 原来只管弹窗，不管搜索框与库详情。
+    //   这里用**合成 KeyboardEvent** 真派发到 document 上验证（不是只查函数存在）。
+    try {
+      const _key = (k, o) => w2.document.dispatchEvent(
+        new w2.KeyboardEvent("keydown",
+          Object.assign({key: k, bubbles: true, cancelable: true}, o || {})));
+
+      // ① Ctrl+F 在模组页 → 焦点必须落在**模组页**的搜索框
+      w2.switchPage("mods");
+      for (let i = 0; i < 30; i++) {
+        await sleep(150);
+        if (d2.getElementById("mods-search")) break;
+      }
+      _key("f", {ctrlKey: true});
+      await sleep(120);
+      push("q19_ctrl_f_mods",
+        w2.document.activeElement === d2.getElementById("mods-search"));
+
+      // ② Ctrl+F 在环境档案页 → 落到该页的搜索框（证明不是"全文档第一个"）
+      w2.switchPage("packs");
+      for (let i = 0; i < 30; i++) {
+        await sleep(150);
+        if (d2.getElementById("packs-search")) break;
+      }
+      _key("f", {ctrlKey: true});
+      await sleep(120);
+      push("q19_ctrl_f_packs",
+        w2.document.activeElement === d2.getElementById("packs-search"));
+
+      // ③ Ctrl+F 在没有搜索框的页 → 如实说一声（warn，不是静默无反应）
+      w2.switchPage("launch");
+      await sleep(1200);
+      const _tb19 = d2.getElementById("toast-box");
+      if (_tb19) _tb19.remove();
+      _key("f", {ctrlKey: true});
+      await sleep(150);
+      const _b19 = d2.getElementById("toast-box");
+      const _w19 = _b19 ? _b19.querySelector(".toast") : null;
+      push("q19_ctrl_f_no_search",
+        !!_w19 && txt(_w19).indexOf("没有搜索框") >= 0);
+      push("q19_ctrl_f_warn_level",
+        !!_w19 && _w19.classList.contains("warn"));
+
+      // ④ F5 在模组页 → 走该页的刷新（用桩计数，避免真发请求）
+      w2.switchPage("mods");
+      for (let i = 0; i < 30; i++) {
+        await sleep(150);
+        if (d2.getElementById("btn-mods-refresh")) break;
+      }
+      // F5 走的是 refreshCurrentPage() → 当前页的 load()（与切页同一口径）
+      const _saveR = w2.Mods.load;
+      let _nRef = 0;
+      w2.Mods.load = () => { _nRef++; return Promise.resolve(); };
+      _key("F5");
+      await sleep(200);
+      w2.Mods.load = _saveR;
+      push("q19_f5_refresh", _nRef);
+
+      // ⑥ Esc 在搜索框里 → 清空（并触发 input 让列表回到全量）
+      w2.switchPage("packs");
+      for (let i = 0; i < 30; i++) {
+        await sleep(150);
+        if (d2.getElementById("packs-search")) break;
+      }
+      const _ps = d2.getElementById("packs-search");
+      if (_ps) { _ps.value = "zzz"; _ps.focus(); }
+      _key("Escape");
+      await sleep(180);
+      push("q19_esc_clear_search", !!_ps && _ps.value === "");
+
+      // ⑦ Esc 在插件库详情 → 回列表（详情是页内视图，没有可点的关闭按钮）
+      w2.switchPage("library");
+      for (let i = 0; i < 30; i++) {
+        await sleep(150);
+        if (w2.Library && w2.Library) break;
+      }
+      const _saveClose = w2.Library.closeDetail;
+      let _nClose = 0;
+      w2.Library.closeDetail = () => { _nClose++; };
+      w2.Library._detail = {probe: true};
+      _key("Escape");
+      await sleep(180);
+      w2.Library.closeDetail = _saveClose;
+      w2.Library._detail = null;
+      push("q19_esc_close_detail", _nClose > 0);
+
+      // 收尾：切回库页并等一下（别把启动页的在途 load 留给后面的段落）
+      if (_b19) _b19.remove();
+      w2.switchPage("library");
+      await sleep(600);
+    } catch (e) {
+      push("q19_EXCEPTION",
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 

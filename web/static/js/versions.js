@@ -337,7 +337,7 @@ const Versions = {
       <div class="modal-body">
         <div class="modal-field">
           <label>版本号（留空则用识别出的当前版本）</label>
-          <input type="text" id="pack-label" value="${esc2((this.version.version || {}).effective || "")}">
+          <input type="text" id="pack-label" value="${esc2(((this.version || {}).version || {}).effective || "")}">
         </div>
         <div class="modal-field">
           <label>包含哪些作用范围</label>

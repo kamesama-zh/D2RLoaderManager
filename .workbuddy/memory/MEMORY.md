@@ -88,6 +88,17 @@
   单文件只扫头部 4MB + 按 (path,mtime,size) 记忆化」，→ 0.5s/再访 ~0。
 - `/api/library` 首访 ~0.9s（`observe.summarize_scope_log()` 读日志，同一类问题，未优化）。
 
+## 前端全局符号
+
+- ★★ **顶层函数名绝不许重复**（含跨文件）。函数声明会提升，**后声明的静默覆盖前一个**。
+  2026-10-31 实测：给 F5 新写了个 `refreshCurrentPage()`，而 `app.js` 812 行本来就有
+  一个同名函数（`switchPage()` 用它加载当前页）→ 切页不再加载、各页全空、
+  一连串 `Cannot read properties of null`。**`node --check` 通过、单测全绿**，
+  只有 E2E 崩，且崩点离真因很远（旧版本页的一个按钮）。
+  守卫：`tests/test_js_static.py` 规则⑧（跨文件重复即报错，含反向对照）。
+  它上线时立刻抓到既有重复 `closeMenus()`（已删死的那份）。
+- 改 `switchPage` / 页面加载相关的名字前先 `grep -rn "function <名字>" web/static/js`。
+
 ## 测试与验收
 
 - **判「测试是否失败」只看退出码**，不要 grep 文本（PASS 行里可能含 `ERROR` 字样）。

@@ -594,6 +594,12 @@ def main():
           and '"翻译引擎未配置或不可达", "warn"' in _edjs24,
           "[24] 编辑页：校验提示与配置缺失都用 warn")
 
+    # ---------- 全局快捷键（2026-10-31，UI 审核 #51）----------
+    check("PAGE_SEARCH" in _ajs23 and "focusPageSearch" in _ajs23,
+          "[25] ★包内 Ctrl+F 按页取搜索框（不再取全文档第一个）")
+    check("Alt+T" in _ajs23 or "altKey" in _ajs23,
+          "[25] 翻译从 F5 移到 Alt+T（F5 归还给「刷新当前页」）")
+
     _mp20 = json.loads(get(port, "/api/mods-page", timeout=60))
     check("src_dir" in _mp20 and _mp20.get("src_dir", "").endswith("mods-src"),
           f"[20] /api/mods-page 指向 mods-src（{_mp20.get('src_dir', '')[:40]}）")
