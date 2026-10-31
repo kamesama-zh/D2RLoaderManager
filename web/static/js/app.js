@@ -329,6 +329,11 @@ const API = {
   // ---- 设置 ----
   getSettings() { return this.get("/api/settings"); },
   saveSettings(settings) { return this.post("/api/settings", {settings}); },
+
+  // ---- 玩家选项声明（开发者侧维护，玩家模式渲染的「母」）----
+  playerDeclGet(name) { return this.get("/api/player/decl?name=" + encodeURIComponent(name)); },
+  playerDeclSave(name, decl) { return this.post("/api/player/decl", {name, decl}); },
+  playerDeclDelete(name) { return this.post("/api/player/decl/delete", {name, decl: {}}); },
 };
 
 // ---- 原生能力桥（pywebview js_api；浏览器模式下不可用）----

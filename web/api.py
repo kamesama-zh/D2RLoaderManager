@@ -2263,6 +2263,83 @@ def player_options_view(path: str):
     return view
 
 
+class PlayerDeclReq(BaseModel):
+    name: str            # 目标配置文件名（如 gold-pet.toml），不是声明文件路径
+    decl: dict
+
+
+def _decl_name_guard(name: str) -> str:
+    """声明名守卫：只收纯文件名，防路径穿越。"""
+    n = (name or "").strip()
+    if not n or n in (".", "..") or "/" in n or "\\" in n or ":" in n \
+            or n != os.path.basename(n):
+        raise HTTPException(400, f"非法的配置文件名: {name!r}")
+    return n
+
+
+@app.get("/api/player/decl")
+def player_decl_get(name: str):
+    """开发者侧：读一份声明用于编辑（用户版优先，其次内置，都没有 → ok:false）。
+
+    **只读**，同步 def（async 纪律）。返回原始 decl 而不是渲染视图 ——
+    编辑器要的是「声明本身」，视图合成是玩家端点的事。
+    """
+    n = _decl_name_guard(name)
+    decl, source, err = player_options.load_decl(n, DATA_DIR)
+    if err:
+        # 坏声明也要能进编辑器改好 —— 把错误带回去，decl 给 None
+        return {"ok": False, "source": source, "error": err}
+    return {"ok": decl is not None, "source": source, "decl": decl}
+
+
+@app.post("/api/player/decl")
+async def player_decl_save(req: PlayerDeclReq):
+    """开发者侧：保存一份用户声明（写 `<数据目录>/player-options/<name>.json`）。
+
+    保存前过 :func:`validate_decl` —— 非法直接 400 并带回错误清单，
+    **绝不落盘**（声明直接决定玩家看到什么，宁可不保存也不能存一份坏的
+    把内置版顶掉）。写法 = 临时文件 + os.replace 原子替换，写一半断电
+    也不会留半截 JSON。
+    """
+    n = _decl_name_guard(req.name)
+    errs = player_options.validate_decl(req.decl)
+    if errs:
+        raise HTTPException(400, "；".join(errs))
+    udir = player_options.user_dir(DATA_DIR)
+    os.makedirs(udir, exist_ok=True)
+    final = os.path.join(udir, n + ".json")
+    tmp = final + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(req.decl, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, final)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise HTTPException(500, f"写声明失败: {e}")
+    return {"ok": True, "path": final, "source": "user"}
+
+
+@app.post("/api/player/decl/delete")
+async def player_decl_delete(req: PlayerDeclReq):
+    """开发者侧：删用户声明（恢复到内置版）。decl 字段忽略，只看 name。
+
+    文件不存在不算错（幂等）；内置声明不受影响 —— 玩家端点会自动
+    落回内置版本。
+    """
+    n = _decl_name_guard(req.name)
+    final = os.path.join(player_options.user_dir(DATA_DIR), n + ".json")
+    existed = os.path.isfile(final)
+    if existed:
+        try:
+            os.remove(final)
+        except OSError as e:
+            raise HTTPException(500, f"删除声明失败: {e}")
+    return {"ok": True, "removed": existed}
+
+
 # ==================== 配置文件编辑 ====================
 
 @app.post("/api/open")

@@ -85,6 +85,8 @@ const Editor = {
         <button class="btn" id="btn-translate-all"
                 title="把选项名/注释翻译成中文（Alt+T）。F5 现在是「刷新当前页」，不再绑翻译">${icon("globe")} 翻译全部</button>
         <button class="btn" id="btn-writeback-all">${icon("note")} 写回全部</button>
+        <button class="btn" id="btn-player-decl"
+                title="维护「玩家选项声明」：勾选哪些选项暴露给玩家模式、起中文名（子母结构的母）">玩家选项声明…</button>
       </div>
       ${this.isJson ? `<div class="notice info">
         <div class="notice-title">JSON 配置（${esc2(tabData.name || "")}）</div>
@@ -1423,6 +1425,173 @@ const Editor = {
     return this.currentData.data.groups.flatMap(g => g.entries).find(x => x.idx === idx) || null;
   },
 
+  // ---- 玩家选项声明（子母结构的「母」；2026-10-31）----
+  // 勾选哪些键暴露给玩家模式、起中文名、定控件类型与是否折叠进
+  // 「更多选项」。保存 = 写 <数据目录>/player-options/<文件名>.json
+  //（后端过 validate_decl，非法不落盘）。声明键用 section.key 全名，
+  // 重名裸键（enabled 们）靠全名区分，绝不猜。
+
+  /** 收集当前 TOML 的全部键 → [{full, key, section, vtype}]。
+   *  full = section(去括号) + "." + key；顶层裸键 full = key。
+   *  顶层组（section=""）排在最前，与编辑页视觉一致。 */
+  _collectKeys(data) {
+    const out = [];
+    for (const g of ((data && data.groups) || [])) {
+      let sec = (g.section || "").trim();
+      if (sec.startsWith("[") && sec.endsWith("]")) sec = sec.slice(1, -1);
+      for (const e of (g.entries || [])) {
+        if (!e.key) continue;
+        out.push({ full: sec ? sec + "." + e.key : e.key,
+                   key: e.key, section: sec,
+                   value: e.value, vtype: e.vtype || "string" });
+      }
+    }
+    return out;
+  },
+
+  /** vtype/值 → 声明控件类型。数组不可暴露（返回 null）。 */
+  _declTypeOf(e) {
+    const v = String(e.value == null ? "" : e.value);
+    if (e.vtype === "bool") return "bool";
+    if (e.vtype === "number") return "number";
+    if (e.vtype === "string") {
+      if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(v)) return "color";
+      return "text";
+    }
+    return null;                       // array 等：不暴露
+  },
+
+  async openPlayerDecl() {
+    const tab = this.currentData;
+    if (!tab || !tab.path) { toast("先打开一个配置文件", "warn"); return; }
+    if (tab.kind !== "toml") { toast("玩家声明目前只支持 TOML 配置", "warn"); return; }
+    const baseName = (tab.path.split(/[\\/]/).pop()) || tab.path;
+    const keys = this._collectKeys(tab.data);
+    if (!keys.length) { toast("这份配置里没有可声明的键", "warn"); return; }
+
+    // 现有声明回填（用户版/内置版；坏的也能进来改好）
+    const prev = {}, prevAdv = {};
+    let prevChoices = {};
+    let prevTitle = "";
+    let sourceTxt = "尚未声明";
+    try {
+      const r = await API.playerDeclGet(baseName);
+      if (r && r.ok && r.decl) {
+        prevTitle = r.decl.title || "";
+        const idx = {};
+        for (const g of (r.decl.groups || []))
+          for (const o of (g.options || [])) idx[o.key] = { opt: o, adv: !!g.advanced };
+        // 全名优先匹配，其次裸键唯一
+        for (const k of keys) {
+          let hit = idx[k.full];
+          if (!hit) {
+            const bare = Object.keys(idx).filter(x => x === k.key);
+            if (bare.length === 1) hit = idx[bare[0]];
+          }
+          if (hit) {
+            prev[k.full] = hit.opt;
+            prevAdv[k.full] = hit.adv;
+            if (Array.isArray(hit.opt.choices)) prevChoices[k.full] = hit.opt.choices;
+          }
+        }
+        sourceTxt = r.source === "user" ? "正在编辑：用户声明（覆盖内置）"
+                  : r.source === "builtin" ? "正在编辑：内置声明的副本（保存后成为用户声明）"
+                  : "尚未声明";
+      } else if (r && r.error) {
+        sourceTxt = "⚠ 现有声明有问题：" + r.error;
+      }
+    } catch (e) { /* 拉不到就当未声明，不阻断编辑 */ }
+    this._pdPrevChoices = prevChoices;
+
+    const esc = (s) => this.esc(String(s == null ? "" : s));
+    const typeOpts = (sel, dis) => ["bool", "number", "text", "select", "color"]
+      .map(t => `<option value="${t}"${t === sel ? " selected" : ""}${dis ? " disabled" : ""}>${
+        {bool: "开关", number: "数字", text: "文本", select: "下拉", color: "颜色"}[t]}</option>`).join("");
+
+    let lastSec = null, i = 0;
+    const rowsHtml = keys.map((k) => {
+      const t = (prev[k.full] && prev[k.full].type) || this._declTypeOf(k);
+      const lock = t === null;         // array 等：不可暴露
+      const p = prev[k.full] || {};
+      const secHead = k.section !== lastSec
+        ? `<div class="pd-sec">${esc(k.section || "（顶层）")}</div>` : "";
+      lastSec = k.section;
+      const rid = "pd-" + (i++);
+      return secHead + `
+      <div class="pd-row${lock ? " pd-locked" : ""}" data-full="${esc(k.full)}">
+        <input type="checkbox" class="pd-on" id="${rid}-on"${p.key ? " checked" : ""}${lock ? " disabled" : ""}
+               title="${lock ? "数组类型的键暂不支持暴露给玩家" : "勾选后暴露给玩家模式"}">
+        <span class="pd-full mono" title="${esc(k.full)}">${esc(k.full)}</span>
+        <input type="text" class="pd-label" placeholder="中文名（必填）" value="${esc(p.label || "")}">
+        <select class="pd-type"${lock ? " disabled" : ""}>${typeOpts(t || "text", lock)}</select>
+        <label class="pd-adv-l"><input type="checkbox" class="pd-adv"${(prevAdv[k.full] || p.advanced) ? " checked" : ""}>高级</label>
+        <input type="text" class="pd-desc" placeholder="说明（可选，给玩家的一句话）" value="${esc(p.desc || "")}">
+      </div>`;
+    }).join("");
+
+    showModal(`
+      <div class="modal-title">玩家选项声明 — ${esc(baseName)}</div>
+      <div class="modal-body">
+        <div class="pd-src">${esc(sourceTxt)}</div>
+        <div class="pd-head">
+          <label>插件在玩家模式里显示的名字</label>
+          <input type="text" id="pd-title" value="${esc(prevTitle || baseName.replace(/\\.toml$/, ""))}">
+        </div>
+        <div class="pd-cols"><span></span><span>键</span><span>中文名</span><span>类型</span><span>折叠</span><span>说明</span></div>
+        <div class="pd-list">${rowsHtml}</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="Editor.deletePlayerDecl('${esc(baseName)}')">删除用户声明（回到内置）</button>
+        <div class="spacer"></div>
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn primary" onclick="Editor.savePlayerDecl('${esc(baseName)}')">保存声明</button>
+      </div>
+    `, true, true);
+  },
+
+  async savePlayerDecl(baseName) {
+    const rows = Array.from(document.querySelectorAll(".pd-row:not(.pd-locked)"));
+    const title = (document.getElementById("pd-title").value || "").trim();
+    const main = [], adv = [];
+    let n = 0, needChoices = 0;
+    for (const r of rows) {
+      if (!r.querySelector(".pd-on").checked) continue;
+      const label = r.querySelector(".pd-label").value.trim();
+      if (!label) { toast("键 " + r.dataset.full + " 已勾选但没填中文名", "warn"); return; }
+      const o = { key: r.dataset.full, label,
+                  type: r.querySelector(".pd-type").value,
+                  desc: r.querySelector(".pd-desc").value.trim() };
+      if (o.type === "select") {
+        const pc = (this._pdPrevChoices || {})[o.key];
+        o.choices = Array.isArray(pc) && pc.length ? pc
+          : [{ value: "", label: "（请编辑声明 JSON 补充下拉选项）" }];
+        if (!pc) needChoices++;
+      }
+      (r.querySelector(".pd-adv").checked ? adv : main).push(o);
+      n++;
+    }
+    if (!n) { toast("一个键都没勾：这样保存会把玩家视图清空", "warn"); return; }
+    const groups = [];
+    if (main.length) groups.push({ id: "main", name: "玩家选项", advanced: false, options: main });
+    if (adv.length) groups.push({ id: "adv", name: "更多选项（高级）", advanced: true, options: adv });
+    const decl = { version: 1, target: baseName, title: title || baseName,
+                   hide_keys: [], groups };
+    try {
+      await API.playerDeclSave(baseName, decl);
+      closeModal();
+      toast(`已保存声明：${n} 个选项暴露给玩家` +
+            (needChoices ? `（其中 ${needChoices} 个下拉需在声明 JSON 里补选项）` : ""), "ok");
+    } catch (e) { toast("保存失败：" + errText(e), "error"); }
+  },
+
+  async deletePlayerDecl(baseName) {
+    try {
+      const r = await API.playerDeclDelete(baseName);
+      closeModal();
+      toast(r.removed ? "已删除用户声明，玩家视图回到内置版" : "本来就没有用户声明", "ok");
+    } catch (e) { toast("删除失败：" + errText(e), "error"); }
+  },
+
   bindToolbar() {
     const search = document.getElementById("editor-search");
     if (search) {
@@ -1433,6 +1602,7 @@ const Editor = {
     }
     document.getElementById("btn-translate-all")?.addEventListener("click", () => this.translateAll());
     document.getElementById("btn-writeback-all")?.addEventListener("click", () => this.writebackAll());
+    document.getElementById("btn-player-decl")?.addEventListener("click", () => this.openPlayerDecl());
     document.getElementById("btn-refresh-file")?.addEventListener("click", async () => {
       if (!App.currentTab) return;
       const tab = App.tabs.get(App.currentTab);

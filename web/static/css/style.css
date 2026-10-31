@@ -2893,3 +2893,31 @@ mark {
 #page-launch .preset-group-note { font-size: var(--fs-micro); color: var(--text-muted); }
 #page-launch .preset-group-body { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 #page-launch .preset-chk.warn span { color: var(--yellow); }
+
+/* ===== 玩家选项声明编辑对话框（2026-10-31，步骤②）=====
+   子母结构的「母」：勾选哪些键暴露给玩家模式。列宽固定网格，
+   说明列自动伸缩；数组类型整行灰化（不可暴露）。 */
+.pd-src { font-size: var(--fs-caption); color: var(--text-secondary); margin-bottom: var(--space-2); }
+.pd-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.pd-head label { font-size: var(--fs-caption); color: var(--text-secondary); white-space: nowrap; }
+.pd-head input { flex: 0 1 320px; }
+.pd-cols, .pd-row {
+  display: grid;
+  grid-template-columns: 28px minmax(180px, 1.2fr) minmax(120px, 1fr) 76px 52px minmax(160px, 1.4fr);
+  gap: var(--space-1); align-items: center;
+}
+.pd-cols { font-size: var(--fs-micro); color: var(--text-muted); padding: 0 0 var(--space-1); }
+.pd-list { max-height: 46vh; overflow: auto; border-top: 1px solid var(--border); }
+.pd-sec {
+  font-size: var(--fs-caption); font-weight: 600; color: var(--text-secondary);
+  padding: var(--space-2) 0 var(--space-1);
+  position: sticky; top: 0; background: var(--bg-base);
+}
+.pd-row { padding: 3px 0; border-bottom: 1px dashed var(--border); }
+.pd-row .pd-full { font-size: var(--fs-micro); color: var(--text-secondary);
+                   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd-row input[type="text"], .pd-row select { width: 100%; font-size: var(--fs-caption); }
+.pd-row .pd-adv-l { display: flex; align-items: center; gap: 4px;
+                    font-size: var(--fs-micro); color: var(--text-secondary); }
+.pd-row.pd-locked .pd-full { color: var(--text-muted); }
+.pd-row.pd-locked { opacity: .55; }
