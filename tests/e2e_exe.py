@@ -1002,9 +1002,17 @@ def main():
     check('data-skin="glass"' in _pcss and ".pd-row" in _pcss,
           "[11] player.css 进了包（四皮肤块 + 列表行样式在）")
 
-    _root_dev = get(port, "/")
-    check('id="sidebar"' in _root_dev,
-          "[11] 根路由默认返回开发者页（改造前行为不变）")
+    # 2026-11-01：默认界面改成玩家模式后，「根路由默认开发者页」不再成立。
+    # 这条断言的本意是「根路由按当前模式返回、没被写死」，所以改成
+    # **与 /api/mode 报告的模式一致**，不再预设是哪一种。
+    _mode_now = json.loads(get(port, "/api/mode")).get("mode") or "player"
+    _root_body = get(port, "/")
+    if _mode_now == "player":
+        check('id="pd-app"' in _root_body,
+              "[11] 根路由与当前模式一致（player → 玩家页）")
+    else:
+        check('id="sidebar"' in _root_body,
+              "[11] 根路由与当前模式一致（dev → 开发者页）")
     post_json(port, "/api/mode", {"mode": "player"})
     time.sleep(0.2)
     _root_ply = get(port, "/")
