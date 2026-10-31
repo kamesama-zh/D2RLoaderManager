@@ -64,6 +64,7 @@ from configview import jsonconf  # noqa: E402
 from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
 from configview import mods_page  # noqa: E402
+from configview import modwall  # noqa: E402
 from configview import paths as app_paths  # noqa: E402
 from configview import plugin_library as lib_mod  # noqa: E402
 from configview import plugin_package  # noqa: E402
@@ -936,6 +937,23 @@ class RevealReq(BaseModel):
 class EnvDetectReq(BaseModel):
     """重新探测游戏目录。`adopt=True` 时把探测结果写成 game_dir。"""
     adopt: bool = False
+
+
+class ModwallPathReq(BaseModel):
+    path: str = ""
+    name: str = ""
+    #: "main"（当主 mod 用）| "from"（当从 mod 登记）
+    role: str = "from"
+
+
+class ModwallNameReq(BaseModel):
+    name: str
+
+
+class ModwallStateReq(BaseModel):
+    order: Optional[list] = None
+    enabled: Optional[dict] = None
+    main: Optional[str] = None
 
 
 class NameOverrideReq(BaseModel):
@@ -2532,6 +2550,241 @@ async def reveal_file(req: RevealReq):
     except Exception as e:
         return {"ok": False, "selected": None, "error": str(e)}
     return {"ok": True, "selected": p, "error": None}
+
+
+# ==================== 模组叠加（主 mod + 从 mod，2026-11-01）====================
+# 逻辑全在 configview/modwall.py（纯函数、可单测），这里只做 HTTP 适配：
+# 校验路径 → 调模块 → 把报告原样返回（界面要显示 counts/warnings/failed）。
+
+def _modwall_game():
+    game = state.game_root()
+    if not game:
+        raise HTTPException(400, "尚未配置游戏目录")
+    return game
+
+
+def _modwall_default_mod(game):
+    """当前 default_mod（与 /api/mods 同一口径）。"""
+    return plugin_manager.read_default_mod(_global_d2rloader_toml(game)) or ""
+
+
+def _modwall_view():
+    game = _modwall_game()
+    st = modwall.load_state(DATA_DIR)
+    main = st.get("main") or ""
+    mods = modwall.list_mods_in(game)
+    main_info = None
+    if main:
+        mdir = modwall.main_mod_dir(game, main)
+        dr, shape = modwall.data_root_of(mdir)
+        main_info = {"name": main, "path": mdir, "data_root": dr, "shape": shape,
+                     "exists": os.path.isdir(mdir), "ok": bool(dr),
+                     "version": env_probe.mod_version(game, main)}
+    return {
+        "ok": True, "game_dir": game,
+        "mods_dir": modwall.mods_root(game),
+        "backup_dir": modwall.backup_root(game, main) if main else "",
+        "main": main, "main_info": main_info,
+        "from": [modwall.enrich(x) for x in modwall.ordered_from(st)],
+        "available": [m for m in mods if m["name"] != main],
+        "files_tracked": len(st.get("files") or {}),
+        "last_deploy": st.get("last_deploy") or "",
+        "default_mod": _modwall_default_mod(game),
+    }
+
+
+@app.get("/api/modwall")
+def modwall_view():
+    """模组页首屏：主 mod + 从 mod + 已部署文件数 + Mods 下可添加的 mod。"""
+    return _modwall_view()
+
+
+@app.post("/api/modwall/main")
+async def modwall_set_main(req: ModwallPathReq):
+    """设定主 mod（必须是 `<Mods>\\<名字>` 里的真实 mod，且里面有 data 根）。
+
+    为什么强制在 Mods 下：D2RLoader 启动时只认 `Mods\\<名字>`，
+    主 mod 放在别处的路径**永远加载不到**，允许设置只会给玩家一个假选项。
+    """
+    game = _modwall_game()
+    p = os.path.abspath((req.path or "").strip())
+    if not os.path.isdir(p):
+        raise HTTPException(400, "目录不存在：%s" % req.path)
+    if not modwall.is_under(p, modwall.mods_root(game)):
+        raise HTTPException(400, "主 mod 必须放在游戏目录的 Mods\\ 下"
+                                 "（否则 D2RLoader 加载不到它）")
+    dr, _shape = modwall.data_root_of(p)
+    if not dr:
+        raise HTTPException(400, "这个目录里没有 data\\（也不是 <名字>.mpq\\data\\ 形态）")
+    # 换了主 mod，旧账本就没有意义了（备份也属于旧主 mod），先要求还原干净
+    st = modwall.load_state(DATA_DIR)
+    if (st.get("files") or {}) and st.get("main") and st.get("main") != os.path.basename(p):
+        raise HTTPException(400, "当前主 mod 还有已部署的从 mod，请先「全部还原」再更换主 mod")
+    st["main"] = os.path.basename(p)
+    modwall.save_state(DATA_DIR, st)
+    return _modwall_view()
+
+
+@app.post("/api/modwall/auto")
+async def modwall_auto_main():
+    """自动认主 mod：优先 default_mod，其次任意一个含 data 的 Mods 目录。"""
+    game = _modwall_game()
+    st = modwall.load_state(DATA_DIR)
+    got = modwall.auto_main(st, game, _modwall_default_mod(game))
+    if not got:
+        raise HTTPException(400, "Mods\\ 下没有可用的 mod（都没有 data\\）")
+    modwall.save_state(DATA_DIR, st)
+    return _modwall_view()
+
+
+@app.post("/api/modwall/from")
+async def modwall_add_from(req: ModwallPathReq):
+    """登记一个从 mod（按路径引用，不复制文件）。"""
+    game = _modwall_game()
+    st = modwall.load_state(DATA_DIR)
+    ok, info = modwall.add_from(st, (req.path or "").strip(), req.name or None)
+    if not ok:
+        raise HTTPException(400, str(info))
+    modwall.save_state(DATA_DIR, st)
+    return _modwall_view()
+
+
+@app.post("/api/modwall/from/remove")
+async def modwall_remove_from(req: ModwallNameReq):
+    """移除登记的从 mod（**不动文件**）。
+
+    已部署的必须先「取消勾选 + 部署」或「全部还原」，否则账本里会留着
+    一个已经没人认领的来源 —— 那种状态最难排查，所以直接拦住。
+    """
+    st = modwall.load_state(DATA_DIR)
+    rec = next((x for x in (st.get("from") or []) if x.get("name") == req.name), None)
+    if rec is None:
+        raise HTTPException(404, "没有这个从 mod：%s" % req.name)
+    if rec.get("enabled"):
+        raise HTTPException(400, "它还在启用中：请先取消勾选并「部署修改」，再移除")
+    if (st.get("files") or {}) and any(
+            req.name in (v.get("chain") or []) for v in (st.get("files") or {}).values()):
+        raise HTTPException(400, "它还有已部署的文件：请先「全部还原」再移除")
+    modwall.remove_from(st, req.name)
+    modwall.save_state(DATA_DIR, st)
+    return _modwall_view()
+
+
+@app.post("/api/modwall/state")
+async def modwall_save_state(req: ModwallStateReq):
+    """保存勾选 / 顺序（只改状态，不碰文件）。"""
+    game = _modwall_game()
+    st = modwall.load_state(DATA_DIR)
+    if req.main is not None and req.main.strip():
+        p = os.path.join(modwall.mods_root(game), req.main.strip())
+        if not os.path.isdir(p):
+            raise HTTPException(400, "Mods\\ 下没有这个目录：%s" % req.main)
+        st["main"] = req.main.strip()
+    if isinstance(req.enabled, dict):
+        for rec in st.get("from") or []:
+            if rec.get("name") in req.enabled:
+                rec["enabled"] = bool(req.enabled[rec["name"]])
+    if isinstance(req.order, list):
+        idx = {str(n): i for i, n in enumerate(req.order)}
+        for rec in st.get("from") or []:
+            if rec.get("name") in idx:
+                rec["order"] = idx[rec["name"]]
+    modwall.save_state(DATA_DIR, st)
+    return _modwall_view()
+
+
+@app.post("/api/modwall/plan")
+async def modwall_plan():
+    """预览：这次部署会替换/新增/删除多少个文件（**不写盘**）。"""
+    game = _modwall_game()
+    st = modwall.load_state(DATA_DIR)
+    p = modwall.plan(st, game)
+    p["ok"] = True
+    p["dry_run"] = True
+    p["backup_dir"] = modwall.backup_root(game, p.get("main") or "")
+    return p
+
+
+@app.post("/api/modwall/deploy")
+async def modwall_deploy():
+    """执行部署（写游戏目录 → 游戏在跑一律拦）。"""
+    game = _modwall_game()
+    _running_guard("部署模组")
+    r = modwall.deploy(DATA_DIR, game)
+    if not r.get("ok") and r.get("error"):
+        raise HTTPException(400, r["error"])
+    return r
+
+
+@app.post("/api/modwall/restore")
+async def modwall_restore():
+    """全部还原到基线（所有被覆盖的原文件搬回、新增的删掉）。"""
+    game = _modwall_game()
+    _running_guard("还原模组")
+    r = modwall.restore_all(DATA_DIR, game)
+    if not r.get("ok") and r.get("error"):
+        raise HTTPException(400, r["error"])
+    return r
+
+
+@app.post("/api/modwall/from/import")
+async def modwall_import(request: Request, name: Optional[str] = None,
+                         role: str = "from"):
+    """拖入文件夹/压缩包的**复制通道**（用户拍板 Q2-A：拖入就复制）。
+
+    复用既有上传链路（`_read_upload_form` + `_save_uploads`，后者按请求
+    建独立临时目录并按天清理），落地后**整体 rename** 到 `Mods\\<名字>`
+    ——同盘 rename 是瞬时的，不会把几 GB 数据再拷一遍。
+    """
+    game = _modwall_game()
+    files, rel_raw = await _read_upload_form(request)
+    if not files:
+        raise HTTPException(400, "没有收到文件")
+    rel = _parse_rel_paths(rel_raw, len(files))
+    saved, base = await _save_uploads(files, rel)
+    # 上传树里挑一个「像 mod 的根」：优先含 data 根的子目录
+    cand, cand_name = base, ""
+    try:
+        kids = sorted(os.listdir(base))
+    except OSError:
+        kids = []
+    for k in kids:
+        d = os.path.join(base, k)
+        if os.path.isdir(d) and modwall.data_root_of(d)[0]:
+            cand, cand_name = d, k
+            break
+    if not cand_name:
+        nm = name or os.path.basename(base.rstrip("\\/")) or ""
+        cand_name = nm
+        if not modwall.data_root_of(cand)[0] and len(kids) == 1:
+            d = os.path.join(base, kids[0])
+            if os.path.isdir(d):
+                cand, cand_name = d, name or kids[0]
+    cand_name = (name or cand_name or "导入的mod").strip()
+    if not modwall.data_root_of(cand)[0]:
+        raise HTTPException(400, "拖入的内容里没有 data\\（既不是 data 目录形态，"
+                                 "也不是 <名字>.mpq\\data\\ 形态）")
+    mods_dir = modwall.mods_root(game)
+    os.makedirs(mods_dir, exist_ok=True)
+    target = os.path.join(mods_dir, cand_name)
+    n = 2
+    while os.path.exists(target):
+        target = os.path.join(mods_dir, "%s (%d)" % (cand_name, n))
+        n += 1
+    try:
+        shutil.move(cand, target)          # 同盘 rename；跨盘时 shutil 自己退回 copy
+    except OSError as e:
+        raise HTTPException(500, "落地失败：%s" % e)
+    st = modwall.load_state(DATA_DIR)
+    if (role or "from") == "main":
+        st["main"] = os.path.basename(target)
+        modwall.save_state(DATA_DIR, st)
+    else:
+        ok, info = modwall.add_from(st, target, os.path.basename(target))
+        if not ok:
+            raise HTTPException(400, str(info))
+        modwall.save_state(DATA_DIR, st)
+    return _modwall_view()
 
 
 @app.get("/api/player/folders")
