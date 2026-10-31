@@ -78,6 +78,8 @@
           <option value="">加载中…</option>
         </select>
       </span>
+      <!-- 三段版本号（改进项 2）：游戏 / Loader / 当前模组，读不到就不显示对应项 -->
+      <span class="pd-vers" id="pd-vers" title="游戏与模组的版本（来自 exe 产品版本号与 modinfo.json）"></span>
       <div class="pd-top-actions">
         <!-- 全局保存状态：改配置时始终可见（未保存→保存中→已保存） -->
         <span class="pd-save" id="pd-save" title="配置改动会自动保存到文件">
@@ -133,6 +135,7 @@
   </div>
 </div>
 <div id="pd-toasts"></div>
+<script src="/js/ctxmenu.js?v=20261101a"></script>
 <script src="/js/player.js?v=20261031i"></script>
 </body>
 </html>

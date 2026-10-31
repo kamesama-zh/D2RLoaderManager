@@ -1185,6 +1185,7 @@ const Editor = {
       //   **未命中回退原名**、绝不显示空白/undefined；真实文件名进 `title`。
       const disp = (f.name_tr && String(f.name_tr).trim()) ? f.name_tr : f.name;
       return `<div class="file-row${on ? " active" : ""}"
+        data-ctx-path="${esc2(f.path || "")}" data-ctx-name="${esc2(f.name)}"
         onclick="Editor.openFromTreeByIndex(${i})">
         <span class="kind ${f.kind === "patch" ? "patch" : "config"}">
           ${f.kind === "patch" ? "补丁" : "配置"}</span>

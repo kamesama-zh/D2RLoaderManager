@@ -686,6 +686,14 @@ async function run() {
     push("b7_side_list", d.querySelectorAll(
       "#page-editor .editor-side .file-row").length);
     push("b7_main_has_editor", !!d.getElementById("editor-main"));
+    // ★ 2026-11-01：先自己点开第一个文件再数高亮。
+    //   原来依赖「上一段正好把某个文件开着」，换数据源/换机器就恒 0
+    //   （本轮改成按真实 settings 跑真实目录后就是这样）。断言的本意是
+    //   「有打开的文件时那一行要高亮」，那它就该自己制造这个前提。
+    {
+      const _firstRow = d.querySelector("#page-editor .editor-side .file-row");
+      if (_firstRow) { _firstRow.click(); await sleep(1200); }
+    }
     push("b7_active_marked", d.querySelectorAll(
       "#page-editor .file-row.active").length);
     // 再点左侧另一个配置，列表不该消失（这是 B7 的核心）

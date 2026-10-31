@@ -945,7 +945,9 @@ MIN = {
 
 # 字符串集合断言：期望包含这些子串
 CONTAINS = {
-    "scope_options": ["global", "NewWang"],
+    # 只要求含「全局」—— 任何配置好游戏目录的环境都有它；
+    # 原来还要求 NewWang，那是**某台机器**游戏目录里的模组名，换台机器必红。
+    "scope_options": ["global"],
     # ---- 第 6 轮新增 ----
     "h1_quote_actual": ["'"],                 # 含单引号的路径必须逐字符原样打开
     "h1_weird_actual": ["#", "%"],            # 含空格/CJK/#/% 的路径也要原样打开
@@ -1209,6 +1211,10 @@ def build_sandbox():
     os.makedirs(_alpha_pl, exist_ok=True)
     _wb(os.path.join(_alpha_pl, "d2rl-alpha-on.dll"), b"MZ alpha plugin on")
     _wb(os.path.join(_alpha_pl, "d2rl-alpha-off"), b"MZ alpha plugin off")
+    # 2026-11-01（改进项 2）：给 Alpha 造 modinfo.json —— 顶栏「模组 v…」那一段
+    # 要有真实数据才测得到；不造的话该段恒为空，断言会空转（假绿）。
+    _w(os.path.join(game, "Mods", "Alpha", "Alpha.mpq", "modinfo.json"),
+       '{"name": "Alpha", "version": "3.2.24"}')
     # 配置名与插件 stem 同名，`_match_config` 的归一化匹配才认得上 —— 这样
     # 配置页的下拉里会出现一条「模组：Alpha」的选项（方案 C 的来源后缀可断言）。
     _w(os.path.join(game, "Mods", "Alpha", "d2rloader", "config", "d2rl-alpha-on.toml"),
@@ -1752,6 +1758,22 @@ def main():
         # ---------- 第 1 段：真实数据目录（只读） ----------
         api.DATA_DIR = real_data
         api.SETTINGS_PATH = os.path.join(real_data, "settings.json")
+        # ★★ 2026-11-01：切了 SETTINGS_PATH 之后必须**重新读一次设置**。
+        #   原来只改路径不 reload，`state.settings` 还是测试进程导入时那份
+        #   （源码态＝仓库根 settings.json，会被其它单测改成空目录），于是本段
+        #   实际是「真实数据目录 + 别人的设置」的混合态：插件页 configured=false、
+        #   整段开发者页断言集体「没产出」+ `.scope-chip` 为 null 直接抛异常。
+        try:
+            api.state.reload()
+        except Exception as _e:      # noqa: BLE001
+            print(f"  ⚠ 真实段重载设置失败（退回当前设置）：{_e}")
+        # ★ 2026-11-01：本段测的是**开发者页**（index.html 的导航/菜单/表格…），
+        #   而 `/` 是按持久化的 ui_mode 返回页面的。默认界面改成玩家模式后，
+        #   不显式归位就会整段「没产出」（实测：切 SETTINGS_PATH 不 reload 时
+        #   `state.settings` 仍是导入那份，ui_mode=player → `/` 给 player.html）。
+        #   注意**不 reload 真实 settings**：本段其余断言（范围清单含 NewWang）
+        #   依赖测试进程当前生效的设置，换成真实数据目录那套会对不上。
+        api.state.settings["ui_mode"] = "dev"
         api.state._pm_cache.clear()
         api.state.tabs.clear()
         print(f"=== [1/2] 真实数据段（只读）：{real_data}")
@@ -1806,7 +1828,13 @@ def main():
             api.DATA_DIR = sb2["data"]
             api.SETTINGS_PATH = os.path.join(sb2["data"], "settings.json")
             api.state.settings = {**api.DEFAULT_SETTINGS, "game_dir": sb2["game"],
-                                  "current_scope": "global", "theme": "dark"}
+                                  "current_scope": "global", "theme": "dark",
+                                  # ★ 2026-11-01：默认界面模式已改为**玩家模式**。
+                                  #   沙盒这一大段测的是**开发者页**（index.html 的
+                                  #   导航/菜单/编辑器…），而 `/` 是按 ui_mode 返回页面的，
+                                  #   所以这里必须显式声明 dev —— 不声明的话几百条
+                                  #   开发者页断言会集体变红，看起来像页面坏了。
+                                  "ui_mode": "dev", "ui_mode_migrated": True}
             api.state.translator.settings = api.state.settings
             api.state._pm_cache.clear()
             api.state.tabs.clear()
@@ -2154,6 +2182,39 @@ def main():
         #       更多选项折叠 / 四皮肤切换 / 三页真实渲染 / 双模式根路由 /
         #       玩家声明视图端点 / inline 交互（开关改参数、收藏存取）。
         print("\n=== [3/3] 玩家模式段（player.html + 双模式根路由）")
+        # ★ 2026-11-01：player 段要断言「顶栏模组版本号」，前提是**真的选了一个模组**。
+        #   沙盒里前面的 I5 用例会把 default_mod 改成空/其它值，这里显式复位成 Alpha，
+        #   否则版本号那两段永远空着，断言会空转（假绿）。
+        #   做法：**直接写沙盒里的全局 toml**。不走接口是因为接口有「游戏在运行」
+        #   守卫与模组名校验，多一层不确定性；这一段只是给断言造前置数据。
+        try:
+            try:
+                _sbx = sb2 or {}
+            except NameError:
+                _sbx = sb or {}
+            _gp = os.path.join(_sbx.get("game", ""), "d2rloader", "config",
+                               "d2rloader.toml")
+            if os.path.isfile(_gp):
+                with open(_gp, "r", encoding="utf-8") as _f:
+                    _gt = _f.read()
+                # 已有 default_mod 行就**改值**（前段用例可能把它清成了空串），
+                # 没有才插入。只判断「在不在」是不够的 —— 实测就是被清成了空值。
+                import re as _re
+                _new = 'default_mod = "Alpha"'
+                if _re.search(r"(?m)^\s*default_mod\s*=", _gt):
+                    _gt = _re.sub(r"(?m)^\s*default_mod\s*=.*$", _new, _gt, count=1)
+                elif "[d2rloader]" in _gt:
+                    _nl = chr(10)
+                    _gt = _gt.replace("[d2rloader]", "[d2rloader]" + _nl + _new, 1)
+                else:
+                    _gt = _new + chr(10) + _gt
+                with open(_gp, "w", encoding="utf-8") as _f:
+                    _f.write(_gt)
+                print("  · 沙盒 default_mod 已复位为 Alpha")
+            else:
+                print(f"  ⚠ 找不到沙盒全局 toml：{_gp}")
+        except Exception as _e:      # noqa: BLE001
+            print(f"  ⚠ 复位 default_mod 失败（版本号断言可能不准）：{_e}")
         n_pc = 0
         res3 = {}
         try:
@@ -2220,6 +2281,29 @@ def main():
                 "global" in (res3.get("plugin_scopes_attr") or "")
                 and "Alpha" in (res3.get("plugin_scopes_attr") or ""),
                 res3.get("plugin_scopes_attr", ""))
+            # ---- P1 改进项 2：三段版本号 ----
+            _pc("顶栏有版本徽标（模组段有值）",
+                (res3.get("vers_n") or "0").isdigit()
+                and int(res3["vers_n"]) >= 1, res3.get("vers_n", ""))
+            _pc("模组版本号来自 modinfo.json",
+                "3.2.24" in (res3.get("vers_text") or ""),
+                res3.get("vers_text", ""))
+            # ---- P1 改进项 4：全局右键菜单 ----
+            _pc("插件行带 data-ctx-path",
+                (res3.get("ctx_rows") or "0").isdigit()
+                and int(res3["ctx_rows"]) >= 1, res3.get("ctx_rows", ""))
+            _pc("右键插件行弹出菜单", res3.get("ctx_menu_open") == "1",
+                res3.get("ctx_menu_open", ""))
+            _pc("菜单有三项（打开文件位置/所在文件夹/复制路径）",
+                res3.get("ctx_menu_items") == "3", res3.get("ctx_menu_items", ""))
+            _pc("菜单含「打开文件位置」",
+                "打开文件位置" in (res3.get("ctx_menu_text") or ""),
+                res3.get("ctx_menu_text", ""))
+            _pc("点空白处菜单关闭", res3.get("ctx_menu_closed") == "1",
+                res3.get("ctx_menu_closed", ""))
+            _pc("普通元素右键不被拦截（保留系统菜单）",
+                res3.get("ctx_not_captured_plain") == "1",
+                res3.get("ctx_not_captured_plain", ""))
             _pc("点「全局」chip 后只剩全局插件",
                 res3.get("chip_glob_only") == "0"
                 and (res3.get("chip_glob_rows") or "0") not in ("0", ""),

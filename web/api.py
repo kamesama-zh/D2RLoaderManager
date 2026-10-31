@@ -56,6 +56,7 @@ if _PARENT not in __import__("sys").path:
 
 from configview import config_model as cm  # noqa: E402
 from configview import datadir_migrate  # noqa: E402
+from configview import env_probe  # noqa: E402
 from configview import gameproc  # noqa: E402
 from configview import hub_client  # noqa: E402
 from configview import importer  # noqa: E402
@@ -132,6 +133,10 @@ DEFAULT_SETTINGS = {
     "ai_model": "",
     # 游戏根目录（G5：设置项简化为这一个）
     "game_dir": "",
+    # 游戏目录的来源："" | "auto"（首次启动自动探测）| "user"（手动选/填）。
+    # 用途：`auto` 时每次启动都会复核目录还在不在，不在就退回「未配置」引导，
+    # 而不是一直指着一个不存在的路径（用户换盘/删包后很常见）。
+    "game_dir_source": "",
     # 向后兼容：旧设置里直接填的范围目录（...\d2rloader）
     "d2r_root": "",
     # 当前选中的作用范围 key
@@ -151,12 +156,20 @@ DEFAULT_SETTINGS = {
     #   存在设置里（而不是 d2rloader.toml）—— 它是管理器的便利清单，不进游戏配置，
     #   免得被「版本档案 / 快照」一起打包还原。
     "seed_favorites": [],
+    # ★ 2026-11-01（改进项 1）：**玩家模式为默认界面**。
+    #   老配置的迁移由 `AppState.bootstrap()` 里的 `ui_mode_migrated` 一次性标记完成
+    #   （用户已拍板 Q3-B：升级后首次一律进玩家模式，之后按用户选择走）。
+    "ui_mode": "player",
+    "ui_mode_migrated": False,
 }
 
 
 # 打开文件夹的测试缝：单测里设成可调用对象即可避免真的弹资源管理器。
 # 生产（打包/源码运行）始终为 None，走 os.startfile。
 OPEN_STUB = None
+
+# 2026-11-01（改进项 4）：「打开文件位置」的测试缝 —— 单测注入后不真的起 explorer。
+FILE_OPEN_STUB = None
 
 
 # Hub 客户端的测试缝（2026-10-15，Hub 融合 P2）：单测 / E2E 里设成假客户端
@@ -559,6 +572,41 @@ class AppState:
 
     # ---------- 作用范围 ----------
 
+    def bootstrap(self):
+        """启动时的一次性迁移（2026-11-01，改进项 1 / 2）。
+
+        1. **默认玩家模式**：老配置没有 `ui_mode_migrated` 标记 → 一次性切到
+           `player` 并打标（用户拍板 Q3-B）。之后用户怎么切都按他的选择走，
+           不会每次启动都被劫持回玩家模式。
+        2. **游戏目录自动探测**：完全没有目录线索时探测一次（写
+           `game_dir_source="auto"`）；若来源是 auto 但目录已不存在
+           （换盘/删包），清空退回「未配置」引导，而不是指着一个空路径。
+
+        返回本次实际做了什么（供日志与单测断言；正常启动第二次起返回空列表）。
+        """
+        done = []
+        st = self.settings
+        if not st.get("ui_mode_migrated"):
+            st["ui_mode"] = "player"
+            st["ui_mode_migrated"] = True
+            done.append("ui_mode=player")
+        if not (st.get("game_dir") or st.get("d2r_root")):
+            hit = env_probe.detect()
+            if hit.get("ok"):
+                st["game_dir"] = hit["path"]
+                st["game_dir_source"] = "auto"
+                done.append("game_dir=auto")
+        elif st.get("game_dir_source") == "auto" and st.get("game_dir") \
+                and not os.path.isdir(st["game_dir"]):
+            st["game_dir"] = ""
+            st["game_dir_source"] = ""
+            done.append("game_dir=cleared")
+        if done:
+            self.save()
+            self._pm_cache.clear()
+            self.translator.settings = st
+        return done
+
     def scope_list(self):
         """返回 (scopes, game_dir)。全局永远排第一。
 
@@ -748,6 +796,10 @@ class AppState:
 
 
 state = AppState()
+# 2026-11-01：一次性迁移（默认玩家模式 / 首次自动探测游戏目录）。
+# 放在模块导入时做，是因为**根路由 `/` 就要按 ui_mode 返回页面**，
+# 迁移晚了会出现「第一次启动还进开发者页、第二次才变玩家页」的诡异时序。
+BOOTSTRAP_DONE = state.bootstrap()
 
 
 # ---- Pydantic 请求模型 ----
@@ -879,6 +931,11 @@ class AssociateReq(BaseModel):
 
 class RevealReq(BaseModel):
     path: str
+
+
+class EnvDetectReq(BaseModel):
+    """重新探测游戏目录。`adopt=True` 时把探测结果写成 game_dir。"""
+    adopt: bool = False
 
 
 class NameOverrideReq(BaseModel):
@@ -2382,6 +2439,11 @@ def player_scopes():
             "label": s.label,
             "is_global": bool(s.is_global),
             "mod_name": s.mod_name,
+            # 2026-11-01（改进项 4）：带上三个真实目录 —— 右键「打开文件位置」
+            # 与「打开所在文件夹」都要用，前端不该自己拼 `scopes.py` 的目录约定。
+            "path": pm.root,
+            "plugins_dir": pm.plugins_dir,
+            "config_dir": pm.config_dir,
             "plugins": rows,
             "stats": {"total": len(rows),
                       "enabled": sum(1 for r in rows if r["enabled"]),
@@ -2392,6 +2454,84 @@ def player_scopes():
             "default_mod": default_mod, "scopes": scopes,
             "stats": {"total": total,
                       "enabled": sum(x["stats"]["enabled"] for x in scopes)}}
+
+
+@app.get("/api/player/env")
+def player_env():
+    """玩家模式顶栏用：游戏目录 + **三段版本号**（游戏 / Loader / 当前模组）。
+
+    改进项 2 的落点：玩家不需要知道 `settings.json`，一眼就能确认
+    「我现在连的是哪个游戏、什么版本、哪个 mod 什么版本」。
+    读不到的项**如实留空**（界面据此隐藏或显示「未标注」），不编造。
+    """
+    game = state.game_root() or ""
+    # default_mod 存在**全局** `d2rloader/config/d2rloader.toml` 里，不能跟着当前范围走
+    # （当前范围可能是某个模组，那份配置里的 default_mod 不代表实际加载项）。
+    # 口径必须与 `/api/mods` **完全一致**，所以直接复用同一个 helper + 同一个读取函数
+    # （自己拼一条 scope 查找链曾在沙盒里读到空值 —— 两处口径分叉就是这样来的）。
+    mod_name = plugin_manager.read_default_mod(
+        _global_d2rloader_toml(game)) or ""
+    info = env_probe.env_summary(game, mod_name)
+    info["game_dir_source"] = state.settings.get("game_dir_source") or ""
+    info["ui_mode"] = (state.settings or {}).get("ui_mode") or "player"
+    return info
+
+
+@app.post("/api/player/env/detect")
+async def player_env_detect(req: Optional[EnvDetectReq] = None):
+    """重新探测游戏目录（`adopt=True` 时写入设置）。
+
+    界面上的「重新自动探测」按钮用它。**不 adopt 时只回报候选清单**，
+    让用户先看到「找到了哪些、为什么选它」，再决定要不要采用 ——
+    自动写设置最容易把用户的既有配置覆盖掉，必须留这一步。
+    """
+    adopt = bool(req and req.adopt)
+    hit = env_probe.detect()
+    if adopt and hit.get("ok"):
+        state.settings["game_dir"] = hit["path"]
+        state.settings["game_dir_source"] = "auto"
+        state.save()
+        state._pm_cache.clear()
+    lst, game = state.scope_list()
+    return {"ok": bool(hit.get("ok")), "adopted": bool(adopt and hit.get("ok")),
+            "path": hit.get("path") or "", "score": hit.get("score") or 0,
+            "candidates": (hit.get("candidates") or [])[:12],
+            "scopes": [{"key": s.key, "label": s.label, "is_global": s.is_global}
+                       for s in lst],
+            "game_dir": game or ""}
+
+
+@app.post("/api/reveal-file")
+async def reveal_file(req: RevealReq):
+    """改进项 4：在资源管理器里**打开文件所在目录并选中该文件**。
+
+    与 `/api/reveal`（只开目录）分开：`os.startfile` 无法选中文件，
+    必须走 `explorer /select,<path>`。白名单口径与 `/api/reveal` 完全一致
+    （判的是文件所在目录），否则玩家点右键就会撞上「路径不在允许范围」。
+    """
+    p = (req.path or "").strip()
+    if not p:
+        raise HTTPException(400, "路径不能为空")
+    if not os.path.isfile(p):
+        # 目录也允许（右键「打开所在文件夹」在目录上时）
+        if os.path.isdir(p):
+            return await reveal_path(RevealReq(path=p))
+        raise HTTPException(400, "文件不存在")
+    parent = os.path.dirname(p)
+    if not _in_whitelist(parent, _reveal_roots()):
+        raise HTTPException(400, "路径不在允许的目录范围内")
+    if FILE_OPEN_STUB is not None:
+        FILE_OPEN_STUB(p)
+        return {"ok": True, "selected": p, "error": None}
+    if not sys.platform.startswith("win"):
+        return {"ok": False, "selected": None, "error": "当前平台不支持打开文件位置"}
+    try:
+        # explorer 的 /select 必须用逗号紧跟路径，且整体作为一个参数传；
+        # 用列表形式能避免中文/空格被 shell 拆开（本机路径全是中文）。
+        subprocess.Popen(["explorer", "/select,", os.path.normpath(p)])
+    except Exception as e:
+        return {"ok": False, "selected": None, "error": str(e)}
+    return {"ok": True, "selected": p, "error": None}
 
 
 @app.get("/api/player/folders")
@@ -3742,6 +3882,9 @@ def list_plugins(scope: Optional[str] = None):
             name_source = "auto"
         result.append({
             "name": p.name, "stem": p.stem, "enabled": p.enabled,
+            # 2026-11-01（改进项 4）：补真实文件路径 —— 右键「打开文件位置」要用，
+            # 前端不该自己拼目录（作用范围有好几层，拼错就是打开一个不存在的路径）。
+            "path": p.path,
             "size": p.size, "mtime": p.mtime,
             # 2026-10-11（恢复插件管理页）：补 **version** —— 读 PE 的
             # FileVersion 资源（versioning.read_file_version，毫秒级）。

@@ -37,6 +37,18 @@ function done() {
     // 保存状态条的「初始文案」必须在这里抓：后面每个交互都会把它改成
     // 「已保存 …」，抓到那时就测不出「空闲态」长什么样了。
     push("save_idle_txt", (d.getElementById("pd-save-txt") || {}).textContent || "");
+    // ---- P1 改进项 2：三段版本号（沙盒的 exe 是假的、没有 PE 版本资源，
+    //      所以只有「模组」那一段会出现；这里断言的是「有值、且标签对」）
+    push("vers_n", q("#pd-vers .pd-vb").length);
+    push("vers_text", ((d.getElementById("pd-vers") || {}).textContent || "").trim());
+    // 诊断：端点原始返回（沙盒里应该带 mod 名与 modinfo 版本）
+    try {
+      const _env = await (await fetch("/api/player/env", {cache: "no-store"})).json();
+      push("env_raw", JSON.stringify({
+        configured: _env.configured, d2r: _env.d2r_version,
+        ldr: _env.loader_version, mod: _env.mod
+      }).slice(0, 260));
+    } catch (e) { push("env_raw", "(fetch failed)"); }
     push("pages_n", q(".pd-page").length);
     push("skin_attr0", d.documentElement.getAttribute("data-skin") || "(无)");
 
@@ -127,6 +139,31 @@ function done() {
     push("plugin_scopes_attr",
       Array.prototype.map.call(q("[data-plugin]"), el => el.dataset.scope)
         .filter((v, i, a) => a.indexOf(v) === i).sort().join(","));
+
+    // ---- P1 改进项 4：全局右键菜单（data-ctx-path → 打开文件位置/所在文件夹/复制路径）----
+    push("ctx_rows", q("[data-ctx-path]").length);
+    const ctxRow = one("#pd-plugins-body .pd-row[data-ctx-path]");
+    if (ctxRow) {
+      ctxRow.dispatchEvent(new w.MouseEvent("contextmenu",
+        {bubbles: true, cancelable: true, clientX: 320, clientY: 340}));
+      await sleep(260);
+      const menu = d.getElementById("ctxmenu");
+      push("ctx_menu_open", menu && menu.classList.contains("open") ? 1 : 0);
+      push("ctx_menu_items", menu ? menu.querySelectorAll(".cm-item").length : 0);
+      push("ctx_menu_text", menu ? menu.textContent.replace(/\s+/g, " ").slice(0, 80) : "");
+      // 点空白处应关闭
+      d.body.dispatchEvent(new w.MouseEvent("click", {bubbles: true}));
+      await sleep(120);
+      push("ctx_menu_closed", menu && !menu.classList.contains("open") ? 1 : 0);
+      // 不命中 data-ctx-path 的元素不该被拦截（浏览器默认菜单要保留）
+      const plain = one(".pd-title");
+      const ev2 = new w.MouseEvent("contextmenu",
+        {bubbles: true, cancelable: true, clientX: 40, clientY: 120});
+      if (plain) plain.dispatchEvent(ev2);
+      push("ctx_not_captured_plain", ev2.defaultPrevented ? 0 : 1);
+    } else {
+      push("EXCEPTION", "插件行没有 data-ctx-path（右键菜单不会生效）");
+    }
     // 筛选：点「全局」chip → 只剩全局插件
     const chipGlob = d.querySelector('#pd-scope-chips .pd-chipf[data-filt="global"]');
     if (chipGlob) {

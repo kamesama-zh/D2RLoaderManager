@@ -332,7 +332,8 @@ const Plugins = {
       // 2026-10-11：搜索命中高亮 —— 译名/手动改名（title）与文件名两处都标
       const hlTitle = window.escHl ? escHl(title, search) : esc2(title);
       return `
-        <div class="plugin-row${p.enabled ? "" : " disabled"}" data-name="${esc2(p.name)}">
+        <div class="plugin-row${p.enabled ? "" : " disabled"}" data-name="${esc2(p.name)}"
+             data-ctx-path="${esc2(p.path || "")}" data-ctx-name="${esc2(p.name)}">
           <div class="switch ${p.enabled ? "on" : ""}" title="${p.enabled ? "点击禁用" : "点击启用"}"
                onclick="Plugins.toggleByIndex(${i}, ${!p.enabled})">
             <div class="knob"></div>

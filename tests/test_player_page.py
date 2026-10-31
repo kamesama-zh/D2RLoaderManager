@@ -33,14 +33,29 @@ _state = api_mod.state
 _snapshot = dict(_state.settings)
 
 try:
-    # =============== 1. 默认返回开发者页 ===============
+    # =============== 1. 默认返回玩家页（2026-11-01 起默认玩家模式）===============
+    # 老配置的迁移由 AppState.bootstrap() 的 ui_mode_migrated 标记完成；
+    # 这里直接断言「当前设置是 player 时 `/` 给玩家页」与「切 dev 后给开发者页」。
+    state = api_mod.state
+    _ui_before = state.settings.get("ui_mode")
+    state.settings["ui_mode"] = "player"
     r = client.get("/")
     txt = r.text
-    check("/ 默认返回开发者页（index.html）",
-          r.status_code == 200 and "D2RLoader管理器" in txt and 'id="sidebar"' in txt,
+    check("ui_mode=player 时 / 返回玩家页", r.status_code == 200
+          and 'id="pd-app"' in txt, "len=%d" % len(txt))
+
+    # =============== 2. 切到开发者模式 → 返回 index.html ===============
+    r = client.post("/api/mode", json={"mode": "dev"})
+    check("POST /api/mode dev → ok", r.status_code == 200 and r.json()["mode"] == "dev")
+    r = client.get("/api/mode")
+    check("GET /api/mode 回读 dev", r.json()["mode"] == "dev")
+    r = client.get("/")
+    txt = r.text
+    check("dev 模式 / 返回开发者页（index.html）",
+          r.status_code == 200 and 'id="sidebar"' in txt and "D2RLoader管理器" in txt,
           "len=%d" % len(txt))
 
-    # =============== 2. 切到玩家模式 ===============
+    # =============== 2b. 再切回玩家模式 ===============
     r = client.post("/api/mode", json={"mode": "player"})
     check("POST /api/mode player → ok", r.status_code == 200 and r.json()["mode"] == "player")
     r = client.get("/api/mode")

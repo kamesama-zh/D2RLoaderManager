@@ -219,7 +219,60 @@
         this.modsInfo = await Api.get("/api/mods");
       } catch (e) { /* 顶栏模组名拿不到就显示占位 */ }
       this.renderTopbar();
+      // 版本号读的是 exe 的 PE 版本资源与 modinfo.json，没必要每 4s 轮询；
+      // 首次进来 / 刷新 / 换模组后强制取一次即可（见 init 与 changeDefaultMod）。
+      if (!this._envInfo) await this.loadEnvInfo();
       return this.env;
+    },
+    /** 改进项 2：手动触发一次「自动查找游戏目录」（找不到就给出去开发者模式的建议）。 */
+    autoDetect: async function () {
+      try {
+        var r = await Api.post("/api/player/env/detect", {adopt: true});
+        if (r && r.adopted) {
+          this.toast("已自动识别游戏目录：" + (r.game_dir || r.path), "ok");
+          this._envInfo = null;
+          this._tabs.clear();
+          await this.loadFolders();
+          await this.loadEnvInfo();
+          this.loadHome(false);
+        } else {
+          this.toast("没找到游戏目录：请切到开发者模式手动选择（或把本程序放进游戏文件夹）", "warn");
+        }
+      } catch (e) {
+        this.toast("自动探测失败：" + errText(e), "err");
+      }
+    },
+    /** 改进项 2：游戏 / Loader / 当前模组 三段版本号。 */
+    loadEnvInfo: async function () {
+      try {
+        this._envInfo = await Api.get("/api/player/env");
+      } catch (e) {
+        this._envInfo = null;
+      }
+      this.renderVers();
+      return this._envInfo;
+    },
+    renderVers: function () {
+      var host = document.getElementById("pd-vers");
+      if (!host) return;
+      var e = this._envInfo || {};
+      var bits = [];
+      if (e.d2r_version) bits.push(["游戏", e.d2r_version]);
+      if (e.loader_version) bits.push(["Loader", e.loader_version]);
+      var m = e.mod || {};
+      var modName = m.name || (this.modsInfo && this.modsInfo.default_mod) || "";
+      if (modName) {
+        bits.push(["模组", m.found ? ("v" + m.version)
+                   : (m.path ? "未标注" : "未找到")]);
+      }
+      if (!bits.length) { host.innerHTML = ""; return; }
+      host.innerHTML = bits.map(function (b) {
+        return '<span class="pd-vb"><i>' + esc(b[0]) + '</i>' + esc(b[1]) + '</span>';
+      }).join("");
+      var titles = [];
+      if (e.game_dir) titles.push("游戏目录：" + e.game_dir);
+      if (m.path) titles.push("版本来源：" + m.path);
+      host.title = titles.join("\n") || "游戏与模组的版本";
     },
     renderTopbar: function () {
       var chip = document.getElementById("pd-status");
@@ -276,6 +329,8 @@
       try {
         await Api.post("/api/mods/default", {mod: mod || ""});
         if (this.modsInfo) this.modsInfo.default_mod = mod || null;
+        this._envInfo = null;         // 模组换了 → 版本号要重取
+        this.loadEnvInfo();
         // default_mod 写在 d2rloader.toml 里：作废首页缓存的 tab，避免旧值
         this._tabs.delete(this.tomlPath());
         this.toast("默认模组已切换为 " + (mod || "（无）"), "ok");
@@ -539,8 +594,14 @@
       await this.loadEnv();
       var path = this.tomlPath();
       if (!path) {
-        host.innerHTML = '<div class="pd-empty"><b>还没有配置游戏目录</b>' +
-          '请先点左下「切换到开发者模式」，在设置里选择游戏目录，回来就能用了。</div>';
+        // 改进项 2：全新环境不再让玩家自己去找设置，先自动探测一次；
+        // 探不到才引导去开发者模式手选（并说明为什么探不到）。
+        host.innerHTML = '<div class="pd-empty"><b>还没有找到游戏目录</b>' +
+          '如果这个程序就放在游戏文件夹里，点下面按钮让程序自己找。<br>' +
+          '<button class="pd-btn sm" style="margin-top:12px" onclick="PD.autoDetect()">' +
+          '自动查找游戏目录</button>' +
+          '<div class="pd-hint-line" style="margin-top:10px">找不到就点左下「切换到开发者模式」手动选择</div>' +
+          '</div>';
         return;
       }
       var view = null;
@@ -888,7 +949,9 @@
                      (p.stem || "")).toLowerCase().indexOf(kw) < 0) return;
           shown++;
           var nm = p.display_name || p.stem || p.name;
-          rows.push('<div class="pd-row" data-row="' + esc(sc.key + "::" + p.name) + '">' +
+          var fpath = (sc.plugins_dir ? sc.plugins_dir.replace(/[\\/]+$/, "") + "/" : "") + p.name;
+          rows.push('<div class="pd-row" data-row="' + esc(sc.key + "::" + p.name) + '"' +
+            ' data-ctx-path="' + esc(fpath) + '" data-ctx-name="' + esc(nm) + '">' +
             '<div class="r-main"><div class="r-name">' + esc(nm) + ' ' +
             self.srcBadge(sc) + '</div>' +
             '<div class="r-sub pd-mono">' + esc(p.name) + '</div>' +
