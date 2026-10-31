@@ -13,6 +13,8 @@ const Editor = {
   translateFailed: false,   // 引擎故障时只提示一次，避免刷屏
   dirtyArrays: new Set(),   // 已改动未落库的数组行索引
   isJson: false,            // 当前标签是 JSON/JSONC（走 path 定点改写）
+  // 左栏插件段是否被用户折叠（2026-10-31 #37）。**会话级**，不落盘。
+  _plugCollapsed: false,
 
   /** JSON 的条目按 path 定位，而 path 长度会重复（idx 不唯一）。
    *  这里统一补一个**唯一序号**当 DOM/查找用的 idx，path 另存。
@@ -210,8 +212,11 @@ const Editor = {
     this.bindPlugSearch();
     // 问题 1：把记忆的插件段高度套上去（要在 loadSidePlugins 之前，
     // 否则插件列表先按 38% 渲染出来，再被改高度会闪一下）
+    // ★ 2026-10-31：#37 折叠态下**不要**套高度，否则收起后又撑回 220px —— 折叠失效。
     const pblk = page.querySelector(".side-plugins");
-    if (pblk) pblk.style.maxHeight = this.readPlugHeight() + "px";
+    if (pblk && !this._plugCollapsed) {
+      pblk.style.maxHeight = this.readPlugHeight() + "px";
+    }
     // ★ 需求 4：左栏并入插件段与未归类段（配置编辑侧边栏 + 插件管理侧边栏合并）
     this.loadSidePlugins();
     this.loadSideUnclassified();
@@ -877,8 +882,21 @@ const Editor = {
     // ★ 二轮问题 3（2026-10-11）：补上搜索框（旧插件管理页有、合并时丢了）。
     //   输入框在 side-plug-list **外面** —— 过滤只重画列表，不重建输入框，
     //   打字焦点不丢（与文件搜索 bindFileSearch 同构）。
-    return `<div class="side-block side-plugins">
-      <div class="side-title">插件<span class="side-count" id="side-plug-n"></span></div>
+    return `<div class="side-block side-plugins${this._plugCollapsed ? " collapsed" : ""}">
+      <div class="side-title">
+        <!-- ★ 2026-10-31（UI 审核 #37）：插件段可折叠。
+             探针实测：左栏 300px × 464px 高，插件段拿走 220px（19 个插件只看得见 4 行），
+             文件段只剩 217px（24 个文件只看得见 3 行）—— 两段互相挤，都不好用。
+             折叠插件段后，文件段能吃到 430+px（约 11 行）。
+             折叠是**会话级**的（不写 localStorage）：它是一次性的临时取舍，
+             不该被记成"永久偏好"（记忆里已经踩过"开关被遗忘成常态"）。 -->
+        <button class="side-tgl" type="button" id="side-tgl-plugins"
+                onclick="Editor.togglePlugSide()"
+                title="${this._plugCollapsed ? "展开插件列表" : "折叠插件列表（把高度让给下面的文件列表）"}"
+                aria-expanded="${this._plugCollapsed ? "false" : "true"}"
+                >${this._plugCollapsed ? "▸" : "▾"}</button>
+        插件<span class="side-count" id="side-plug-n"></span>
+      </div>
       <div class="search-box side-plug-search">
         ${icon("search")}
         <input type="text" id="side-plug-search" autocomplete="off"
@@ -898,6 +916,36 @@ const Editor = {
       this._plugSearch = inp.value;
       this.renderSidePlugins(this._plugRows || []);
     });
+  },
+
+  /**
+   * 折叠 / 展开左栏的插件段（2026-10-31，UI 审核 #37）。
+   *
+   * 为什么要有：左栏固定 300px 宽、可用高约 464px，插件段与文件段**互相挤** ——
+   * 实测插件段 220px（19 个插件见 4 行）、文件段 217px（24 个文件见 3 行）。
+   * 想认真翻文件列表时，得先去拖那条 vresizer，很别扭。点一下标题把它收起来，
+   * 文件段立刻吃到 430+px。
+   *
+   * 状态是**会话级**的（挂在 Editor 上，不写 localStorage）：这是一次性的临时取舍，
+   * 不该被记成永久偏好（本项目已踩过"放行开关被遗忘成常态"的坑）。
+   */
+  togglePlugSide() {
+    this._plugCollapsed = !this._plugCollapsed;
+    const blk = document.querySelector("#page-editor .side-plugins");
+    if (blk) {
+      blk.classList.toggle("collapsed", !!this._plugCollapsed);
+      // 展开时把记忆高度套回去；折叠时清掉内联 max-height，让它缩到标题高度
+      blk.style.maxHeight = this._plugCollapsed
+        ? "" : (this.readPlugHeight() + "px");
+    }
+    const btn = document.getElementById("side-tgl-plugins");
+    if (btn) {
+      btn.textContent = this._plugCollapsed ? "▸" : "▾";
+      btn.title = this._plugCollapsed
+        ? "展开插件列表" : "折叠插件列表（把高度让给下面的文件列表）";
+      btn.setAttribute("aria-expanded", this._plugCollapsed ? "false" : "true");
+    }
+    // 折叠后插件段不再显示列表，但搜索框要一起收起（见 CSS 的 .collapsed 规则）
   },
 
   /**

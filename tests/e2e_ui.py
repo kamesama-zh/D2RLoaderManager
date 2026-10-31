@@ -295,6 +295,18 @@ MUST = {
     "q12_create_btn": "true",
     "q12_create_modal": "true",
     "q12_mode_switch": "true",         # 选「单范围快照」时范围下拉要出现
+    # ★ 2026-10-31（#37）：配置编辑左栏插件段折叠
+    "q14_toggle_exists": "true",
+    "q14_collapsed_class": "true",
+    "q14_list_hidden": "true",         # 折叠后列表真的 display:none
+    "q14_not_collapsed_after": "true", # 再点一次能回去
+    # ★ 2026-10-31（#35）：插件库 → 编辑配置
+    "q15_html_has_edit": "true",        # 有生效配置的行渲染出「编辑配置」
+    "q15_html_has_call": "true",
+    "q15_html_no_dead_btn": "true",     # 没有生效配置时不出入口（防死按钮）
+    "q15_html_nofactory_ok": "true",    # 库里没存出厂配置也要能给入口
+    "q15_open_called": "true",          # 点了真的走到统一 openFile
+    "q15_open_is_effective_cfg": "true", # 打开的是使用目录里的那份，不是库里原件
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",
@@ -805,7 +817,26 @@ NONEMPTY = [
 
 # 数值下限断言（真实环境下的量化要求）。这些是真正抓到过缺陷的断言：
 # 只填过旧设置 d2r_root 的机器上，模组范围曾经完全不被发现。
+# 数值上限断言（2026-10-31）。与 MIN 对称：有些东西**不该长**。
+MAX = {
+    # ★ 标签行必须**单行横向滚**：`#lib-tag-scroll` 是 overflow-x:auto，
+    #   但内部 `.lib-chips` 带 flex-wrap:wrap —— 标签一多就换行、容器长高，
+    #   筛选条跟着长高挤占首屏列表（探针实测 chip 翻倍时 31px → 62px）。
+    #   已用 CSS 显式 nowrap 落定；这里用「克隆一批 chip」加压来钉住：
+    #   加压后行数仍须 1，高度增幅只允许是横向滚动条那点（实测 16px）。
+    "q13_tag_rows_before": 1,
+    "q13_tag_rows_stressed": 1,
+    "q13_tag_rows_restored": 1,
+    "q13_tag_h_growth_max": 24,
+    # ★ 配置编辑左栏插件段折叠/恢复（#37）：复原后高度偏差只允许几像素
+    "q14_restored_delta": 2,
+}
+
 MIN = {
+    # ★ 2026-10-31（#37）：折叠插件段必须**真的**让出空间，而不是只改个 class。
+    #   实测：插件段 220→27（-193），文件段 217→410（+193）。
+    "q14_plugins_shrunk": 100,
+    "q14_files_grew": 100,
     # ★ 2026-10-25：模组页列表要吃掉剩余高度（实测 747px / 800 高窗口），
     #   防「又退回上下分割、把列表挤成一条缝」
     "q8_list_h": 300,
@@ -1871,6 +1902,15 @@ def main():
                 continue
             if n < lo:
                 bad.append(f"[{k}] 期望 ≥ {lo}，实际 {n}")
+        for k, hi in MAX.items():
+            got = res.get(k)
+            try:
+                n = int(got)
+            except (TypeError, ValueError):
+                bad.append(f"[{k}] 不是数字：{got!r}")
+                continue
+            if n > hi:
+                bad.append(f"[{k}] 期望 ≤ {hi}，实际 {n}")
         for k, subs in CONTAINS.items():
             got = res.get(k) or ""
             for sub in subs:

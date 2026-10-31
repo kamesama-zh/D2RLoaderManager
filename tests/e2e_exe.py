@@ -551,6 +551,22 @@ def main():
     check("packs" in _pl21 and "counts" in _pl21 and "dirs" in _pl21,
           f"[21] /api/packs 可读（{_pl21.get('counts')}）")
 
+    # ---------- UI 审核 A 批（2026-10-31）：标签行 nowrap / 左栏折叠 / 库→编辑配置 ----------
+    _css22 = get(port, "/css/style.css")
+    check(".lib-tag-scroll .lib-chips { flex-wrap: nowrap; }" in _css22,
+          "[22] ★包内标签行是单行横向滚（标签再多也不长高）")
+    check(".side-plugins.collapsed" in _css22,
+          "[22] 包内左栏插件段折叠样式在")
+    _ejs22 = get(port, "/js/editor.js")
+    check("togglePlugSide" in _ejs22 and "side-tgl-plugins" in _ejs22,
+          "[22] 包内左栏折叠开关在（点标题可收起插件段）")
+    _ljs22 = get(port, "/js/library.js")
+    check("openCfgByIndex" in _ljs22 and "lib-cfg-edit" in _ljs22,
+          "[22] ★包内库条目有「编辑配置」入口")
+    _oa22 = json.loads(get(port, "/openapi.json", timeout=60))
+    check("/api/library/config-states" in (_oa22.get("paths") or {}),
+          "[22] 包内提供 /api/library/config-states（编辑配置靠它取路径）")
+
     _mp20 = json.loads(get(port, "/api/mods-page", timeout=60))
     check("src_dir" in _mp20 and _mp20.get("src_dir", "").endswith("mods-src"),
           f"[20] /api/mods-page 指向 mods-src（{_mp20.get('src_dir', '')[:40]}）")

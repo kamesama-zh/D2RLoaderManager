@@ -3122,6 +3122,145 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ---- 2026-10-31：标签行必须**单行横向滚**，不许随标签变多而换行长高 ----
+    //   `#lib-tag-scroll` 的意图是 overflow-x:auto（一行装不下就横向滚），
+    //   但内部 `#lib-tag-chips` 带 `.lib-chips { flex-wrap: wrap }` —— 两个意图打架，
+    //   标签一多就换行、容器长高、筛选条跟着长高挤占列表。
+    //   已用 CSS 显式 nowrap 落定；这条断言用「克隆一批 chip」加压来钉住。
+    if (Q.get("no13b") !== "1") try {
+      w2.switchPage("library");
+      await sleep(1500);
+      const _wrap = d2.getElementById("lib-tag-scroll");
+      const _box = d2.getElementById("lib-tag-chips");
+      if (_wrap && _box) {
+        const _rowsOf = () => {
+          const tops = [];
+          Array.prototype.forEach.call(
+            _box.querySelectorAll(".lib-chip:not([data-probe-fake])"),
+            c => {
+              const t = Math.round(c.getBoundingClientRect().top);
+              if (tops.indexOf(t) < 0) tops.push(t);
+            });
+          return tops.length;
+        };
+        push("q13_tag_rows_before", _rowsOf());
+        const h0 = Math.round(_wrap.getBoundingClientRect().height);
+        // 加压：把现有 chip 克隆一份（量完移除）
+        Array.prototype.forEach.call(
+          Array.prototype.slice.call(_box.querySelectorAll(".lib-chip")),
+          c => {
+            const n = c.cloneNode(true);
+            n.setAttribute("data-probe-fake", "1");
+            _box.appendChild(n);
+          });
+        await sleep(300);
+        push("q13_tag_rows_stressed", _rowsOf());
+        const h1 = Math.round(_wrap.getBoundingClientRect().height);
+        push("q13_tag_h_growth_max", Math.max(0, h1 - h0));
+        Array.prototype.forEach.call(
+          d2.querySelectorAll("[data-probe-fake]"), e => e.remove());
+        await sleep(200);
+        push("q13_tag_rows_restored", _rowsOf());
+      } else {
+        push("q13_tag_wrap_missing", 1);
+      }
+    } catch (e) {
+      push("q13_tag_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 2026-10-31（UI 审核 #37）：配置编辑左栏「插件段可折叠」----
+    //   实测痛点：左栏 300×464，插件段拿 220px（19 个插件见 4 行），
+    //   文件段只剩 217px（24 个文件见 3 行）。折叠后文件段 410px（见 9 行）。
+    //   这里断「折叠真的让出空间」，而不是只断按钮存在。
+    try {
+      w2.switchPage("editor");
+      await sleep(1500);
+      const _tgl = d2.getElementById("side-tgl-plugins");
+      push("q14_toggle_exists", !!_tgl);
+      if (_tgl) {
+        const _pl = () => d2.querySelector("#page-editor .side-plugins");
+        const _fl = () => d2.querySelector("#page-editor .side-files");
+        const _h = (el) => el ? Math.round(el.getBoundingClientRect().height) : -1;
+        const _h0 = _h(_pl()), _f0 = _h(_fl());
+        _tgl.click();
+        await sleep(400);
+        const _h1 = _h(_pl()), _f1 = _h(_fl());
+        push("q14_plugins_shrunk", _h0 - _h1);     // 期望 ≥ 100（MAX 断言用绝对值不合适，改用信息项）
+        push("q14_files_grew", _f1 - _f0);         // 期望 ≥ 100
+        push("q14_collapsed_class",
+          !!(_pl() && _pl().classList.contains("collapsed")));
+        // 折叠后列表真的不可见了（不是只改了个 class）
+        const _lst = d2.querySelector("#page-editor .side-plugins .side-list");
+        push("q14_list_hidden",
+          !!_lst && getComputedStyle(_lst).display === "none");
+        // 再点回来：恢复原高度（否则"折叠"变成单向的，用户回不去）
+        d2.getElementById("side-tgl-plugins").click();
+        await sleep(400);
+        push("q14_restored_delta", Math.abs(_h(_pl()) - _h0));
+        push("q14_not_collapsed_after",
+          !!(_pl() && !_pl().classList.contains("collapsed")));
+      }
+    } catch (e) {
+      push("q14_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 2026-10-31（UI 审核 #35）：插件库 → 直接编辑配置 ----
+    //   以前库页只能看「配置改没改过」，点不开那份配置（openFile 命中 0），
+    //   要改得先跑去插件管理页找同名行。
+    //   ⚠ 这里**不用真实库数据**：本机数据目录已迁到别处，E2E 指向的那份库是空的，
+    //   「至少一条条目带 config」这种断言会因环境而假红。改成喂**受控夹具**
+    //   直接验证渲染与跳转这两段代码 —— 与数据无关，任何机器都能跑。
+    try {
+      w2.switchPage("library");
+      await sleep(1200);
+
+      const _mk = (e, cfg) => w2.Library.configHtml(e, cfg);
+      const _withCfg = _mk({lib_name: "x.dll", factory_config_exists: true},
+        {changed: false, config: {name: "x.toml",
+                                  path: "C:/g/d2rloader/config/x.toml",
+                                  exists: true}});
+      push("q15_html_has_edit", _withCfg.indexOf("lib-cfg-edit") >= 0);
+      push("q15_html_has_call", _withCfg.indexOf("openCfgByIndex") >= 0);
+      // ★ 没有生效配置时**不能**出现入口（避免死按钮：点了没反应最恼人）
+      const _noCfg = _mk({lib_name: "y.dll", factory_config_exists: true},
+        {changed: false});
+      push("q15_html_no_dead_btn", _noCfg.indexOf("lib-cfg-edit") < 0);
+      // 库里没存出厂配置、但有生效配置 → 也要给入口（本轮的关键语义）
+      const _noFac = _mk({lib_name: "z.dll", factory_config_exists: false},
+        {config: {name: "z.toml", path: "C:/g/d2rloader/config/z.toml",
+                  exists: true}});
+      push("q15_html_nofactory_ok", _noFac.indexOf("lib-cfg-edit") >= 0);
+
+      // 跳转：换掉统一入口，验证真的调它、且用的是生效配置路径
+      const _saveE = w2.Library.entries, _saveS = w2.Library.cfgState;
+      w2.Library.entries = [{lib_name: "x.dll"}];
+      w2.Library.cfgState = {"x.dll": {config: {
+          name: "x.toml", path: "C:/g/d2rloader/config/x.toml", exists: true}}};
+      const _orig = w2.openFile;
+      let _got = null;
+      w2.openFile = (p, sc) => { _got = p; return Promise.resolve(); };
+      try {
+        await w2.Library.openCfgByIndex(0);
+      } finally {
+        w2.openFile = _orig;
+        w2.Library.entries = _saveE;
+        w2.Library.cfgState = _saveS;
+      }
+      push("q15_open_called", !!_got);
+      push("q15_open_is_effective_cfg",
+        !!_got && _got.replace(/\\/g, "/").indexOf("/config/") >= 0);
+
+      // 信息项：本机真实数据里有多少条带生效配置（空库时就是 0，不算失败）
+      const _st = w2.Library.cfgState || {};
+      push("q15_states_with_path",
+        Object.keys(_st).filter(k => (_st[k] || {}).config).length);
+    } catch (e) {
+      push("q15_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     if (Q.get("no13b") !== "1") try {
       // ---- 未归类区：默认高度 + 可键盘微调 + 记忆 ----
       //   没有未归类条目时，整段与拖拽条都应**隐藏**（这也是要断的行为）。

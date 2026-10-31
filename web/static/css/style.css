@@ -946,6 +946,12 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 }
 .toast.ok { border-color: var(--green); }
 .toast.error { border-color: var(--red); }
+/* ★ 2026-10-31：补上 warn 级别。
+   代码里早就在用 `toast(msg, "warn")`（模组页刷新提示等），但样式表里
+   只有 ok / error / out —— 于是"警告"渲染成和普通 info 一模一样，
+   用户分不出"这条要留意"。UI 审核 #50 打算把一批预期内的问题
+   （没找到东西 / 还没配置）从 error 降级到 warn，先把这一档补上。 */
+.toast.warn { border-color: var(--yellow); }
 .toast.out { opacity: 0; transform: translateY(6px); }
 
 .stat-on { color: var(--green); }
@@ -2761,3 +2767,43 @@ mark {
   color: var(--text-secondary); font-size: var(--fs-body); line-height: 1;
 }
 #page-packs .packs-sec-toggle:hover { color: var(--accent); }
+
+/* ===== 标签行：必须**单行横向滚**，不许换行长高（2026-10-31）=====
+   `#lib-tag-scroll` 的意图是「一行装不下就横向滚」（overflow-x:auto），
+   但它内部的 `#lib-tag-chips` 带 `.lib-chips { flex-wrap: wrap }` ——
+   两个意图打架：标签一多，内部**换行**，容器随之长高（探针实测：chip 数翻倍
+   → 行高 31px 变 62px），筛选条也跟着长高，挤占首屏列表。
+   这里显式 nowrap，把「横向滚」的意图落定；标签再多也只占一行。
+   ⚠ 必须带 #page-library 作用域（2026-10-16 串页事故的纪律）。 */
+#page-library .lib-tag-scroll .lib-chips { flex-wrap: nowrap; }
+
+/* ===== 配置编辑左栏：文件行必须**单行**（2026-10-31）=====
+   探针实测：`.file-row` 在 300px 宽的左栏里，文件名一长就折成两行，
+   单行高 50px —— 该段可视高约 100px，**只看得见 2 个文件**（共 24 个）。
+   24 个文件要滚 12 屏才翻完，等于"文件列表不可用"。
+   这里让文件名让出空间、超出打省略号（全文仍在 title 里），单行高回落到 ~28px。
+   ⚠ 必须带 #page-editor 作用域（`.file-row` 是裸类名，别串到别的页）。 */
+#page-editor .file-row { flex-wrap: nowrap; }
+#page-editor .file-row .fname {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#page-editor .file-row .scope-tag { flex: 0 0 auto; }
+#page-editor .file-row .kind { flex: 0 0 auto; }
+
+/* ===== 配置编辑左栏：插件段可折叠（2026-10-31，UI 审核 #37）=====
+   实测：左栏 300px × 464px 高，插件段拿走 220px（19 个插件见 4 行），
+   文件段只剩 217px（24 个文件见 3 行）—— 两段互相挤，都不好用。
+   折叠后文件段吃到 430+px（约 11 行）。只折叠插件段：它是固定高度的那个
+   （`.side-plugins{flex:0 0 auto}`），文件段本来就是 `flex:1 1 auto`，会自己长高。 */
+#page-editor .side-tgl {
+  background: none; border: none; cursor: pointer;
+  color: var(--text-secondary); font-size: var(--fs-caption);
+  padding: 0 var(--space-1); line-height: 1;
+  border-radius: var(--radius-sm);
+}
+#page-editor .side-tgl:hover { color: var(--accent); background: var(--bg-card-hover); }
+/* 折叠态：收起搜索框与列表，只留标题那一行 */
+#page-editor .side-plugins.collapsed { max-height: none; overflow: visible; }
+#page-editor .side-plugins.collapsed .search-box,
+#page-editor .side-plugins.collapsed .side-list { display: none; }

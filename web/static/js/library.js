@@ -1578,9 +1578,20 @@ const Library = {
   },
 
   configHtml(e, cfg) {
+    const _i = (this.entries || []).indexOf(e);
+    // ★ 2026-10-31（UI 审核 #35）：**从这里能直接去改这份配置**。
+    //   以前库页只能看到「已改动 / 未改动」，想看/改就得先跑去插件管理页
+    //   找同名那一行 —— 一个"库 → 配置"的断点（实测 library.js 里 openFile 命中 0）。
+    //   路径由后端 `/api/library/config-states` 现成算出来（口径与"是否改动"判定同源），
+    //   前端只负责调**统一入口** window.openFile，不另造跳转机制。
+    const editLink = (cfg && cfg.config && cfg.config.exists)
+      ? `<span class="lib-link lib-cfg-edit" title="打开当前范围里生效的这份配置：${esc2(cfg.config.path)}"
+               onclick="Library.openCfgByIndex(${_i})">编辑配置</span>`
+      : "";
     if (!e.factory_config_exists) {
       return `<span class="src">库里没存出厂配置</span>
-        <span class="lib-link" onclick="Library.storeConfigByIndex(${(this.entries || []).indexOf(e)})">存入当前配置</span>`;
+        ${editLink}
+        <span class="lib-link" onclick="Library.storeConfigByIndex(${_i})">存入当前配置</span>`;
     }
     let mark;
     if (!cfg) mark = `<span class="src">正在判定是否改动…</span>`;
@@ -1594,7 +1605,32 @@ const Library = {
     const cfgLabel = e.display_name || e.stem || e.config_basename || "";
     return `<span class="lib-cfg-label">配置</span>
       <span class="lib-cfgname" title="${esc2(e.config_basename || "")}">${esc2(cfgLabel)}</span> ${mark}
-      <span class="lib-link" onclick="Library.restoreConfigByIndex(${(this.entries || []).indexOf(e)})">从库恢复</span>`;
+      ${editLink}
+      <span class="lib-link" onclick="Library.restoreConfigByIndex(${_i})">从库恢复</span>`;
+  },
+
+  /**
+   * 打开某个库条目**在当前范围里生效的那份配置**（UI 审核 #35，2026-10-31）。
+   *
+   * 语义（也就是审核报告里的待确认项 Q1）：编辑的是**已装到当前范围的生效配置**，
+   * 不是库包里的出厂原件 —— 后者要改应该走「从库恢复」的反向操作。
+   * 所以：包里没出厂配置也能编辑（只要能定位到生效配置）；
+   *      生效配置不存在（还没装到本范围）就明确说清楚，不弹空编辑器。
+   */
+  async openCfgByIndex(i) {
+    const e = (this.entries || [])[i];
+    if (!e) return;
+    const st = this.cfgState[e.lib_name] || {};
+    const c = st.config;
+    if (!c || !c.path) {
+      toast(`「${e.display_name || e.stem || e.lib_name}」没有可编辑的配置文件名`, "warn");
+      return;
+    }
+    if (!c.exists) {
+      toast(`配置不在当前使用目录里（${c.name}）—— 可能还没勾选装入这个范围`, "warn");
+      return;
+    }
+    await window.openFile(c.path, scopeQuery());
   },
 
   /** 这一行是不是勾上了。

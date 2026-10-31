@@ -2073,15 +2073,41 @@ def library_config_states(scope: Optional[str] = None):
     lib = _library()
     idx = lib.load_index()
     pm = state.get_pm(scope)
+    # ★ 2026-10-31（UI 审核 #35）：库里记的 `config_basename` 是**出厂配置**的
+    #   文件名（用户"存入当前配置"时才有），它不等于"这个插件在当前范围生效的
+    #   那份配置" —— 实测这台机器的库里 39 条**一条出厂配置都没有**，
+    #   但游戏那边 15 个插件都有生效配置。真正权威的是**扫描出来的 `config_path`**
+    #   （与 `/api/plugins` 同源、同一次 `pm.scan()`）。
+    #   ⇒ 先按 lib 文件名（= 插件名）建一张「生效配置路径」表，再逐条目挂上去。
+    eff_cfg = {}
+    if pm is not None:
+        try:
+            for p in pm.scan():
+                if getattr(p, "config_path", None):
+                    eff_cfg[p.name] = p.config_path
+        except Exception:                        # noqa: BLE001  扫描失败不该让整页挂掉
+            eff_cfg = {}
     out = {}
     for e in (idx.get("entries") or []):
         if not isinstance(e, dict):
             continue
         name = e.get("lib_name") or ""
         cfg = e.get("config_basename") or ""
-        if not (name and cfg and e.get("factory_config_exists")):
+        if not name:
             continue
-        out[name] = _config_state_one(pm, scope, cfg)
+        rec = {}
+        if cfg and e.get("factory_config_exists"):
+            rec.update(_config_state_one(pm, scope, cfg))
+        # 「生效配置」：优先用扫描出来的路径；老条目退回到库记的出厂配置名
+        path = eff_cfg.get(name)
+        if not path and cfg and pm is not None:
+            base = getattr(pm, "config_dir", None) or os.path.join(pm.root, "config")
+            path = os.path.join(base, cfg)
+        if path:
+            rec["config"] = {"name": os.path.basename(path), "path": path,
+                             "exists": os.path.isfile(path)}
+        if rec:
+            out[name] = rec
     return {"ok": True, "states": out, "count": len(out)}
 
 
