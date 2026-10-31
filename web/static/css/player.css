@@ -638,3 +638,101 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
 .pd-subadd .txt { flex: 1 1 auto; min-width: 0; }
 .pd-subadd .txt b { display: block; font-size: 12.5px; color: var(--text); }
 .pd-subadd .txt span { display: block; font-size: 11px; color: var(--text2); margin-top: 2px; }
+
+/* ---- 7) 模组页冲突提示（2026-11-01）---- */
+.pd-cfbar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; margin-bottom: 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.pd-cfbar.warn {
+  border-color: rgba(210, 153, 34, .45);
+  background: var(--warn-soft);
+}
+.pd-cfbar .txt { flex: 1 1 auto; font-size: 12px; color: var(--text2); }
+.pd-cfbar.warn .txt { color: #E8C36B; }
+.pd-cfbar .txt b { color: inherit; }
+.pd-cfdetail {
+  margin-bottom: 10px; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); overflow: hidden;
+}
+.pd-cfnote {
+  padding: 7px 12px; font-size: 11px; color: var(--text2);
+  border-top: 1px solid var(--line); background: var(--bg);
+}
+
+/* ---- 8) 常用配置：导航角标 + 二级页列表 + 配置页勾选行（2026-11-01）---- */
+.pd-nav-cnt {
+  margin-left: auto; font-size: 10.5px; padding: 1px 6px;
+  border-radius: 99px; background: var(--accent-soft); color: var(--accent);
+  font-weight: 600;
+}
+.pd-favlist { display: flex; flex-direction: column; gap: 8px; }
+.pd-favitem {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 12px 14px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--card); color: var(--text); font-family: var(--font);
+}
+.pd-favitem:hover { border-color: var(--accent-line); background: var(--card2); }
+.pd-favitem.miss { opacity: .6; }
+.pd-favitem .ic {
+  width: 32px; height: 32px; border-radius: 9px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent);
+}
+.pd-favitem .txt { flex: 1 1 auto; min-width: 0; }
+.pd-favitem .t1 { display: block; font-size: 13.5px; font-weight: 500; }
+.pd-favitem .t2 {
+  display: block; font-size: 11.5px; color: var(--text2); margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pd-favitem .x {
+  flex: 0 0 auto; width: 22px; height: 22px; border-radius: var(--radius-sm);
+  display: grid; place-items: center; font-size: 15px; color: var(--text3);
+  opacity: 0; transition: opacity .12s;
+}
+.pd-favitem:hover .x { opacity: 1; }
+.pd-favitem .x:hover { background: var(--danger-soft); color: var(--danger); }
+
+.pd-favtoggle {
+  display: flex; align-items: center; gap: 11px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line2);
+}
+.pd-favtoggle .txt { flex: 1 1 auto; min-width: 0; }
+.pd-favtoggle .txt b { display: block; font-size: 12.5px; color: var(--text); }
+.pd-favtoggle .txt span { display: block; font-size: 11px; color: var(--text2); margin-top: 1px; }
+
+/* ---- 9) 导出 / 导入配置页（2026-11-01）---- */
+.pd-twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+@media (max-width: 1180px) { .pd-twocol { grid-template-columns: 1fr; } }
+.pd-pklist { display: flex; flex-direction: column; gap: 6px; }
+.pd-pkitem {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 8px 11px; cursor: pointer;
+  border: 1px solid var(--line2); border-radius: var(--radius-sm);
+}
+.pd-pkitem:hover { border-color: var(--accent-line); }
+.pd-pkitem input[type="checkbox"] {
+  width: 15px; height: 15px; margin-top: 2px;
+  accent-color: var(--accent); flex: 0 0 auto; cursor: pointer;
+}
+.pd-pkitem .pk-txt { flex: 1 1 auto; min-width: 0; }
+.pd-pkitem .pk-t { display: block; font-size: 12.5px; color: var(--text); }
+.pd-pkitem .pk-p { display: block; font-size: 10.5px; color: var(--text2); margin-top: 1px; }
+.pd-pkitem .pk-d { display: block; font-size: 11px; color: var(--text3); margin-top: 2px; }
+.pd-pkdone {
+  padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--ok-soft); background: var(--ok-soft);
+  font-size: 12px; color: var(--ok); word-break: break-all;
+}
+.pd-pkprev {
+  padding: 8px 11px; border-radius: var(--radius-sm);
+  background: var(--bg); border: 1px solid var(--line);
+  font-size: 12px; color: var(--text); margin-bottom: 8px;
+}
+.pd-pklist-scroll {
+  max-height: 260px; overflow-y: auto;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+}

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>D2R 启动器</title>
-<link rel="stylesheet" href="/css/player.css?v=20261101f">
+<link rel="stylesheet" href="/css/player.css?v=20261101i">
 <script>
 // 客户端诊断（与 index.html 同款）：打包体 --noconsole 无控制台，
 // 玩家模式的 JS 异常只能回传服务端落盘（client.log）才能排查。
@@ -55,22 +55,24 @@
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.5"/><circle cx="8" cy="16" r="2.5"/></svg>
       配置
     </button>
-    <div class="pd-side-foot">
-      <!-- 常用配置（改进项 5）：把自己常改的配置文件钉在这里，一键打开 -->
-      <div class="pd-quick" id="pd-quick">
-        <div class="pd-quick-h">
-          <span>常用配置</span>
-          <button class="pd-quick-add" id="btn-quick-add" title="添加配置文件">＋</button>
-        </div>
-        <div class="pd-quick-list" id="pd-quick-list"></div>
-      </div>
-      <span class="pd-badge"><span class="dot"></span>玩家模式</span>
+    <!-- 常用配置：与「配置」同级、同样式；点进去是二级页（列表 → 具体配置） -->
+    <button class="pd-nav" data-page="fav">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.6l2.6 5.3 5.85.85-4.23 4.12 1 5.83L12 16.97l-5.22 2.73 1-5.83L3.55 9.75l5.85-.85z"/></svg>
+      常用配置
+      <span class="pd-nav-cnt" id="pd-fav-cnt" style="display:none"></span>
+    </button>
+      <div class="pd-side-foot">
+        <span class="pd-badge"><span class="dot"></span>玩家模式</span>
       <!-- 全局唯一的「打开当前文件夹」：按当前页面决定打开哪个目录
            （启动/配置→config，插件→plugins，模组→Mods）。
            不在每个页面各放一个 —— 一处维护、位置永远一致。 -->
       <button class="pd-open-folder" id="btn-open-folder" title="在资源管理器里打开当前页面对应的文件夹">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 11h18"/></svg>
         <span class="lbl" id="pd-open-folder-lbl">打开当前文件夹</span>
+      </button>
+      <button class="pd-open-folder" id="btn-pack" title="把这套配置打成一个文件夹发给别人">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg>
+        <span class="lbl">导出 / 导入配置</span>
       </button>
       <button class="pd-dev-link" id="btn-dev-mode">切换到开发者模式</button>
     </div>
@@ -139,11 +141,23 @@
         <div class="pd-sub">挑一个插件，改它的中文选项。改完立即保存，改坏了随时可恢复默认。</div>
         <div id="pd-config-body"><div class="pd-skel"><i></i><i></i><i></i></div></div>
       </section>
+      <!-- 常用配置：二级页（列表 → 点进去就是那一份配置的完整界面） -->
+      <section class="pd-page" id="pd-fav">
+        <div class="pd-title">常用配置</div>
+        <div class="pd-sub">你钉住的配置文件，点一下直接打开。这一页只有中文名，看不到文件名。</div>
+        <div id="pd-fav-body"><div class="pd-skel"><i></i><i></i><i></i></div></div>
+      </section>
+      <!-- 导出 / 导入配置包：包结构与数据目录一致，对方合并即可 -->
+      <section class="pd-page" id="pd-sync">
+        <div class="pd-title">导出 / 导入配置</div>
+        <div class="pd-sub">把这台机器上调好的东西打成一个文件夹发给别人；包里的目录结构和你的数据目录一致，对方覆盖过去就能用。</div>
+        <div id="pd-sync-body"><div class="pd-skel"><i></i><i></i><i></i></div></div>
+      </section>
     </div>
   </div>
 </div>
 <div id="pd-toasts"></div>
 <script src="/js/ctxmenu.js?v=20261101a"></script>
-<script src="/js/player.js?v=20261101f"></script>
+<script src="/js/player.js?v=20261101i"></script>
 </body>
 </html>

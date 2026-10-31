@@ -2343,6 +2343,191 @@ def player_options_view(path: str):
     return view
 
 
+class ExportPackReq(BaseModel):
+    """导出哪些内容。默认只带「必发」的三样（约 100 KB）。"""
+    include: list = ["config", "decls", "modwall",
+                     "overrides", "mods_src", "exe"]
+    out_dir: str = ""          # 留空 = 数据目录\分享\配置包-<时间戳>
+
+
+class ImportPackReq(BaseModel):
+    path: str = ""             # 配置包目录
+    dry_run: bool = True       # True 只预览，不写任何文件
+
+
+# 包里各段 → 真实落点。注册在这里，导出和导入共用同一张表，
+# 避免两边各写一套路径规则然后对不上。
+_PACK_PARTS = {
+    "config":   ("d2rloader/config",   "game"),   # 全局插件配置
+    "decls":    ("player-options",     "data"),   # 中文名与优化界面声明
+    "modwall":  ("modwall.json",       "data"),   # 叠加账本
+    "overrides": ("name_overrides.json", "data"),  # 插件中文名
+    "mods_src": ("mods-src",           "data"),   # 从 mod 原件（暂存区）
+}
+
+
+def _pack_src(part):
+    """(源路径, 目标相对路径) —— 源按当前环境解析。"""
+    rel, where = _PACK_PARTS[part]
+    root = DATA_DIR
+    if where == "game":
+        g = state.game_root()
+        if not g:
+            return None, rel
+        root = g
+    return os.path.join(root, rel), rel
+
+
+def _iter_files(base):
+    """遍历目录下所有文件（相对路径用 / 统一），单文件直接返回自己。"""
+    if os.path.isfile(base):
+        yield "", base
+        return
+    for dirpath, _dirs, files in os.walk(base):
+        for fn in files:
+            full = os.path.join(dirpath, fn)
+            yield os.path.relpath(full, base).replace(os.sep, "/"), full
+
+
+@app.post("/api/export-pack")
+def export_pack(req: ExportPackReq):
+    """把调好的配置打成一个文件夹（结构 = 数据目录）。"""
+    if game_running():
+        raise HTTPException(409, "游戏正在运行，先关掉游戏再导出")
+    want = [x for x in (req.include or []) if x in _PACK_PARTS]
+    include_exe = "exe" in (req.include or [])
+    if not want and not include_exe:
+        raise HTTPException(400, "至少要勾一样内容")
+
+    stamp = time.strftime("%Y%m%d-%H%M")
+    dst = (req.out_dir or "").strip() or os.path.join(
+        DATA_DIR, "分享", "配置包-" + stamp)
+    dst = os.path.abspath(dst)
+    if os.path.isdir(dst) and os.listdir(dst):
+        raise HTTPException(400, "目标文件夹里已经有东西了，换一个空文件夹")
+    os.makedirs(dst, exist_ok=True)
+
+    n_files = 0
+    n_bytes = 0
+    written = []
+    for part in want:
+        src, rel = _pack_src(part)
+        if not src or not os.path.exists(src):
+            continue
+        for sub, full in _iter_files(src):
+            # 跳过备份/临时文件，别把 .bak 一起发出去
+            if ".bak" in os.path.basename(full) or full.endswith(".tmp"):
+                continue
+            out_rel = (rel + "/" + sub) if sub else rel
+            out = os.path.join(dst, out_rel.replace("/", os.sep))
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            shutil.copy2(full, out)
+            n_files += 1
+            n_bytes += os.path.getsize(out)
+        written.append(rel)
+
+    if include_exe:
+        try:
+            from configview.paths import app_dir
+            exe = os.path.join(app_dir(), "D2RLoader管理器.exe")
+            if os.path.isfile(exe):
+                shutil.copy2(exe, os.path.join(dst, os.path.basename(exe)))
+                n_files += 1
+                n_bytes += os.path.getsize(exe)
+                written.append("D2RLoader管理器.exe")
+        except Exception:                      # noqa: BLE001
+            pass
+
+    # 一页纸说明：对方照着做就行，不用你解释
+    readme = (
+        "D2R 启动器 · 配置包\n"
+        "====================\n\n"
+        "怎么用：\n"
+        "1. 完全退出 D2R 和启动器；\n"
+        "2. 把这个文件夹里的所有内容，覆盖到你的「D2RLoader管理器」目录；\n"
+        "   （d2rloader 文件夹覆盖到游戏目录里同名的那个）\n"
+        "3. 打开启动器 —— 插件参数、中文界面都会跟着过来；\n"
+        "4. 如果你也拿到了从 mod（mods-src 文件夹），进「模组」页点一次「部署修改」。\n\n"
+        "这个包里**没有** settings.json（那里面是本机的绝对路径），\n"
+        "所以你的游戏目录不会被改掉，第一次启动会自动认。\n\n"
+        "包含内容：\n"
+    )
+    for w in written:
+        readme += "  - " + w + "\n"
+    with open(os.path.join(dst, "说明.txt"), "w", encoding="utf-8") as f:
+        f.write(readme)
+
+    return {"ok": True, "path": dst, "files": n_files, "bytes": n_bytes,
+            "parts": written}
+
+
+@app.post("/api/import-pack")
+def import_pack(req: ImportPackReq):
+    """读取配置包：先预览（覆盖/新增/跳过），确认后再真的写；写前先备份。"""
+    src = os.path.abspath((req.path or "").strip())
+    if not os.path.isdir(src):
+        raise HTTPException(400, "配置包文件夹不存在：%s" % req.path)
+    if not os.path.isfile(os.path.join(src, "说明.txt")) and \
+            not any(os.listdir(src)):
+        raise HTTPException(400, "这个文件夹是空的")
+
+    # 包内相对路径 → 真实目标
+    actions = []
+    for sub, full in _iter_files(src):
+        if not sub:
+            continue                     # 顶层的「说明.txt」不用导
+        head = sub.split("/")[0]
+        if head == "d2rloader":
+            g = state.game_root()
+            if not g:
+                raise HTTPException(400, "还没设置游戏目录，导入前先设置一下")
+            dst = os.path.join(g, sub.replace("/", os.sep))
+        else:
+            dst = os.path.join(DATA_DIR, sub.replace("/", os.sep))
+        if os.path.exists(dst):
+            same = False
+            try:
+                with open(full, "rb") as f1, open(dst, "rb") as f2:
+                    same = f1.read() == f2.read()
+            except OSError:
+                same = False
+            actions.append({"rel": sub, "dst": dst,
+                            "action": "skip" if same else "overwrite"})
+        else:
+            actions.append({"rel": sub, "dst": dst, "action": "create"})
+
+    counts = {"overwrite": 0, "create": 0, "skip": 0}
+    for a in actions:
+        counts[a["action"]] += 1
+
+    if req.dry_run:
+        return {"ok": True, "dry_run": True, "counts": counts,
+                "items": actions[:200], "total": len(actions),
+                "backup_hint": os.path.join(DATA_DIR, "backups")}
+
+    if game_running():
+        raise HTTPException(409, "游戏正在运行，先关掉游戏再导入")
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    bak = os.path.join(DATA_DIR, "backups", "import-" + stamp)
+    done = {"overwrite": 0, "create": 0, "skip": 0}
+    for a in actions:
+        if a["action"] == "skip":
+            done["skip"] += 1
+            continue
+        if a["action"] == "overwrite":
+            rel_bak = a["rel"].replace("/", os.sep)
+            out = os.path.join(bak, rel_bak)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            shutil.copy2(a["dst"], out)
+        os.makedirs(os.path.dirname(a["dst"]), exist_ok=True)
+        shutil.copy2(os.path.join(src, a["rel"].replace("/", os.sep)), a["dst"])
+        done[a["action"]] += 1
+
+    return {"ok": True, "dry_run": False, "counts": done,
+            "backup_dir": bak if done["overwrite"] else ""}
+
+
 class TableRowAddReq(BaseModel):
     path: str            # 目标配置文件绝对路径
     table: str           # 表名（如 page_rules）
@@ -2665,6 +2850,8 @@ def _modwall_view():
         "files_tracked": len(st.get("files") or {}),
         "last_deploy": st.get("last_deploy") or "",
         "default_mod": _modwall_default_mod(game),
+        # 从 mod 之间的重名文件（勾选前就能看到会撞什么）
+        "conflicts": modwall.conflicts(st),
     }
 
 
@@ -2942,10 +3129,22 @@ def player_quick_configs():
             if not p.config_path:
                 continue
             _author, rest = author_split(p.stem, authors)
+            cname = os.path.basename(p.config_path)
+            # 中文名优先用「玩家选项声明」的 title（那就是给玩家看的名字），
+            # 没有声明才退回插件名 —— 保证列表里尽量都是中文
+            title = ""
+            try:
+                _d, _src, _err = player_options.load_decl(cname, DATA_DIR)
+                if _d:
+                    title = str(_d.get("title") or "")
+            except Exception:                     # noqa: BLE001
+                title = ""
             available.append({
                 "path": p.config_path,
-                "config_name": os.path.basename(p.config_path),
+                "config_name": cname,
                 "plugin": overrides.get(p.stem) or rest,
+                "title": title,
+                "has_decl": bool(title),
                 "scope": s.label,
             })
     return {"ok": True, "items": items, "available": available,

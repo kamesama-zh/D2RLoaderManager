@@ -1223,13 +1223,15 @@
         '<button class="pd-btn sm ghost" onclick="PD.browseMain()">更换</button>' +
         '</div></div></div></div>';
 
+      var self = this;
       var rows = (d["from"] || []).map(function (f) {
         var bad = !f.ok;
         return '<div class="pd-row' + (bad ? " miss" : "") + '"' +
           ' data-ctx-path="' + esc(f.path || "") + '" data-ctx-kind="dir"' +
           ' data-ctx-name="' + esc(f.name) + '">' +
           '<div class="r-main"><div class="r-name">' + esc(f.name) +
-          (f.enabled ? ' <span class="pd-src mod cur">已勾选</span>' : "") + '</div>' +
+          (f.enabled ? ' <span class="pd-src mod cur">已勾选</span>' : "") +
+          self.cfBadge(f.name) + '</div>' +
           '<div class="r-sub">' + (bad ? esc(f.why || "不可用")
             : (f.file_count + " 个文件 · " + (f.shape || "data"))) + '</div></div>' +
           '<div class="r-side">' +
@@ -1242,10 +1244,13 @@
           '<span class="thumb"></span></label></div></div>';
       }).join("");
 
+      var cfBar = this.conflictBarHtml(d);
+
       var fromCard = '<div class="pd-card"><div class="pd-card-head">' +
         '<div class="pd-card-title">可加载的附加内容（从 mod）</div>' +
         '<div class="pd-card-desc">勾选后点「部署修改」才会写入主 mod；' +
         '排在后面的覆盖前面的。</div></div><div class="pd-card-body">' +
+        cfBar +
         (rows || '<div class="pd-empty" style="padding:22px 14px">' +
           '<b>还没有从 mod</b>点下面「＋ 添加 mod」，从 Mods 里挑一个，' +
           '或把文件夹拖进来。</div>') +
@@ -1259,6 +1264,68 @@
         '<div class="pd-drop" id="pd-mod-drop" style="margin-top:14px">' +
         '<div class="pd-drop-t" id="pd-drop-hint">' +
         '也可以把 mod 文件夹拖到这里添加（会复制进 Mods）</div></div>';
+    },
+
+    /** 某个从 mod 的冲突徽标：撞了几个文件、和谁撞。
+     *  勾选之前也要显示 —— 等部署完才发现覆盖错就晚了。 */
+    cfBadge: function (name) {
+      var cf = (this._mw && this._mw.conflicts) || {};
+      var items = cf.items || [];
+      if (!items.length) return "";
+      var partners = {}, n = 0;
+      items.forEach(function (it) {
+        if ((it.sources || []).indexOf(name) < 0) return;
+        n++;
+        (it.sources || []).forEach(function (o) {
+          if (o !== name) partners[o] = 1;
+        });
+      });
+      if (!n) return "";
+      var who = Object.keys(partners).join("、");
+      var active = items.some(function (it) {
+        return it.active && (it.sources || []).indexOf(name) >= 0;
+      });
+      return ' <span class="pd-src ' + (active ? "warn" : "") +
+        '" title="和 ' + esc(who) + ' 有 ' + n + ' 个同名文件">' +
+        (active ? "与 " + esc(who) + " 冲突 " + n
+                : "与 " + esc(who) + " 同名 " + n) + '</span>';
+    },
+
+    /** 冲突汇总条 + 明细表（明细默认收起，点一下展开）。 */
+    conflictBarHtml: function (d) {
+      var cf = d.conflicts || {};
+      var items = cf.items || [];
+      if (!items.length) return "";
+      var act = cf.active || 0;
+      var head = act
+        ? ('<b>' + act + '</b> 个文件被多个从 mod 同时覆盖 —— 按列表顺序，后面的赢')
+        : ('<b>' + (cf.total || items.length) + '</b> 个文件有多个从 mod 同名（还没同时勾上，勾了就会互相覆盖）');
+      var body = items.map(function (it) {
+        var st = it.active
+          ? '<span class="pd-src warn">生效中</span>'
+          : '<span class="pd-src">尚未同时勾选</span>';
+        return '<tr><td class="pd-mono">' + esc(it.rel) + '</td><td>' +
+          esc((it.sources || []).join(" → ")) + '</td><td>' +
+          '<span class="pd-src mod">' + esc(it.winner) + '</span></td><td>' + st + '</td></tr>';
+      }).join("");
+      return '<div class="pd-cfbar' + (act ? " warn" : "") + '">' +
+        '<span class="txt">' + head + '</span>' +
+        '<button class="pd-btn sm ghost" onclick="PD.toggleCf(this)">看明细</button>' +
+        '</div>' +
+        '<div class="pd-cfdetail" style="display:none">' +
+        '<table class="pd-table"><tr><th style="width:48%">被撞的文件</th>' +
+        '<th>谁在改</th><th style="width:110px">最终生效</th>' +
+        '<th style="width:110px">状态</th></tr>' + body + '</table>' +
+        '<div class="pd-cfnote">想让另一个赢？用每行的 ↑↓ 调顺序，' +
+        '「最终生效」会跟着变。</div></div>';
+    },
+
+    toggleCf: function (btn) {
+      var box = btn.closest(".pd-cfbar").nextElementSibling;
+      if (!box) return;
+      var open = box.style.display !== "none";
+      box.style.display = open ? "none" : "";
+      btn.textContent = open ? "看明细" : "收起";
     },
 
     /** 预览条：本次会动哪些文件（`/api/modwall/plan` 不写盘）。 */
@@ -1646,6 +1713,243 @@
       }
     },
 
+    // ==================== 导出 / 导入配置包 ====================
+    /** 两栏：左边选内容导出，右边贴路径预览再导入。
+     *  包内结构与数据目录一致，所以「导入」本质就是按相对路径合并。 */
+    loadSync: function () {
+      var host = document.getElementById("pd-sync-body");
+      if (!host) return;
+      var parts = [
+        {id: "config", t: "插件配置（全局）", p: "d2rloader/config", d: "你在各插件里调的所有参数", on: true},
+        {id: "decls", t: "中文名与优化界面", p: "player-options", d: "没有它对方看到的是英文键名", on: true},
+        {id: "modwall", t: "叠加账本", p: "modwall.json", d: "哪个从 mod 覆盖了哪个文件、顺序如何", on: true},
+        {id: "overrides", t: "插件中文名", p: "name_overrides.json", d: "可选：对方的插件列表也变中文", on: false},
+        {id: "mods_src", t: "从 mod 原件", p: "mods-src", d: "体积可能很大（GB 级），要叠同一套才需要", on: false},
+        {id: "exe", t: "程序本体", p: "D2RLoader管理器.exe", d: "对方没有启动器时才勾", on: false}
+      ];
+      var rows = parts.map(function (x) {
+        return '<label class="pd-pkitem"><input type="checkbox" data-part="' + x.id + '"' +
+          (x.on ? " checked" : "") + '><span class="pk-txt">' +
+          '<span class="pk-t">' + esc(x.t) + '</span>' +
+          '<span class="pk-p mono">' + esc(x.p) + '</span>' +
+          '<span class="pk-d">' + esc(x.d) + '</span></span></label>';
+      }).join("");
+      host.innerHTML =
+        '<div class="pd-twocol">' +
+        '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">导出配置包</div>' +
+        '<div class="pd-card-desc">打成一个文件夹给对方，里面带一份「说明.txt」</div>' +
+        '</div><div class="pd-card-body">' +
+        '<div class="pd-pklist">' + rows + '</div>' +
+        '<div class="pd-hint-line">settings.json 不会进包 —— 那里是你的绝对路径，发过去对方路径全错。</div>' +
+        '<button class="pd-btn primary" style="width:100%;margin-top:10px" ' +
+        'onclick="PD.exportPack(this)">生成配置包</button>' +
+        '<div id="pd-pk-out" style="margin-top:10px"></div>' +
+        '</div></div>' +
+        '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">导入配置包</div>' +
+        '<div class="pd-card-desc">先贴路径预览，看清楚再确认</div>' +
+        '</div><div class="pd-card-body">' +
+        '<div class="pd-inline"><input class="pd-input" id="pd-pk-in" ' +
+        'style="max-width:100%" placeholder="把「配置包-…」文件夹的完整路径粘到这里">' +
+        '<button class="pd-btn sm" onclick="PD.previewPack(this)">预览</button></div>' +
+        '<div id="pd-pk-res" style="margin-top:10px"></div>' +
+        '</div></div></div>' +
+        '<div class="pd-hint-line" style="margin-top:12px">' +
+        '包里的 <span class="pd-mono">d2rloader/config</span> 会落到<b>游戏目录</b>，' +
+        '其余落到本启动器的数据目录 —— 两边路径规则不同，程序已经替你分好了。</div>';
+    },
+
+    exportPack: async function (btn) {
+      var parts = [];
+      document.querySelectorAll("[data-part]").forEach(function (el) {
+        if (el.checked) parts.push(el.dataset.part);
+      });
+      if (!parts.length) { this.toast("至少勾一样", "warn"); return; }
+      var out = document.getElementById("pd-pk-out");
+      btn.disabled = true; btn.textContent = "正在打包…";
+      try {
+        var r = await Api.post("/api/export-pack", {include: parts});
+        var kb = Math.round((r.bytes || 0) / 1024);
+        out.innerHTML = '<div class="pd-pkdone"><b>已生成</b>' +
+          '<div class="pd-mono">' + esc(r.path) + '</div>' +
+          '<div class="pd-hint-line">' + (r.files || 0) + ' 个文件 · ' +
+          (kb > 1024 ? (Math.round(kb / 1024) + " MB") : (kb + " KB")) +
+          '　·　把这个文件夹整个发给对方</div>' +
+          '<button class="pd-btn sm" style="margin-top:8px" ' +
+          'onclick="PD.revealPack(this)" data-path="' + esc(r.path) + '">打开文件夹</button></div>';
+        this.toast("配置包已生成", "ok");
+      } catch (e) {
+        this.toast("导出失败：" + errText(e), "err");
+      } finally {
+        btn.disabled = false; btn.textContent = "生成配置包";
+      }
+    },
+
+    revealPack: async function (btn) {
+      try {
+        await Api.post("/api/reveal", {path: btn.dataset.path});
+      } catch (e) { this.toast("打不开：" + errText(e), "err"); }
+    },
+
+    previewPack: async function (btn) {
+      var inp = document.getElementById("pd-pk-in");
+      var path = (inp && inp.value || "").trim().replace(/^"|"$/g, "");
+      var res = document.getElementById("pd-pk-res");
+      if (!path) { this.toast("先贴一个文件夹路径", "warn"); return; }
+      btn.disabled = true; btn.textContent = "读取中…";
+      try {
+        var r = await Api.post("/api/import-pack", {path: path, dry_run: true});
+        var c = r.counts || {};
+        var items = (r.items || []).map(function (a) {
+          var tag = a.action === "overwrite"
+            ? '<span class="pd-src warn">覆盖</span>'
+            : (a.action === "create" ? '<span class="pd-src ok">新增</span>'
+                                     : '<span class="pd-src">跳过</span>');
+          return '<tr><td class="pd-mono">' + esc(a.rel) + '</td><td>' + tag + '</td></tr>';
+        }).join("");
+        res.innerHTML = '<div class="pd-pkprev"><b>将覆盖 ' + (c.overwrite || 0) +
+          ' · 新增 ' + (c.create || 0) + ' · 跳过 ' + (c.skip || 0) +
+          '</b>（共 ' + (r.total || 0) + ' 个）</div>' +
+          '<div class="pd-pklist-scroll"><table class="pd-table">' + items + '</table></div>' +
+          '<div class="pd-hint-line">覆盖前会把原文件备份到 backups\import-时间戳\，导错了能退回去。</div>' +
+          '<button class="pd-btn primary" style="width:100%;margin-top:10px" ' +
+          'data-path="' + esc(path) + '" onclick="PD.doImportPack(this)">确认导入</button>';
+      } catch (e) {
+        res.innerHTML = '<div class="pd-empty"><b>读取失败</b>' + esc(errText(e)) + '</div>';
+      } finally {
+        btn.disabled = false; btn.textContent = "预览";
+      }
+    },
+
+    doImportPack: async function (btn) {
+      var path = btn.dataset.path;
+      btn.disabled = true; btn.textContent = "导入中…";
+      try {
+        var r = await Api.post("/api/import-pack", {path: path, dry_run: false});
+        var c = r.counts || {};
+        this.toast("导入完成：覆盖 " + (c.overwrite || 0) + "、新增 " + (c.create || 0), "ok");
+        document.getElementById("pd-pk-res").innerHTML =
+          '<div class="pd-pkdone"><b>已导入</b>' +
+          '<div class="pd-hint-line">覆盖 ' + (c.overwrite || 0) + ' · 新增 ' +
+          (c.create || 0) + ' · 跳过 ' + (c.skip || 0) + '</div>' +
+          (r.backup_dir ? '<div class="pd-hint-line">原文件已备份到 ' +
+            esc(r.backup_dir) + '</div>' : "") +
+          '<div class="pd-hint-line">如果包里带了从 mod，记得去「模组」页点一次「部署修改」。</div></div>';
+      } catch (e) {
+        this.toast("导入失败：" + errText(e), "err");
+        btn.disabled = false; btn.textContent = "确认导入";
+      }
+    },
+
+    // ==================== 常用配置（导航二级页） ====================
+    /** 勾选状态回填：当前这份配置在不在「常用」里。 */
+    syncFavFlag: function (path) {
+      var el = document.getElementById("pd-fav-flag");
+      if (!el) return;
+      var items = (this._quick && this._quick.items) || [];
+      el.checked = items.some(function (x) { return x.path === path; });
+    },
+
+    /** 配置页那一行勾选：加/删一条书签（只动书签，不碰文件）。 */
+    toggleFav: async function (el) {
+      var path = this._saveTarget;
+      if (!path) return;
+      var label = this._cfgTitle || "";
+      var items = ((this._quick && this._quick.items) || []).map(function (x) {
+        return {path: x.path, label: x.label};
+      });
+      if (el.checked) {
+        if (!items.some(function (x) { return x.path === path; })) {
+          items.push({path: path, label: label});
+        }
+      } else {
+        items = items.filter(function (x) { return x.path !== path; });
+      }
+      try {
+        await Api.post("/api/player/quick-configs", {items: items});
+        await this.loadQuick();
+        this.toast(el.checked
+          ? ("已放进常用：" + (label || "这份配置"))
+          : "已从常用里移除（文件没动）", el.checked ? "ok" : "warn");
+      } catch (e) {
+        el.checked = !el.checked;
+        this.toast("保存失败：" + errText(e), "err");
+      }
+    },
+
+    /** 常用配置页：只显示中文名 + 一句来源说明，不出现任何文件名后缀。 */
+    loadFav: async function () {
+      var host = document.getElementById("pd-fav-body");
+      if (!host) return;
+      host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
+      var d = await this.loadQuick();
+      var meta = {};
+      ((d && d.available) || []).forEach(function (a) {
+        meta[a.path] = {title: a.title || a.plugin || "",
+                        scope: a.scope || "", hasDecl: !!a.has_decl};
+      });
+      var items = (d && d.items) || [];
+      if (!items.length) {
+        host.innerHTML = '<div class="pd-empty"><b>还没有常用配置</b>' +
+          '到「配置」页挑一个插件，勾上「放进常用配置」，这里就会出现它。</div>';
+        return;
+      }
+      var rows = items.map(function (it) {
+        var m = meta[it.path] || {};
+        // 中文名优先：声明标题 > 加进来时记的名字 > 「这个配置文件」
+        var nm = m.title || it.label || "这个配置文件";
+        var where = m.scope ? (" · " + m.scope) : "";
+        return '<button class="pd-favitem' + (it.exists ? "" : " miss") + '"' +
+          ' data-path="' + esc(it.path) + '" data-label="' + esc(nm) + '"' +
+          ' data-ctx-path="' + esc(it.path) + '" data-ctx-name="' + esc(nm) + '"' +
+          ' onclick="PD.openFav(this.dataset.path, this.dataset.label)">' +
+          '<span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" ' +
+          'fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">' +
+          '<path d="M12 3.6l2.6 5.3 5.85.85-4.23 4.12 1 5.83L12 16.97l-5.22 2.73 ' +
+          '1-5.83L3.55 9.75l5.85-.85z"/></svg></span>' +
+          '<span class="txt"><span class="t1">' + esc(nm) + '</span>' +
+          '<span class="t2">' + (it.exists
+            ? ("点一下打开" + where + ' · 改完立刻生效')
+            : "这个文件已经不在了（点 × 移除）") + '</span></span>' +
+          '<span class="x" title="从常用里移除（不删文件）" ' +
+          'data-path="' + esc(it.path) + '" ' +
+          'onclick="event.stopPropagation();PD.removeFav(this.dataset.path)">×</span>' +
+          '</button>';
+      }).join("");
+      host.innerHTML = '<div class="pd-favlist">' + rows + '</div>' +
+        '<div class="pd-hint-line" style="margin-top:12px">' +
+        '要增减就回「配置」页勾那一行；这里的 × 只删书签，不动文件。</div>';
+      this.updateFavCount(items.length);
+    },
+
+    updateFavCount: function (n) {
+      var el = document.getElementById("pd-fav-cnt");
+      if (!el) return;
+      if (n > 0) { el.textContent = n; el.style.display = ""; }
+      else { el.style.display = "none"; }
+    },
+
+    /** 从常用里移除（这里只动书签）。 */
+    removeFav: async function (path) {
+      await this.removeQuick(path);
+      await this.loadFav();
+    },
+
+    /** 点进来 → 切到配置页并直接打开这一份。 */
+    openFav: function (path, label) {
+      var self = this;
+      document.querySelectorAll(".pd-nav").forEach(function (n) { n.classList.remove("on"); });
+      document.querySelectorAll(".pd-page").forEach(function (p) { p.classList.remove("on"); });
+      var nav = document.querySelector('.pd-nav[data-page="config"]');
+      if (nav) nav.classList.add("on");
+      var pg = document.getElementById("pd-config");
+      if (pg) pg.classList.add("on");
+      this._quickInject = {path: path, label: label || ""};
+      this.syncFolderBtn();
+      this.loadConfig();
+    },
+
     // ==================== 配置页（声明视图 + 机翻兜底） ====================
     /** 与插件页同一份聚合数据（`/api/player/scopes`）：把各范围的「有配置文件的
      *  插件」拍平成一个列表，**每项带着来源**（全局 / 模组名），下拉里直接
@@ -1707,7 +2011,14 @@
         '<div class="pd-field" style="border:none;padding-top:6px">' +
         '<label>要配置的插件</label>' +
         '<select class="pd-select" id="pd-cfg-pick" style="max-width:520px">' + opts +
-        '</select><div class="hint" id="pd-cfg-src"></div></div></div></div>' +
+        '</select><div class="hint" id="pd-cfg-src"></div>' +
+        '<div class="pd-favtoggle">' +
+        '<label class="pd-switch"><input type="checkbox" id="pd-fav-flag"' +
+        ' onchange="PD.toggleFav(this)"><span class="track"></span>' +
+        '<span class="thumb"></span></label>' +
+        '<div class="txt"><b>放进常用配置</b>' +
+        '<span>勾上后左侧「常用配置」里会出现这条，以后一步就能打开</span></div>' +
+        '</div></div></div></div>' +
         '<div id="pd-cfg-view"></div>';
       var self = this;
       document.getElementById("pd-cfg-pick").addEventListener("change", function () {
@@ -1732,6 +2043,8 @@
       var srcEl = document.getElementById("pd-cfg-src");
       if (srcEl) srcEl.innerHTML = "来源：" + badge + " · " + srcNote;
       this._cfgSrcHtml = " " + badge;
+      this._cfgTitle = p.display_name || p.stem || "";
+      this.syncFavFlag(path);
       var view = null, err = "";
       try {
         view = await Api.get("/api/player/options" + q({path: path}));
@@ -1745,6 +2058,7 @@
         host.innerHTML = mk.html;
         return;
       }
+      if (view.title) this._cfgTitle = view.title;
       var self = this;
       var mainG = [], advG = [];
       (view.groups || []).forEach(function (g) {
@@ -1895,20 +2209,28 @@
     },
 
     // ==================== 导航 / 皮肤 / 初始化 ====================
+    /** 切到某一页（供侧栏按钮调用，导航项高亮按页面归属决定）。 */
+    goPage: function (page) {
+      document.querySelectorAll(".pd-page").forEach(function (p) { p.classList.remove("on"); });
+      var el = document.getElementById("pd-" + page);
+      if (el) el.classList.add("on");
+      // sync 没有对应导航项 → 清掉所有高亮
+      document.querySelectorAll(".pd-nav").forEach(function (n) { n.classList.remove("on"); });
+      var nav = document.querySelector('.pd-nav[data-page="' + page + '"]');
+      if (nav) nav.classList.add("on");
+      this.syncFolderBtn();
+      if (page === "home") this.loadHome();
+      if (page === "mods") this.loadMods();
+      if (page === "plugins") this.loadPlugins();
+      if (page === "config") this.loadConfig();
+      if (page === "fav") this.loadFav();
+      if (page === "sync") this.loadSync();
+    },
     bindNav: function () {
       var self = this;
       document.querySelectorAll(".pd-nav").forEach(function (nav) {
         nav.addEventListener("click", function () {
-          document.querySelectorAll(".pd-nav").forEach(function (n) { n.classList.remove("on"); });
-          nav.classList.add("on");
-          document.querySelectorAll(".pd-page").forEach(function (p) { p.classList.remove("on"); });
-          var page = nav.dataset.page;
-          document.getElementById("pd-" + page).classList.add("on");
-          self.syncFolderBtn();          // 侧栏「打开当前文件夹」跟着换目标
-          if (page === "home") self.loadHome();
-          if (page === "mods") self.loadMods();
-          if (page === "plugins") self.loadPlugins();
-          if (page === "config") self.loadConfig();
+          self.goPage(nav.dataset.page);
         });
       });
     },
@@ -1956,6 +2278,8 @@
       document.getElementById("btn-open-folder").addEventListener("click", function () {
         self.openFolder();
       });
+      var pbtn = document.getElementById("btn-pack");
+      if (pbtn) pbtn.addEventListener("click", function () { self.goPage("sync"); });
       var qadd = document.getElementById("btn-quick-add");
       if (qadd) qadd.addEventListener("click", function () { self.addQuick(); });
       this.loadQuick();

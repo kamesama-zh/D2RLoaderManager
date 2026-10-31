@@ -254,6 +254,44 @@ def target_map(state):
     return chain
 
 
+
+def conflicts(state):
+    """统计从 mod 之间的**重名文件**（不看勾选状态）。
+
+    为什么要看未勾选的那些：玩家在勾之前就该知道「这份东西和那份撞了」，
+    等部署完再发现覆盖错了已经晚了。所以这里算全部已登记项，用
+    ``active`` 区分配对双方是否都勾着（真冲突 vs 潜在重叠）。
+
+    返回 ``{total, active, by_mod, items}``：
+    - ``items[i] = {rel, sources:[名...], winner, active}``，winner 按列表顺序后者
+    - ``by_mod`` = 每个从 mod 涉及多少个冲突文件（前端打徽标用）
+    """
+    chain = {}
+    for rec in ordered_from(state):
+        info = enrich(rec)
+        if not info["ok"]:
+            continue
+        for rel, _full in iter_tree(info["data_root"]):
+            chain.setdefault(rel, []).append((info["name"], bool(rec.get("enabled"))))
+    items, by_mod = [], {}
+    for rel, srcs in chain.items():
+        if len(srcs) < 2:
+            continue
+        names = [n for n, _e in srcs]
+        active = all(e for _n, e in srcs)
+        items.append({"rel": rel.replace("\\", "/"),
+                      "sources": names,
+                      "winner": names[-1],
+                      "active": active})
+        for n in names:
+            by_mod[n] = by_mod.get(n, 0) + 1
+    items.sort(key=lambda x: (not x["active"], x["rel"]))
+    return {"total": len(items),
+            "active": sum(1 for x in items if x["active"]),
+            "by_mod": by_mod,
+            "items": items}
+
+
 def plan(state, game_dir=None, main_name=None):
     """算出这次部署要做什么。返回 dict（供 `/api/modwall/plan` 与部署共用）。
 
