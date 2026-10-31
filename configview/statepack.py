@@ -166,6 +166,32 @@ def rename_pack(pack_dir, new_label):
             "dir_name": new_dir_name, "manifest": m}
 
 
+def set_label_only(pack_dir, new_label):
+    """只改 `manifest.label`，**不动目录名**（2026-10-31，为合并端点 `/api/packs/meta`）。
+
+    为什么需要它，而不是直接用 `rename_pack()`：
+
+      · 完整档案的目录名**就是** label（`versions/<label>/`），改名连目录一起改才对；
+      · **单范围快照的目录名是时间戳**（`_stamp()`，如 `20261031-181500`），
+        `rename_pack()` 会 `os.rename` 把目录也改名 —— 那会破坏「按时间戳唯一 + 可排序」，
+        而且 `list_snapshots()` 是按 `snapshots/<scope>/<时间戳>/` 逐层遍历的。
+        快照的用户可见名只是 `manifest.label`，改它一个字段就够。
+    """
+    ok, reason = validate_label(new_label)
+    if not ok:
+        raise ValueError(reason)
+    if not os.path.isdir(pack_dir):
+        raise ValueError("档案目录不存在")
+    m = read_manifest(pack_dir)
+    if not m:
+        raise ValueError("不是有效的档案（缺少 manifest.json）")
+    m["label"] = new_label
+    _write_manifest(pack_dir, m)
+    return {"ok": True, "path": pack_dir, "label": new_label,
+            "dir_name": m.get("dir_name") or os.path.basename(pack_dir),
+            "manifest": m}
+
+
 def set_note(pack_dir, note):
     """改一份档案的备注（独立于 label）。空 = 清除。
 

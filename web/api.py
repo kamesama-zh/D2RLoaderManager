@@ -3230,6 +3230,219 @@ async def delete_snapshot(req: PackPathReq):
     return {"ok": ok, "snapshots": statepack.list_snapshots(DATA_DIR, None)}
 
 
+# ==================== M 节：合并端点 /api/packs/*（2026-10-31） ====================
+#
+# ## 为什么是「分派器」而不是新写一套
+#
+# 「完整状态包」与「单范围快照」的**存储逻辑早就同一套**（`statepack.py`：
+# 共用 `_copy_scope` / `_write_manifest` / `verify_pack` / 同一个 manifest schema，
+# 只是 `kind` 不同）。重复只发生在**端点命名**与前端两个页面：
+#   · 切换 vs 还原 —— 同一个 `restore_pack()`，只是 `restore_loader_files` 不同；
+#   · 改名 vs 备注 —— 都是写 manifest，只是字段不同。
+#
+# 所以这里的每个 `/api/packs/*` 都只是**按 kind 分派**给已有端点函数，
+# 一行业务逻辑都不复制 —— 「新旧等价」是**结构性保证**，不是靠人工对齐维持。
+# 旧 13 个端点**全部保留**（绞杀者模式）：前端切过去、三链全绿后才删。
+
+class PacksCreateReq(BaseModel):
+    mode: str = "full"                  # full＝完整环境 / scope＝单范围快照
+    label: Optional[str] = None
+    note: Optional[str] = None
+    scope: Optional[str] = None         # mode=scope 时用（None = 当前范围）
+    scope_keys: Optional[list] = None   # mode=full 时用（None = 全部范围）
+
+
+class PacksApplyReq(BaseModel):
+    path: str
+    scope_keys: Optional[list] = None
+    restore_loader: bool = True
+
+
+class PacksMetaReq(BaseModel):
+    path: str
+    label: Optional[str] = None         # None = 不改
+    note: Optional[str] = None          # None = 不改（空串 = 清除）
+
+
+def _packs_roots():
+    """两个合法根目录：`versions/`（完整档案）与 `snapshots/`（单范围快照）。"""
+    return [os.path.abspath(statepack.versions_dir(DATA_DIR)),
+            os.path.abspath(statepack.snapshots_dir(DATA_DIR))]
+
+
+def _is_snapshot_path(path):
+    """在 `snapshots/` 下 = 单范围快照；否则按完整档案处理。
+
+    ⚠ 判据必须用**路径**，不能只看 manifest 的 `kind`：还原/切换前的自动存档
+    （`KIND_AUTO`）也落在 `snapshots/` 下，它属于"快照"这一类的行为。
+    """
+    base = os.path.abspath(statepack.snapshots_dir(DATA_DIR))
+    ap = os.path.abspath(path)
+    return ap == base or ap.startswith(base + os.sep)
+
+
+def _packs_guard(path):
+    """写操作前校验：路径必须落在 versions/ 或 snapshots/ 之内。
+
+    旧端点是分开守的（delete/rename/note 只认 versions/，delete_snapshot 只认
+    snapshots/）；合并端点必须同时认两处，否则改不了快照。
+    """
+    ap = os.path.abspath(path)
+    for base in _packs_roots():
+        if ap == base or ap.startswith(base + os.sep):
+            return
+    raise HTTPException(400, "只能操作版本档案或快照目录下的内容")
+
+
+def _packs_all(scope=None):
+    """合并列表：**直接复用两个旧列表端点的输出**，字段因此天然一致。
+
+    顺序按 `created_at` 倒序（两类混排），前端按 `kind` 分组显示即可。
+    """
+    full = list_state_packs()
+    snap = list_snapshots(scope)
+    items = (list(full.get("packs") or [])
+             + list(full.get("auto") or [])
+             + list(snap.get("snapshots") or []))
+    items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+    # 分类计数按 **kind**，不按目录 —— 因为"还原/切换前的自动存档"（kind=auto）
+    # **两个目录都可能落**：单范围还原落在 snapshots/ 下、成套切换落在 versions/ 下。
+    # 按目录数会让"换了快照"时 auto 数不变、snapshot 数 +1（2026-10-31 测试实测踩到）。
+    kinds = [p.get("kind") for p in items]
+    return {
+        "packs": items,
+        "current": snap.get("current"),
+        "scopes": snap.get("scopes") or [],
+        "dirs": {"versions": full.get("versions_dir"),
+                 "snapshots": snap.get("snapshots_dir")},
+        "counts": {"full": sum(1 for k in kinds if k in ("state", "loader")),
+                   "auto": sum(1 for k in kinds if k == "auto"),
+                   "snapshot": sum(1 for k in kinds if k == "snapshot")},
+    }
+
+
+@app.get("/api/packs")
+def packs_list(scope: Optional[str] = None):
+    """列全部档案（完整环境 + 单范围快照），每项带 `kind` 供前端分组。"""
+    return _packs_all(scope)
+
+
+@app.post("/api/packs/create")
+async def packs_create(req: PacksCreateReq):
+    """建档案：`mode=full` → 完整环境（全部/选定范围）；`mode=scope` → 单范围快照。"""
+    mode = (req.mode or "full").strip().lower()
+    if mode == "scope":
+        r = await create_snapshot(SnapshotCreateReq(
+            scope=req.scope, label=req.label, note=req.note))
+    elif mode == "full":
+        r = await create_state_pack(CreatePackReq(
+            label=req.label, note=req.note, scope_keys=req.scope_keys))
+    else:
+        raise HTTPException(400, "mode 只能是 full 或 scope")
+    r.pop("snapshots", None)          # 两个旧端点各自回带的列表，统一成 packs
+    r.pop("packs", None)
+    r["packs"] = _packs_all()["packs"]
+    return r
+
+
+@app.post("/api/packs/detail")
+async def packs_detail(req: PackPathReq):
+    """看清单 + 校验内容完整性（两类档案同一实现）。"""
+    return await state_pack_detail(req)
+
+
+@app.post("/api/packs/plan-apply")
+async def packs_plan_apply(req: PacksApplyReq):
+    """应用前的差异/失效预警（**只看不动**）。按 kind 分派到旧的两个 plan 端点。"""
+    if _is_snapshot_path(req.path):
+        r = await plan_restore_snapshot(PackPathReq(path=req.path))
+        r["mode"] = "scope"
+    else:
+        r = await plan_switch(PlanSwitchReq(
+            path=req.path, scope_keys=req.scope_keys,
+            restore_loader=req.restore_loader))
+        r["mode"] = "full"
+    return r
+
+
+@app.post("/api/packs/apply")
+async def packs_apply(req: PacksApplyReq):
+    """应用（切换/还原）。两类的差别只在 `restore_loader_files`，由被调用的端点决定。
+
+    安全网不变：**动文件之前先自动存档一份当前状态**（`KIND_AUTO` 落在 snapshots/ 下）。
+    """
+    if _is_snapshot_path(req.path):
+        r = await restore_snapshot(PackPathReq(path=req.path))
+        r["mode"] = "scope"
+    else:
+        r = await switch_state_pack(SwitchReq(
+            path=req.path, scope_keys=req.scope_keys,
+            restore_loader=req.restore_loader))
+        r["mode"] = "full"
+    r.pop("packs", None)
+    r["packs"] = _packs_all()["packs"]
+    return r
+
+
+@app.post("/api/packs/meta")
+async def packs_meta(req: PacksMetaReq):
+    """改显示名 / 备注（可只改一个）。
+
+    ★ 关键差异：**完整档案的目录名就是 label**，改名连目录一起改（`rename_pack`）；
+      **快照的目录名是时间戳**，改名只改 `manifest.label`（`set_label_only`）——
+      否则会破坏按时间戳唯一/可排序，也会让 `list_snapshots()` 的遍历失效。
+    """
+    _running_guard("修改档案信息")
+    p = req.path
+    if not os.path.isdir(p):
+        raise HTTPException(404, "档案目录不存在")
+    _packs_guard(p)
+    out = {"ok": True}
+    try:
+        if req.label is not None:
+            if _is_snapshot_path(p):
+                r = statepack.set_label_only(p, req.label)
+            else:
+                r = statepack.rename_pack(p, req.label)
+            p = r.get("path") or p
+            out["label"] = r.get("label") or req.label
+            out["manifest"] = r.get("manifest")
+        if req.note is not None:
+            r2 = statepack.set_note(p, req.note)
+            out["note"] = r2.get("note")
+            out["manifest"] = r2.get("manifest")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"写入失败：{e}")
+    out["path"] = p
+    out["packs"] = _packs_all()["packs"]
+    return out
+
+
+@app.post("/api/packs/delete")
+async def packs_delete(req: PackPathReq):
+    """删档案（完整档案与快照同一实现，只校验根目录）。
+
+    注意两点：
+      · 与旧的两个 delete 一样**不过 `_running_guard`** —— 档案在数据目录，
+        删除不影响正在运行的游戏；保持与旧端点一致，避免"同一操作新旧行为不同"。
+      · `statepack.delete_pack()` 返回的是 **`(ok, freed_bytes)` 元组**。旧端点直接
+        塞进 `"ok"` 字段 → JSON 里变成 `[true, 1712]`，前端 `if (r.ok)` 恒真（潜藏缺陷）。
+        这里规范化成布尔，并把释放的字节数单独给出。
+    """
+    p = req.path
+    if not os.path.isdir(p):
+        raise HTTPException(404, "档案目录不存在")
+    _packs_guard(p)
+    r = statepack.delete_pack(p)
+    if isinstance(r, tuple):
+        ok, freed = bool(r[0]), (r[1] if len(r) > 1 else 0)
+    else:
+        ok, freed = bool(r), 0
+    return {"ok": ok, "freed": freed, "packs": _packs_all()["packs"]}
+
+
 # ==================== 出厂基线（A4/A5） ====================
 
 @app.get("/api/baseline")
