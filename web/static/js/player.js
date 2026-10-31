@@ -77,7 +77,8 @@
   var PD = {
     env: null,           // /api/launch
     modsInfo: null,      // /api/mods
-    pluginsCache: null,  // /api/plugins
+    _scopes: null,       // /api/player/scopes（全局 + 各模组的插件清单）
+    _scopeFilter: "",    // 插件页来源筛选 chips 的当前值（"" = 全部）
     _tabs: new Map(),    // path -> {id, data}
     _argsRaw: "",        // launch_arguments 原文
     _argsIdx: -1,        // launch_arguments 的行号
@@ -85,6 +86,9 @@
     _chain: Promise.resolve(),   // 写值串行化（防连点竞态）
     _pollTimer: 0,
     _skin: "focus",
+    _saveState: "idle",          // idle / dirty / busy / saved / err
+    _saveTarget: "",             // 当前在改哪个文件（状态条 title 里显示）
+    _folders: null,              // /api/player/folders
 
     // ==================== 工具 ====================
     toast: function (msg, level) {
@@ -98,12 +102,110 @@
     busy: function () {
       return !!(this.env && (this.env.loader_running || this.env.game_running));
     },
+
+    // ==================== 保存状态（全局一条，顶栏常驻）====================
+    /** 用户反馈（2026-10-31）：配置页改完没有任何反馈，「到底存了没」猜不出来。
+     *  这里统一成一条状态机，所有写盘路径都经过它：
+     *    idle 自动保存（灰） → dirty 有未保存的修改（黄）
+     *    → busy 保存中（蓝，脉冲） → saved 已保存 14:23:05（绿，常驻）
+     *    → err 保存失败（红，title 里带原因）
+     *  状态是**持久**的（不会自己消失），所以随时抬眼都能确认最后一次结果。 */
+    setSave: function (state, text, title) {
+      this._saveState = state || "idle";
+      var chip = document.getElementById("pd-save");
+      var lbl = document.getElementById("pd-save-txt");
+      if (!chip || !lbl) return;
+      chip.classList.remove("busy", "saved", "dirty", "err");
+      if (state && state !== "idle") chip.classList.add(state);
+      lbl.textContent = text || "自动保存";
+      chip.title = (title || "配置改动会自动保存到文件") +
+        (this._saveTarget ? "\n文件：" + this._saveTarget : "");
+    },
+    /** 输入框里刚打的字还没落盘（oninput 触发，onchange 才写）。 */
+    markDirty: function (el) {
+      if (el && el.classList) el.classList.add("pending");
+      if (this._saveState === "busy") return;      // 正在写就别覆盖成 dirty
+      var name = (el && (el.dataset.path || "").split(/[\\/]/).pop()) || "";
+      this.setSave("dirty", "有未保存的修改",
+                   "离开输入框（或按回车）就会立刻保存" + (name ? "；文件：" + name : ""));
+    },
+    /** 成功落盘后的统一反馈：状态条转绿 + 对应行闪一下。 */
+    setSaved: function (rowEl) {
+      var d = new Date();
+      var hh = ("0" + d.getHours()).slice(-2);
+      var mi = ("0" + d.getMinutes()).slice(-2);
+      var ss = ("0" + d.getSeconds()).slice(-2);
+      this.setSave("saved", "已保存 " + hh + ":" + mi + ":" + ss,
+                   "最近一次保存成功的时间");
+      if (rowEl) {
+        var row = rowEl.closest ? rowEl.closest(".pd-row, .pd-field") : null;
+        if (row) {
+          row.classList.remove("flash");
+          void row.offsetWidth;            // 强制重排，连点也能重新播动画
+          row.classList.add("flash");
+          setTimeout(function () { row.classList.remove("flash"); }, 1200);
+        }
+        if (rowEl.classList) rowEl.classList.remove("pending");
+      }
+    },
+    /** 失败：状态条转红，原因写进 title（toast 另外弹一条）。 */
+    setSaveFailed: function (e) {
+      this.setSave("err", "保存失败", "上次保存没有成功：" + errText(e));
+    },
+
     guardWrite: function () {
       if (this.busy()) {
         this.toast("游戏正在运行：为避免写坏文件，修改功能暂不可用", "warn");
         return false;
       }
       return true;
+    },
+
+    // ==================== 打开当前文件夹（全局唯一入口）====================
+    /** 玩家模式四个页面对应四个目录，路径一律由后端 `/api/player/folders`
+     *  推导（白名单也是后端算的，两边同源），前端只负责「当前页 → 哪个键」。 */
+    PAGE_FOLDER: {home: "home", mods: "mods", plugins: "plugins", config: "config"},
+    currentPage: function () {
+      var cur = document.querySelector(".pd-nav.on");
+      return cur ? cur.dataset.page : "home";
+    },
+    loadFolders: async function () {
+      try { this._folders = await Api.get("/api/player/folders"); }
+      catch (e) { this._folders = null; }
+      this.syncFolderBtn();
+      return this._folders;
+    },
+    /** 按钮文案/可用性跟着当前页面变 —— 同一个按钮，永远指向「你现在这一页」的目录。 */
+    syncFolderBtn: function () {
+      var btn = document.getElementById("btn-open-folder");
+      if (!btn) return;
+      var page = this.currentPage();
+      var key = this.PAGE_FOLDER[page] || "home";
+      var f = (this._folders && this._folders.folders && this._folders.folders[key]) || null;
+      var lbl = document.getElementById("pd-open-folder-lbl");
+      var names = {home: "配置", mods: "模组", plugins: "插件", config: "配置"};
+      if (lbl) lbl.textContent = "打开" + (names[key] || "当前") + "文件夹";
+      if (!f) {
+        btn.classList.add("disabled");
+        btn.title = (this._folders && this._folders.reason) || "还没有可打开的目录";
+        return;
+      }
+      btn.classList.toggle("disabled", !f.exists);
+      btn.title = f.exists
+        ? "在资源管理器里打开：" + f.path
+        : "目录还不存在：" + f.path + "（放置相关文件后会自动出现）";
+    },
+    openFolder: async function () {
+      var page = this.currentPage();
+      var key = this.PAGE_FOLDER[page] || "home";
+      if (!this._folders) await this.loadFolders();
+      var f = (this._folders && this._folders.folders && this._folders.folders[key]) || null;
+      if (!f) { this.toast("还没有可打开的目录：请先在开发者模式里配置游戏目录", "warn"); return; }
+      if (!f.exists) { this.toast("目录还不存在：" + f.path, "warn"); return; }
+      try {
+        var r = await Api.post("/api/reveal", {path: f.path});
+        if (r && r.ok === false) this.toast("打不开文件夹：" + (r.error || "未知原因"), "err");
+      } catch (e) { this.toast("打不开文件夹：" + errText(e), "err"); }
     },
 
     // ==================== 启动环境 ====================
@@ -223,10 +325,12 @@
       return t;
     },
     /** 写一个选项值并立即落盘。value 一律传字符串（后端行模型约定：
-     *  bool 传 "true"/"false"，数字传原文本，字符串传裸值）。 */
-    writeOption: function (path, idx, value) {
+     *  bool 传 "true"/"false"，数字传原文本，字符串传裸值）。
+     *  `el` 可选：传了就在成功后让那一行闪一下（保存反馈落到「哪一行」）。 */
+    writeOption: function (path, idx, value, el) {
       var self = this;
       if (!this.guardWrite()) return Promise.resolve(false);
+      this.setSave("busy", "保存中…", "正在写入 " + (path || ""));
       this._chain = this._chain.then(async function () {
         try {
           var t = await self.ensureTab(path);
@@ -234,8 +338,10 @@
                                  {idx: idx, value: String(value)});
           if (r && r.data) t.data = r.data;   // 同步页面缓存（否则重渲染显示旧值）
           await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
+          self.setSaved(el);
           return true;
         } catch (e) {
+          self.setSaveFailed(e);
           self.toast("保存失败：" + errText(e), "err");
           throw e;
         }
@@ -312,6 +418,7 @@
       if (this._argsIdx < 0) { this.toast("找不到启动参数行", "err"); return; }
       if (!this.guardWrite()) return;
       this._argsRaw = next;
+      this.setSave("busy", "保存中…", "正在写入启动参数");
       this._chain = this._chain.then(async function () {
         try {
           var t = await self.ensureTab(self._tomlPath);
@@ -319,7 +426,9 @@
                                  {idx: self._argsIdx, value: next});
           if (r && r.data) t.data = r.data;   // 同步页面缓存（否则重渲染显示旧值）
           await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
+          self.setSaved(null);
         } catch (e) {
+          self.setSaveFailed(e);
           self.toast("保存启动参数失败：" + errText(e), "err");
         }
       }).catch(function () {});
@@ -440,6 +549,7 @@
       } catch (e) { view = null; }
       // 拿 launch_arguments 的行号与原文（它被声明 hide_keys 排除，只从 tab 数据找）
       this._tomlPath = path;
+      this._saveTarget = path;      // 保存状态条的 title 显示这个文件
       this._argsIdx = -1;
       this._argsRaw = "";
       try {
@@ -457,14 +567,14 @@
       } catch (e) { /* tab 打不开时参数区禁用 */ }
 
       var html = "";
-      html += this.viewLanguageCard(view);
+      html += this.viewLanguageCard(view, path);
       html += this.argsCards();
       html += this.moreOptions(view, path);
       host.innerHTML = html;
       this.refreshSeedFavs();
       this.renderTopbar();
     },
-    viewLanguageCard: function (view) {
+    viewLanguageCard: function (view, path) {
       var grp = null;
       ((view && view.groups) || []).forEach(function (g) {
         if (g.id === "lang") grp = g;
@@ -484,7 +594,9 @@
             esc(c.label) + '</option>';
         }).join("");
         return '<div class="pd-field"><label>' + esc(o.label) + '</label>' +
-          '<select class="pd-select" data-opt="' + esc(o.key) + '" data-idx="' + o.idx + '">' +
+          '<select class="pd-select" data-opt="' + esc(o.key) + '"' +
+          ' data-path="' + esc(path || "") + '" data-idx="' + o.idx + '"' +
+          ' onchange="PD.onOptSelect(this)">' +
           opts + '</select>' +
           (o.desc ? '<div class="hint">' + esc(o.desc) + '</div>' : "") +
           '</div>';
@@ -506,7 +618,7 @@
                 esc(p.label) + '</label><div class="pd-inline">' +
                 '<input class="pd-input" id="pd-seed" value="' + esc(self.seedValue()) +
                 '" placeholder="例如 446413409" style="max-width:170px" ' +
-                'onchange="PD.applySeed(this)" oninput="PD.refreshSeedFavs()">' +
+                'onchange="PD.applySeed(this)" oninput="PD.refreshSeedFavs();PD.markDirty(this)">' +
                 '<button class="pd-btn sm" id="pd-seed-fav-btn" type="button" ' +
                 'onclick="PD.saveSeedFav()">收藏</button>' +
                 '<select class="pd-select" id="pd-seed-favs" ' +
@@ -546,7 +658,7 @@
         '</div><div class="pd-card-body"><div class="pd-field">' +
         '<div class="pd-inline"><input class="pd-input" id="pd-args-raw" style="max-width:100%" ' +
         'value="' + esc(this._argsRaw) + '" placeholder="-w -txt" ' +
-        'onchange="PD.applyRawArgs(this)"></div></div></div></div>';
+        'oninput="PD.markDirty(this)" onchange="PD.applyRawArgs(this)"></div></div></div></div>';
       return a + b;
     },
     moreOptions: function (view, path) {
@@ -602,7 +714,8 @@
         ctrl = '<input class="pd-input" style="max-width:110px" type="text" data-opt-num="' +
           esc(o.key) + '"' + dp + ' data-min="' + (o.min != null ? o.min : "") +
           '" data-max="' + (o.max != null ? o.max : "") + '" value="' + esc(o.value) +
-          '" onchange="PD.onOptNum(this)"' + (miss ? " disabled" : "") + '>';
+          '" oninput="PD.onOptInput(this)" onchange="PD.onOptNum(this)"' +
+          (miss ? " disabled" : "") + '>';
       } else if (o.type === "select") {
         ctrl = '<select class="pd-select" style="max-width:170px" data-opt="' + esc(o.key) +
           '"' + dp + ' onchange="PD.onOptSelect(this)"' + (miss ? " disabled" : "") + '>' +
@@ -614,11 +727,13 @@
       } else if (o.type === "color") {
         ctrl = '<input class="pd-input" style="max-width:130px" type="text" data-opt-color="' +
           esc(o.key) + '"' + dp + ' value="' + esc(o.value) +
-          '" onchange="PD.onOptText(this)"' + (miss ? " disabled" : "") + '>';
+          '" oninput="PD.onOptInput(this)" onchange="PD.onOptText(this)"' +
+          (miss ? " disabled" : "") + '>';
       } else {
         ctrl = '<input class="pd-input" style="max-width:220px" type="text" data-opt-text="' +
           esc(o.key) + '"' + dp + ' value="' + esc(o.value) +
-          '" onchange="PD.onOptText(this)"' + (miss ? " disabled" : "") + '>';
+          '" oninput="PD.onOptInput(this)" onchange="PD.onOptText(this)"' +
+          (miss ? " disabled" : "") + '>';
       }
       return '<div class="pd-row' + (miss ? " miss" : "") + '">' +
         '<div class="r-main"><div class="r-name">' + esc(o.label) +
@@ -627,28 +742,37 @@
         '<div class="r-side">' + ctrl + '</div></div>';
     },
     // ---- inline 事件处理器（选项行）----
+    /** oninput：只是把「有未保存的修改」显示出来（真正写入在 onchange / 失焦）。 */
+    onOptInput: function (el) {
+      this.markDirty(el);
+    },
     onOptBool: function (el) {
       this.writeOption(el.dataset.path, Number(el.dataset.idx),
-                       el.checked ? "true" : "false");
+                       el.checked ? "true" : "false", el);
     },
     onOptSelect: function (el) {
-      this.writeOption(el.dataset.path, Number(el.dataset.idx), el.value);
+      this.writeOption(el.dataset.path, Number(el.dataset.idx), el.value, el);
     },
     onOptText: function (el) {
-      this.writeOption(el.dataset.path, Number(el.dataset.idx), el.value);
+      this.writeOption(el.dataset.path, Number(el.dataset.idx), el.value, el);
     },
     onOptNum: function (el) {
       var v = (el.value || "").trim();
       var n = Number(v);
       var mn = el.dataset.min ? Number(el.dataset.min) : null;
       var mx = el.dataset.max ? Number(el.dataset.max) : null;
-      if (v === "" || isNaN(n)) { this.toast("请输入数字", "warn"); return; }
+      if (v === "" || isNaN(n)) {
+        this.toast("请输入数字", "warn");
+        this.setSave("dirty", "没有保存", "这个框里不是数字，因此没有写入文件");
+        return;
+      }
       if ((mn !== null && n < mn) || (mx !== null && n > mx)) {
         this.toast("数值需在 " + (mn !== null ? mn : "…") + " – " +
                    (mx !== null ? mx : "…") + " 之间", "warn");
+        this.setSave("dirty", "没有保存", "数值超出允许范围，因此没有写入文件");
         return;
       }
-      this.writeOption(el.dataset.path, Number(el.dataset.idx), v);
+      this.writeOption(el.dataset.path, Number(el.dataset.idx), v, el);
     },
     // ==================== 模组页 ====================
     loadMods: async function () {
@@ -718,91 +842,151 @@
       });
     },
 
-    // ==================== 插件页 ====================
+    // ==================== 插件页（全局 + 各模组，单列表 + 来源徽标）====================
+    /** 2026-10-31 用户要求：现有插件按「全局插件 / mod 插件」分类显示。
+     *  经确认采用**方案 C**：一张卡平铺全部（实测 185 个），每行右侧一个来源
+     *  徽标（全局 / 模组名，当前模组额外标「当前」），顶部筛选 chips。
+     *  数据来自 `/api/player/scopes`（一次聚合全范围，不读 PE 版本）。 */
     loadPlugins: async function () {
       var host = document.getElementById("pd-plugins-body");
       host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
       var d = null;
-      try { d = await Api.get("/api/plugins"); } catch (e) {}
-      if (!d || !d.configured) {
+      try { d = await Api.get("/api/player/scopes"); } catch (e) {}
+      if (!d || !d.ok) {
         host.innerHTML = '<div class="pd-empty"><b>还没有配置 D2RLoader 目录</b>' +
           '请先切到开发者模式完成设置。</div>';
         return;
       }
-      this.pluginsCache = d;
+      this._scopes = d;
       this.renderPlugins();
+    },
+    /** 来源徽标：全局用中性色，模组用强调色，当前模组额外一个「当前」角标。 */
+    srcBadge: function (sc) {
+      if (sc.is_global) return '<span class="pd-src glob">全局</span>';
+      var cur = this.modsInfo && this.modsInfo.default_mod;
+      var isCur = !!(cur && sc.mod_name === cur);
+      return '<span class="pd-src mod' + (isCur ? " cur" : "") + '">' +
+        esc(sc.mod_name || sc.label) + (isCur ? '<i>当前</i>' : "") + '</span>';
     },
     renderPlugins: function () {
       var host = document.getElementById("pd-plugins-body");
-      var d = this.pluginsCache;
+      var d = this._scopes;
       if (!d) return;
-      var kw = (document.getElementById("pd-plugin-search").value || "").trim().toLowerCase();
-      var list = (d.plugins || []).filter(function (p) {
-        if (!kw) return true;
-        return ((p.display_name || "") + " " + (p.name || "") + " " +
-                (p.stem || "")).toLowerCase().indexOf(kw) >= 0;
-      });
-      if (!list.length) {
-        host.innerHTML = '<div class="pd-empty"><b>' +
-          (kw ? "没有匹配「" + esc(kw) + "」的插件" : "还没有插件") + '</b>' +
-          (kw ? "换个关键词试试" : "把插件 DLL 放进 plugins 目录后点刷新") + '</div>';
-        return;
-      }
-      var rows = list.map(function (p) {
-        var nm = p.display_name || p.stem || p.name;
-        return '<div class="pd-row"><div class="r-main">' +
-          '<div class="r-name">' + esc(nm) + '</div>' +
-          '<div class="r-sub pd-mono">' + esc(p.name) + '</div>' +
-          '</div><div class="r-side"><label class="pd-switch">' +
-          '<input type="checkbox" data-plugin="' + esc(p.name) + '"' +
-          (p.enabled ? " checked" : "") + '><span class="track"></span>' +
-          '<span class="thumb"></span></label></div></div>';
-      }).join("");
-      var st = d.stats || {};
-      host.innerHTML = '<div class="pd-card"><div class="pd-card-body">' + rows +
-        '</div></div><div class="pd-sub" style="margin-top:-6px">已启用 ' +
-        (st.enabled || 0) + " / " + (st.total || 0) +
-        ' · 停用的插件不会加载，随时可以再打开</div>';
       var self = this;
-      host.querySelectorAll("[data-plugin]").forEach(function (el) {
-        el.addEventListener("change", async function () {
-          if (!self.guardWrite()) { el.checked = !el.checked; return; }
-          try {
-            await Api.post("/api/plugins/toggle",
-                           {name: el.dataset.plugin, enable: el.checked});
-            self.toast(el.checked ? "插件已启用" : "插件已停用", "ok");
-            await self.loadPlugins();
-          } catch (e) {
-            el.checked = !el.checked;
-            self.toast("切换失败：" + errText(e), "err");
-          }
+      var kw = (document.getElementById("pd-plugin-search").value || "").trim().toLowerCase();
+      var filt = this._scopeFilter || "";
+      var scopes = (d.scopes || []).filter(function (s) {
+        return !filt || s.key === filt;
+      });
+      var total = 0, shown = 0, onN = 0;
+      var rows = [];
+      scopes.forEach(function (sc) {
+        total += sc.stats.total;
+        onN += sc.stats.enabled;
+        (sc.plugins || []).forEach(function (p) {
+          if (kw && ((p.display_name || "") + " " + (p.name || "") + " " +
+                     (p.stem || "")).toLowerCase().indexOf(kw) < 0) return;
+          shown++;
+          var nm = p.display_name || p.stem || p.name;
+          rows.push('<div class="pd-row" data-row="' + esc(sc.key + "::" + p.name) + '">' +
+            '<div class="r-main"><div class="r-name">' + esc(nm) + ' ' +
+            self.srcBadge(sc) + '</div>' +
+            '<div class="r-sub pd-mono">' + esc(p.name) + '</div>' +
+            '</div><div class="r-side"><label class="pd-switch">' +
+            '<input type="checkbox" data-plugin="' + esc(p.name) + '" data-scope="' +
+            esc(sc.key) + '"' + (p.enabled ? " checked" : "") +
+            ' onchange="PD.onTogglePlugin(this)"><span class="track"></span>' +
+            '<span class="thumb"></span></label></div></div>');
         });
       });
+
+      var chips = '<button class="pd-chipf' + (filt ? "" : " on") +
+        '" data-filt="" onclick="PD.filterScope(this)">全部 ' + (d.stats.total || 0) + '</button>';
+      (d.scopes || []).forEach(function (s) {
+        chips += '<button class="pd-chipf' + (filt === s.key ? " on" : "") +
+          '" data-filt="' + esc(s.key) + '" onclick="PD.filterScope(this)">' +
+          (s.is_global ? "全局" : esc(s.mod_name || s.label)) + ' ' + s.stats.total +
+          '</button>';
+      });
+
+      var body = rows.length
+        ? '<div class="pd-card"><div class="pd-card-body">' + rows.join("") + '</div></div>'
+        : '<div class="pd-empty"><b>' +
+          (kw ? "没有匹配「" + esc(kw) + "」的插件" : "这个来源下还没有插件") + '</b>' +
+          (kw ? "换个关键词，或切到「全部」再找" : "换一个来源试试") + '</div>';
+      host.innerHTML = '<div class="pd-chips" id="pd-scope-chips">' + chips + '</div>' + body +
+        '<div class="pd-sub" style="margin-top:-6px">' +
+        (filt || kw ? "当前显示 " + shown + " / " + total + " 个插件" : "共 " + total + " 个插件") +
+        ' · 已启用 ' + onN + ' / ' + total +
+        ' · 全局插件一直生效，模组自带的插件只在启动该模组时加载</div>';
+    },
+    /** 来源筛选 chips（全部 / 全局 / 各模组）。 */
+    filterScope: function (el) {
+      this._scopeFilter = el.dataset.filt || "";
+      document.querySelectorAll(".pd-chipf").forEach(function (b) {
+        b.classList.toggle("on", b === el);
+      });
+      this.renderPlugins();
+    },
+    /** 单行启停（带 scope —— 模组插件要写到那个模组的 plugins 目录里）。 */
+    onTogglePlugin: async function (el) {
+      if (!this.guardWrite()) { el.checked = !el.checked; return; }
+      try {
+        await Api.post("/api/plugins/toggle",
+                       {name: el.dataset.plugin, enable: el.checked,
+                        scope: el.dataset.scope || null});
+        this.toast((el.checked ? "已启用：" : "已停用：") + el.dataset.plugin, "ok");
+        await this.loadPlugins();
+      } catch (e) {
+        el.checked = !el.checked;
+        this.toast("切换失败：" + errText(e), "err");
+      }
     },
 
     // ==================== 配置页（声明视图 + 机翻兜底） ====================
+    /** 与插件页同一份聚合数据（`/api/player/scopes`）：把各范围的「有配置文件的
+     *  插件」拍平成一个列表，**每项带着来源**（全局 / 模组名），下拉里直接
+     *  标出来源 —— 玩家不用先想「这个配置属于哪个模组」。 */
+    configItems: function () {
+      var out = [];
+      ((this._scopes && this._scopes.scopes) || []).forEach(function (sc) {
+        (sc.plugins || []).forEach(function (p) {
+          if (!p.config_path) return;
+          out.push({scope: sc, plugin: p});
+        });
+      });
+      return out;
+    },
     loadConfig: async function () {
       var host = document.getElementById("pd-config-body");
       host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
-      var d = this.pluginsCache || null;
-      if (!d) { try { d = await Api.get("/api/plugins"); } catch (e) {} }
-      this.pluginsCache = d;
-      var list = ((d && d.plugins) || []).filter(function (p) { return p.config_path; });
+      if (!this._scopes) {
+        try { this._scopes = await Api.get("/api/player/scopes"); } catch (e) {}
+      }
+      if (!this._scopes || !this._scopes.ok) {
+        host.innerHTML = '<div class="pd-empty"><b>还没有配置 D2RLoader 目录</b>' +
+          '请先切到开发者模式完成设置。</div>';
+        return;
+      }
+      var list = this.configItems();
       if (!list.length) {
         host.innerHTML = '<div class="pd-empty"><b>没有可配置的插件</b>' +
           '插件自带配置文件时这里才会出现内容。</div>';
         return;
       }
-      var opts = list.map(function (p, i) {
+      var opts = list.map(function (it, i) {
+        var p = it.plugin;
+        var src = it.scope.is_global ? "全局" : ("模组：" + (it.scope.mod_name || it.scope.label));
         return '<option value="' + i + '">' + esc(p.display_name || p.stem) +
-          '（' + esc(p.config_name || "") + '）</option>';
+          '（' + esc(p.config_name || "") + '） · ' + esc(src) + '</option>';
       }).join("");
       this._cfgList = list;
       host.innerHTML = '<div class="pd-card"><div class="pd-card-body">' +
         '<div class="pd-field" style="border:none;padding-top:6px">' +
         '<label>要配置的插件</label>' +
-        '<select class="pd-select" id="pd-cfg-pick" style="max-width:420px">' + opts +
-        '</select></div></div></div><div id="pd-cfg-view"></div>';
+        '<select class="pd-select" id="pd-cfg-pick" style="max-width:520px">' + opts +
+        '</select><div class="hint" id="pd-cfg-src"></div></div></div></div>' +
+        '<div id="pd-cfg-view"></div>';
       var self = this;
       document.getElementById("pd-cfg-pick").addEventListener("change", function () {
         self.renderConfigView(Number(this.value));
@@ -811,10 +995,20 @@
     },
     renderConfigView: async function (i) {
       var host = document.getElementById("pd-cfg-view");
-      var p = (this._cfgList || [])[i];
-      if (!p) return;
+      var it = (this._cfgList || [])[i];
+      if (!it) return;
+      var p = it.plugin, sc = it.scope;
       host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
       var path = p.config_path;
+      this._saveTarget = path;
+      // 来源提示（配置页的「徽标」）：全局的一直生效，模组的只在该模组启动时生效
+      var badge = this.srcBadge(sc);
+      var srcNote = sc.is_global
+        ? "一直生效"
+        : ("只在启动 " + esc(sc.mod_name || sc.label) + " 这个模组时生效");
+      var srcEl = document.getElementById("pd-cfg-src");
+      if (srcEl) srcEl.innerHTML = "来源：" + badge + " · " + srcNote;
+      this._cfgSrcHtml = " " + badge;
       var view = null, err = "";
       try {
         view = await Api.get("/api/player/options" + q({path: path}));
@@ -837,7 +1031,7 @@
       if (mainG.length) {
         html += '<div class="pd-card"><div class="pd-card-head">' +
           '<div class="pd-card-title">' + esc(view.title || p.display_name) +
-          ' · 常用选项</div>' +
+          ' · 常用选项' + (this._cfgSrcHtml || "") + '</div>' +
           '<div class="pd-card-desc">这些是经过挑选、对玩家有用的选项；改完立即保存</div>' +
           '</div><div class="pd-card-body">' +
           mainG.map(function (g) {
@@ -904,11 +1098,13 @@
         } else if (k.vtype === "number") {
           ctrl = '<input class="pd-input" style="max-width:110px" type="text" data-opt-num="' +
             esc(k.key) + '" data-path="' + esc(path) + '" data-idx="' + k.idx + '"' +
-            ' onchange="PD.onOptNum(this)" value="' + esc(k.value) + '">';
+            ' oninput="PD.onOptInput(this)" onchange="PD.onOptNum(this)" value="' +
+            esc(k.value) + '">';
         } else {
           ctrl = '<input class="pd-input" style="max-width:200px" type="text" data-opt-text="' +
             esc(k.key) + '" data-path="' + esc(path) + '" data-idx="' + k.idx + '"' +
-            ' onchange="PD.onOptText(this)" value="' + esc(k.value) + '">';
+            ' oninput="PD.onOptInput(this)" onchange="PD.onOptText(this)" value="' +
+            esc(k.value) + '">';
         }
         return '<div class="pd-row"><div class="r-main">' +
           '<div class="r-name">' + esc(zh) + mark + '</div>' +
@@ -916,7 +1112,8 @@
           '</div><div class="r-side">' + ctrl + '</div></div>';
       }).join("");
       return {html: '<div class="pd-card"><div class="pd-card-head">' +
-        '<div class="pd-card-title">' + esc(p.display_name || p.stem) + '</div>' +
+        '<div class="pd-card-title">' + esc(p.display_name || p.stem) +
+        (this._cfgSrcHtml || "") + '</div>' +
         '<div class="pd-card-desc">这个插件还没有中文选项声明，下面按原文键名机翻显示（未校对）</div>' +
         '</div><div class="pd-card-body">' + rows + '</div></div>'};
     },
@@ -931,6 +1128,7 @@
           document.querySelectorAll(".pd-page").forEach(function (p) { p.classList.remove("on"); });
           var page = nav.dataset.page;
           document.getElementById("pd-" + page).classList.add("on");
+          self.syncFolderBtn();          // 侧栏「打开当前文件夹」跟着换目标
           if (page === "home") self.loadHome();
           if (page === "mods") self.loadMods();
           if (page === "plugins") self.loadPlugins();
@@ -978,6 +1176,9 @@
       document.getElementById("btn-dev-mode").addEventListener("click", function () {
         self.switchToDev();
       });
+      document.getElementById("btn-open-folder").addEventListener("click", function () {
+        self.openFolder();
+      });
       document.getElementById("pd-mod-pick").addEventListener("change", function () {
         self.changeDefaultMod(this.value);
       });
@@ -985,6 +1186,7 @@
         self.renderPlugins();
       });
       this.loadHome();
+      this.loadFolders();
       this.poll();
       // 支持 #mods / #plugins / #config 直达（书签 & 无头 DOM 验证用）
       var hp = (location.hash || "").replace("#", "");

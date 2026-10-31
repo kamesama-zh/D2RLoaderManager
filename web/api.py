@@ -2340,6 +2340,106 @@ async def player_decl_delete(req: PlayerDeclReq):
     return {"ok": True, "removed": existed}
 
 
+@app.get("/api/player/scopes")
+def player_scopes():
+    """玩家模式：一次给出**全部作用范围**的插件清单（全局 + 各模组）。
+
+    为什么不让前端逐范围调 `/api/plugins`：那是开发者页面的完整载荷
+    （逐个 DLL 读 PE 版本、扫 extra_files / patches / load_order），
+    玩家页只要「名字 / 启停 / 有没有配置文件」三样。这里按最小载荷聚合，
+    **不读 PE 版本**（实测三个范围 173 个文件，省下来的正是这步）。
+    """
+    lst, game = state.scope_list()
+    if not lst:
+        return {"ok": False, "configured": False, "scopes": [],
+                "reason": "未配置游戏目录"}
+    overrides = load_overrides(_name_overrides_path())
+    scopes, default_mod = [], None
+    for s in lst:
+        pm = state.get_pm(s.key)
+        if pm is None:
+            continue
+        plugins = pm.scan()
+        authors = detect_authors([p.stem for p in plugins])
+        rows = []
+        for p in plugins:
+            _author, rest = author_split(p.stem, authors)
+            rows.append({
+                "name": p.name,
+                "stem": p.stem,
+                "display_name": overrides.get(p.stem) or rest,
+                "enabled": bool(p.enabled),
+                "config_path": p.config_path,
+                "config_name": os.path.basename(p.config_path) if p.config_path else None,
+            })
+        if s.is_global:
+            try:
+                default_mod = pm.read_default_mod()
+            except Exception:
+                default_mod = None
+        scopes.append({
+            "key": s.key,
+            "label": s.label,
+            "is_global": bool(s.is_global),
+            "mod_name": s.mod_name,
+            "plugins": rows,
+            "stats": {"total": len(rows),
+                      "enabled": sum(1 for r in rows if r["enabled"]),
+                      "configurable": sum(1 for r in rows if r["config_path"])},
+        })
+    total = sum(x["stats"]["total"] for x in scopes)
+    return {"ok": True, "configured": True, "game_dir": game,
+            "default_mod": default_mod, "scopes": scopes,
+            "stats": {"total": total,
+                      "enabled": sum(x["stats"]["enabled"] for x in scopes)}}
+
+
+@app.get("/api/player/folders")
+def player_folders(scope: Optional[str] = None):
+    """玩家模式「打开当前文件夹」的目录解析（只读）。
+
+    为什么要后端算：玩家模式的四个页面各自对应不同目录
+    （启动/配置 → 当前范围的 `config`；插件 → `plugins`；模组 → `Mods`），
+    这些路径全由「作用范围」推导。前端自己拼路径会把 `scopes.py` 的
+    目录约定复制一份，改一处漏一处；而且 `/api/reveal` 的白名单也
+    以后端算出的范围目录为准，两边必须同源。
+
+    返回的每个目录都带 `exists` —— 界面上「目录还没建」要如实标出来，
+    不能让玩家点了没反应（`plugins/` 官方 README 允许缺失）。
+    """
+    pm = state.get_pm(scope)
+    sc = state.get_scope(scope)
+    if pm is None or sc is None:
+        return {"ok": False, "configured": False, "reason": "未配置游戏目录",
+                "folders": {}}
+    mods_dir = os.path.join(state.game_root(), scope_mod.MODS_DIRNAME) \
+        if state.game_root() else ""
+    raw = {
+        "home": pm.config_dir,      # 启动页：本次启动读的那份配置
+        "config": pm.config_dir,
+        "plugins": pm.plugins_dir,
+        "patches": pm.patches_dir,
+        "mods": mods_dir,
+        "scope": pm.root,
+    }
+    folders = {}
+    for k, p in raw.items():
+        if not p:
+            continue
+        folders[k] = {
+            "path": p,
+            "exists": os.path.isdir(p),
+            "name": os.path.basename(os.path.normpath(p)),
+        }
+    return {
+        "ok": True,
+        "configured": True,
+        "scope": {"key": sc.key, "label": sc.label, "is_global": sc.is_global,
+                  "path": sc.path},
+        "folders": folders,
+    }
+
+
 # ==================== 配置文件编辑 ====================
 
 @app.post("/api/open")

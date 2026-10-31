@@ -34,6 +34,9 @@ function done() {
     const one = s => d.querySelector(s);
 
     push("pd_ready", 1);
+    // 保存状态条的「初始文案」必须在这里抓：后面每个交互都会把它改成
+    // 「已保存 …」，抓到那时就测不出「空闲态」长什么样了。
+    push("save_idle_txt", (d.getElementById("pd-save-txt") || {}).textContent || "");
     push("pages_n", q(".pd-page").length);
     push("skin_attr0", d.documentElement.getAttribute("data-skin") || "(无)");
 
@@ -114,6 +117,31 @@ function done() {
     await sleep(2600);
     push("plugin_rows", q("[data-plugin]").length);
     push("plugin_search", d.getElementById("pd-plugin-search") ? 1 : 0);
+    // 方案 C：全局 + 各模组的插件平铺在一个列表里，每行带来源徽标
+    push("plugin_chips", q("#pd-scope-chips .pd-chipf").length);
+    push("plugin_chip_all_txt",
+      (d.querySelector("#pd-scope-chips .pd-chipf") || {}).textContent || "");
+    push("plugin_badges", q("#pd-plugins-body .pd-src").length);
+    push("plugin_badge_glob", q("#pd-plugins-body .pd-src.glob").length);
+    push("plugin_badge_mod", q("#pd-plugins-body .pd-src.mod").length);
+    push("plugin_scopes_attr",
+      Array.prototype.map.call(q("[data-plugin]"), el => el.dataset.scope)
+        .filter((v, i, a) => a.indexOf(v) === i).sort().join(","));
+    // 筛选：点「全局」chip → 只剩全局插件
+    const chipGlob = d.querySelector('#pd-scope-chips .pd-chipf[data-filt="global"]');
+    if (chipGlob) {
+      chipGlob.click();
+      await sleep(500);
+      push("chip_glob_rows", q("[data-plugin]").length);
+      push("chip_glob_badges", q("#pd-plugins-body .pd-src.glob").length);
+      push("chip_glob_only", q("#pd-plugins-body .pd-src.mod").length);
+      // chips 会随列表一起重建 —— 必须重新查，别用旧引用
+      const allChip = d.querySelector('#pd-scope-chips .pd-chipf[data-filt=""]');
+      if (allChip) { allChip.click(); await sleep(400); }
+      push("chip_back_rows", q("[data-plugin]").length);
+    } else {
+      push("EXCEPTION", "找不到「全局」筛选 chip");
+    }
 
     one('.pd-nav[data-page="config"]').click();
     await sleep(2600);
@@ -122,6 +150,11 @@ function done() {
     push("cfg_opts", cfgPick ? cfgPick.options.length : -1);
     push("cfg_view", d.getElementById("pd-cfg-view")
       ? (d.getElementById("pd-cfg-view").children.length ? 1 : 0) : 0);
+    // 配置页下拉的每一项都带来源后缀（全局 / 模组：X）
+    const cfgOptTxt = cfgPick ? Array.prototype.map.call(cfgPick.options, o => o.textContent) : [];
+    push("cfg_opt_has_src", cfgOptTxt.filter(t => / · (全局|模组：)/.test(t)).length);
+    push("cfg_src_note", (d.getElementById("pd-cfg-src") || {}).textContent || "");
+    push("cfg_src_badge", q("#pd-cfg-view .pd-src").length);
 
     one('.pd-nav[data-page="mods"]').click();
     await sleep(2600);
@@ -129,6 +162,126 @@ function done() {
     const mb = d.getElementById("pd-mods-body");
     push("mods_html", mb ? mb.innerHTML.replace(/\s+/g, " ").slice(0, 100) : "(null)");
     push("mods_rows", d.querySelectorAll("[data-mod]").length);
+
+    // ================= ① 滚动可达（2026-10-31 用户实测缺陷）=================
+    // 用户原话：「页面下方内容被遮挡无法显示，且鼠标滚轮无法上下滚动」。
+    // 根因：`#pd-app` 是 grid 但没写行高 → 隐式行按内容撑高 → 行高 > 视口，
+    // `.pd-content` 因此永远不溢出（拿得到足够高度），滚动条不出现，
+    // 多余内容被 body 的 overflow:hidden 裁掉。
+    // 断言三件事：内容区自身可溢出、scrollTop 真的能变、滚动后底部行可见。
+    one('.pd-nav[data-page="plugins"]').click();
+    await sleep(2600);
+    const content = one(".pd-content");
+    if (!content) {
+      push("EXCEPTION", "找不到 .pd-content");
+    } else {
+      const sh = content.scrollHeight, ch = content.clientHeight;
+      push("scroll_sh", sh);
+      push("scroll_ch", ch);
+      push("scroll_overflow", sh > ch ? 1 : 0);
+      content.scrollTop = 400;
+      push("scroll_top_after", content.scrollTop);
+      push("scroll_moved", content.scrollTop > 0 ? 1 : 0);
+      content.scrollTop = sh;                 // 滚到最底
+      const lastRow = d.querySelector("#pd-plugins-body .pd-row:last-child");
+      const cr = content.getBoundingClientRect();
+      push("content_bottom_le_vp", cr.bottom <= w.innerHeight + 1 ? 1 : 0);
+      if (lastRow) {
+        const lr = lastRow.getBoundingClientRect();
+        // 滚到底后，最后一行必须落在内容区可视范围内（不再被裁掉）
+        push("lastrow_visible", lr.bottom <= cr.bottom + 1 && lr.top >= cr.top - 1 ? 1 : 0);
+      } else {
+        push("lastrow_visible", 0);
+      }
+      push("doc_overflow", d.documentElement.scrollHeight - d.documentElement.clientHeight);
+      content.scrollTop = 0;
+    }
+
+    // ================= ③ 保存状态提示（用户实测缺陷）=================
+    // 「配置页面修改后缺少保存提示」：点一个开关，顶栏状态条必须依次
+    // 出现「保存中…」→「已保存 HH:MM:SS」；改回原值不留副作用。
+    one('.pd-nav[data-page="config"]').click();
+    await sleep(2600);
+    const saveChip = d.getElementById("pd-save");
+    const saveTxt = d.getElementById("pd-save-txt");
+    push("savechip_exists", saveChip ? 1 : 0);
+    let boolEl = one("#pd-cfg-view [data-opt-bool]");
+    if (!boolEl) {
+      boolEl = one("#pd-cfg-view input.pd-input[data-opt-num]");
+    }
+    if (boolEl && saveTxt) {
+      const wasBool = boolEl.type === "checkbox";
+      const old = wasBool ? boolEl.checked : boolEl.value;
+      if (wasBool) { boolEl.click(); }
+      else { boolEl.value = String(Number(old) + 1); boolEl.dispatchEvent(new w.Event("change")); }
+      await sleep(1800);
+      push("save_after_change", saveTxt.textContent);
+      push("save_saved_class", saveChip.classList.contains("saved") ? 1 : 0);
+      // 复原（同样走一次保存），避免改坏沙盒配置
+      const back = one("#pd-cfg-view [data-opt-bool]") || one("#pd-cfg-view input.pd-input[data-opt-num]");
+      if (back) {
+        if (wasBool) { if (back.checked !== old) back.click(); }
+        else { back.value = old; back.dispatchEvent(new w.Event("change")); }
+        await sleep(1200);
+      }
+    } else {
+      push("save_after_change", "(无可用控件)");
+      push("save_saved_class", 0);
+    }
+    // 输入中（未落盘）必须是待保存态。注意：不能假设「第一个配置里就有文本框」
+    // —— 沙盒里第一个配置可能只有开关（实测就是这样，断言当场红）。
+    // 逐个切配置项找，最多试 6 个；`input` 事件只标脏、不写盘，不会改坏数据。
+    let dirtyTxt = "(未找到文本控件)", dirtyCls = 0;
+    const maxTry = Math.min((d.getElementById("pd-cfg-pick") || {options: []}).options.length, 6);
+    for (let ci = 0; ci < maxTry; ci++) {
+      const pk = d.getElementById("pd-cfg-pick");
+      if (!pk) break;
+      pk.value = String(ci);
+      pk.dispatchEvent(new w.Event("change"));
+      await sleep(1200);
+      const t = one("#pd-cfg-view input.pd-input[data-opt-text], " +
+                    "#pd-cfg-view input.pd-input[data-opt-num], " +
+                    "#pd-cfg-view input.pd-input[data-opt-color]");
+      if (t) {
+        t.dispatchEvent(new w.Event("input", {bubbles: true}));
+        await sleep(150);
+        dirtyTxt = saveTxt.textContent;
+        dirtyCls = saveChip.classList.contains("dirty") ? 1 : 0;
+        break;
+      }
+    }
+    push("save_dirty_txt", dirtyTxt);
+    push("save_dirty_class", dirtyCls);
+    // 切回第一个配置项，别把页面留在随机状态
+    const pk0 = d.getElementById("pd-cfg-pick");
+    if (pk0) { pk0.value = "0"; pk0.dispatchEvent(new w.Event("change")); await sleep(600); }
+
+    // ================= ④ 全局「打开当前文件夹」=================
+    // 一个按钮，按当前页面换目标目录；不点（点了会真的弹资源管理器）。
+    const ofBtn = d.getElementById("btn-open-folder");
+    const ofLbl = d.getElementById("pd-open-folder-lbl");
+    push("openfolder_exists", ofBtn ? 1 : 0);
+    push("openfolder_lbl_config", ofLbl ? ofLbl.textContent : "");
+    const folders = await (await fetch("/api/player/folders", {cache: "no-store"})).json();
+    push("folders_ok", folders.ok ? 1 : 0);
+    push("folders_keys", Object.keys(folders.folders || {}).sort().join(","));
+    push("folders_config_endswith",
+      /[\\/]config$/.test(((folders.folders || {}).config || {}).path || "") ? 1 : 0);
+    push("folders_plugins_endswith",
+      /[\\/]plugins$/.test(((folders.folders || {}).plugins || {}).path || "") ? 1 : 0);
+    push("folders_mods_endswith",
+      /[\\/]mods$/i.test(((folders.folders || {}).mods || {}).path || "") ? 1 : 0);
+    one('.pd-nav[data-page="plugins"]').click();
+    await sleep(800);
+    push("openfolder_lbl_plugins", ofLbl ? ofLbl.textContent : "");
+    push("openfolder_title_has_plugins",
+      ofBtn && /plugins/i.test(ofBtn.title || "") ? 1 : 0);
+    one('.pd-nav[data-page="mods"]').click();
+    await sleep(800);
+    push("openfolder_lbl_mods", ofLbl ? ofLbl.textContent : "");
+    one('.pd-nav[data-page="home"]').click();
+    await sleep(1200);
+    push("openfolder_lbl_home", ofLbl ? ofLbl.textContent : "");
 
     // ---- 双模式根路由 + 玩家声明视图端点 ----
     const rIdx = await (await fetch("/", {cache: "no-store"})).text();

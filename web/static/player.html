@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>D2R 启动器</title>
-<link rel="stylesheet" href="/css/player.css?v=20261031b">
+<link rel="stylesheet" href="/css/player.css?v=20261031e">
 <script>
 // 客户端诊断（与 index.html 同款）：打包体 --noconsole 无控制台，
 // 玩家模式的 JS 异常只能回传服务端落盘（client.log）才能排查。
@@ -57,6 +57,13 @@
     </button>
     <div class="pd-side-foot">
       <span class="pd-badge"><span class="dot"></span>玩家模式</span>
+      <!-- 全局唯一的「打开当前文件夹」：按当前页面决定打开哪个目录
+           （启动/配置→config，插件→plugins，模组→Mods）。
+           不在每个页面各放一个 —— 一处维护、位置永远一致。 -->
+      <button class="pd-open-folder" id="btn-open-folder" title="在资源管理器里打开当前页面对应的文件夹">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 11h18"/></svg>
+        <span class="lbl" id="pd-open-folder-lbl">打开当前文件夹</span>
+      </button>
       <button class="pd-dev-link" id="btn-dev-mode">切换到开发者模式</button>
     </div>
   </aside>
@@ -72,6 +79,10 @@
         </select>
       </span>
       <div class="pd-top-actions">
+        <!-- 全局保存状态：改配置时始终可见（未保存→保存中→已保存） -->
+        <span class="pd-save" id="pd-save" title="配置改动会自动保存到文件">
+          <span class="dot"></span><span id="pd-save-txt">自动保存</span>
+        </span>
         <div class="pd-skins" id="pd-skins" title="界面配色">
           <button class="pd-skin-dot on" data-skin="focus" style="background:#0D1117;border:2px solid #30363D;" title="暗色专注"></button>
           <button class="pd-skin-dot" data-skin="minimal" style="background:#FFFFFF;border:2px solid #D8D8D8;" title="极简留白"></button>
@@ -122,6 +133,6 @@
   </div>
 </div>
 <div id="pd-toasts"></div>
-<script src="/js/player.js?v=20261031g"></script>
+<script src="/js/player.js?v=20261031i"></script>
 </body>
 </html>

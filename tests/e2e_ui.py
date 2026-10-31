@@ -1198,6 +1198,22 @@ def build_sandbox():
        "display_item_levels = false\n")
     os.makedirs(os.path.join(game, "Mods", "Beta"), exist_ok=True)
 
+    # ---- 2026-10-31 玩家模式②：模组层也要有插件，才测得出「全局 / 模组」混排 ----
+    # 方案 C（单列表 + 来源徽标）的意义就是「两类插件同时出现在一个列表里」。
+    # 只造全局插件的话 `.pd-src.mod` 恒为 0，那条断言会空转（本项目一贯排斥的
+    # 假绿）。这里给 Alpha 放两个插件 + 一份配置，形状与真实模组层一致：
+    #   Mods\<mod>\d2rloader\plugins\<名字>.dll        ← 已启用
+    #   Mods\<mod>\d2rloader\plugins\<名字>            ← 已停用（去掉 .dll 后缀，
+    #                                                    头部仍是 MZ —— is_plugin_file 的约定）
+    _alpha_pl = os.path.join(game, "Mods", "Alpha", "d2rloader", "plugins")
+    os.makedirs(_alpha_pl, exist_ok=True)
+    _wb(os.path.join(_alpha_pl, "d2rl-alpha-on.dll"), b"MZ alpha plugin on")
+    _wb(os.path.join(_alpha_pl, "d2rl-alpha-off"), b"MZ alpha plugin off")
+    # 配置名与插件 stem 同名，`_match_config` 的归一化匹配才认得上 —— 这样
+    # 配置页的下拉里会出现一条「模组：Alpha」的选项（方案 C 的来源后缀可断言）。
+    _w(os.path.join(game, "Mods", "Alpha", "d2rloader", "config", "d2rl-alpha-on.toml"),
+       "# Alpha 层的插件配置\n[alpha]\npower = 12\nenabled = true\n")
+
     # ---- 第 8 轮 I4：假官方包（三件套内容**刻意**与上面已装的不同）----
     # 用来反证「档案里的三件套来自包内，而不是建档那一刻游戏目录里的现成品」。
     # 官方包的判定只看三个文件名在不在包里（importer.analyze → is_release），
@@ -2184,11 +2200,48 @@ def main():
                 (res3.get("plugin_rows") or "0").isdigit()
                 and int(res3["plugin_rows"]) >= 30, res3.get("plugin_rows", ""))
             _pc("插件页搜索框", res3.get("plugin_search") == "1")
-            _pc("配置页插件下拉", res3.get("cfg_pick") == "1")
+            # ---- ② 全局 / 模组分类（方案 C：单列表 + 来源徽标 + 筛选 chips）----
+            _pc("来源筛选 chips ≥3（全部/全局/模组）",
+                (res3.get("plugin_chips") or "0").isdigit()
+                and int(res3["plugin_chips"]) >= 3, res3.get("plugin_chips", ""))
+            _pc("「全部」chip 文案带总数",
+                "全部" in (res3.get("plugin_chip_all_txt") or ""),
+                res3.get("plugin_chip_all_txt", ""))
+            _pc("每行都有来源徽标（徽标数=行数）",
+                res3.get("plugin_badges") == res3.get("plugin_rows"),
+                f"{res3.get('plugin_badges')} vs {res3.get('plugin_rows')}")
+            _pc("存在「全局」徽标",
+                (res3.get("plugin_badge_glob") or "0").isdigit()
+                and int(res3["plugin_badge_glob"]) >= 1, res3.get("plugin_badge_glob", ""))
+            _pc("存在「模组」徽标（模组层插件已并入同一列表）",
+                (res3.get("plugin_badge_mod") or "0").isdigit()
+                and int(res3["plugin_badge_mod"]) >= 1, res3.get("plugin_badge_mod", ""))
+            _pc("列表里同时含 global 与 Alpha 两个来源",
+                "global" in (res3.get("plugin_scopes_attr") or "")
+                and "Alpha" in (res3.get("plugin_scopes_attr") or ""),
+                res3.get("plugin_scopes_attr", ""))
+            _pc("点「全局」chip 后只剩全局插件",
+                res3.get("chip_glob_only") == "0"
+                and (res3.get("chip_glob_rows") or "0") not in ("0", ""),
+                f"rows={res3.get('chip_glob_rows')} mod={res3.get('chip_glob_only')}")
+            _pc("切回「全部」后行数复原",
+                res3.get("chip_back_rows") == res3.get("plugin_rows"),
+                f"{res3.get('chip_back_rows')} vs {res3.get('plugin_rows')}")
+            _pc("配置页下拉", res3.get("cfg_pick") == "1")
             _pc("配置页下拉选项 ≥1",
                 (res3.get("cfg_opts") or "0").isdigit()
                 and int(res3["cfg_opts"]) >= 1, res3.get("cfg_opts", ""))
             _pc("配置页视图已渲染", res3.get("cfg_view") == "1")
+            _pc("配置下拉每一项都标了来源",
+                res3.get("cfg_opt_has_src") == res3.get("cfg_opts")
+                and (res3.get("cfg_opts") or "0") not in ("0", "-1", ""),
+                f"{res3.get('cfg_opt_has_src')} / {res3.get('cfg_opts')}")
+            _pc("配置页显示来源说明",
+                "来源" in (res3.get("cfg_src_note") or ""),
+                res3.get("cfg_src_note", ""))
+            _pc("配置视图标题带来源徽标",
+                (res3.get("cfg_src_badge") or "0").isdigit()
+                and int(res3["cfg_src_badge"]) >= 1, res3.get("cfg_src_badge", ""))
             # 模组页：沙盒 data/mods-src 里实有 1 个模组（前面段落建的），
             # 断言渲染出行而不是空态；mods_empty 保留为诊断输出不参与判定。
             _pc("模组页渲染列表行 ≥1",
@@ -2224,6 +2277,70 @@ def main():
                 res3.get("seed_saved_val", ""))
             _pc("删除收藏后归零", res3.get("seed_after_del_n") == "0",
                 res3.get("seed_after_del_n", ""))
+            # ---- ① 滚动可达（用户实测：下方内容被遮挡、滚轮不动）----
+            _sh = res3.get("scroll_sh") or "0"
+            _ch = res3.get("scroll_ch") or "0"
+            _pc("内容区可溢出（scrollHeight > clientHeight）",
+                res3.get("scroll_overflow") == "1", f"{_sh} vs {_ch}")
+            _pc("scrollTop 真的能改变（滚轮可滚）",
+                (res3.get("scroll_top_after") or "0") not in ("0", ""),
+                res3.get("scroll_top_after", ""))
+            _pc("内容区底边不超出视口（没被裁掉）",
+                res3.get("content_bottom_le_vp") == "1",
+                res3.get("content_bottom_le_vp", ""))
+            _pc("滚到底后最后一行可见", res3.get("lastrow_visible") == "1",
+                res3.get("lastrow_visible", ""))
+            _pc("整页没有多余溢出（body 不滚）",
+                (res3.get("doc_overflow") or "9").lstrip("-").isdigit()
+                and abs(int(res3["doc_overflow"])) <= 1, res3.get("doc_overflow", ""))
+            # ---- ③ 保存状态提示 ----
+            _pc("顶栏保存状态条存在", res3.get("savechip_exists") == "1")
+            _pc("空闲态显示「自动保存」",
+                "自动保存" in (res3.get("save_idle_txt") or ""),
+                res3.get("save_idle_txt", ""))
+            _pc("改一个选项后状态=已保存 HH:MM:SS",
+                "已保存" in (res3.get("save_after_change") or ""),
+                res3.get("save_after_change", ""))
+            _pc("保存成功后状态条为绿色态",
+                res3.get("save_saved_class") == "1",
+                res3.get("save_saved_class", ""))
+            _pc("输入未落盘时提示「有未保存的修改」",
+                "未保存" in (res3.get("save_dirty_txt") or ""),
+                res3.get("save_dirty_txt", ""))
+            _pc("未保存时状态条为黄色态",
+                res3.get("save_dirty_class") == "1",
+                res3.get("save_dirty_class", ""))
+            # ---- ④ 全局「打开当前文件夹」----
+            _pc("侧栏有「打开当前文件夹」按钮", res3.get("openfolder_exists") == "1")
+            _pc("配置页标签=打开配置文件夹",
+                "配置" in (res3.get("openfolder_lbl_config") or ""),
+                res3.get("openfolder_lbl_config", ""))
+            _pc("插件页标签=打开插件文件夹",
+                "插件" in (res3.get("openfolder_lbl_plugins") or ""),
+                res3.get("openfolder_lbl_plugins", ""))
+            _pc("模组页标签=打开模组文件夹",
+                "模组" in (res3.get("openfolder_lbl_mods") or ""),
+                res3.get("openfolder_lbl_mods", ""))
+            _pc("启动页标签=打开配置文件夹",
+                "配置" in (res3.get("openfolder_lbl_home") or ""),
+                res3.get("openfolder_lbl_home", ""))
+            _pc("按钮 title 指向 plugins 目录",
+                res3.get("openfolder_title_has_plugins") == "1",
+                res3.get("openfolder_title_has_plugins", ""))
+            _pc("/api/player/folders 可用", res3.get("folders_ok") == "1")
+            _pc("folders 含 config/plugins/mods",
+                all(k in (res3.get("folders_keys") or "")
+                    for k in ("config", "plugins", "mods")),
+                res3.get("folders_keys", ""))
+            _pc("config 目录路径正确",
+                res3.get("folders_config_endswith") == "1",
+                res3.get("folders_config_endswith", ""))
+            _pc("plugins 目录路径正确",
+                res3.get("folders_plugins_endswith") == "1",
+                res3.get("folders_plugins_endswith", ""))
+            _pc("mods 目录路径正确",
+                res3.get("folders_mods_endswith") == "1",
+                res3.get("folders_mods_endswith", ""))
 
         print(f"\n共断言 {len(res) + n_pc} 项；硬性断言失败 {len(bad)} 项")
         for b in bad:

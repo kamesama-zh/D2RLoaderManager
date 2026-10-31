@@ -226,6 +226,16 @@ def main():
     check(isinstance(meta.get("cache_count"), int),
           f"[1] meta 带翻译缓存条数（C2）：{meta.get('cache_count')}")
 
+    # ★ 2026-10-31：先把界面模式**显式**归到开发者模式再跑后面的内容断言。
+    #   为什么必须显式：`ui_mode` 是持久化设置，玩家上次切到玩家模式再关掉，
+    #   下次启动 `/` 就返回 player.html —— 于是 [1]/[6]/[8] 这批「读 `/` 找
+    #   index.html 特征」的断言会**集体变红**，看起来像「包里的 index.html 坏了」。
+    #   本机实测就是这样（用户开着玩家模式时跑测试，一次红 8 项）。
+    #   这些断言要测的是「包里有没有这份前端」，不是「用户上次停在哪一页」。
+    post_json(port, "/api/mode", {"mode": "dev"})
+    check(json.loads(get(port, "/api/mode")).get("mode") == "dev",
+          "[1] 界面模式已归位到开发者模式（后续读 / 的断言才成立）")
+
     st = json.loads(get(port, "/api/settings"))
     check(st.get("d2r_root") == EXPECTED_ROOT,
           f"[1] 设置已迁移读取：d2r_root={st.get('d2r_root')}")
