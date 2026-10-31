@@ -74,6 +74,12 @@ WHITELIST = {
     #   所以这里显式白名单，而不是漏加。
     "side-foot-row",
     "toast-act", "toast-msg",
+    # ★ 2026-10-31：玩家选项声明编辑对话框（modal 内组件，见 editor.js openPlayerDecl）。
+    #   对话框挂在 body 层、不在任何 #page-* 容器内，加页面作用域会直接失效；
+    #   命名刻意用 decl- 前缀，与玩家页 player.css 的 pd-* 体系区分（防两套 UI 撞名）。
+    "decl-src", "decl-head", "decl-cols", "decl-list", "decl-sec",
+    "decl-row", "decl-full", "decl-on", "decl-label", "decl-type",
+    "decl-adv-l", "decl-adv", "decl-desc", "decl-locked",
     "unc-title", "assoc-list", "card-title", "chk-inline", "detail-bar", "detail-sec",
     "diff-scope", "diff-total", "dz-actions", "entry-card", "health-row", "lib-avatar",
     "lib-config", "lib-status", "menu-brand", "modal-body", "modal-hint", "notice-dot",

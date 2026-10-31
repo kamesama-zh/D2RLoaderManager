@@ -62,6 +62,10 @@
           <button onclick="menuAction('close-tab')">关闭当前标签<span class="kbd">Ctrl+W</span></button>
           <div class="menu-sep"></div>
           <button onclick="menuAction('quit')">退出</button>
+          <!-- ★ 2026-10-31：玩家模式入口（同一程序双模式，见需求确认 Q1）。
+               切过去会把 ui_mode 记进设置，下次启动直接落在玩家页。 -->
+          <div class="menu-sep"></div>
+          <button onclick="App.switchToPlayer()">切换到玩家模式（简洁界面）</button>
           <!-- 2026-10-11：应用版本号（年.月.周.序号，规则见 tools/bump_version.py）。
                init() 从 /api/meta 的 app_version 填充；缺失则保持为空（不显示假版本）。 -->
           <div class="menu-appver" id="menu-appver"></div>

@@ -43,7 +43,7 @@ from fastapi import (
     FastAPI, WebSocket, UploadFile, File, HTTPException, Request,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.formparsers import MultiPartException
@@ -5802,6 +5802,45 @@ async def mods_page_restore():
         raise HTTPException(400, "尚未配置游戏目录")
     _running_guard("还原模组部署")
     return mods_page.restore_last(DATA_DIR, game)
+
+
+# ==================== 双模式入口（玩家 / 开发者）====================
+# ★ 2026-10-31（需求确认 Q1）：同一程序双模式。模式存 settings.ui_mode，
+#   **根路由按模式返回对应页**（不重定向）：
+#   - "dev"（默认，与改造前行为完全一致）：返回 index.html —— E2E 与
+#     老用户零感知；
+#   - "player"：返回 player.html（玩家模式，只有启动/模组/插件/配置四页）。
+#   两条路由必须在下面的 StaticFiles 兜底挂载**之前**定义，
+#   否则会被 mount("/") 吞掉（项目既有教训）。
+
+class ModeReq(BaseModel):
+    mode: str              # "dev" | "player"
+
+
+@app.get("/api/mode")
+def get_mode():
+    m = (state.settings or {}).get("ui_mode")
+    return {"mode": "player" if m == "player" else "dev"}
+
+
+@app.post("/api/mode")
+async def set_mode(req: ModeReq):
+    if req.mode not in ("dev", "player"):
+        raise HTTPException(400, "mode 只能是 dev / player")
+    state.settings["ui_mode"] = req.mode
+    state.save()
+    return {"ok": True, "mode": req.mode}
+
+
+@app.get("/", include_in_schema=False)
+def root_page():
+    """根路径：按 ui_mode 返回玩家页或开发者页（FileResponse，无重定向）。"""
+    name = "player.html" if (state.settings or {}).get("ui_mode") == "player" \
+        else "index.html"
+    p = os.path.join(STATIC_DIR, name)
+    if not os.path.isfile(p):
+        raise HTTPException(404, f"前端页缺失: {name}")
+    return FileResponse(p)
 
 
 # ---- 静态前端 ----

@@ -677,6 +677,20 @@ const App = {
     if (box) box.hidden = true;
     try { localStorage.setItem(this.SCOPE_GUIDE_KEY, "1"); } catch (e) {}
   },
+  /** 切到玩家模式（2026-10-31，需求确认 Q1：同一程序双模式）。
+   *  模式记进 settings.ui_mode（下次启动直接落在玩家页），
+   *  然后跳到 /player.html；持久化失败也照样跳 —— 不能因为一个
+   *  设置写入失败就把用户挡在原地。 */
+  async switchToPlayer() {
+    try {
+      await fetch("/api/mode", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({mode: "player"}),
+      });
+    } catch (e) { /* 持久化失败不阻断跳转 */ }
+    window.location.href = "/player.html";
+  },
   currentScope: null,  // 当前范围 key
   gameRunning: false,
 };

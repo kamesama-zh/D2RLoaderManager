@@ -1514,31 +1514,31 @@ const Editor = {
       const lock = t === null;         // array 等：不可暴露
       const p = prev[k.full] || {};
       const secHead = k.section !== lastSec
-        ? `<div class="pd-sec">${esc(k.section || "（顶层）")}</div>` : "";
+        ? `<div class="decl-sec">${esc(k.section || "（顶层）")}</div>` : "";
       lastSec = k.section;
       const rid = "pd-" + (i++);
       return secHead + `
-      <div class="pd-row${lock ? " pd-locked" : ""}" data-full="${esc(k.full)}">
-        <input type="checkbox" class="pd-on" id="${rid}-on"${p.key ? " checked" : ""}${lock ? " disabled" : ""}
+      <div class="decl-row${lock ? " pd-locked" : ""}" data-full="${esc(k.full)}">
+        <input type="checkbox" class="decl-on" id="${rid}-on"${p.key ? " checked" : ""}${lock ? " disabled" : ""}
                title="${lock ? "数组类型的键暂不支持暴露给玩家" : "勾选后暴露给玩家模式"}">
-        <span class="pd-full mono" title="${esc(k.full)}">${esc(k.full)}</span>
-        <input type="text" class="pd-label" placeholder="中文名（必填）" value="${esc(p.label || "")}">
-        <select class="pd-type"${lock ? " disabled" : ""}>${typeOpts(t || "text", lock)}</select>
-        <label class="pd-adv-l"><input type="checkbox" class="pd-adv"${(prevAdv[k.full] || p.advanced) ? " checked" : ""}>高级</label>
-        <input type="text" class="pd-desc" placeholder="说明（可选，给玩家的一句话）" value="${esc(p.desc || "")}">
+        <span class="decl-full mono" title="${esc(k.full)}">${esc(k.full)}</span>
+        <input type="text" class="decl-label" placeholder="中文名（必填）" value="${esc(p.label || "")}">
+        <select class="decl-type"${lock ? " disabled" : ""}>${typeOpts(t || "text", lock)}</select>
+        <label class="decl-adv-l"><input type="checkbox" class="decl-adv"${(prevAdv[k.full] || p.advanced) ? " checked" : ""}>高级</label>
+        <input type="text" class="decl-desc" placeholder="说明（可选，给玩家的一句话）" value="${esc(p.desc || "")}">
       </div>`;
     }).join("");
 
     showModal(`
       <div class="modal-title">玩家选项声明 — ${esc(baseName)}</div>
       <div class="modal-body">
-        <div class="pd-src">${esc(sourceTxt)}</div>
-        <div class="pd-head">
+        <div class="decl-src">${esc(sourceTxt)}</div>
+        <div class="decl-head">
           <label>插件在玩家模式里显示的名字</label>
           <input type="text" id="pd-title" value="${esc(prevTitle || baseName.replace(/\\.toml$/, ""))}">
         </div>
-        <div class="pd-cols"><span></span><span>键</span><span>中文名</span><span>类型</span><span>折叠</span><span>说明</span></div>
-        <div class="pd-list">${rowsHtml}</div>
+        <div class="decl-cols"><span></span><span>键</span><span>中文名</span><span>类型</span><span>折叠</span><span>说明</span></div>
+        <div class="decl-list">${rowsHtml}</div>
       </div>
       <div class="modal-footer">
         <button class="btn" onclick="Editor.deletePlayerDecl('${esc(baseName)}')">删除用户声明（回到内置）</button>
@@ -1550,24 +1550,24 @@ const Editor = {
   },
 
   async savePlayerDecl(baseName) {
-    const rows = Array.from(document.querySelectorAll(".pd-row:not(.pd-locked)"));
+    const rows = Array.from(document.querySelectorAll(".decl-row:not(.pd-locked)"));
     const title = (document.getElementById("pd-title").value || "").trim();
     const main = [], adv = [];
     let n = 0, needChoices = 0;
     for (const r of rows) {
-      if (!r.querySelector(".pd-on").checked) continue;
-      const label = r.querySelector(".pd-label").value.trim();
+      if (!r.querySelector(".decl-on").checked) continue;
+      const label = r.querySelector(".decl-label").value.trim();
       if (!label) { toast("键 " + r.dataset.full + " 已勾选但没填中文名", "warn"); return; }
       const o = { key: r.dataset.full, label,
-                  type: r.querySelector(".pd-type").value,
-                  desc: r.querySelector(".pd-desc").value.trim() };
+                  type: r.querySelector(".decl-type").value,
+                  desc: r.querySelector(".decl-desc").value.trim() };
       if (o.type === "select") {
         const pc = (this._pdPrevChoices || {})[o.key];
         o.choices = Array.isArray(pc) && pc.length ? pc
           : [{ value: "", label: "（请编辑声明 JSON 补充下拉选项）" }];
         if (!pc) needChoices++;
       }
-      (r.querySelector(".pd-adv").checked ? adv : main).push(o);
+      (r.querySelector(".decl-adv").checked ? adv : main).push(o);
       n++;
     }
     if (!n) { toast("一个键都没勾：这样保存会把玩家视图清空", "warn"); return; }
