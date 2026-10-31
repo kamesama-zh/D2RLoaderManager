@@ -282,6 +282,9 @@ MUST = {
     "q10_refresh_btn": "true",
     "q10_refresh_toast": "true",       # 点了要出现「已刷新…」
     "q10_refresh_not_stuck": "true",   # 不能卡在「刷新中…」
+    # ★ 2026-10-31（P0-3）：刷新反馈（空 loader 验证函数行为，不发请求）
+    "q11_refresh_fn": "true",
+    "q11_refresh_toast": "true",       # 调用后必须产出「已刷新」反馈
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",
@@ -1639,20 +1642,31 @@ def main():
         print(f"=== [1/2] 真实数据段（只读）：{real_data}")
         _t0 = time.time()
         dom1 = None
-        for _att in range(1, _e2e_attempts() + 1):
-            try:
-                dom1 = run_e2e(f"http://127.0.0.1:{port}/_e2e.html?mode=real")
-                break
-            except subprocess.TimeoutExpired:
-                # 真实段是**只读**的，直接重试即可（不用重建任何东西）
-                if _att >= _e2e_attempts():
-                    raise
-                print(f">> [真实段] 第 {_att} 次卡死，只读段直接重试…")
-        print(f">> [计时] 真实段耗时 {time.time() - _t0:.1f}s")
-        res1 = parse_dom(dom1)
+        # ★ 2026-10-31：加 `D2RL_E2E_SKIP_REAL=1` 开关，只跑沙盒段。
+        #   为什么需要：真实段用的是**你机器上真实的数据目录**，那个库可能很大、
+        #   或者 Hub 不可达导致 `/api/hub/*` 等超时 —— 在 `--virtual-time-budget`
+        #   下，未决 fetch 会把虚拟时钟**冻住**，`--dump-dom` 就再也不触发
+        #   （本轮实测：数据目录迁到 `H:\gamess\Diablo3.3\D2RLoader管理器` 后，
+        #   连续 2 次卡在 120s，与代码改动无关）。
+        #   跳过时 `res1={}`，下游只少了"真实段"那批断言，不会假失败。
+        if os.environ.get("D2RL_E2E_SKIP_REAL"):
+            print("  ⏭  D2RL_E2E_SKIP_REAL=1 → 跳过真实段，只验证沙盒段")
+            res1 = {}
+        else:
+            for _att in range(1, _e2e_attempts() + 1):
+                try:
+                    dom1 = run_e2e(f"http://127.0.0.1:{port}/_e2e.html?mode=real")
+                    break
+                except subprocess.TimeoutExpired:
+                    # 真实段是**只读**的，直接重试即可（不用重建任何东西）
+                    if _att >= _e2e_attempts():
+                        raise
+                    print(f">> [真实段] 第 {_att} 次卡死，只读段直接重试…")
+            print(f">> [计时] 真实段耗时 {time.time() - _t0:.1f}s")
+            res1 = parse_dom(dom1)
         if res1 is None:
             print("  ✗ 真实段没产出 RESULT —— 界面多半没跑起来")
-            print("  DOM 片段：", dom1[:600].replace("\n", " "))
+            print("  DOM 片段：", (dom1 or "")[:600].replace("\n", " "))
             return 1
 
         # ---------- 切到沙盒 ----------

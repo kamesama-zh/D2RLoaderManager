@@ -42,12 +42,7 @@ const API = {
     return this.post(`/api/tab/${id}/add`, {at_idx: atIdx, key, value, comment});
   },
   deleteEntry(id, idx) { return this.post(`/api/tab/${id}/delete`, {idx}); },
-  editEntry(id, idx, key, comment) {
-    return this.post(`/api/tab/${id}/edit`, {idx, key, comment});
-  },
   undo(id) { return this.post(`/api/tab/${id}/undo`, {}); },
-  // ★ 2026-10-22：带上会话级放行标志 —— 用户在只读横幅上点了「允许编辑」，
-  //   后端 save_tab 才会放行（否则游戏在跑时仍是 409）。
   save(id) {
     return this.post(`/api/tab/${id}/save`,
                      {allow_while_running: !!(window.App && App.editWhileRunning)});
@@ -72,7 +67,6 @@ const API = {
   scopes() { return this.get("/api/scopes"); },
   setScope(key) { return this.post("/api/scopes/current", {key}); },
   discoverScopes(gameDir) { return this.post("/api/scopes/discover", {game_dir: gameDir}); },
-  validateScope(path) { return this.get("/api/scopes/validate" + q({path})); },
 
   // ---- 版本联动（A）----
   version(sig) { return this.get("/api/version", sig && {signal: sig}); },
@@ -85,7 +79,6 @@ const API = {
       sig && {signal: sig});
   },
   hubMeta() { return this.get("/api/hub/meta"); },
-  hubList(o) { return this.get("/api/hub/list" + q(o || {})); },
   hubCheckUpdates() { return this.post("/api/hub/check-updates", {}); },
   hubInstall(slug, mode, enable, releaseId, token) {
     return this.post("/api/hub/install", {
@@ -99,7 +92,6 @@ const API = {
   // P4d：把 Hub 的远端文案翻成中文（后端走现成翻译缓存；失败不阻断）
   hubTranslate(texts) { return this.post("/api/hub/translate", {texts: texts || []}); },
   hubCancel(token) { return this.post("/api/hub/cancel", {token: token || ""}); },
-  installedPacks() { return this.get("/api/version/installed"); },
   statePacks(sig) { return this.get("/api/statepacks", sig && {signal: sig}); },
   createPack(body) { return this.post("/api/statepacks/create", body || {}); },
   packDetail(path) { return this.post("/api/statepacks/detail", {path}); },
@@ -125,8 +117,6 @@ const API = {
   deleteSnapshot(path) { return this.post("/api/snapshots/delete", {path}); },
 
   // ---- 基线（A4/A5）----
-  baseline(scope) { return this.get("/api/baseline" + q({scope})); },
-  saveBaseline(scope, force) { return this.post("/api/baseline/save", {scope, force: !!force}); },
 
   // ---- 配置页文件清单（G3）----
   files(scope, sig) { return this.get("/api/files" + q({scope}), sig && {signal: sig}); },
@@ -168,7 +158,6 @@ const API = {
     return this.get("/api/plugins/summaries" + q({scope}), sig && {signal: sig});
   },
   disableAll(scope) { return this.post("/api/plugins/disable-all" + q({scope}), {}); },
-  nameOverrides() { return this.get("/api/plugins/name-overrides"); },
   // B4：挪到插件库（安全：先入库再从使用目录移除）/ 删除（不可逆，仅删使用目录）
   pluginToLibrary(stem, scope) {
     return this.post("/api/plugins/to-library", {stem, scope});
@@ -218,10 +207,6 @@ const API = {
     // ★ 2026-10-21：带 pkg_dir —— 同名多版本时 lib_name 不唯一
     return this.post("/api/library/store-config" + q({scope}),
                      {lib_name: libName, pkg_dir: pkgDir || ""});
-  },
-  libConfigState(libName, configName, scope) {
-    return this.get("/api/library/config-state"
-      + q({lib_name: libName, config_name: configName, scope}));
   },
   /** ★ 2026-10-16（问题 1）：批量取「配置被改过没有」—— 一次请求拿全部。
    *  原来的 `libConfigState` 是**逐插件**一个请求（库页 34 个插件就 34 个请求），
@@ -330,7 +315,6 @@ const API = {
   // ---- 设置 ----
   getSettings() { return this.get("/api/settings"); },
   saveSettings(settings) { return this.post("/api/settings", {settings}); },
-  validateRoot(root) { return this.post("/api/settings/validate-root" + q({root}), {}); },
 };
 
 // ---- 原生能力桥（pywebview js_api；浏览器模式下不可用）----
@@ -511,6 +495,65 @@ const App = {
   /** 是不是「被取消」导致的异常（不该当成错误弹提示）。 */
   isAbort(e) {
     return !!e && (e.name === "AbortError" || e.code === 20);
+  },
+
+  /**
+   * ★ 2026-10-31：**带反馈的刷新**（P0）。
+   *
+   * 为什么需要：以前各页「刷新」都是直接调 `load()` —— 内容没变时界面
+   * **一点动静都没有**，用户分不清"刷新过了但没新东西"和"按钮没生效"
+   * （10-25 你反馈模组页就是这个；当时只修了那一页，其余 4 页还是老样子）。
+   *
+   * 现在的行为：按钮变「刷新中…」并禁用 → 结束后如实报**数量与变化**：
+   *   · 没有内容 → warn（并说明可以去哪放东西）
+   *   · 数量变了 → 报新增 / 减少几项
+   *   · 数量没变 → 「已刷新：N 项（没有变化）」  ← 这句才是"按钮真的工作了"的凭证
+   *
+   * @param {object} o
+   * @param {string} o.btnId       刷新按钮的 id（找不到就不显示忙碌态，照常刷新）
+   * @param {Function} o.loader    实际加载函数（通常是 `() => this.load()`）
+   * @param {string} [o.listSel]   计数选择器（如 `"#lib-list .lib-row"`）；
+   *                               不给就只说"已刷新"，不报数量
+   * @param {string} [o.unit]      量词（"个插件" / "个条目" / "个档案"）
+   * @param {string} [o.emptyHint] 空列表时的补充说明
+   */
+  async refreshWithFeedback(o) {
+    const opt = o || {};
+    const btn0 = opt.btnId ? document.getElementById(opt.btnId) : null;
+    const orig = btn0 ? btn0.textContent : "";
+    const count = () => (opt.listSel
+      ? document.querySelectorAll(opt.listSel).length : -1);
+    const before = count();
+
+    if (btn0) { btn0.disabled = true; btn0.textContent = "刷新中…"; }
+    let err = null;
+    try {
+      await opt.loader();
+    } catch (e) {
+      // 被切页 abort 掉的请求不算错误（见 switchPage / cancelLoad）
+      if (!this.isAbort(e)) err = e;
+    } finally {
+      const b = opt.btnId ? document.getElementById(opt.btnId) : null;
+      if (b) { b.disabled = false; b.textContent = orig; }
+    }
+    if (err) { toast("刷新失败：" + errText(err), "error"); return; }
+    // 已经切走了：别用一条 toast 打扰当前页
+    if (opt.listSel && !document.querySelector(opt.listSel)) return;
+
+    const after = count();
+    const unit = opt.unit || "项";
+    if (after === 0) {
+      toast("已刷新：没有内容"
+            + (opt.emptyHint ? "（" + opt.emptyHint + "）" : ""), "warn");
+    } else if (after > 0 && before >= 0 && after !== before) {
+      toast("已刷新：" + after + " " + unit
+            + (after > before ? "（新增 " + (after - before) + "）"
+                              : "（减少 " + (before - after) + "）"), "ok");
+    } else if (after > 0) {
+      toast("已刷新：" + after + " " + unit + "（没有变化）", "ok");
+    } else {
+      toast("已刷新", "ok");
+    }
   },
 
   /**

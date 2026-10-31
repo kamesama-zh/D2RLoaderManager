@@ -33,7 +33,7 @@ const Plugins = {
         <div class="toolbar">
           <div class="search-box">
             ${icon("search")}
-            <input type="text" id="plugin-search" placeholder="搜索插件...">
+            <input type="text" id="plugin-search" placeholder="搜索插件…">
           </div>
           <button class="btn primary" id="btn-add-plugin">＋ 添加插件</button>
           <button class="btn" id="btn-enable-all">全部启用</button>
@@ -381,7 +381,8 @@ const Plugins = {
     // ★ 2026-10-10 P1：加防抖，别每敲一个字母就重建整张列表
     document.getElementById("plugin-search")?.addEventListener("input",
       debounceInput(() => { this.renderList(this.plugins || []); }));
-    document.getElementById("btn-refresh")?.addEventListener("click", () => this.load());
+    document.getElementById("btn-refresh")?.addEventListener("click",
+      () => App.refreshWithFeedback({btnId: "btn-refresh", loader: () => this.load(), listSel: "#plugin-list .plugin-row", unit: "个插件"}));
 
     document.getElementById("btn-add-plugin")?.addEventListener("click", () => this.addFlow());
     document.getElementById("btn-open-folder")?.addEventListener("click", () => this.openFolder());
@@ -498,7 +499,7 @@ const Plugins = {
             <div class="assoc-search">
               ${icon("search")}
               <input type="text" id="assoc-search" autocomplete="off"
-                     placeholder="输入配置名过滤..." value="">
+                     placeholder="输入配置名过滤…" value="">
             </div>
             <div class="assoc-list" id="assoc-list"></div>
             <div class="modal-hint" id="assoc-picked-hint">点下面的文件名即可选中。</div>
@@ -777,7 +778,7 @@ const Settings = {
           <label>游戏目录（D2R 根目录）</label>
           <div class="field-row">
             <input type="text" id="set-game" placeholder="H:\\gamess\\D2r3.29777">
-            <button class="btn" onclick="Settings.browse()">浏览…</button>
+            <button class="btn" onclick="Settings.browse()">选择…</button>
           </div>
           <div class="modal-hint" id="set-game-hint"></div>
           <div id="set-scopes" class="scope-preview"></div>
@@ -842,7 +843,7 @@ const Settings = {
           <label>数据目录（档案 / 快照 / 备份 / 插件库）</label>
           <div class="field-row">
             <input type="text" id="set-datadir-path" placeholder="留空 = 用默认位置（%APPDATA%\\D2RLoader管理器）">
-            <button class="btn" onclick="Settings.browseDataDir()">浏览…</button>
+            <button class="btn" onclick="Settings.browseDataDir()">选择…</button>
           </div>
           <div class="modal-hint" id="set-datadir-hint"></div>
           <div id="set-datadir-usage" class="scope-preview"></div>

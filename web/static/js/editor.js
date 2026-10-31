@@ -73,7 +73,7 @@ const Editor = {
       <div class="toolbar toolbar-editor" title="当前配置的操作：搜索 / 撤销 / 保存 / 另存为">
         <div class="search-box">
           ${icon("search")}
-          <input type="text" id="editor-search" placeholder="搜索选项/注释/值..." value="${this.esc(this.searchFilter)}">
+          <input type="text" id="editor-search" placeholder="搜索选项/注释/值…" value="${this.esc(this.searchFilter)}">
         </div>
         <button class="btn" onclick="undoCurrent()">↶ 撤销</button>
         <button class="btn primary" onclick="saveCurrent()">${icon("save")} 保存</button>
@@ -252,7 +252,7 @@ const Editor = {
         <div class="icon">📄</div>
         <div class="title">还没有打开配置文件</div>
         <div class="desc">从左侧列表选一个配置文件，或点下面的按钮打开任意配置</div>
-        <button class="btn primary" onclick="openFileViaPicker()">打开配置文件…</button>
+        <button class="btn primary" onclick="openFileViaPicker()">选择配置文件…</button>
       </div>`;
   },
 
@@ -615,7 +615,7 @@ const Editor = {
         <div class="search-box file-search">
           ${icon("search")}
           <input type="text" id="editor-file-search" autocomplete="off"
-                 placeholder="搜索配置文件..."
+                 placeholder="搜索配置文件…"
                  value="${esc2(this.fileFilter)}">
         </div>
         <button class="btn sm" id="btn-translate-names"
@@ -855,7 +855,7 @@ const Editor = {
         <button class="btn" onclick="Plugins.enableAll()">全启用</button>
         <button class="btn" onclick="Plugins.disableAll()">全关闭</button>
         <div class="side-sep-v"></div>
-        <button class="btn primary" onclick="openFileViaPicker()">打开其它文件…</button>
+        <button class="btn primary" onclick="openFileViaPicker()">选择其它文件…</button>
         <button class="btn" id="btn-open-folder-config" onclick="Editor.openFolder()">打开当前文件夹</button>
         <button class="btn" onclick="Editor.loadTree(true)">刷新</button>
         <button class="btn" onclick="Editor.resetLayout()"
@@ -882,7 +882,7 @@ const Editor = {
       <div class="search-box side-plug-search">
         ${icon("search")}
         <input type="text" id="side-plug-search" autocomplete="off"
-               placeholder="搜索插件..." value="${esc2(this._plugSearch || "")}">
+               placeholder="搜索插件…" value="${esc2(this._plugSearch || "")}">
       </div>
       <div class="side-list" id="side-plug-list">
         <div class="side-loading">读取中…</div>

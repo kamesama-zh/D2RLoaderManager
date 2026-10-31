@@ -123,7 +123,7 @@ const Library = {
       <div class="toolbar">
         <div class="search-box">
           ${icon("search")}
-          <input type="text" id="lib-search" placeholder="搜索插件 / 作者 / 标签...">
+          <input type="text" id="lib-search" placeholder="搜索插件 / 作者 / 标签…">
         </div>
         <button class="btn primary" id="lib-btn-import" title="从本地文件 / 文件夹 / zip 选一个插件包收进库"
                 >＋ 导入到库</button>
@@ -1922,7 +1922,8 @@ const Library = {
     // ★ 2026-10-10 P1：加防抖（库里上千条时每键重建会卡）
     document.getElementById("lib-search")?.addEventListener("input",
       debounceInput(() => this.render()));
-    document.getElementById("lib-btn-refresh")?.addEventListener("click", () => this.load());
+    document.getElementById("lib-btn-refresh")?.addEventListener("click",
+      () => App.refreshWithFeedback({btnId: "lib-btn-refresh", loader: () => this.load(), listSel: "#lib-list .lib-row", unit: "个条目"}));
     document.getElementById("lib-btn-import")?.addEventListener("click", () => this.importFlow());
     document.getElementById("lib-btn-open-dir")?.addEventListener("click", () => this.openLibFolder());
     document.getElementById("lib-btn-rules")?.addEventListener("click", () => this.showRules());

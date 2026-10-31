@@ -143,7 +143,10 @@ const Snapshots = {
 
   bind() {
     document.getElementById("btn-refresh-snapshots")
-      ?.addEventListener("click", () => this.load());
+      ?.addEventListener("click",
+        () => App.refreshWithFeedback({btnId: "btn-refresh-snapshots",
+          loader: () => this.load(),
+          listSel: "#page-snapshots .pack-card", unit: "个快照"}));
     document.getElementById("btn-new-snapshot")
       ?.addEventListener("click", () => this.createFlow());
     document.getElementById("btn-open-folder-snapshots")

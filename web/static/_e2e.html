@@ -4612,6 +4612,25 @@ async function runSandbox() {
       push("q9_drop_editor_plugin", _cImp);
       push("q9_drop_editor_not_mods", _cMods);
 
+      // ★ 2026-10-31（P0-3）：刷新反馈统一 —— 验证**函数行为**本身。
+      //
+      // ⚠⚠ 这里【不能】"切到插件库再真点刷新"：那会发起 /api/library（+ Hub），
+      //   而 E2E 跑在 `--virtual-time-budget` 下，**未决 fetch 会把虚拟时钟冻住**，
+      //   随后 `--dump-dom` 再也不触发 —— 实测连卡 2 次、重建沙盒仍卡死
+      //   （记忆里的老坑：加载在途类流程不能在 E2E 里跑）。
+      //   所以用**空 loader**：不发任何请求，只验证"调用后一定产出「已刷新」反馈"。
+      //   至于"4 个页面是否都接上了"，由 `e2e_exe` 的包内静态检查兜住。
+      push("q11_refresh_fn", typeof w21.App.refreshWithFeedback === "function");
+      const _tb0 = d21.getElementById("toast-box");
+      if (_tb0) _tb0.innerHTML = "";
+      try {
+        await w21.App.refreshWithFeedback({loader: async () => {}});
+      } catch (e2) {
+        push("q11_exception", String(e2 && e2.message || e2));
+      }
+      push("q11_refresh_toast",
+        !!(_tb0 && txt(_tb0).indexOf("已刷新") >= 0));
+
       w21.Mods.handleDrop = _mh;
       w21.Import.handleDrop = _ih;
       w21.switchPage("mods");

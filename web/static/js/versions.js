@@ -224,7 +224,8 @@ const Versions = {
   },
 
   bind() {
-    document.getElementById("btn-refresh-versions")?.addEventListener("click", () => this.load());
+    document.getElementById("btn-refresh-versions")?.addEventListener("click",
+      () => App.refreshWithFeedback({btnId: "btn-refresh-versions", loader: () => this.load(), listSel: "#page-versions .pack-card", unit: "个档案"}));
     document.getElementById("btn-create-pack")?.addEventListener("click", () => this.createFlow());
     document.getElementById("btn-switch-pack")?.addEventListener("click", () => this.switchFlow());
     document.getElementById("btn-import-release")?.addEventListener("click", () => Import.open());

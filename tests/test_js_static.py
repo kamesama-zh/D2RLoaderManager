@@ -200,6 +200,58 @@ if missing:
 else:
     ok.append("所有 `API.xxx(` 都是 API 上真实存在的方法")
 
+
+# --------------------------------- ⑤ 面向用户的文案里统一用 "…"，不用半角 "..."
+# 半角三连点在中文界面里有两个具体问题（2026-10-31 梳理时发现 7 处）：
+#   1) 项目里已有 73 处 "…"，同一界面两种省略号并存；
+#   2) 三个半角点累积宽度比 "…" 大，窄按钮 / 占位符里会断行。
+# 只扫**字符串字面量**里的，且跳过注释行 —— 注释里的 JSON 示例
+# （如 `{"detail": "文件不存在: ..."}`）是文档，不是给用户看的文案。
+ellipsis_bad = []
+for path in all_js() + [os.path.join(ROOT, "web", "static", "index.html")]:
+    try:
+        text = io.open(path, encoding="utf-8").read()
+    except OSError:
+        continue                      # index.html 之类不存在就跳过
+    for i, line in enumerate(text.splitlines(), 1):
+        st = line.lstrip()
+        if st.startswith(("//", "*", "/*")):
+            continue                  # 注释行不算文案
+        if re.search(r"""(["'])[^"'\n]*\.\.\.[^"'\n]*\1""", line):
+            ellipsis_bad.append("%s:%d" % (os.path.basename(path), i))
+if ellipsis_bad:
+    bad.append("文案里用了半角省略号 `...`（请改成 `…`）：%s"
+               % "、".join(sorted(set(ellipsis_bad))[:8]))
+else:
+    ok.append("界面文案的省略号统一是 `…`（没有半角 `...`）")
+
+# --------------- ⑥ addEventListener 的第二参数必须是**函数引用**，不能是函数调用
+# 真实事故（2026-10-31，本轮 P0-3 自己写出来的）：把
+#     addEventListener("click", () => App.refreshWithFeedback({...}))
+# 写成了
+#     addEventListener("click",    App.refreshWithFeedback({...}))
+# 漏掉 `() =>`。于是监听器不是"点了才跑"，而是**绑定那一刻就执行**：
+#     bindEvents() → refreshWithFeedback() → load() → render() → bindEvents() → …
+# **无限递归**，整页卡死。E2E 的表现是 `--dump-dom` 再也不触发、连卡 3 次，
+# 而 `node --check` **完全通过**（语法合法）。
+# → 静态扫：`addEventListener("<事件>", <大写对象>.<方法>(` 这种"逗号后直接调用对象方法"
+#   一律报错。⚠ 只认**大写开头**的对象名（`App.` / `Library.` …）：
+#   `debounceInput(() => …)` 这类**返回函数的工具**是小写开头，是合法写法，不能误报。
+_ev_bad = []
+for path in all_js():
+    s = _visible_src(io.open(path, encoding="utf-8").read())
+    for m in re.finditer(
+            r"""addEventListener\(\s*["'][a-zA-Z]+["']\s*,\s*"""
+            r"""[A-Z][\w$]*\.[\w$]+\s*\(""", s):
+        ln = s[:m.start()].count("\n") + 1
+        _ev_bad.append("%s:%d" % (os.path.basename(path), ln))
+if _ev_bad:
+    bad.append("addEventListener 的第二参数是**函数调用**（漏了 `() =>`，"
+               "会在绑定时就执行 → 可能无限递归）：%s"
+               % "、".join(sorted(set(_ev_bad))[:6]))
+else:
+    ok.append("addEventListener 的监听器都是函数引用（没有「绑定即执行」）")
+
 for line in ok:
     print("  PASS " + line)
 for line in bad:

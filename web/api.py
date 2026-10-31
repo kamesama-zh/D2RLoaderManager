@@ -2175,8 +2175,15 @@ async def library_unclassified_clear(source: Optional[str] = None):
     return {"ok": True, "cleared": n}
 
 
+# ★★ 纪律（2026-10-31）：**只读端点一律写同步 `def`，不写 `async def`**。
+#   FastAPI 把 `async def` 跑在事件循环上 —— 里面只要有一处阻塞 I/O（扫磁盘、
+#   urllib 请求），**所有请求**都会被串起来排队。`def` 会被丢到线程池，天然并行。
+#   2026-10-17 改过 27 个，后来新加的又写回了 async（本轮修掉 6 个：health /
+#   get_tab / name-overrides / hub 的三个）。守卫：`tests/test_api_async.py`。
+#   ⚠ 写端点可以 async，但里面做阻塞 I/O 同样要 `run_in_threadpool`；
+#   另注意 `GET /api/library` 是「读端点写索引」，已靠模块级 RLock 兜住（见 test_index_lock）。
 @app.get("/api/library/health")
-async def library_health_scan():
+def library_health_scan():
     """A4：扫一遍库，**只读**，把问题列出来（带路径与判据）。"""
     lib = _library()
     return library_health.scan(lib)
@@ -2214,7 +2221,7 @@ async def open_file(path: str, scope: Optional[str] = None):
 
 
 @app.get("/api/tab/{tab_id}")
-async def get_tab(tab_id: str):
+def get_tab(tab_id: str):
     tab = state.tab(tab_id)
     data = tab.data()
     # H6f：分组头（插件名/段名）译文（缓存内）。TOML 段名形如 `[a.b]`，
@@ -3393,7 +3400,7 @@ async def disable_all_plugins(scope: Optional[str] = None):
 
 
 @app.get("/api/plugins/name-overrides")
-async def get_name_overrides():
+def get_name_overrides():
     """H3：读插件名人工覆盖表。"""
     return {"overrides": load_overrides(_name_overrides_path())}
 
@@ -4410,7 +4417,7 @@ def _hub_http_error(e):
 
 
 @app.get("/api/hub/meta")
-async def hub_meta():
+def hub_meta():
     """筛选字典（loader 版本 / 标签 / 上传上限）。
 
     ⚠️ UI 的筛选项**直接用这里的字典**，不许硬编码 —— hub 加标签时界面自动跟上
@@ -4423,7 +4430,7 @@ async def hub_meta():
 
 
 @app.get("/api/hub/list")
-async def hub_list(q: str = "", type: str = "", tag: str = "",
+def hub_list(q: str = "", type: str = "", tag: str = "",
                    sort: str = "newest", loader_version_id: str = "",
                    page: int = 1, page_size: int = 50):
     """Hub 列表（服务端代理转发）+ 标注「已入库 / 可更新」。
@@ -4486,7 +4493,7 @@ async def hub_check_updates():
 
 
 @app.get("/api/hub/progress")
-async def hub_progress(token: str = ""):
+def hub_progress(token: str = ""):
     """查下载进度（前端每 ~400ms 轮询一次）。
 
     `token` 为空时返回全部任务 —— 便于界面一次看到「正在下的有哪些」。
