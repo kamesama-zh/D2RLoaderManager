@@ -4,7 +4,29 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>D2R 启动器</title>
-<link rel="stylesheet" href="/css/player.css">
+<link rel="stylesheet" href="/css/player.css?v=20261031b">
+<script>
+// 客户端诊断（与 index.html 同款）：打包体 --noconsole 无控制台，
+// 玩家模式的 JS 异常只能回传服务端落盘（client.log）才能排查。
+(function () {
+  function report(d) {
+    try {
+      var x = new XMLHttpRequest();
+      x.open("POST", "/api/client-log", true);
+      x.setRequestHeader("Content-Type", "application/json");
+      x.send(JSON.stringify(d));
+    } catch (e) {}
+  }
+  window.addEventListener("error", function (ev) {
+    report({kind: "player-error", msg: String(ev.message), src: String(ev.filename),
+            line: ev.lineno, col: ev.colno, ua: navigator.userAgent});
+  });
+  window.addEventListener("unhandledrejection", function (ev) {
+    var r = ev.reason;
+    report({kind: "player-reject", msg: String(r && r.message || r), ua: navigator.userAgent});
+  });
+})();
+</script>
 </head>
 <body>
 <div id="pd-app">
@@ -43,7 +65,12 @@
   <div class="pd-main">
     <header class="pd-top">
       <span class="pd-chip" id="pd-status"><span class="dot"></span><span id="pd-status-txt">检查中…</span></span>
-      <span class="pd-modname">模组：<b id="pd-mod-name">—</b></span>
+      <span class="pd-modname">模组：
+        <select class="pd-select pd-mod-pick" id="pd-mod-pick"
+                title="要启动的模组（写入 d2rloader.toml 的 default_mod）">
+          <option value="">加载中…</option>
+        </select>
+      </span>
       <div class="pd-top-actions">
         <div class="pd-skins" id="pd-skins" title="界面配色">
           <button class="pd-skin-dot on" data-skin="focus" style="background:#0D1117;border:2px solid #30363D;" title="暗色专注"></button>
@@ -95,6 +122,6 @@
   </div>
 </div>
 <div id="pd-toasts"></div>
-<script src="/js/player.js"></script>
+<script src="/js/player.js?v=20261031e"></script>
 </body>
 </html>

@@ -130,8 +130,28 @@
       bLaunch.disabled = !!running || !(this.env && this.env.exe_exists);
       bClose.disabled = !running;
       if (this.env && !this.env.configured) bLaunch.title = "请先在开发者模式里配置游戏目录";
-      var nm = this.modsInfo && this.modsInfo.default_mod;
-      document.getElementById("pd-mod-name").textContent = nm || "未选择";
+
+      // 顶栏模组下拉（2026-10-31 用户反馈）：原管理器是可切换的，
+      // 玩家模式必须是下拉而不是只读文字。数据 = Mods\ 下全部目录，
+      // 选中 = default_mod；切换写 d2rloader.toml（游戏运行中禁用，后端有守卫）。
+      var sel = document.getElementById("pd-mod-pick");
+      if (sel) {
+        var mods = (this.modsInfo && this.modsInfo.mods) || [];
+        var cur = this.modsInfo && this.modsInfo.default_mod;
+        if (mods.length) {
+          sel.innerHTML = mods.map(function (m) {
+            return '<option value="' + esc(m.name) + '"' +
+              (m.name === cur ? " selected" : "") + '>' + esc(m.name) + '</option>';
+          }).join("");
+        } else {
+          sel.innerHTML = '<option value="">' +
+            (this.modsInfo && this.modsInfo.configured ? "（Mods 目录为空）" : "（未配置游戏目录）") +
+            '</option>';
+        }
+        sel.disabled = !mods.length || !!running;
+        sel.title = running ? "游戏正在运行：关闭游戏后才能切换模组"
+                            : "要启动的模组（写入 d2rloader.toml 的 default_mod）";
+      }
 
       // 运行时的只读横幅（首页与配置页都提示）
       var banner = document.getElementById("pd-ro-banner");
@@ -146,6 +166,21 @@
         }
       } else if (!running && banner) {
         banner.remove();
+      }
+    },
+    /** 切换默认模组（顶栏下拉）。写 d2rloader.toml 的 default_mod（行级改值）。 */
+    changeDefaultMod: async function (mod) {
+      if (!this.guardWrite()) { this.renderTopbar(); return; }
+      try {
+        await Api.post("/api/mods/default", {mod: mod || ""});
+        if (this.modsInfo) this.modsInfo.default_mod = mod || null;
+        // default_mod 写在 d2rloader.toml 里：作废首页缓存的 tab，避免旧值
+        this._tabs.delete(this.tomlPath());
+        this.toast("默认模组已切换为 " + (mod || "（无）"), "ok");
+        this.loadEnv();
+      } catch (e) {
+        this.toast("切换模组失败：" + errText(e), "err");
+        this.renderTopbar();
       }
     },
     launch: async function () {
@@ -220,50 +255,52 @@
       return i >= 0 ? (t[i + 1] || "") : "";
     },
     rebuildArgs: function (changes) {
-      // 从原串里剥掉所有预置 flag（含 -seed 的值），再按当前勾选拼回去；
-      // 用户手填的其它参数原样保留 —— 绝不丢。
+      // 2026-10-31 修正（用户实测反馈）：**不得打乱用户已有参数的顺序**。
+      // 规则：
+      //   ① 原串顺序原样保留 —— 非预置 token 原位保留，开着的预置 flag 也原位保留；
+      //   ② 关掉的预置 flag 原地删除（-seed 连同它的值一起删）；
+      //   ③ 新勾选的预置 flag 追加到**末尾**（按 PRESETS 顺序）。
+      // 这样「打开窗口化」只会把一个 -w 追加到末尾，不会把 -seed 挪位置。
       var self = this;
-      var toks = this.argsTokens().filter(function (tk) {
-        if (PRESET_FLAGS.indexOf(tk) >= 0) return false;
-        return true;
-      });
-      // 剥 -seed 的值：原串里紧跟被剥掉的 -seed 之后那个 token
-      var raw = this.argsTokens(), keep = [];
+      var raw = this.argsTokens();
+      var stateOf = function (p) {
+        return changes[p.id] !== undefined ? !!changes[p.id] : self.presetOn(p);
+      };
+      var presetOf = function (flag) {
+        var hit = null;
+        PRESETS.forEach(function (x) { if (x.flag === flag) hit = x; });
+        return hit;
+      };
+      var out = [];
       for (var i = 0; i < raw.length; i++) {
         var tk = raw[i];
-        if (PRESET_FLAGS.indexOf(tk) >= 0) {
-          if (tk === "-seed" && raw[i + 1]) i++;   // 跳过它的值
+        var p = presetOf(tk);
+        if (!p) { out.push(tk); continue; }
+        if (p.hasValue) {
+          var origV = (raw[i + 1] && PRESET_FLAGS.indexOf(raw[i + 1]) < 0) ? raw[i + 1] : null;
+          if (origV) i++;                       // 原值无论开关都跳过（下面按需写回）
+          if (stateOf(p)) {
+            out.push(tk);
+            var v = changes["seedValue"] !== undefined ? changes["seedValue"]
+                                                        : (origV || self.seedValue());
+            if (v) out.push(v);
+          }
           continue;
         }
-        keep.push(tk);
+        if (stateOf(p)) out.push(tk);            // 开：原位保留；关：原地删除
       }
       PRESETS.forEach(function (p) {
-        var st = changes[p.id] !== undefined ? changes[p.id] : self.presetOn(p);
-        if (!st) return;
-        keep.push(p.flag);
+        if (!stateOf(p)) return;
+        if (raw.indexOf(p.flag) >= 0) return;    // 已在原位保留，别重复加
+        out.push(p.flag);
         if (p.hasValue) {
           var v = changes["seedValue"] !== undefined ? changes["seedValue"] : self.seedValue();
-          if (v) keep.push(v);
+          if (v) out.push(v);
         }
       });
-      return keep.join(" ");
+      return out.join(" ");
     },
-    writeArgs: function (next) {
-      var self = this;
-      if (this._argsIdx < 0) { this.toast("找不到启动参数行", "err"); return; }
-      if (!this.guardWrite()) return;
-      this._argsRaw = next;
-      this._chain = this._chain.then(async function () {
-        try {
-          var t = await self.ensureTab(self._tomlPath);
-          await Api.post("/api/tab/" + t.id + "/update",
-                         {idx: self._argsIdx, value: next});
-          await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
-        } catch (e) {
-          self.toast("保存启动参数失败：" + errText(e), "err");
-        }
-      }).catch(function () {});
-    },
+
     togglePreset: function (id) {
       var p = null;
       PRESETS.forEach(function (x) { if (x.id === id) p = x; });
@@ -293,6 +330,70 @@
       this.loadHome(false);
     },
 
+    // ==================== 种子收藏（settings.seed_favorites，2026-10-31） ====================
+    // 与 launch.js 同一套约定：去重、最多 20 条、新的在前、at 存 ISO 时间。
+    loadSettings: async function () {
+      try { this.settings = await Api.get("/api/settings"); }
+      catch (e) { this.settings = this.settings || {}; }
+      return this.settings;
+    },
+    _seedFavs: function () {
+      var v = (this.settings || {}).seed_favorites;
+      return Array.isArray(v) ? v.filter(function (x) { return x && x.value; }) : [];
+    },
+    refreshSeedFavs: function () {
+      var sel = document.getElementById("pd-seed-favs");
+      var del = document.getElementById("pd-seed-unfav-btn");
+      if (!sel) return;
+      var favs = this._seedFavs();
+      var inp = document.getElementById("pd-seed");
+      var cur = (inp && inp.value || "").trim();
+      sel.innerHTML = favs.length
+        ? favs.map(function (f) {
+            return '<option value="' + esc(f.value) + '"' +
+              (String(f.value) === cur ? " selected" : "") + '>' + esc(f.value) +
+              (f.at ? "（" + esc(String(f.at).slice(5, 10)) + "）" : "") + '</option>';
+          }).join("")
+        : '<option value="">还没有收藏</option>';
+      sel.disabled = !favs.length;
+      if (del) del.disabled = !favs.length;
+    },
+    saveSeedFav: async function () {
+      var inp = document.getElementById("pd-seed");
+      var v = (inp && inp.value || "").trim();
+      if (!v) { this.toast("先填一个种子值再收藏", "warn"); return; }
+      if (!/^-?\d+$/.test(v)) { this.toast("种子得是整数（例如 446413409）", "warn"); return; }
+      var favs = this._seedFavs().filter(function (f) { return String(f.value) !== v; });
+      favs.unshift({ value: v, at: new Date().toISOString().slice(0, 19) });
+      var capped = favs.slice(0, 20);
+      try {
+        await Api.post("/api/settings", {settings: {seed_favorites: capped}});
+        this.settings = Object.assign({}, this.settings || {}, {seed_favorites: capped});
+        this.refreshSeedFavs();
+        this.toast("已收藏种子 " + v + "（共 " + capped.length + " 条）", "ok");
+      } catch (e) { this.toast("收藏失败：" + errText(e), "err"); }
+    },
+    applySeedFav: function (value) {
+      var v = (value || "").trim();
+      if (!v) return;
+      var inp = document.getElementById("pd-seed");
+      if (inp) inp.value = v;
+      this.applySeed(inp);          // 与手输同一套逻辑：写入 -seed 后面的值
+      this.refreshSeedFavs();
+    },
+    removeSeedFav: async function () {
+      var sel = document.getElementById("pd-seed-favs");
+      var v = (sel && sel.value || "").trim();
+      if (!v) { this.toast("先在下拉里选一条要删的收藏", "warn"); return; }
+      var left = this._seedFavs().filter(function (f) { return String(f.value) !== v; });
+      try {
+        await Api.post("/api/settings", {settings: {seed_favorites: left}});
+        this.settings = Object.assign({}, this.settings || {}, {seed_favorites: left});
+        this.refreshSeedFavs();
+        this.toast("已从收藏里删掉 " + v, "ok");
+      } catch (e) { this.toast("删除失败：" + errText(e), "err"); }
+    },
+
     // ==================== 首页（启动页） ====================
     tomlPath: function () {
       if (!this.env || !this.env.game_dir) return "";
@@ -301,6 +402,7 @@
     loadHome: async function (showSkel) {
       var host = document.getElementById("pd-home-body");
       if (showSkel !== false) host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
+      await this.loadSettings();      // 种子收藏等玩家侧设置
       await this.loadEnv();
       var path = this.tomlPath();
       if (!path) {
@@ -333,9 +435,9 @@
       var html = "";
       html += this.viewLanguageCard(view);
       html += this.argsCards();
-      html += this.moreOptions(view);
+      html += this.moreOptions(view, path);
       host.innerHTML = html;
-      this.bindHomeInputs();
+      this.refreshSeedFavs();
       this.renderTopbar();
     },
     viewLanguageCard: function (view) {
@@ -375,10 +477,22 @@
           .map(function (p) {
             var on = self.presetOn(p);
             if (p.hasValue) {
+              // 2026-10-31 用户反馈：固定种子要像原管理器一样带「收藏 + 下拉 + 删除」
               return '<div class="pd-field" data-preset="' + p.id + '"><label>' +
                 esc(p.label) + '</label><div class="pd-inline">' +
                 '<input class="pd-input" id="pd-seed" value="' + esc(self.seedValue()) +
-                '" placeholder="例如 446413409">' +
+                '" placeholder="例如 446413409" style="max-width:170px" ' +
+                'onchange="PD.applySeed(this)" oninput="PD.refreshSeedFavs()">' +
+                '<button class="pd-btn sm" id="pd-seed-fav-btn" type="button" ' +
+                'onclick="PD.saveSeedFav()">收藏</button>' +
+                '<select class="pd-select" id="pd-seed-favs" ' +
+                'style="max-width:210px;min-height:34px;padding:6px 10px;font-size:13px" ' +
+                'onchange="PD.applySeedFav(this.value)">' +
+                '<option value="">还没有收藏</option></select>' +
+                '<button class="pd-btn sm ghost" id="pd-seed-unfav-btn" type="button" ' +
+                'title="删除当前选中的收藏" onclick="PD.removeSeedFav()" disabled>' +
+                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>' +
+                '</button>' +
                 '</div>' +
                 (p.desc ? '<div class="hint' + (p.warn ? " warn" : "") + '">' +
                   esc(p.desc) + '</div>' : "") + '</div>';
@@ -389,7 +503,9 @@
                 esc(p.desc) + '</div>' : "") + '</div>' +
               '<div class="r-side"><label class="pd-switch">' +
               '<input type="checkbox" data-preset-toggle="' + p.id + '"' +
-              (on ? " checked" : "") + '><span class="track"></span>' +
+              (on ? " checked" : "") +
+              ' onchange="PD.togglePreset(this.dataset.presetToggle)">' +
+              '<span class="track"></span>' +
               '<span class="thumb"></span></label></div></div>';
           }).join("");
         return '<div class="pd-card"><div class="pd-card-head">' +
@@ -405,48 +521,67 @@
         '<div class="pd-card-desc">一般不用动；从攻略抄来的参数填这里，空格分隔。</div>' +
         '</div><div class="pd-card-body"><div class="pd-field">' +
         '<div class="pd-inline"><input class="pd-input" id="pd-args-raw" style="max-width:100%" ' +
-        'value="' + esc(this._argsRaw) + '" placeholder="-w -txt"></div></div></div></div>';
+        'value="' + esc(this._argsRaw) + '" placeholder="-w -txt" ' +
+        'onchange="PD.applyRawArgs(this)"></div></div></div></div>';
       return a + b;
     },
-    moreOptions: function (view) {
+    moreOptions: function (view, path) {
       var self = this;
       var groups = ((view && view.groups) || []).filter(function (g) { return g.id !== "lang"; });
       if (!groups.length) return "";
       var inner = groups.map(function (g) {
-        var rows = g.options.map(function (o) { return self.optionRow(o, g.advanced); }).join("");
-        return '<div class="pd-grp" data-grp>' +
+        var rows = g.options.map(function (o) {
+          return self.optionRow(o, g.advanced, path);
+        }).join("");
+        return '<div class="pd-grp" onclick="PD.toggleGroup(this)">' +
           '<b>' + esc(g.name) + '</b><span class="cnt">' + g.options.length + ' 项</span>' +
           '<span class="go">›</span>' +
           '</div><div class="pd-grp-inner">' + rows + '</div>';
       }).join("");
       return '<div class="pd-collapse" id="pd-more">' +
-        '<button class="pd-collapse-btn" id="pd-more-btn">' +
+        '<button class="pd-collapse-btn" id="pd-more-btn" onclick="PD.toggleMore()">' +
         '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>' +
         '更多选项（高级）· 日常游玩不需要动' +
         '<svg class="chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>' +
         '</button><div class="pd-collapse-body">' + inner + '</div></div>';
     },
+    toggleMore: function () {
+      var el = document.getElementById("pd-more");
+      if (el) el.classList.toggle("open");
+    },
+    toggleCfgMore: function () {
+      var el = document.getElementById("pd-cfg-more");
+      if (el) el.classList.toggle("open");
+    },
+    toggleGroup: function (grp) {
+      if (grp && grp.classList) grp.classList.toggle("open");
+    },
 
     // ==================== 选项行（声明视图通用） ====================
-    optionRow: function (o, inAdvanced) {
+    // 2026-10-31：页面内控件一律 **inline 事件**（项目既定范式：列表内条目用
+    // onclick/onchange，工具条固定控件才 addEventListener）。页面内容每次
+    // loadHome/renderConfigView 都会重建，inline 挂在元素自身上，
+    // 不存在「绑定的对象和界面上看到的不是同一批节点」这类竞态。
+    optionRow: function (o, inAdvanced, path) {
       var miss = !o.present;
       var sub = o.desc ? '<div class="r-sub">' + esc(o.desc) + '</div>' : "";
       if (miss) sub = '<div class="r-sub">配置文件里没有这个键（模组可能未安装或是别的版本）</div>';
+      var dp = ' data-path="' + esc(path || "") + '" data-idx="' +
+        (o.idx != null ? o.idx : "") + '"';
       var ctrl = "";
       if (o.type === "bool") {
         ctrl = '<label class="pd-switch"><input type="checkbox" data-opt-bool="' + esc(o.key) +
-          '" data-idx="' + (o.idx != null ? o.idx : "") + '"' +
+          '"' + dp + ' onchange="PD.onOptBool(this)"' +
           (String(o.value) === "true" ? " checked" : "") + (miss ? " disabled" : "") +
           '><span class="track"></span><span class="thumb"></span></label>';
       } else if (o.type === "number") {
         ctrl = '<input class="pd-input" style="max-width:110px" type="text" data-opt-num="' +
-          esc(o.key) + '" data-idx="' + (o.idx != null ? o.idx : "") + '"' +
-          ' data-min="' + (o.min != null ? o.min : "") + '" data-max="' +
-          (o.max != null ? o.max : "") + '" value="' + esc(o.value) + '"' +
-          (miss ? " disabled" : "") + '>';
+          esc(o.key) + '"' + dp + ' data-min="' + (o.min != null ? o.min : "") +
+          '" data-max="' + (o.max != null ? o.max : "") + '" value="' + esc(o.value) +
+          '" onchange="PD.onOptNum(this)"' + (miss ? " disabled" : "") + '>';
       } else if (o.type === "select") {
         ctrl = '<select class="pd-select" style="max-width:170px" data-opt="' + esc(o.key) +
-          '" data-idx="' + (o.idx != null ? o.idx : "") + '"' + (miss ? " disabled" : "") + '>' +
+          '"' + dp + ' onchange="PD.onOptSelect(this)"' + (miss ? " disabled" : "") + '>' +
           (o.choices || []).map(function (c) {
             return '<option value="' + esc(c.value) + '"' +
               (String(o.value) === String(c.value) ? " selected" : "") + '>' +
@@ -454,12 +589,12 @@
           }).join("") + '</select>';
       } else if (o.type === "color") {
         ctrl = '<input class="pd-input" style="max-width:130px" type="text" data-opt-color="' +
-          esc(o.key) + '" data-idx="' + (o.idx != null ? o.idx : "") + '" value="' +
-          esc(o.value) + '"' + (miss ? " disabled" : "") + '>';
+          esc(o.key) + '"' + dp + ' value="' + esc(o.value) +
+          '" onchange="PD.onOptText(this)"' + (miss ? " disabled" : "") + '>';
       } else {
         ctrl = '<input class="pd-input" style="max-width:220px" type="text" data-opt-text="' +
-          esc(o.key) + '" data-idx="' + (o.idx != null ? o.idx : "") + '" value="' +
-          esc(o.value) + '"' + (miss ? " disabled" : "") + '>';
+          esc(o.key) + '"' + dp + ' value="' + esc(o.value) +
+          '" onchange="PD.onOptText(this)"' + (miss ? " disabled" : "") + '>';
       }
       return '<div class="pd-row' + (miss ? " miss" : "") + '">' +
         '<div class="r-main"><div class="r-name">' + esc(o.label) +
@@ -467,59 +602,30 @@
         '</div>' + sub + '</div>' +
         '<div class="r-side">' + ctrl + '</div></div>';
     },
-    bindOptionInputs: function (host, path) {
-      var self = this;
-      host.querySelectorAll("[data-opt-bool]").forEach(function (el) {
-        el.addEventListener("change", function () {
-          self.writeOption(path, Number(el.dataset.idx), el.checked ? "true" : "false");
-        });
-      });
-      host.querySelectorAll("[data-opt-num]").forEach(function (el) {
-        el.addEventListener("change", function () {
-          var v = (el.value || "").trim();
-          var n = Number(v);
-          var mn = el.dataset.min ? Number(el.dataset.min) : null;
-          var mx = el.dataset.max ? Number(el.dataset.max) : null;
-          if (v === "" || isNaN(n)) { self.toast("请输入数字", "warn"); el.value = el.defaultValue; return; }
-          if ((mn !== null && n < mn) || (mx !== null && n > mx)) {
-            self.toast("数值需在 " + (mn !== null ? mn : "…") + " – " +
-                       (mx !== null ? mx : "…") + " 之间", "warn");
-            el.value = el.defaultValue; return;
-          }
-          self.writeOption(path, Number(el.dataset.idx), v);
-        });
-      });
-      host.querySelectorAll("[data-opt]").forEach(function (el) {
-        el.addEventListener("change", function () {
-          self.writeOption(path, Number(el.dataset.idx), el.value);
-        });
-      });
-      host.querySelectorAll("[data-opt-text], [data-opt-color]").forEach(function (el) {
-        el.addEventListener("change", function () {
-          self.writeOption(path, Number(el.dataset.idx), el.value);
-        });
-      });
+    // ---- inline 事件处理器（选项行）----
+    onOptBool: function (el) {
+      this.writeOption(el.dataset.path, Number(el.dataset.idx),
+                       el.checked ? "true" : "false");
     },
-    bindHomeInputs: function () {
-      var self = this;
-      var host = document.getElementById("pd-home-body");
-      host.querySelectorAll("[data-preset-toggle]").forEach(function (el) {
-        el.addEventListener("change", function () { self.togglePreset(el.dataset.presetToggle); });
-      });
-      var seed = document.getElementById("pd-seed");
-      if (seed) seed.addEventListener("change", function () { self.applySeed(seed); });
-      var raw = document.getElementById("pd-args-raw");
-      if (raw) raw.addEventListener("change", function () { self.applyRawArgs(raw); });
-      var mb = document.getElementById("pd-more-btn");
-      if (mb) mb.addEventListener("click", function () {
-        document.getElementById("pd-more").classList.toggle("open");
-      });
-      host.querySelectorAll("[data-grp]").forEach(function (g) {
-        g.addEventListener("click", function () { g.classList.toggle("open"); });
-      });
-      if (this._tomlPath) this.bindOptionInputs(host, this._tomlPath);
+    onOptSelect: function (el) {
+      this.writeOption(el.dataset.path, Number(el.dataset.idx), el.value);
     },
-
+    onOptText: function (el) {
+      this.writeOption(el.dataset.path, Number(el.dataset.idx), el.value);
+    },
+    onOptNum: function (el) {
+      var v = (el.value || "").trim();
+      var n = Number(v);
+      var mn = el.dataset.min ? Number(el.dataset.min) : null;
+      var mx = el.dataset.max ? Number(el.dataset.max) : null;
+      if (v === "" || isNaN(n)) { this.toast("请输入数字", "warn"); return; }
+      if ((mn !== null && n < mn) || (mx !== null && n > mx)) {
+        this.toast("数值需在 " + (mn !== null ? mn : "…") + " – " +
+                   (mx !== null ? mx : "…") + " 之间", "warn");
+        return;
+      }
+      this.writeOption(el.dataset.path, Number(el.dataset.idx), v);
+    },
     // ==================== 模组页 ====================
     loadMods: async function () {
       var host = document.getElementById("pd-mods-body");
@@ -696,7 +802,6 @@
       if (!view || view.ok === false) {
         var mk = await this.machineView(p, path);
         host.innerHTML = mk.html;
-        this.bindOptionInputs(host, path);
         return;
       }
       var self = this;
@@ -712,34 +817,26 @@
           '<div class="pd-card-desc">这些是经过挑选、对玩家有用的选项；改完立即保存</div>' +
           '</div><div class="pd-card-body">' +
           mainG.map(function (g) {
-            var rows = g.options.map(function (o) { return self.optionRow(o, false); }).join("");
+            var rows = g.options.map(function (o) { return self.optionRow(o, false, path); }).join("");
             return (g.name && g.id !== "main" ? '<div class="pd-sub" style="margin:6px 0 2px">' +
                     esc(g.name) + '</div>' : "") + rows;
           }).join("") + '</div></div>';
       }
       if (advG.length) {
         var inner = advG.map(function (g) {
-          var rows = g.options.map(function (o) { return self.optionRow(o, true); }).join("");
-          return '<div class="pd-grp" data-grp><b>' + esc(g.name) + '</b>' +
+          var rows = g.options.map(function (o) { return self.optionRow(o, true, path); }).join("");
+          return '<div class="pd-grp" onclick="PD.toggleGroup(this)"><b>' + esc(g.name) + '</b>' +
             '<span class="cnt">' + g.options.length + ' 项</span><span class="go">›</span></div>' +
             '<div class="pd-grp-inner">' + rows + '</div>';
         }).join("");
         html += '<div class="pd-collapse" id="pd-cfg-more">' +
-          '<button class="pd-collapse-btn" id="pd-cfg-more-btn">' +
+          '<button class="pd-collapse-btn" id="pd-cfg-more-btn" onclick="PD.toggleCfgMore()">' +
           '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>' +
           '更多选项（高级）' +
           '<svg class="chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>' +
           '</button><div class="pd-collapse-body">' + inner + '</div></div>';
       }
       host.innerHTML = html;
-      this.bindOptionInputs(host, path);
-      var mb = document.getElementById("pd-cfg-more-btn");
-      if (mb) mb.addEventListener("click", function () {
-        document.getElementById("pd-cfg-more").classList.toggle("open");
-      });
-      host.querySelectorAll("[data-grp]").forEach(function (g) {
-        g.addEventListener("click", function () { g.classList.toggle("open"); });
-      });
     },
     /** 未声明配置：机翻兼容显示（需求确认 Q3）。
      *  全部键名机翻中文（走翻译缓存），勾选暴露与否不在玩家侧 —— 这里
@@ -776,15 +873,18 @@
         var ctrl;
         if (k.vtype === "bool") {
           ctrl = '<label class="pd-switch"><input type="checkbox" data-opt-bool="' +
-            esc(k.key) + '" data-idx="' + k.idx + '"' +
+            esc(k.key) + '" data-path="' + esc(path) + '" data-idx="' + k.idx + '"' +
+            ' onchange="PD.onOptBool(this)"' +
             (k.value === "true" ? " checked" : "") + '><span class="track"></span>' +
             '<span class="thumb"></span></label>';
         } else if (k.vtype === "number") {
           ctrl = '<input class="pd-input" style="max-width:110px" type="text" data-opt-num="' +
-            esc(k.key) + '" data-idx="' + k.idx + '" value="' + esc(k.value) + '">';
+            esc(k.key) + '" data-path="' + esc(path) + '" data-idx="' + k.idx + '"' +
+            ' onchange="PD.onOptNum(this)" value="' + esc(k.value) + '">';
         } else {
           ctrl = '<input class="pd-input" style="max-width:200px" type="text" data-opt-text="' +
-            esc(k.key) + '" data-idx="' + k.idx + '" value="' + esc(k.value) + '">';
+            esc(k.key) + '" data-path="' + esc(path) + '" data-idx="' + k.idx + '"' +
+            ' onchange="PD.onOptText(this)" value="' + esc(k.value) + '">';
         }
         return '<div class="pd-row"><div class="r-main">' +
           '<div class="r-name">' + esc(zh) + mark + '</div>' +
@@ -853,6 +953,9 @@
       });
       document.getElementById("btn-dev-mode").addEventListener("click", function () {
         self.switchToDev();
+      });
+      document.getElementById("pd-mod-pick").addEventListener("change", function () {
+        self.changeDefaultMod(this.value);
       });
       document.getElementById("pd-plugin-search").addEventListener("input", function () {
         self.renderPlugins();

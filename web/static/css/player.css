@@ -137,8 +137,12 @@ html[data-skin="glass"] .pd-top { background: rgba(13,17,30,.22); }
 .pd-chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text2); }
 .pd-chip.run { color: var(--ok); border-color: var(--ok); }
 .pd-chip.run .dot { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); }
-.pd-modname { font-size: 13px; color: var(--text2); }
+.pd-modname { font-size: 13px; color: var(--text2); display: inline-flex; align-items: center; gap: 6px; }
 .pd-modname b { color: var(--text); font-weight: 600; }
+.pd-mod-pick {
+  width: auto; min-width: 120px; max-width: 220px;
+  padding: 4px 9px; font-size: 13px; min-height: 30px;
+}
 .pd-top-actions { margin-left: auto; display: flex; gap: 9px; align-items: center; }
 
 /* 皮肤切换（四个小圆点） */
