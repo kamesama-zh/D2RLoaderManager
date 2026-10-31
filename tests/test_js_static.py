@@ -328,6 +328,51 @@ elif len(_fake_dup) != 1:
 else:
     ok.append("顶层函数名没有跨文件重复（不会静默覆盖，含反向对照）")
 
+# --------------- ⑨ 工具条必须带基础类 `.toolbar`（2026-10-31，UI 审核 #39）
+# 真实状况（改前）：模组页写的是 `class="mods-toolbar"`、插件页/插件库/环境档案写的是
+# `class="toolbar"` —— 同一个位置在两页长得不一样（一个像"卡"、一个像"条"），
+# 而且 `tools/_probe_ui_audit.py` 按 `.toolbar` 找工具条，模组页量出来 tbH=0，
+# 等于这项体检**一直在空转**（"工具条高度/是否换行"根本没测到）。
+# 判据：类名里出现 toolbar 字样的，token 里必须有独立的 `toolbar`。
+_tb_bad, _tb_n = [], 0
+for path in all_js():
+    base = os.path.basename(path)
+    if base in _old_pages:
+        continue
+    s = _visible_src(io.open(path, encoding="utf-8").read())
+    for m in re.finditer(r'class="([^"]*)"', s):
+        toks = m.group(1).split()
+        if not any("toolbar" in t for t in toks):
+            continue
+        _tb_n += 1
+        if "toolbar" not in toks:
+            ln = s[:m.start()].count("\n") + 1
+            _tb_bad.append("%s:%d「%s」" % (base, ln, m.group(1)))
+
+
+def _tb_scan(src):
+    """给反向对照用：返回不合规的工具条类名（不读磁盘）。"""
+    out = []
+    for m in re.finditer(r'class="([^"]*)"', src):
+        toks = m.group(1).split()
+        if any("toolbar" in t for t in toks) and "toolbar" not in toks:
+            out.append(m.group(1))
+    return out
+
+
+_fake_tb = _tb_scan('<div class="mods-toolbar">…</div>'
+                    '<div class="toolbar toolbar-packs">…</div>')
+if _tb_bad:
+    bad.append("工具条没带基础类 `.toolbar`（样式/几何探针都按它对齐，会静默漏测）：%s"
+               % "、".join(_tb_bad[:6]))
+elif len(_fake_tb) != 1:
+    bad.append("★反向对照失败：合成的 `mods-toolbar` 应被抓到（守卫失效），实际 %d 条"
+               % len(_fake_tb))
+elif _tb_n < 4:
+    bad.append("★工具条只找到 %d 处（应 ≥4），扫描可能失效" % _tb_n)
+else:
+    ok.append("工具条都带基础类 `.toolbar`（%d 处，含反向对照）" % _tb_n)
+
 for line in ok:
     print("  PASS " + line)
 for line in bad:

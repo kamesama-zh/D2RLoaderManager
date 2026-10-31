@@ -186,23 +186,35 @@ window.Mods = {
         <button class="btn sm" onclick="Mods.restore()" title="还原上一次部署">还原</button>
       </span>` : "";
 
+    // ★ 2026-10-31（UI 审核 #39）：工具条统一到全站契约（见 style.css `.toolbar` 注释）：
+    //   ① 基础类必须是 `.toolbar`（本页再挂 `.mods-toolbar` 做差异化），
+    //      自建类名会让"全站同一位置长得一样"这条失效 —— 也害得几何探针量不到（tbH=0）；
+    //   ② 搜索放最左、用 `.search-box` + 放大镜（和插件页/插件库/配置编辑一致）；
+    //   ③ `.spacer` 之后按「信息 → 设置 → 动作」排：已启用计数 → 产物名 → 预览/部署，
+    //      主操作（部署）在最右；全页只有一个 primary。
     page.innerHTML = `
-      <div class="mods-toolbar">
-        <input type="search" id="mods-search" placeholder="搜索模组…"
-               value="${esc2(this._q)}" oninput="Mods.onSearch(this.value)">
+      <div class="toolbar mods-toolbar">
+        <div class="search-box">
+          ${icon("search")}
+          <input type="search" id="mods-search" placeholder="搜索模组…"
+                 value="${esc2(this._q)}" oninput="Mods.onSearch(this.value)">
+        </div>
         <button class="btn" onclick="Mods.addSection()"
                 title="插入分组标题（纯分组，不影响加载顺序）">＋ 分节</button>
         <button class="btn" id="btn-mods-refresh" onclick="Mods.refresh()"
                 title="重新扫描 mods-src 目录">↻ 刷新</button>
         <button class="btn" onclick="Mods.help()"
                 title="加载顺序与产物说明">?</button>
-        <span class="mods-gap"></span>
+        <div class="spacer"></div>
+        <span class="lib-meta">已启用 <b>${onCount}</b>/${list.length}</span>
         ${lastBit}
+        <!-- 分隔线：右边这三类东西语义不同（信息 / 设置 / 动作），
+             不加线时「已启用 0/3 产物名 [xxx]」会串成一句话。 -->
+        <span class="tb-sep" aria-hidden="true"></span>
         <label class="mods-out-label" for="mods-out">产物名</label>
         <input type="text" id="mods-out" class="mods-out-input" value="${esc2(out)}"
                title="部署到 &lt;游戏&gt;/Mods/&lt;产物名&gt;，启动时用 -mod &lt;产物名&gt;"
                onchange="Mods.setOutput(this.value)">
-        <span class="lib-meta">已启用 <b>${onCount}</b>/${list.length}</span>
         <!-- ★ 2026-10-31（UI 审核 #43）：这一页的**终点动作**只有「部署 Mods」，
              以前和「预览」同为 .btn，一眼看不出该点哪个。
              现在：预览降为 btn sm（次要），部署加图标 + primary（主操作）。 -->

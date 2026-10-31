@@ -54,7 +54,9 @@ PAGES = [
     ("library", "#lib-list"),
     ("editor", "#editor-main"),
     ("packs", ".packs-groups"),
-    ("launch", "#page-launch form"),
+    # ★ 2026-10-31（#39）：原来是 `#page-launch form` —— 启动页**没有 form**，
+    #   mainH 恒为 0，等于这一项一直在空转。改成真正的主内容容器。
+    ("launch", "#launch-toml-view"),
 ]
 
 

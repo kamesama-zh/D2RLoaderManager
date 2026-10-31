@@ -156,21 +156,24 @@ const Launch = {
     // ★ 2026-10-14：canLaunch / running 的计算与按钮标题都挪进了
     //   `_renderGlobalBar()`（控件本体已上移到顶部栏，见 index.html）。
 
+    // ★ 2026-10-31（UI 审核 #39 工具条统一）：本页原来**没有工具条**，
+    //   搜索框埋在「d2rloader.toml 设置」卡片内部，页面第一块是纯说明卡
+    //   （整张卡只说"切换入口在顶部栏右侧"）—— 等于首屏第一行就浪费掉一整块。
+    //   现在：搜索上提到页面级工具条（id 不变，渲染链路不受影响）、
+    //   说明卡删除、写入目标改成工具条右侧的路径 chip（悬停看全文与用途）。
+    //   ⚠ 这里**不放 primary**：本页的终点动作「启动游戏」在顶部栏，全站唯一。
     page.innerHTML = `
-      <div class="scroll-area">
-        <div class="card">
-          <div class="card-head"><div class="card-title">要启动的模组（default_mod）</div></div>
-          <div class="card-note dim">
-            决定 D2RLoader 开机加载哪个模组。写入<b>全局</b>
-            <code>…\d2rloader\config\d2rloader.toml</code> 的 <code>default_mod</code>
-            （只改该行，注释与键序不动）。
-            <!-- ★ 2026-10-14（用户要求）：下拉控件已上移到**顶部栏**（所有页面
-                 常驻、固定不滚动）。这里不再重复放一份 —— 两份控件要双向同步、
-                 极易不同步；顶部栏那份是唯一控件。 -->
-            <br><b>切换入口在顶部栏右侧</b>：选择后立即写入并生效。
-          </div>
+      <div class="toolbar toolbar-launch">
+        <div class="search-box">
+          ${icon("search")}
+          <input type="text" id="launch-toml-search"
+                 placeholder="搜索设置项（key / 注释 / 值）…">
         </div>
-
+        <div class="spacer"></div>
+        <span class="scope-chip" title="本页的改动都写入这个文件：default_mod、launch_arguments 以及下面各 [节] 的键（只改对应行，注释与键序不动）。切换默认模组用顶部栏右侧的下拉。${esc2(tomlPath)}"
+              >写入 ${esc2(basename(tomlPath))}</span>
+      </div>
+      <div class="scroll-area">
         <div class="card">
           <div class="card-head">
             <div class="card-title">启动参数（launch_arguments）</div>
@@ -214,11 +217,6 @@ const Launch = {
                  <div class="notice-body">${esc2(this._tomlError)}</div>
                  <div class="notice-hint">路径：<code>${esc2(tomlPath)}</code></div></div>`
             : ""}
-          <div class="launch-search">
-            <div class="search-box">
-              <input type="text" id="launch-toml-search" placeholder="搜索 key / 注释 / 值…">
-            </div>
-          </div>
           <div id="launch-toml-view"></div>
         </div>
       </div>`;

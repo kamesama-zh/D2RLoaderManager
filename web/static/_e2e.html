@@ -3537,6 +3537,100 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ---- 2026-10-31（UI 审核 #39）：工具条统一 ----------
+    //   改前两处不一致：①模组页自建 `class="mods-toolbar"`（没带基础类，样式与几何探针
+    //   都按 `.toolbar` 对齐 → 探针里 tbH 恒为 0，等于这项体检一直在空转）；
+    //   ②启动页**整页没有工具条**，搜索框埋在「toml 设置」卡片里，而且页面第一块
+    //   是一张纯说明卡（整卡只说"切换入口在顶部栏右侧"）。
+    //   这段断的是**结构与顺序**；"工具条占几行/多高"由 `tools/_probe_ui_audit.py`
+    //   在 1366×768 下量（无头 E2E 视口是 800×600，工具条本来就会正常换行，
+    //   拿"一行"当判据会变成环境假红）。
+    try {
+      const _pages20 = ["mods", "plugins", "library", "editor", "packs", "launch"];
+      const _bad20 = [];
+      let _nTb = 0, _searchFirst = true, _onePrimary = true, _infoRight = true;
+      let _noOverflow = true;
+      for (const p of _pages20) {
+        w2.switchPage(p);
+        for (let i = 0; i < 30; i++) {
+          await sleep(150);
+          if (d2.querySelector("#page-" + p + " .toolbar")) break;
+        }
+        const _tbs = d2.querySelectorAll("#page-" + p + " .toolbar");
+        if (!_tbs.length) { _bad20.push(p + ":没有工具条"); continue; }
+        _nTb += _tbs.length;
+        Array.prototype.forEach.call(_tbs, function (tb) {
+          const kids = Array.prototype.slice.call(tb.children);
+          const sb = tb.querySelector(".search-box");
+          if (sb && kids[0] !== sb) {
+            _searchFirst = false; _bad20.push(p + ":搜索框不在最左");
+          }
+          const prim = tb.querySelectorAll(".btn.primary");
+          if (prim.length > 1) {
+            _onePrimary = false; _bad20.push(p + ":primary " + prim.length + " 个");
+          }
+          const sp = tb.querySelector(".spacer");
+          const chip = tb.querySelector(".scope-chip");
+          if (sp && chip && kids.indexOf(sp) > kids.indexOf(chip)) {
+            _infoRight = false; _bad20.push(p + ":信息没在右侧");
+          }
+          if (tb.scrollWidth > tb.clientWidth + 2) {
+            _noOverflow = false; _bad20.push(p + ":工具条横向溢出");
+          }
+        });
+      }
+      push("q20_toolbar_pages", _nTb);
+      push("q20_search_first", _searchFirst);
+      push("q20_one_primary", _onePrimary);
+      push("q20_info_right", _infoRight);
+      push("q20_no_overflow", _noOverflow);
+      push("q20_bad", _bad20.length ? _bad20.join(" | ").slice(0, 160) : "-");
+
+      // 模组页：搜索框带放大镜（和插件管理/插件库/环境档案同一套视觉）
+      w2.switchPage("mods");
+      for (let i = 0; i < 30; i++) {
+        await sleep(150);
+        if (d2.getElementById("mods-search")) break;
+      }
+      const _mtb = d2.querySelector("#page-mods .toolbar");
+      push("q20_mods_icon", !!(_mtb && _mtb.querySelector(".search-box svg")));
+      push("q20_mods_search", !!(_mtb && _mtb.querySelector("#mods-search")));
+
+      // 启动页：工具条在、搜索框在工具条里（不在卡片里）、纯说明卡已删、过滤真能用
+      w2.switchPage("launch");
+      for (let i = 0; i < 40; i++) {
+        await sleep(150);
+        if (d2.getElementById("launch-toml-search")) break;
+      }
+      const _ltb = d2.querySelector("#page-launch .toolbar");
+      const _ls = d2.getElementById("launch-toml-search");
+      const _lp = d2.getElementById("page-launch");
+      push("q20_launch_search_in_tb", !!(_ltb && _ls && _ltb.contains(_ls)));
+      push("q20_launch_chip", !!(_ltb && _ltb.querySelector(".scope-chip")));
+      push("q20_launch_dead_card",
+        !!_lp && _lp.innerHTML.indexOf("要启动的模组") < 0);
+      if (_ls) {
+        const _tv0 = d2.getElementById("launch-toml-view");
+        const _n0 = _tv0 ? _tv0.querySelectorAll(".entry-row, .entry-comment").length : 0;
+        _ls.value = "zzzz_not_exist";
+        _ls.dispatchEvent(new w2.Event("input", {bubbles: true}));
+        await sleep(200);
+        const _tv = d2.getElementById("launch-toml-view");
+        // 过滤必须真的生效：要么进"没有匹配"空态，要么条目数明显变少
+        const _hit = !!_tv && (txt(_tv).indexOf("没有匹配") >= 0
+          || _tv.querySelectorAll(".entry-row, .entry-comment").length < _n0);
+        push("q20_launch_filter", _hit);
+        _ls.value = "";
+        _ls.dispatchEvent(new w2.Event("input", {bubbles: true}));
+        await sleep(120);
+      } else {
+        push("q20_launch_filter", "no-input");
+      }
+    } catch (e) {
+      push("q20_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     if (Q.get("no13b") !== "1") try {
       // ---- 未归类区：默认高度 + 可键盘微调 + 记忆 ----
       //   没有未归类条目时，整段与拖拽条都应**隐藏**（这也是要断的行为）。

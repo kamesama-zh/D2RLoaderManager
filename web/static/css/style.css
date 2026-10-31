@@ -311,7 +311,21 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .page { display: none; flex: 1; flex-direction: column; overflow: hidden; }
 .page.active { display: flex; }
 
-/* ===== 工具栏 ===== */
+/* ===== 工具栏 =====
+   ★ 2026-10-31（UI 审核 #39）**工具条契约** —— 每个页面最上面那一条都照这个来：
+
+     ① 基础类必须写 `.toolbar`（页面可再挂一个自己的类做差异化，如
+        `.mods-toolbar` / `.toolbar-packs`）。自建类名会让"同一位置长得一样"
+        失效，还会让 `tools/_probe_ui_audit.py` 量不到（它按 `.toolbar` 找）。
+     ② 元素顺序：搜索（`.search-box`，最左）→ 次要按钮 → `.spacer` →
+        信息（`.lib-meta` / `.scope-chip` / 计数）→ 设置项 → 主操作。
+     ③ **每页最多一个** `.btn.primary`，代表"这一页的终点动作"。
+        位置只有两种合法：紧跟搜索（库页/插件页）、或 `.spacer` 之后的最右
+        （模组页）。⚠ 不要塞进"信息区"里、也不要和一堆次要按钮混成一片 ——
+        配置编辑页的 primary 在按钮串中间（历史遗留），改动它属于另一个任务，
+        这里只保证"不新增第二种塞法"。没有终点动作的页就不放 primary
+        （如启动页：终点是顶部栏的「启动游戏」，全站唯一）。
+     ④ 放不下时由这一层 `flex-wrap` 换行；按钮文字不许断行（见 `.btn`）。 */
 .toolbar {
   display: flex;
   align-items: center;
@@ -404,6 +418,15 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .btn.sm { font-size: var(--fs-micro); padding: 1px var(--space-2); }
 
 .toolbar .spacer { flex: 1; }
+
+/* 工具条内的竖向分隔线（2026-10-31，#39）：把「信息 / 设置 / 动作」三类分开。
+   只做视觉分组，不参与语义；纯装饰所以要 aria-hidden。
+   ⚠ 用 `--border-light` 而不是 `--border`：1px 宽在深色底上，`--border`(#45475a)
+     基本看不见（截图上等于没画），分隔线的意义就没了。 */
+.toolbar .tb-sep {
+  flex: 0 0 auto; width: 1px; height: 18px;
+  background: var(--border-light);
+}
 
 /* ===== 滚动内容区 ===== */
 .scroll-area {
@@ -1594,8 +1617,8 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 }
 #page-launch .launch-seed-row select.launch-seed-fav:focus { border-color: var(--accent); }
 #page-launch .launch-seed-row select.launch-seed-fav:disabled { color: var(--text-muted); }
-.launch-search { margin: var(--space-2) 0; }
-.launch-search .search-box { max-width: 320px; }
+/* ★ 2026-10-31（#39）：`.launch-search` 已随搜索框上提到页面工具条而删除 ——
+   它原来只是为了在卡片里给搜索框留白，现在搜索由 `.toolbar .search-box` 管。 */
 .toml-input {
   width: 240px; padding: var(--space-1) var(--space-2);
   font-family: var(--font-mono); font-size: var(--fs-caption);
@@ -2701,25 +2724,22 @@ mark {
    纪律：**页面容器的显隐只归 `.page / .page.active` 管**，页面自己的规则不碰 display。 */
 #page-mods.active { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
 
-/* 单行工具条：不再是“上面一个窗口卡片 + 下面另一个列表窗口” */
-#page-mods .mods-toolbar {
-  flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2);
-  flex-wrap: wrap; padding: var(--space-2) var(--space-3);
-  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
-}
-#page-mods .mods-gap { flex: 1 1 auto; }
+/* 单行工具条：不再是“上面一个窗口卡片 + 下面另一个列表窗口”。
+   ★ 2026-10-31（#39 工具条统一）：这里**不再自己画底色/边框/圆角/内边距** ——
+   那四项是 `.toolbar` 基础类的职责（无底卡、贴边、底部一条分隔线）。
+   本页只保留差异化部分，否则同一条工具条在模板页是"卡"、在插件页是"条"，
+   用户每换一页都要重新认"哪块是工具条"。
+   搜索框同理：`.search-box` 自己带壳，别在输入框上再套一层边框（会双层）。 */
+#page-mods .mods-toolbar { flex: 0 0 auto; }
 #page-mods .mods-out-label { font-size: var(--fs-caption); color: var(--text-secondary); }
-#page-mods .mods-out-input,
-#page-mods #mods-search {
+#page-mods .mods-out-input {
   padding: var(--space-1) var(--space-2);
   font-family: var(--font-mono); font-size: var(--fs-caption);
   background: var(--bg-input); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
 }
 #page-mods .mods-out-input { width: 170px; }
-#page-mods #mods-search { width: 200px; font-family: inherit; }
-#page-mods .mods-out-input:focus,
-#page-mods #mods-search:focus { border-color: var(--accent); }
+#page-mods .mods-out-input:focus { border-color: var(--accent); }
 
 /* 列表占满剩余高度、内部滚动 —— 内容少时也不会出现一大块空白“窗口” */
 #page-mods .mods-list {

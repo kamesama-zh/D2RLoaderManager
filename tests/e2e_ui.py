@@ -337,6 +337,21 @@ MUST = {
     "q19_ctrl_f_warn_level": "true",    # 而且是 warn（不是 error）
     "q19_esc_clear_search": "true",     # 搜索框里 Esc = 清空
     "q19_esc_close_detail": "true",     # 库详情 Esc = 回列表
+    # ★ 2026-10-31（#39）：工具条统一（基础类 / 顺序 / 主操作唯一 / 信息在右）
+    # ⚠ q20_toolbar_pages 不进 MUST：实际值随"编辑页有没有打开文件"浮动
+    #   （没开文件时只有左栏那条 → 6，开着文件是 7）。判据放在 MIN（≥6）；
+    #   "某一页没有工具条"由 q20_bad 逐页点名抓（比总数更准）。
+    "q20_search_first": "true",         # 有搜索框的工具条，搜索框必须在最左
+    "q20_one_primary": "true",          # 每条工具条最多一个 primary
+    "q20_info_right": "true",           # 信息 chip 必须在 .spacer 之后（右侧）
+    "q20_no_overflow": "true",          # 工具条不许横向溢出
+    "q20_bad": "-",                     # 没有任何一条违规
+    "q20_mods_icon": "true",            # 模组页搜索框带放大镜（与另三页同一视觉）
+    "q20_mods_search": "true",
+    "q20_launch_search_in_tb": "true",  # 启动页搜索框已从卡片上提到工具条
+    "q20_launch_chip": "true",          # 右侧有"写入哪个文件"的信息 chip
+    "q20_launch_dead_card": "true",     # 纯说明卡（只说"入口在顶部栏"）已删
+    "q20_launch_filter": "true",        # 上提后过滤仍然真的生效
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",
@@ -867,6 +882,9 @@ MAX = {
 }
 
 MIN = {
+    # ★ 2026-10-31（#39）：6 个页面至少要各有 1 条工具条（共 ≥6；
+    #   编辑页打开文件时右侧会多一条 → 7）。改前模组页/启动页都没被 `.toolbar` 命中。
+    "q20_toolbar_pages": 6,
     # ★ 2026-10-31（#37）：折叠插件段必须**真的**让出空间，而不是只改个 class。
     #   实测：插件段 220→27（-193），文件段 217→410（+193）。
     "q14_plugins_shrunk": 100,
