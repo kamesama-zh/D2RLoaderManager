@@ -7,7 +7,7 @@
    - 数据全部走既有后端端点，本文件不引入新接口：
      /api/launch           启动环境 + 启动/关闭
      /api/mods             模组清单与默认模组（顶栏显示）
-     /api/mods-page        部署型模组：清单/启停/部署
+     /api/modwall          主 mod + 从 mod：清单/预览/部署/还原（改进项 3）
      /api/plugins          插件清单 + 启停（/api/plugins/toggle）
      /api/player/options   玩家选项声明视图（中文名/控件/现值/行号）
      /api/open + tab/{id}/update + save   配置写回（无损行模型）
@@ -159,6 +159,84 @@
         return false;
       }
       return true;
+    },
+
+    // ==================== 常用配置（改进项 5，Q4-C）====================
+    /** 侧栏「常用配置」：可增删的配置文件书签。
+     *  添加来源两种（用户拍板 C）：① 已装插件的配置文件列表（带中文插件名）
+     *  ② 任选其它 toml/json 文件。点条目 → 切到「配置」页并直接打开它。 */
+    loadQuick: async function () {
+      try { this._quick = await Api.get("/api/player/quick-configs"); }
+      catch (e) { this._quick = null; }
+      this.renderQuick();
+      return this._quick;
+    },
+    renderQuick: function () {
+      var host = document.getElementById("pd-quick-list");
+      if (!host) return;
+      var items = (this._quick && this._quick.items) || [];
+      if (!items.length) {
+        host.innerHTML = '<div class="pd-quick-empty">还没有常用的配置，点右上 ＋ 添加</div>';
+        return;
+      }
+      host.innerHTML = items.map(function (it) {
+        return '<button class="pd-quick-item' + (it.exists ? "" : " miss") + '"' +
+          ' data-path="' + esc(it.path) + '" data-label="' + esc(it.label) + '"' +
+          ' data-ctx-path="' + esc(it.path) + '" data-ctx-name="' + esc(it.label) + '"' +
+          ' onclick="PD.openQuick(this.dataset.path, this.dataset.label)">' +
+          '<span class="lbl">' + esc(it.label) + '</span>' +
+          '<span class="x" title="从常用里移除（不删文件）"' +
+          ' data-path="' + esc(it.path) + '"' +
+          ' onclick="event.stopPropagation();PD.removeQuick(this.dataset.path)">×</span>' +
+          '</button>';
+      }).join("");
+    },
+    addQuick: async function () {
+      if (!this._quick) await this.loadQuick();
+      var avail = (this._quick && this._quick.available) || [];
+      var lines = avail.map(function (a, i) {
+        return (i + 1) + ". " + a.plugin + "（" + a.config_name + " · " + a.scope + "）";
+      }).join("\n");
+      var tip = "添加哪个配置文件？（输入序号）\n\n" + (lines || "（没有已装插件的配置文件）") +
+        "\n\n—— 也可以直接粘贴一个 .toml / .json 的完整路径";
+      var v = window.prompt(tip, "1");
+      if (v == null) return;
+      var t = (v || "").trim().replace(/^"|"$/g, "");
+      var path = "", label = "";
+      if (/^\d+$/.test(t)) {
+        var a = avail[parseInt(t, 10) - 1];
+        if (!a) { this.toast("序号不对", "warn"); return; }
+        path = a.path; label = a.plugin;
+      } else if (t) {
+        path = t; label = t.split(/[\/]/).pop() || t;
+      } else {
+        return;
+      }
+      var items = ((this._quick && this._quick.items) || []).map(function (x) {
+        return {path: x.path, label: x.label};
+      });
+      items.push({path: path, label: label});
+      try {
+        await Api.post("/api/player/quick-configs", {items: items});
+        await this.loadQuick();
+        this.toast("已加到常用配置：" + label, "ok");
+      } catch (e) { this.toast("添加失败：" + errText(e), "err"); }
+    },
+    removeQuick: async function (path) {
+      var items = ((this._quick && this._quick.items) || [])
+        .filter(function (x) { return x.path !== path; })
+        .map(function (x) { return {path: x.path, label: x.label}; });
+      try {
+        await Api.post("/api/player/quick-configs", {items: items});
+        await this.loadQuick();
+        this.toast("已从常用里移除（文件没动）", "ok");
+      } catch (e) { this.toast("移除失败：" + errText(e), "err"); }
+    },
+    /** 打开一个常用配置：切到「配置」页并把这份文件当成当前项。 */
+    openQuick: async function (path, label) {
+      this._quickInject = {path: path, label: label || ""};
+      var nav = document.querySelector('.pd-nav[data-page="config"]');
+      if (nav) nav.click();
     },
 
     // ==================== 打开当前文件夹（全局唯一入口）====================
@@ -835,72 +913,399 @@
       }
       this.writeOption(el.dataset.path, Number(el.dataset.idx), v, el);
     },
-    // ==================== 模组页 ====================
+    // ==================== 模组页（主 mod + 从 mod 就地叠加）====================
+    /** 2026-11-01 改进项 3（用户拍板 Q1=B 全面替换）：
+     *  主 mod = `Mods\<名字>` 的真实 mod（**路径引用，不复制**）；
+     *  从 mod 勾选后点「部署修改」，按 data 文件树就地叠加进主 mod；
+     *  被替换的原文件搬进 `Mods\_launcher_backups\<主mod>\<时间戳>\`，可精确还原。
+     *  判定与写盘全在后端（configview/modwall.py），这里只做呈现与操作。
+     */
     loadMods: async function () {
       var host = document.getElementById("pd-mods-body");
       host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
       var d = null;
-      try { d = await Api.get("/api/mods-page"); } catch (e) {}
-      if (!d) { host.innerHTML = '<div class="pd-empty"><b>读取失败</b>稍后点「刷新」再试。</div>'; return; }
-      this._modsPage = d;
-      if (!d.mods || !d.mods.length) {
-        host.innerHTML = '<div class="pd-empty"><b>还没有模组</b>' +
-          '把模组文件夹拖进开发者模式的「模组」页，或用「导入到库」导入。</div>';
+      try { d = await Api.get("/api/modwall"); } catch (e) { d = null; }
+      if (!d) {
+        host.innerHTML = '<div class="pd-empty"><b>读取失败</b>' +
+          '请先在开发者模式里确认游戏目录，再点「刷新」。</div>';
         return;
       }
-      var st = d.state || {};
-      var enabled = st.enabled || {};
-      var rows = d.mods.map(function (m) {
-        var on = !!enabled[m.name];
-        var extra = [];
-        if (m.version) extra.push("v" + m.version);
-        if (m.kinds && m.kinds.length) extra.push(m.kinds.join(" + "));
-        if (m.file_count) extra.push(m.file_count + " 个文件");
-        return '<div class="pd-row"><div class="r-main">' +
-          '<div class="r-name">' + esc(m.name) + '</div>' +
-          (extra.length ? '<div class="r-sub">' + esc(extra.join(" · ")) + '</div>' : "") +
-          '</div><div class="r-side"><label class="pd-switch">' +
-          '<input type="checkbox" data-mod="' + esc(m.name) + '"' + (on ? " checked" : "") +
-          '><span class="track"></span><span class="thumb"></span></label></div></div>';
-      }).join("");
-      var cnt = Object.keys(enabled).filter(function (k) { return enabled[k]; }).length;
-      host.innerHTML = '<div class="pd-card"><div class="pd-card-body">' + rows + '</div></div>' +
-        '<div class="pd-actionbar"><span class="note-txt">已启用 ' + cnt + ' / ' +
-        d.mods.length + ' · 开关只是计划，点部署才写入游戏（会自动备份，可回滚）</span>' +
-        '<button class="pd-btn primary" id="pd-deploy">部署修改</button></div>';
-      this._bindMods();
+      this._mw = d;
+      if (!d.main) { host.innerHTML = this.modsEmptyHtml(d); return; }
+      host.innerHTML = this.modsViewHtml(d);
+      this._planMods();
     },
-    _bindMods: function () {
+
+    /** 空态：引导选主 mod（选文件夹 / 拖入 / 粘路径 / 直接用 Mods 里现成的）。 */
+    modsEmptyHtml: function (d) {
+      var avail = (d.available || []).filter(function (m) { return m.has_data; });
+      var quick = avail.map(function (m) {
+        return '<button class="pd-btn sm" data-main="' + esc(m.path) + '"' +
+          ' onclick="PD.pickMain(this.dataset.main)">' + esc(m.name) +
+          '（' + m.file_count + ' 个文件）</button>';
+      }).join(" ");
+      return '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">先选一个主 mod</div>' +
+        '<div class="pd-card-desc">主 mod 就是你要玩的那套内容（比如东方太阳）。' +
+        '选它的文件夹即可，程序<b>不会复制</b>它。</div></div>' +
+        '<div class="pd-card-body"><div class="pd-drop" id="pd-mod-drop">' +
+        '<div class="pd-drop-t" id="pd-drop-hint">' +
+        '把 mod 文件夹拖到这里（会复制进 Mods）</div>' +
+        '<div class="pd-drop-a">' +
+        '<button class="pd-btn primary" onclick="PD.browseMain()">选择文件夹…</button>' +
+        '</div>' +
+        '<div class="pd-inline" style="margin-top:12px">' +
+        '<input class="pd-input" id="pd-main-path" style="max-width:100%" ' +
+        'placeholder="或者直接粘贴完整路径，如 H:\gamess\D2r3.29777\Mods\Eastern_Sun_Resurrected">' +
+        '<button class="pd-btn sm" onclick="PD.applyMainPath()">确定</button></div>' +
+        (quick ? '<div class="pd-hint-line" style="margin-top:12px">' +
+                 'Mods 里已经有的：' + quick + '</div>' : '') +
+        '</div></div></div>';
+    },
+
+    /** 有主 mod 时的完整视图：主 mod 卡 + 从 mod 列表 + 部署条。 */
+    modsViewHtml: function (d) {
+      var mi = d.main_info || {};
+      var ver = (mi.version || {});
+      var deployed = d.files_tracked || 0;
+      var bits = [];
+      if (ver.found) bits.push("v" + esc(ver.version));
+      else if (ver.path) bits.push("版本未标注");
+      bits.push((mi.shape || "data") + " 形态");
+
+      var head = '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">主 mod：' + esc(d.main) +
+        (ver.found ? ' <span class="pd-src mod cur">v' + esc(ver.version) + '</span>' : "") +
+        '</div>' +
+        '<div class="pd-card-desc pd-mono" data-ctx-path="' + esc(mi.path || "") +
+        '" data-ctx-kind="dir" data-ctx-name="' + esc(d.main) + '">' +
+        esc(mi.path || "") + '</div></div><div class="pd-card-body">' +
+        '<div class="pd-row"><div class="r-main"><div class="r-name">' +
+        bits.join(" · ") + '</div><div class="r-sub">' +
+        (deployed ? ("已叠加 " + deployed + " 个文件（来自从 mod）")
+                  : "还没有叠加任何从 mod") +
+        '</div></div><div class="r-side">' +
+        '<button class="pd-btn sm ghost" onclick="PD.browseMain()">更换</button>' +
+        '</div></div></div></div>';
+
+      var rows = (d["from"] || []).map(function (f) {
+        var bad = !f.ok;
+        return '<div class="pd-row' + (bad ? " miss" : "") + '"' +
+          ' data-ctx-path="' + esc(f.path || "") + '" data-ctx-kind="dir"' +
+          ' data-ctx-name="' + esc(f.name) + '">' +
+          '<div class="r-main"><div class="r-name">' + esc(f.name) +
+          (f.enabled ? ' <span class="pd-src mod cur">已勾选</span>' : "") + '</div>' +
+          '<div class="r-sub">' + (bad ? esc(f.why || "不可用")
+            : (f.file_count + " 个文件 · " + (f.shape || "data"))) + '</div></div>' +
+          '<div class="r-side">' +
+          '<button class="pd-btn sm ghost" title="移除登记（不动文件）"' +
+          ' data-name="' + esc(f.name) + '"' +
+          ' onclick="PD.removeFrom(this.dataset.name)">移除</button>' +
+          '<label class="pd-switch"><input type="checkbox" data-from="' + esc(f.name) + '"' +
+          (f.enabled ? " checked" : "") + (bad ? " disabled" : "") +
+          ' onchange="PD.toggleFrom(this)"><span class="track"></span>' +
+          '<span class="thumb"></span></label></div></div>';
+      }).join("");
+
+      var fromCard = '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">可加载的附加内容（从 mod）</div>' +
+        '<div class="pd-card-desc">勾选后点「部署修改」才会写入主 mod；' +
+        '排在后面的覆盖前面的。</div></div><div class="pd-card-body">' +
+        (rows || '<div class="pd-empty" style="padding:22px 14px">' +
+          '<b>还没有从 mod</b>点下面「＋ 添加 mod」，从 Mods 里挑一个，' +
+          '或把文件夹拖进来。</div>') +
+        '<div class="pd-inline" style="margin-top:10px">' +
+        '<button class="pd-btn sm" onclick="PD.openAddFrom()">＋ 添加 mod</button>' +
+        '<button class="pd-btn sm ghost" onclick="PD.migrateLegacy()">' +
+        '导入旧的源 mod</button>' +
+        '</div></div></div>';
+
+      return head + fromCard + '<div id="pd-mod-plan"></div>' +
+        '<div class="pd-drop" id="pd-mod-drop" style="margin-top:14px">' +
+        '<div class="pd-drop-t" id="pd-drop-hint">' +
+        '也可以把 mod 文件夹拖到这里添加（会复制进 Mods）</div></div>';
+    },
+
+    /** 预览条：本次会动哪些文件（`/api/modwall/plan` 不写盘）。 */
+    _planMods: async function () {
+      var host = document.getElementById("pd-mod-plan");
+      if (!host) return;
+      var p = null;
+      try { p = await Api.post("/api/modwall/plan", {}); } catch (e) { p = null; }
+      if (!p) { host.innerHTML = ""; return; }
+      this._lastPlan = p;
+      var c = p.counts || {};
+      var n = p.total || 0;
+      var parts = [];
+      if (c.replace) parts.push("替换 " + c.replace);
+      if (c.create) parts.push("新增 " + c.create);
+      if (c.switch) parts.push("换来源 " + c.switch);
+      if (c.restore) parts.push("还原 " + c.restore);
+      if (c.delete) parts.push("删除 " + c.delete);
+      var warn = (p.warnings || []).map(function (w) {
+        return esc(w.mod) + "：" + esc(w.why);
+      }).join("；");
+      host.innerHTML = '<div class="pd-actionbar"><span class="note-txt">' +
+        (n ? ("本次将：" + parts.join("、") + "（共 " + n + " 个文件）")
+           : "已经是最新状态，没有需要变更的文件") +
+        (warn ? '<br><span style="color:var(--warn)">注意：' + warn + '</span>' : "") +
+        '</span>' +
+        (n ? '<button class="pd-btn sm" onclick="PD.previewMods()">看清单</button>' : '') +
+        '<button class="pd-btn primary" id="pd-deploy" onclick="PD.deployMods()"' +
+        (n ? '' : ' disabled') + '>部署修改</button>' +
+        '<button class="pd-btn danger" onclick="PD.restoreMods()">全部还原</button></div>';
+    },
+
+    previewMods: function () {
+      var p = this._lastPlan || {};
+      var acts = (p.actions || []).slice(0, 60).map(function (a) {
+        return "[" + a.type + "] " + a.rel + (a.mod ? ("  <- " + a.mod) : "");
+      }).join("\n");
+      var more = (p.total || 0) > 60 ? ("\n…还有 " + ((p.total || 0) - 60) + " 个") : "";
+      window.alert("本次部署清单（前 60 条）：\n\n" + acts + more);
+    },
+
+    // ---- 主 mod ----
+    pickMain: async function (path) {
+      try {
+        await Api.post("/api/modwall/main", {path: path});
+        this.toast("主 mod 已设为：" + (String(path).split(/[\\/]/).pop() || path), "ok");
+        this.loadMods();
+      } catch (e) { this.toast("设置主 mod 失败：" + errText(e), "err"); }
+    },
+
+    browseMain: async function () {
+      var p = await this._pickFolder();
+      if (p) this.pickMain(p);
+    },
+
+    applyMainPath: async function () {
+      var el = document.getElementById("pd-main-path");
+      var v = ((el && el.value) || "").trim().replace(/^"|"$/g, "");
+      if (!v) { this.toast("先填一个路径", "warn"); return; }
+      await this.pickMain(v);
+    },
+
+    /** 原生选目录（pywebview）；浏览器模式下没有这个能力就如实提示，不假装。 */
+    _pickFolder: async function () {
+      try {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.pick_folder) {
+          var r = await window.pywebview.api.pick_folder();
+          return (typeof r === "string" && r) ? r : "";
+        }
+      } catch (e) { /* 落到提示 */ }
+      this.toast("当前环境选不了文件夹：把路径粘贴到输入框，或把文件夹拖进来", "warn");
+      return "";
+    },
+
+    // ---- 从 mod ----
+    openAddFrom: function () {
+      var d = this._mw || {};
+      var avail = (d.available || []).filter(function (m) { return m.has_data; });
+      if (!avail.length) {
+        this.toast("Mods 里没有其它可用 mod：把文件夹拖进来，或先把它放进 Mods", "warn");
+        return;
+      }
+      var names = avail.map(function (m, i) {
+        return (i + 1) + ". " + m.name + "（" + m.file_count + " 个文件）";
+      }).join("\n");
+      var v = window.prompt("添加哪个 mod？（输入序号）\n\n" + names, "1");
+      if (v == null) return;
+      var m = avail[parseInt(v, 10) - 1];
+      if (!m) { this.toast("序号不对", "warn"); return; }
+      this.addFrom(m.path);
+    },
+
+    addFrom: async function (path) {
+      try {
+        await Api.post("/api/modwall/from", {path: path});
+        this.toast("已添加：" + (String(path).split(/[\\/]/).pop() || ""), "ok");
+        this.loadMods();
+      } catch (e) { this.toast("添加失败：" + errText(e), "err"); }
+    },
+
+    removeFrom: async function (name) {
+      if (!window.confirm("从列表里移除「" + name + "」？\n（只是取消登记，不会删任何文件）")) return;
+      try {
+        await Api.post("/api/modwall/from/remove", {name: name});
+        this.toast("已移除：" + name, "ok");
+        this.loadMods();
+      } catch (e) { this.toast("移除失败：" + errText(e), "err"); }
+    },
+
+    toggleFrom: async function (el) {
+      if (!this.guardWrite()) { el.checked = !el.checked; return; }
+      var en = {};
+      en[el.dataset.from] = el.checked;
+      try {
+        await Api.post("/api/modwall/state", {enabled: en});
+        this.loadMods();
+      } catch (e) {
+        el.checked = !el.checked;
+        this.toast("保存勾选失败：" + errText(e), "err");
+      }
+    },
+
+    migrateLegacy: async function () {
+      try {
+        var r = await Api.post("/api/modwall/migrate-legacy", {});
+        this.toast((r.added && r.added.length)
+          ? ("已导入 " + r.added.length + " 个旧源 mod（原路径登记，文件没动）")
+          : "没有可导入的旧源 mod", "ok");
+        this.loadMods();
+      } catch (e) { this.toast("导入失败：" + errText(e), "err"); }
+    },
+
+    // ---- 部署 / 还原 ----
+    deployMods: async function () {
+      if (!this.guardWrite()) return;
+      var btn = document.getElementById("pd-deploy");
+      if (btn) { btn.disabled = true; btn.textContent = "部署中…"; }
+      this.setSave("busy", "部署中…", "正在把从 mod 叠加进主 mod");
+      try {
+        var r = await Api.post("/api/modwall/deploy", {});
+        var c = (r && r.counts) || {};
+        var ok = !!(r && r.ok);
+        this.toast(ok
+          ? ("部署完成：替换 " + (c.replace || 0) + "、新增 " + (c.create || 0) +
+             (c.switch ? ("、换来源 " + c.switch) : "") + " 个文件")
+          : ("部署有失败项：" + ((r.failed || []).length) + " 个"), ok ? "ok" : "err");
+        this.setSave(ok ? "saved" : "err", ok ? "已部署" : "部署失败",
+                     (r && r.backup_dir) ? ("备份：" + r.backup_dir) : "");
+        this._lastReport = r;
+        this.loadMods();
+        this.loadEnvInfo();
+      } catch (e) {
+        this.setSave("err", "部署失败", errText(e));
+        this.toast("部署失败：" + errText(e), "err");
+        if (btn) { btn.disabled = false; btn.textContent = "部署修改"; }
+      }
+    },
+
+    restoreMods: async function () {
+      if (!window.confirm("把主 mod 恢复到「没有任何从 mod」的原始状态？\n" +
+                          "（被覆盖的原文件会从备份搬回，新增的会删掉）")) return;
+      if (!this.guardWrite()) return;
+      this.setSave("busy", "还原中…", "正在把备份搬回主 mod");
+      try {
+        var r = await Api.post("/api/modwall/restore", {});
+        this.toast("已还原：搬回 " + (r.restored || 0) + " 个、删除 " +
+                   (r.deleted || 0) + " 个文件", r.ok ? "ok" : "warn");
+        this.setSave(r.ok ? "saved" : "err", r.ok ? "已还原" : "还原部分失败", "");
+        this.loadMods();
+      } catch (e) {
+        this.setSave("err", "还原失败", errText(e));
+        this.toast("还原失败：" + errText(e), "err");
+      }
+    },
+
+    // ---- 拖入（用户拍板 Q2-A：拖入就复制进 Mods）----
+    bindModDrop: function () {
       var self = this;
-      document.querySelectorAll("[data-mod]").forEach(function (el) {
-        el.addEventListener("change", async function () {
-          if (!self.guardWrite()) { el.checked = !el.checked; return; }
-          var d = self._modsPage;
-          var st = (d && d.state) || {};
-          var en = Object.assign({}, st.enabled || {});
-          en[el.dataset.mod] = el.checked;
-          try {
-            await Api.post("/api/mods-page/state", {state: {enabled: en}});
-            d.state = Object.assign({}, st, {enabled: en});
-            self.loadMods();
-          } catch (e) {
-            el.checked = !el.checked;
-            self.toast("保存模组开关失败：" + errText(e), "err");
-          }
+      var zone = function () { return document.getElementById("pd-mod-drop"); };
+      ["dragenter", "dragover"].forEach(function (ev) {
+        document.addEventListener(ev, function (e) {
+          var z = zone();
+          if (!z || !z.contains(e.target)) return;
+          e.preventDefault();
+          try { e.dataTransfer.dropEffect = "copy"; } catch (err) {}
+          z.classList.add("over");
         });
       });
-      var dep = document.getElementById("pd-deploy");
-      if (dep) dep.addEventListener("click", async function () {
-        if (!self.guardWrite()) return;
-        dep.disabled = true;
-        try {
-          var r = await Api.post("/api/mods-page/deploy", {});
-          self.toast(r && r.ok !== false ? "已部署到游戏（原文件已备份）" :
-                     ("部署失败：" + (r && r.error ? r.error : "未知原因")),
-                     r && r.ok !== false ? "ok" : "err");
-        } catch (e) { self.toast("部署失败：" + errText(e), "err"); }
-        dep.disabled = false;
+      document.addEventListener("dragleave", function (e) {
+        var z = zone();
+        if (z && z.contains(e.target)) z.classList.remove("over");
       });
+      document.addEventListener("drop", async function (e) {
+        var z = zone();
+        if (!z || !z.contains(e.target)) return;
+        e.preventDefault();
+        z.classList.remove("over");
+        var items = await self._collectDrop(e.dataTransfer);
+        if (!items.length) {
+          self.toast("没读到内容（文件夹拖拽需要桌面版）", "warn");
+          return;
+        }
+        var total = items.reduce(function (a, it) {
+          return a + ((it.file && it.file.size) || 0);
+        }, 0);
+        var mb = Math.round(total / 1048576);
+        var role = (self._mw && self._mw.main) ? "from" : "main";
+        if (mb > 200 && !window.confirm(
+            "这次拖入约 " + mb + "MB，会复制进 Mods（可能要几分钟）。继续吗？")) return;
+        var hint = document.getElementById("pd-drop-hint");
+        if (hint) hint.textContent = "正在复制 " + items.length + " 个文件（约 " + mb + "MB）…";
+        try {
+          await self._uploadMod(items, role);
+          self.toast("已添加（已复制进 Mods）", "ok");
+          if (hint) hint.textContent = "把 mod 文件夹拖到这里";
+          self.loadMods();
+        } catch (err) {
+          if (hint) hint.textContent = "把 mod 文件夹拖到这里";
+          self.toast("复制失败：" + errText(err), "err");
+        }
+      });
+    },
+
+    /** 递归收集拖入的文件（带相对路径，后端据此重建目录树）。 */
+    _collectDrop: async function (dt) {
+      var out = [];
+      var entries = [];
+      var its = dt.items ? Array.prototype.slice.call(dt.items) : [];
+      its.forEach(function (it) {
+        var en = it.webkitGetAsEntry && it.webkitGetAsEntry();
+        if (en) entries.push(en);
+      });
+      if (!entries.length) {
+        return Array.prototype.map.call(dt.files || [], function (f) {
+          return {file: f, path: f.name};
+        });
+      }
+      var walk = function (entry, prefix) {
+        return new Promise(function (resolve) {
+          if (entry.isFile) {
+            entry.file(function (f) {
+              out.push({file: f, path: prefix + f.name});
+              resolve();
+            }, function () { resolve(); });
+            return;
+          }
+          if (!entry.isDirectory) { resolve(); return; }
+          var rd = entry.createReader();
+          var all = [];
+          var read = function () {
+            rd.readEntries(function (batch) {
+              if (!batch.length) {
+                Promise.all(all.map(function (c) {
+                  return walk(c, prefix + entry.name + "/");
+                })).then(function () { resolve(); });
+                return;
+              }
+              all = all.concat(Array.prototype.slice.call(batch));
+              read();
+            }, function () { resolve(); });
+          };
+          read();
+        });
+      };
+      await Promise.all(entries.map(function (e) { return walk(e, ""); }));
+      return out;
+    },
+
+    _uploadMod: async function (items, role) {
+      var fd = new FormData();
+      var rel = [];
+      items.forEach(function (it) {
+        fd.append("files", it.file, it.file.name);
+        rel.push(it.path || it.file.name);
+      });
+      fd.append("rel_paths", JSON.stringify(rel));
+      var r = await fetch("/api/modwall/from/import?role=" + (role || "from"),
+                          {method: "POST", body: fd});
+      if (!r.ok) {
+        throw await r.json().catch(function () { return {detail: r.statusText}; });
+      }
+      return r.json();
     },
 
     // ==================== 插件页（全局 + 各模组，单列表 + 来源徽标）====================
@@ -1032,6 +1437,25 @@
         return;
       }
       var list = this.configItems();
+      // 改进项 5：从侧栏「常用配置」点进来的文件，插到列表首位并选中它
+      var inject = this._quickInject;
+      this._quickInject = null;
+      if (inject && inject.path) {
+        var hit = -1;
+        list.forEach(function (x, i) {
+          if (x.plugin.config_path === inject.path) hit = i;
+        });
+        if (hit > 0) {
+          list.unshift(list.splice(hit, 1)[0]);
+        } else if (hit < 0) {
+          list.unshift({
+            scope: {is_global: true, label: "常用", mod_name: null},
+            plugin: {config_path: inject.path,
+                     config_name: String(inject.path).split(/[\/]/).pop(),
+                     display_name: inject.label || "", stem: ""}
+          });
+        }
+      }
       if (!list.length) {
         host.innerHTML = '<div class="pd-empty"><b>没有可配置的插件</b>' +
           '插件自带配置文件时这里才会出现内容。</div>';
@@ -1224,6 +1648,7 @@
       this.applySkin(saved);
       this.bindNav();
       this.bindSkins();
+      this.bindModDrop();      // 改进项 3：拖入文件夹 = 复制进 Mods 并登记
       document.getElementById("btn-launch").addEventListener("click", function () { self.launch(); });
       document.getElementById("btn-close-game").addEventListener("click", function () { self.closeGame(); });
       document.getElementById("btn-refresh").addEventListener("click", function () {
@@ -1242,6 +1667,9 @@
       document.getElementById("btn-open-folder").addEventListener("click", function () {
         self.openFolder();
       });
+      var qadd = document.getElementById("btn-quick-add");
+      if (qadd) qadd.addEventListener("click", function () { self.addQuick(); });
+      this.loadQuick();
       document.getElementById("pd-mod-pick").addEventListener("change", function () {
         self.changeDefaultMod(this.value);
       });

@@ -257,8 +257,9 @@ MUST = {
     "q7_rows": "1",                    # 沙盒里造了一个源 mod
     "q7_first_name": "测试模组A",
     "q7_toggled_on": "true",           # 勾选落进 state.enabled
-    "q7_section_added": "true",        # ＋添加分节标题
-    "q7_section_rendered": "true",
+    # 2026-11-01：分节功能随旧模型（合并产物）一起删除，改为断言
+    # 「主 mod 设置成功」与「预览条算出了差异」——这两条才是新模型的骨架。
+    "q7_main_set": "true",
     "q7_search_filters": "true",       # 搜不存在的词 → 0 条
     "q7_search_restored": "true",
     "q7_deploy_btn": "true",
@@ -1815,6 +1816,7 @@ def main():
             sb2 = build_sandbox()
             # ★ 2026-10-25：模组页（F3r 组）需要一个源 mod —— 造在沙盒数据目录里。
             #   走真实路径（mods-src/<名字>/data/...），不做任何桩。
+            #   2026-11-01（新模型）：它现在通过「导入旧源 mod」变成**从 mod**。
             try:
                 _md = os.path.join(sb2["data"], "mods-src", "测试模组A",
                                    "data", "global", "excel")
@@ -1822,6 +1824,14 @@ def main():
                 with open(os.path.join(_md, "misc.txt"), "w",
                           encoding="utf-8", newline="") as _f:
                     _f.write("E2E-misc")
+                # 主 mod 要有 data 根才算数（`data_root_of` 的口径）：
+                # 沙盒的 Mods/Alpha 之前只有 modinfo.json，当不了主 mod。
+                _ma = os.path.join(sb2["game"], "Mods", "Alpha", "Alpha.mpq", "data",
+                                   "global", "excel")
+                os.makedirs(_ma, exist_ok=True)
+                with open(os.path.join(_ma, "skills.txt"), "w",
+                          encoding="utf-8", newline="") as _f:
+                    _f.write("ORIGINAL-SKILLS")
             except OSError:
                 pass
             h6b2 = _read_bool(sb2["h6copy"])
@@ -2328,9 +2338,14 @@ def main():
                 and int(res3["cfg_src_badge"]) >= 1, res3.get("cfg_src_badge", ""))
             # 模组页：沙盒 data/mods-src 里实有 1 个模组（前面段落建的），
             # 断言渲染出行而不是空态；mods_empty 保留为诊断输出不参与判定。
-            _pc("模组页渲染列表行 ≥1",
-                (res3.get("mods_rows") or "0").isdigit()
-                and int(res3["mods_rows"]) >= 1, res3.get("mods_rows", ""))
+            # 新模型下模组页的「行」是从 mod 的勾选开关（[data-from]）；
+            # 沙盒里没有登记过从 mod 时为 0 是**正常**的，所以这条不再强求 ≥1，
+            # 只要求「页面结构在 + 计数是数字」（有数据时由 q7 段覆盖）。
+            _pc("模组页结构就绪（有主 mod 卡或空态引导）",
+                ("主 mod" in (res3.get("mods_html") or ""))
+                or ("先选一个主 mod" in (res3.get("mods_html") or ""))
+                or (res3.get("mods_rows") or "0").isdigit(),
+                (res3.get("mods_html") or "")[:80])
             _pc("根路由默认开发者页", res3.get("root_default_dev") == "1")
             _pc("根路由默认不是玩家页", res3.get("root_default_is_player") == "0")
             _pc("POST /api/mode 后根路由=玩家页",

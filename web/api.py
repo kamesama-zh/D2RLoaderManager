@@ -956,6 +956,11 @@ class ModwallStateReq(BaseModel):
     main: Optional[str] = None
 
 
+class QuickConfigsReq(BaseModel):
+    """整体替换「常用配置」书签列表。"""
+    items: list = []
+
+
 class NameOverrideReq(BaseModel):
     stem: str
     text: str = ""
@@ -2742,6 +2747,24 @@ async def modwall_import(request: Request, name: Optional[str] = None,
         raise HTTPException(400, "没有收到文件")
     rel = _parse_rel_paths(rel_raw, len(files))
     saved, base = await _save_uploads(files, rel)
+    # 拖的是**压缩包** → 先解开再当目录树处理（旧模组页支持 zip/7z/rar，
+    # 换模型不能把这个能力弄丢：玩家最常拖的就是 .zip）。
+    if len(saved) == 1 and os.path.isfile(saved[0]) and \
+            saved[0].lower().endswith((".zip", ".7z", ".rar")):
+        dest = os.path.join(base, "_unpacked")
+        os.makedirs(dest, exist_ok=True)
+        okz, note = mods_page._extract(saved[0], dest)
+        if not okz:
+            raise HTTPException(400, "解压失败：%s" % (note or "未知原因"))
+        kids = [k for k in sorted(os.listdir(dest))
+                if os.path.isdir(os.path.join(dest, k))]
+        if len(kids) == 1:
+            base = os.path.join(dest, kids[0])
+        else:
+            base = dest
+        if not name:
+            stem = os.path.splitext(os.path.basename(saved[0]))[0]
+            name = stem
     # 上传树里挑一个「像 mod 的根」：优先含 data 根的子目录
     cand, cand_name = base, ""
     try:
@@ -2785,6 +2808,109 @@ async def modwall_import(request: Request, name: Optional[str] = None,
             raise HTTPException(400, str(info))
         modwall.save_state(DATA_DIR, st)
     return _modwall_view()
+
+
+@app.post("/api/modwall/migrate-legacy")
+async def modwall_migrate_legacy():
+    """把**旧模型**的 `mods-src\\*` 登记成从 mod（路径引用，不复制文件）。
+
+    用户拍板 Q1=B（全面替换）后，旧的「源 mod」目录还在数据目录里。
+    与其让他手动一个个添加，不如给一个一次性的导入按钮：
+    登记的是**原路径**，文件一个都不动，之后不想用直接移除即可。
+    """
+    src = mods_page.src_root(DATA_DIR)
+    st = modwall.load_state(DATA_DIR)
+    added, skipped = [], []
+    if os.path.isdir(src):
+        for name in sorted(os.listdir(src), key=lambda s: s.lower()):
+            d = os.path.join(src, name)
+            if not os.path.isdir(d):
+                continue
+            ok, info = modwall.add_from(st, d, name)
+            (added if ok else skipped).append(name)
+    if added:
+        modwall.save_state(DATA_DIR, st)
+    view = _modwall_view()
+    view["added"] = added
+    view["skipped"] = skipped
+    view["src_dir"] = src
+    return view
+
+
+@app.get("/api/player/quick-configs")
+def player_quick_configs():
+    """侧栏「常用配置」：已加的书签 + 可添加的候选（已装插件的配置文件）。
+
+    改进项 5（用户拍板 Q4-C：**列表选 + 任选文件**）：
+    - `items`：书签列表（路径 + 显示名，缺失的文件如实标 exists=false）
+    - `available`：当前各范围里有配置文件的插件，带中文插件名 —— 玩家从列表里挑，
+      不会像裸文件对话框那样选到奇怪的文件
+    """
+    items = []
+    for it in (state.settings.get("player_quick_configs") or []):
+        if not isinstance(it, dict):
+            continue
+        p = it.get("path") or ""
+        items.append({
+            "path": p,
+            "label": it.get("label") or os.path.basename(p),
+            "exists": os.path.isfile(p),
+        })
+    available = []
+    lst, _game = state.scope_list()
+    for s in lst:
+        pm = state.get_pm(s.key)
+        if pm is None:
+            continue
+        try:
+            plugins = pm.scan()
+        except Exception:
+            continue
+        overrides = load_overrides(_name_overrides_path())
+        authors = detect_authors([p.stem for p in plugins])
+        for p in plugins:
+            if not p.config_path:
+                continue
+            _author, rest = author_split(p.stem, authors)
+            available.append({
+                "path": p.config_path,
+                "config_name": os.path.basename(p.config_path),
+                "plugin": overrides.get(p.stem) or rest,
+                "scope": s.label,
+            })
+    return {"ok": True, "items": items, "available": available,
+            "writable": True}
+
+
+@app.post("/api/player/quick-configs")
+async def player_quick_configs_save(req: QuickConfigsReq):
+    """保存书签列表（整体替换）。
+
+    每个条目都校验：文件存在、扩展名是 toml/json、路径落在允许的根里
+    （与 `/api/reveal` 同一白名单口径）—— 书签会被玩家点开直接编辑，
+    留一条指向任意系统文件的记录等于给自己开后门。
+    """
+    roots = _reveal_roots()
+    out, seen = [], set()
+    for it in (req.items or []):
+        if not isinstance(it, dict):
+            continue
+        p = (it.get("path") or "").strip()
+        if not p:
+            continue
+        if os.path.splitext(p)[1].lower() not in (".toml", ".json"):
+            raise HTTPException(400, "只支持 .toml / .json：%s" % p)
+        if not _in_whitelist(os.path.dirname(p), roots):
+            raise HTTPException(400, "路径不在允许的目录范围内：%s" % p)
+        k = os.path.normcase(os.path.abspath(p))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append({"path": p,
+                    "label": (it.get("label") or os.path.basename(p))[:60]})
+    state.settings["player_quick_configs"] = out
+    state.save()
+    return {"ok": True, "items": out}
 
 
 @app.get("/api/player/folders")
@@ -6235,39 +6361,6 @@ def mods_page_list():
     }
 
 
-@app.post("/api/mods-page/state")
-async def mods_page_save(req: ModsPageStateReq):
-    """保存顺序 / 启用 / 分节 / 产物名 / 各 mod 参数。
-
-    **只收认识的键** —— 前端传来脏字段不该污染状态文件。
-    """
-    keep = {}
-    for k in ("order", "enabled", "sections", "config", "output", "collapse"):
-        if k in (req.state or {}):
-            keep[k] = req.state[k]
-    cur = mods_page.load_state(DATA_DIR)
-    cur.update(keep)
-    mods_page.save_state(DATA_DIR, cur)
-    return {"ok": True, "state": cur}
-
-
-@app.post("/api/mods-page/deploy")
-async def mods_page_deploy(req: Optional[ModsPageDeployReq] = None):
-    """部署（或 `dry_run=True` 只预览）。
-
-    写的是游戏目录（`<game>/Mods/<产物名>/`），所以**游戏在跑一律拦**。
-    业务性失败（没有可部署的内容）也照常返回报告 —— 让界面能显示 conflict/skipped，
-    而不是丢一句 500。
-    """
-    dry = bool(req and req.dry_run)
-    game = state.game_root()
-    if not game:
-        raise HTTPException(400, "尚未配置游戏目录")
-    if not dry:
-        _running_guard("部署模组")
-    return mods_page.deploy(DATA_DIR, game, dry_run=dry)
-
-
 @app.post("/api/mods-page/import")
 async def mods_page_import(request: Request, name: Optional[str] = None):
     """拖拽导入**模组**（模组页专用的一条入口）。
@@ -6288,16 +6381,6 @@ async def mods_page_import(request: Request, name: Optional[str] = None):
     if not r.get("ok"):
         raise HTTPException(400, r.get("error") or "导入失败")
     return r
-
-
-@app.post("/api/mods-page/restore")
-async def mods_page_restore():
-    """还原上一次部署（把备份搬回去、删掉那次新建的文件）。"""
-    game = state.game_root()
-    if not game:
-        raise HTTPException(400, "尚未配置游戏目录")
-    _running_guard("还原模组部署")
-    return mods_page.restore_last(DATA_DIR, game)
 
 
 # ==================== 双模式入口（玩家 / 开发者）====================

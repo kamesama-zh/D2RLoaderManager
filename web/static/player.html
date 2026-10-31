@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>D2R 启动器</title>
-<link rel="stylesheet" href="/css/player.css?v=20261031e">
+<link rel="stylesheet" href="/css/player.css?v=20261101c">
 <script>
 // 客户端诊断（与 index.html 同款）：打包体 --noconsole 无控制台，
 // 玩家模式的 JS 异常只能回传服务端落盘（client.log）才能排查。
@@ -56,6 +56,14 @@
       配置
     </button>
     <div class="pd-side-foot">
+      <!-- 常用配置（改进项 5）：把自己常改的配置文件钉在这里，一键打开 -->
+      <div class="pd-quick" id="pd-quick">
+        <div class="pd-quick-h">
+          <span>常用配置</span>
+          <button class="pd-quick-add" id="btn-quick-add" title="添加配置文件">＋</button>
+        </div>
+        <div class="pd-quick-list" id="pd-quick-list"></div>
+      </div>
       <span class="pd-badge"><span class="dot"></span>玩家模式</span>
       <!-- 全局唯一的「打开当前文件夹」：按当前页面决定打开哪个目录
            （启动/配置→config，插件→plugins，模组→Mods）。
@@ -136,6 +144,6 @@
 </div>
 <div id="pd-toasts"></div>
 <script src="/js/ctxmenu.js?v=20261101a"></script>
-<script src="/js/player.js?v=20261031i"></script>
+<script src="/js/player.js?v=20261101c"></script>
 </body>
 </html>

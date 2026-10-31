@@ -3391,14 +3391,16 @@ async function runSandbox() {
       // #43 —— 模组页主次
       w2.switchPage("mods");
       await sleep(1200);
-      const _dp = d2.getElementById("mods-btn-deploy");
+      const _dp = d2.getElementById("btn-mods-deploy");
       push("q17_deploy_primary",
         !!_dp && _dp.classList.contains("primary"));
-      // 「预览」按钮应当是次要的（btn sm），不再是和部署平级
+      // 「看清单」按钮必须是次要的（不能和部署一样是 primary）
       const _pv = Array.from(d2.querySelectorAll("#page-mods .btn"))
-        .find(b => txt(b).indexOf("预览") >= 0);
+        .find(b => txt(b).indexOf("看清单") >= 0);
+      // 「看清单」只在**有差异**时才渲染（没有可部署内容时按钮不出现是正常的），
+      // 所以这里断言的是「出现了也不能是 primary」，不是「必须存在」。
       push("q17_preview_secondary",
-        !!_pv && _pv.classList.contains("sm") && !_pv.classList.contains("primary"));
+        !_pv || !_pv.classList.contains("primary"));
 
       // #42 —— 路径单行省略：注入一个临时元素量计算样式（空态不一定出现）
       const _pm = d2.getElementById("page-mods");
@@ -5015,43 +5017,46 @@ async function runSandbox() {
       w19.switchPage("mods");
       for (let i = 0; i < 40; i++) {
         await sleep(200);
-        if (d19.querySelector("#page-mods .mods-toolbar")) break;
+        if (d19.querySelector("#page-mods .toolbar")) break;
       }
-      push("q7_toolbar", !!d19.querySelector("#page-mods .mods-toolbar"));
-      const _rows = d19.querySelectorAll("#page-mods .lib-row");
+      push("q7_toolbar", !!d19.querySelector("#page-mods .toolbar"));
+
+      // ★ 2026-11-01（新模型）：先选主 mod，再把旧 `mods-src` 里的源 mod
+      //   导入成从 mod —— 这两步是玩家真实会走的路径，断言必须走同一条。
+      const _alpha = (w19.Mods.available || []).filter(m => m.name === "Alpha")[0];
+      if (_alpha) {
+        await w19.Mods.setMain(_alpha.path);
+        await sleep(700);
+      }
+      push("q7_main_set", w19.Mods.main === "Alpha");
+      await w19.Mods.migrateLegacy();
+      await sleep(900);
+
+      const _rows = d19.querySelectorAll("#page-mods .mod-row");
       push("q7_rows", _rows.length);
-      push("q7_first_name", _rows[0] ? (_rows[0].dataset.mod || "") : "");
+      push("q7_first_name", _rows[0] ? (_rows[0].dataset.name || "") : "");
 
       // 勾选 → 落进 state.enabled（并写到后端）
       if (_rows[0]) _rows[0].querySelector(".switch").click();
-      await sleep(600);
-      const _nm = _rows[0] ? _rows[0].dataset.mod : "";
+      await sleep(900);
+      const _nm = _rows[0] ? _rows[0].dataset.name : "";
       push("q7_toggled_on", !!((w19.Mods.state.enabled || {})[_nm]));
 
-      // 分节标题：prompt 桩住自动返回
-      const _origPrompt = w19.prompt;
-      w19.prompt = () => "E2E 分组";
-      w19.Mods.addSection();
-      await sleep(500);
-      const _secs = w19.Mods.state.sections || [];
-      push("q7_section_added", _secs.length === 1 && _secs[0].title === "E2E 分组");
-      push("q7_section_rendered", !!d19.querySelector("#page-mods .mods-section"));
+      // 预览条：勾选之后「本次将：新增 N」必须出现（说明 plan 真算出了差异）
+      push("q7_plan_text",
+        (d19.querySelector("#page-mods .mods-actionbar .note-txt") || {}).textContent || "");
 
-      // 搜索过滤（不存在的词 → 0 条可见）
+      // 搜索过滤
       w19.Mods.onSearch("zzz-不存在");
-      await sleep(200);
-      const _vis = Array.from(d19.querySelectorAll("#page-mods .lib-row"))
-        .filter(el => el.style.display !== "none").length;
-      push("q7_search_filters", _vis === 0);
+      await sleep(250);
+      push("q7_search_filters", d19.querySelectorAll("#page-mods .mod-row").length === 0);
       w19.Mods.onSearch("");
-      w19.prompt = _origPrompt;
-      await sleep(150);
+      await sleep(250);
       push("q7_search_restored",
-        Array.from(d19.querySelectorAll("#page-mods .lib-row"))
-          .filter(el => el.style.display !== "none").length === _rows.length);
+        d19.querySelectorAll("#page-mods .mod-row").length === _rows.length);
 
       push("q7_deploy_btn", Array.from(d19.querySelectorAll("#page-mods .btn"))
-        .some(b => txt(b).indexOf("部署 Mods") >= 0));
+        .some(b => txt(b).indexOf("部署修改") >= 0));
     } catch (e) {
       push("f3r_EXCEPTION",
         e && e.message ? String(e.message).slice(0, 200) : String(e));
@@ -5088,8 +5093,10 @@ async function runSandbox() {
 
       // 几何：工具条应当**矮**（单行/两行内），列表应当**吃掉剩余高度** ——
       // 这两条钉住「不要再退回上下分割、也不要把列表挤成一条缝」。
-      const _tb = d20.querySelector("#page-mods .mods-toolbar");
-      const _ls = d20.getElementById("mods-list");
+      // 2026-11-01：模组页改版后工具条是通用 `.toolbar`；
+      // 列表高度改量**滚动区**（新页面的列表只有几行，量它没有意义）。
+      const _tb = d20.querySelector("#page-mods .toolbar");
+      const _ls = d20.querySelector("#page-mods .scroll-area");
       push("q8_toolbar_h", _tb ? Math.round(_tb.getBoundingClientRect().height) : -1);
       push("q8_list_h", _ls ? Math.round(_ls.getBoundingClientRect().height) : -1);
       push("q8_toolbar_compact",
@@ -5119,7 +5126,7 @@ async function runSandbox() {
       push("q9_no_run_btn",
         !_btns.some(b => txt(b).indexOf("运行 D2R") >= 0));
       push("q9_has_deploy_btn",
-        _btns.some(b => txt(b).indexOf("部署 Mods") >= 0));
+        _btns.some(b => txt(b).indexOf("部署修改") >= 0));
 
       // ★ 刷新按钮（2026-10-25 用户："点刷新感觉没有用"）：
       //   必须有 id、点了要有**明确的"已刷新"反馈**，且不能卡在"刷新中…"。

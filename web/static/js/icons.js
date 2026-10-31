@@ -15,6 +15,9 @@
 const ICONS = {
   // —— 检索 ——
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  // —— 排序（模组页从 mod 列表的上下移）——
+  up: '<path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>',
+  down: '<path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/>',
   // —— 文件与读写 ——
   save: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3"/><rect x="8" y="13" width="8" height="5"/>',
   file: '<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4"/>',

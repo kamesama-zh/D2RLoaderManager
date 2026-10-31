@@ -232,6 +232,7 @@ def main():
     #   index.html 特征」的断言会**集体变红**，看起来像「包里的 index.html 坏了」。
     #   本机实测就是这样（用户开着玩家模式时跑测试，一次红 8 项）。
     #   这些断言要测的是「包里有没有这份前端」，不是「用户上次停在哪一页」。
+    _mode_before = json.loads(get(port, "/api/mode")).get("mode") or "dev"
     post_json(port, "/api/mode", {"mode": "dev"})
     check(json.loads(get(port, "/api/mode")).get("mode") == "dev",
           "[1] 界面模式已归位到开发者模式（后续读 / 的断言才成立）")
@@ -587,8 +588,11 @@ def main():
     check("is-empty" in _pkjs23 and "packs-empty" in _pkjs23,
           "[23] 环境档案空组只占一行 + 全空给一条合并引导")
     _mjjs23 = get(port, "/js/mods.js")
-    check("mods-path" in _mjjs23 and "mods-btn-deploy" in _mjjs23,
-          "[23] 模组页：源目录路径单行 + 部署按钮有主次标识")
+    # 2026-11-01：模组页换成「主 mod + 从 mod」新模型（旧合并产物已下线），
+    # 断言改为新页面的骨架：主 mod 卡 / 从 mod 列表 / 部署按钮主次。
+    check("mod-main-card" in _mjjs23 and "btn-mods-deploy" in _mjjs23
+          and "modwall" in _mjjs23,
+          "[23] 模组页：主 mod 卡 + 从 mod 列表 + 部署按钮（新模型）")
     _ljs23 = get(port, "/js/launch.js")
     check("_presetGroup" in _ljs23 and "显示与运行" in _ljs23,
           "[23] ★启动参数按性质分两组（显示与运行 / 重置与固定）")
@@ -975,6 +979,13 @@ def main():
           f"[3] {data_dir}\\settings.json 落盘存在")
     check(not os.path.isfile(os.path.join(data_dir, "crash.log")),
           "[3] 无 crash.log")
+    # ★ 2026-11-01：把界面模式还原成**跑测试之前**的样子。
+    #   不还原的话，验收脚本会把用户「默认进玩家模式」的设置改成 dev ——
+    #   测试不该改用户的默认体验（迁移标记已写过，不会被自动切回）。
+    try:
+        post_json(port, "/api/mode", {"mode": _mode_before})
+    except Exception:
+        pass
 
     # ---------- 第 4 步：玩家模式（2026-10-31 步骤④，打包态在场证明） ----------
     # 静态资源与**内置声明**漏收只在打包态暴露：源码运行永远测不出来

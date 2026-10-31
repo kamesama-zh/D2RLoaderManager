@@ -198,7 +198,8 @@ function done() {
     push("mods_empty", d.querySelector("#pd-mods-body .pd-empty") ? 1 : 0);
     const mb = d.getElementById("pd-mods-body");
     push("mods_html", mb ? mb.innerHTML.replace(/\s+/g, " ").slice(0, 100) : "(null)");
-    push("mods_rows", d.querySelectorAll("[data-mod]").length);
+    // 2026-11-01 新模型：从 mod 的开关是 [data-from]（旧模型是 [data-mod]）
+    push("mods_rows", d.querySelectorAll("[data-from]").length);
 
     // ================= ① 滚动可达（2026-10-31 用户实测缺陷）=================
     // 用户原话：「页面下方内容被遮挡无法显示，且鼠标滚轮无法上下滚动」。

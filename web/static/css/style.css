@@ -2921,3 +2921,51 @@ mark {
                     font-size: var(--fs-micro); color: var(--text-secondary); }
 .decl-row.decl-locked .decl-full { color: var(--text-muted); }
 .decl-row.decl-locked { opacity: .55; }
+
+/* ===== 模组页改版（2026-11-01）：主 mod 卡 + 从 mod 列表 =====
+   旧模型（合并产物）已整体替换为主 mod + 从 mod 就地叠加，
+   这一块只管呈现，判定全在后端 modwall.py。
+   全部走 token（--fs-* / --space-* / --font-mono），页面专属类带 #page-mods 作用域。 */
+#page-mods .mod-main-card {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-card); padding: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+#page-mods .mod-main-card.empty { border-style: dashed; }
+#page-mods .mm-title { font-size: var(--fs-body); color: var(--text-primary);
+                       margin-bottom: var(--space-1); }
+#page-mods .mod-main-card .mm-path {
+  font-size: var(--fs-micro); color: var(--text-muted); font-family: var(--font-mono);
+  word-break: break-all;
+}
+#page-mods .mm-meta { font-size: var(--fs-caption); color: var(--text-secondary);
+                      margin-top: var(--space-1); }
+#page-mods .mods-sub-title { font-size: var(--fs-caption); color: var(--text-muted);
+                             margin: var(--space-1) 0 var(--space-2); }
+#page-mods .mods-list { display: flex; flex-direction: column; gap: var(--space-1); }
+#page-mods .mod-row .mi-name {
+  flex: 0 0 220px; font-size: var(--fs-caption); color: var(--text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#page-mods .mod-row .mi-path {
+  flex: 1 1 auto; font-size: var(--fs-micro); color: var(--text-muted);
+  font-family: var(--font-mono); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+#page-mods .mod-row .mi-count {
+  flex: 0 0 92px; font-size: var(--fs-micro); color: var(--text-secondary);
+  text-align: right;
+}
+#page-mods .mod-row .mi-ops { flex: 0 0 auto; display: flex; gap: var(--space-1); }
+#page-mods .mod-row.broken .mi-name { color: var(--text-muted); }
+#page-mods .mods-actionbar {
+  display: flex; align-items: center; gap: var(--space-2);
+  margin-top: var(--space-3); padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-card); flex-wrap: wrap;
+}
+#page-mods .mods-actionbar .note-txt {
+  font-size: var(--fs-caption); color: var(--text-secondary); flex: 1 1 auto;
+}
+#page-mods .mods-hint { font-size: var(--fs-micro); color: var(--text-muted);
+                        margin-top: var(--space-2); }
