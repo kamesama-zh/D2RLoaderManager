@@ -841,7 +841,11 @@
     },
     toggleCfgMore: function () {
       var el = document.getElementById("pd-cfg-more");
-      if (el) el.classList.toggle("open");
+      if (!el) return;
+      el.classList.toggle("open");
+      // 记住展开状态：刷新/重渲染后要还原，否则「更多选项」又收起来，
+      // 玩家会以为下半部分内容丢了（2026-11-01 用户反馈）
+      this._cfgMoreOpen = el.classList.contains("open");
     },
     toggleGroup: function (grp) {
       if (grp && grp.classList) grp.classList.toggle("open");
@@ -898,8 +902,14 @@
           '<span class="cn">' + esc(info.name) + '</span>' +
           '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>';
       } else if (o.type === "list") {
-        ctrl = '<span class="pd-ro" title="' + esc(String(o.value)) + '">' +
-          esc(this.listSummary(o.value)) + '</span>';
+        // 数组值（`["runes","gems"]`）：以前渲染成只读摘要「runes, gems… 共 6 项」，
+        // 玩家根本没法填，而这些恰恰是最常改的（拾取分类、物品代码清单）。
+        // 改成逗号分隔的文本框，写回时组装成合法 TOML 数组（2026-11-01 用户反馈）。
+        ctrl = '<input class="pd-input" style="max-width:280px" type="text" data-opt-list="' +
+          esc(o.key) + '"' + dp + ' data-raw-list="' + esc(o.value) + '"' +
+          ' value="' + esc(this.listText(o.value)) + '" placeholder="（空，逗号分隔）"' +
+          ' oninput="PD.onOptInput(this)" onchange="PD.onOptList(this)"' +
+          (miss ? " disabled" : "") + '>';
       } else {
         ctrl = '<input class="pd-input" style="max-width:220px" type="text" data-opt-text="' +
           esc(o.key) + '"' + dp + ' value="' + esc(o.value) +
@@ -1034,6 +1044,39 @@
     // ---------------------------------------------------------------- 色盘
     /** 把配置里的颜色值统一成 hex 显示。
      *  两种格式都要认：toml 数组 `[0.92, 0.92, 0.88, 1.0]` 与 `#C75CFFFF`。 */
+    /** TOML 数组 token → 「逗号分隔」文本（给玩家编辑用）。
+     *  `["runes", "gems"]` → `runes, gems`；`[4]` → `4`；空数组 → 空串。 */
+    listText: function (raw) {
+      var t = String(raw == null ? "" : raw).trim();
+      if (t.charAt(0) !== "[" || t.charAt(t.length - 1) !== "]") return t;
+      var inner = t.slice(1, -1).trim();
+      if (!inner) return "";
+      return inner.split(",").map(function (x) {
+        x = x.trim();
+        if (x.length >= 2 && (x.charAt(0) === '"' || x.charAt(0) === "'") &&
+            x.charAt(x.length - 1) === x.charAt(0)) {
+          return x.slice(1, -1);
+        }
+        return x;
+      }).join(", ");
+    },
+    /** 逗号分隔文本 → TOML 数组 token。
+     *  元素类型跟原值走：原来是 `[4]` 这种纯数字数组就写数字，
+     *  否则写带引号的字符串 —— 猜错类型会让插件的类型校验失败。 */
+    listToken: function (text, rawOld) {
+      var self = this;
+      var items = String(text == null ? "" : text)
+        .split(",").map(function (x) { return x.trim(); })
+        .filter(function (x) { return x !== ""; });
+      var old = String(rawOld == null ? "" : rawOld).trim();
+      var numeric = /^\[\s*-?\d/.test(old);   // 原来是数字数组？
+      var out = items.map(function (x) {
+        if (numeric && /^-?\d+(\.\d+)?$/.test(x)) return x;
+        return '"' + x.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+      });
+      return "[" + out.join(", ") + "]";
+    },
+
     colorInfo: function (value) {
       var raw = String(value == null ? "" : value).trim();
       var hex = "#888888", name = "颜色";
@@ -1053,11 +1096,20 @@
           }).join("");
         }
       }
-      var hit = null;
+      var hit = null, near = null, nd = 1e9;
+      // 精确命中就用调色板里的名字；没命中找「最接近」的那个 —— 否则一排
+      // 颜色全写「颜色」，玩家根本分不清哪个是暴击哪个是火焰
+      var rgb = [1, 3, 5].map(function (i) { return parseInt(hex.substr(i, 2), 16) || 0; });
       (PD_PALETTE || []).forEach(function (c) {
-        if (c.h.toLowerCase() === hex.toLowerCase()) hit = c;
+        if (c.h.toLowerCase() === hex.toLowerCase()) { hit = c; return; }
+        var cr = [1, 3, 5].map(function (i) { return parseInt(c.h.substr(i, 2), 16) || 0; });
+        var d = Math.pow(cr[0] - rgb[0], 2) + Math.pow(cr[1] - rgb[1], 2) +
+                Math.pow(cr[2] - rgb[2], 2);
+        if (d < nd) { nd = d; near = c; }
       });
       if (hit) name = hit.n;
+      else if (near && nd < 2400) name = "近" + near.n;   // 距离够近才算「相近」
+      else name = "自定义";
       return { hex: hex, name: name };
     },
 
@@ -1100,6 +1152,9 @@
         });
       });
       this._colorPop = pop;
+      // 记一下打开时刻：滚动惯性/平滑滚动可能紧跟着补一个 scroll 事件，
+      // 那样刚弹出的色盘会被立刻收起（看起来还是「点了没反应」）
+      this._colorOpenedAt = Date.now();
     },
     closeColor: function () {
       if (this._colorPop) { this._colorPop.remove(); this._colorPop = null; }
@@ -1126,6 +1181,14 @@
     },
     onOptSelect: function (el) {
       this.writeOption(el.dataset.path, Number(el.dataset.idx), el.value, el);
+    },
+    onOptList: function (el) {
+      // 空输入 = 清空该数组（`[]` 在插件侧通常表示「不限」）
+      var tok = this.listToken(el.value, el.dataset.rawList);
+      el.dataset.rawList = tok;
+      var v = this.listText(tok);
+      if (el.value !== v) el.value = v;      // 回显规整后的样子
+      this.writeOption(el.dataset.path, Number(el.dataset.idx), tok, el);
     },
     onOptText: function (el) {
       this.writeOption(el.dataset.path, Number(el.dataset.idx), el.value, el);
@@ -1965,6 +2028,10 @@
       return out;
     },
     loadConfig: async function () {
+      // 刷新的第一步就要记下滚动位置 —— 之后 host 被换成骨架屏，高度塌陷，
+      // 再读 scrollTop 只会得到 0（这就是「刷新后内容像丢了半页」的直接原因）
+      var _c0 = document.querySelector(".pd-content");
+      this._keepScroll = _c0 ? _c0.scrollTop : 0;
       var host = document.getElementById("pd-config-body");
       host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
       if (!this._scopes) {
@@ -2006,6 +2073,12 @@
         return '<option value="' + i + '">' + esc(p.display_name || p.stem) +
           '（' + esc(p.config_name || "") + '） · ' + esc(src) + '</option>';
       }).join("");
+      // 刷新前正打开哪个配置文件？列表重建后按 path 找回来 ——
+      // 原来固定 renderConfigView(0)，一刷新就跳回第一个插件，
+      // 玩家看到的内容整页都不一样（2026-11-01 用户反馈「刷新丢内容」）
+      var keepPath = "";
+      var prev = (this._cfgList || [])[this._cfgIdx || 0];
+      if (prev && prev.plugin) keepPath = prev.plugin.config_path || "";
       this._cfgList = list;
       host.innerHTML = '<div class="pd-card"><div class="pd-card-body">' +
         '<div class="pd-field" style="border:none;padding-top:6px">' +
@@ -2021,12 +2094,32 @@
         '</div></div></div></div>' +
         '<div id="pd-cfg-view"></div>';
       var self = this;
-      document.getElementById("pd-cfg-pick").addEventListener("change", function () {
+      var startIdx = 0;
+      if (keepPath) {
+        list.forEach(function (x, k) {
+          if (x.plugin && x.plugin.config_path === keepPath) startIdx = k;
+        });
+      }
+      var pickEl = document.getElementById("pd-cfg-pick");
+      pickEl.value = String(startIdx);
+      pickEl.addEventListener("change", function () {
         self.renderConfigView(Number(this.value));
       });
-      this.renderConfigView(0);
+      // 按路径恢复时索引已变，强制当作「同一项」以保住滚动位置
+      this._cfgIdx = startIdx;
+      this.renderConfigView(startIdx);
     },
     renderConfigView: async function (i) {
+      // 同一项重渲染（刷新 / 加行之后）要把「滚到哪儿」和「更多选项开没开」
+      // 一起保住。否则每次刷新都弹回顶部，看着就像下半部分内容丢了。
+      var same = (i === this._cfgIdx);
+      var cbox = document.querySelector(".pd-content");
+      // 优先用 `loadConfig` 在**清空内容之前**抓到的位置：那时滚动高度还在，
+      // 一旦把 host 换成骨架屏，内容塌陷会把 scrollTop 夹回 0（实测就是这样归零的）
+      var keepScroll = same
+        ? (this._keepScroll || (cbox ? cbox.scrollTop : 0))
+        : 0;
+      this._keepScroll = 0;
       this._cfgIdx = i;
       var host = document.getElementById("pd-cfg-view");
       var it = (this._cfgList || [])[i];
@@ -2108,6 +2201,16 @@
       }
       host.innerHTML = html + this.saveBarHtml(view);
       document.body.classList.add("has-savebar");
+      if (this._cfgMoreOpen) {
+        var cm = document.getElementById("pd-cfg-more");
+        if (cm) cm.classList.add("open");
+      }
+      if (keepScroll) {
+        // 等这一帧布局算完再设，否则 scrollTop 会被浏览器按旧高度夹回 0
+        requestAnimationFrame(function () {
+          if (cbox) cbox.scrollTop = keepScroll;
+        });
+      }
     },
 
     /** 底部常驻保存条：一直贴在内容区底部，不随内容滚走（用户 2026-11-01 要求）。
@@ -2310,12 +2413,21 @@
 })();
 
 // 色盘：点别处、按 Esc、内容区滚动都收起（否则浮层会和按钮脱节）
-document.addEventListener("click", function () {
-  if (window.PD && PD.closeColor) PD.closeColor();
+// ★ 必须跳过「色块按钮自己」和「色盘浮层内部」：这条监听在冒泡阶段无差别
+//   关闭，按钮的 onclick 刚打开色盘，事件冒泡到这里立刻又关掉 ——
+//   表现为「点颜色没反应」（2026-11-01 实测踩到）。
+document.addEventListener("click", function (e) {
+  if (!window.PD || !PD.closeColor) return;
+  var t = e.target;
+  if (t && t.closest && (t.closest(".pd-colorpick") || t.closest(".pd-colorpop"))) return;
+  PD.closeColor();
 });
 document.addEventListener("keydown", function (e) {
   if (e.key === "Escape" && window.PD && PD.closeColor) PD.closeColor();
 });
 document.addEventListener("scroll", function () {
-  if (window.PD && PD.closeColor) PD.closeColor();
+  if (!window.PD || !PD.closeColor || !PD._colorPop) return;
+  // 打开后 300ms 内的滚动不算「玩家滚走了」，很可能是点击前后的布局抖动
+  if (Date.now() - (PD._colorOpenedAt || 0) < 300) return;
+  PD.closeColor();
 }, true);

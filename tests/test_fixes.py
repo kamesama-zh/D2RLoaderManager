@@ -58,9 +58,23 @@ def _w(path, text):
         f.write(text)
 
 
+def sandbox_game():
+    """假游戏根目录（`<TMP>/game`）——配合 sandbox_root() 一起用。"""
+    return os.path.join(TMP, "game")
+
+
 def sandbox_root():
-    """造一个假的 D2RLoader 目录：plugins/ + config/。"""
-    root = os.path.join(TMP, "sandbox")
+    """造一个假的 **游戏目录** 下的 D2RLoader 目录：`game/d2rloader/{plugins,config}`。
+
+    ★ 为什么要带外层 `game`：`state.game_root()` 的取值顺序是
+      `game_dir → d2r_root`，而 scope 是由 `discover(game)` 生成的。
+      只造一个孤立的 `plugins/config` 目录并把 `d2r_root` 指过去时，
+      一旦开发机的 `game_dir` 指向真实游戏目录，这两个设置就都不起作用 ——
+      测试会直接写进**玩家的真实插件目录**（2026-11-01 实测：本机 plugins/
+      里躺了 20 个 `alpha/gamma (1..9).dll` 假 DLL，全是本文件造的）。
+      所以：结构做全，且调用方必须把 `game_dir` 指到这里。
+    """
+    root = os.path.join(sandbox_game(), "d2rloader")
     pdir = os.path.join(root, "plugins")
     cdir = os.path.join(root, "config")
     os.makedirs(pdir, exist_ok=True)
@@ -267,7 +281,21 @@ def test_array_commit():
 # ---------- 6. 添加插件：probe 不落盘、应用后无重复副本 ----------
 def test_plugin_add_flow():
     root = sandbox_root()
-    api.state.settings["d2r_root"] = root
+    # game_dir 必须指向假游戏根：只设 d2r_root 会被真实 game_dir 盖掉
+    _gd_before = api.state.settings.get("game_dir")
+    api.state.settings["game_dir"] = sandbox_game()
+    api.state.settings["d2r_root"] = ""
+    # ★ `/api/plugins/add-paths` 用 `state.get_pm(scope)` 定位目录，scope 取
+    #   `settings["current_scope"]`。前面的用例可能把它切到某个模组，那样
+    #   插件就被写进 `Mods/<名>/d2rloader/plugins` 而不是本用例的沙盒 ——
+    #   表现为「冲突清单不对 / 文件没新增」（单独跑通过、全量跑必红，2026-11-01 实测）。
+    _scope_before = api.state.settings.get("current_scope")
+    api.state.settings["current_scope"] = "global"
+    # ★★ 必须同时把 game_dir 清空。`game_root()` 的取值顺序是
+    #    game_dir → d2r_root，只要 game_dir 指向真实游戏目录（开发机上就是），
+    #    这里设的 d2r_root 一点用都没有 —— 插件会被写进**玩家的真实插件目录**。
+    #    2026-11-01 实测：本机 plugins/ 里躺了 20 个假 DLL（alpha/gamma (1..9)），
+    #    全是这个用例造的。测试必须只碰沙盒。
     api.state._pm_cache.clear()
 
     incoming = os.path.join(TMP, "incoming")
@@ -315,11 +343,24 @@ def test_plugin_add_flow():
     check(open(os.path.join(pdir, "gamma.dll"), "rb").read() == content_before,
           "[6] skip 模式未覆盖")
 
+    # ★ 归位放在**函数最末尾**：本函数有 4 次插件写入（probe / rename / probe /
+    #   skip），归位一旦夹在中间，后面的步骤就会用回真实 game_dir ——
+    #   断言看起来还会「通过」，但假 DLL 已经落进玩家的 plugins 目录
+    #   （2026-11-01 实测：本机 plugins 里出现过 alpha/gamma 各 10 个）。
+    if _scope_before is None:
+        api.state.settings.pop("current_scope", None)
+    else:
+        api.state.settings["current_scope"] = _scope_before
+    api.state.settings["game_dir"] = _gd_before or ""
+    api.state._pm_cache.clear()
+
 
 # ---------- 7. 插件摘要接口在无密钥时静默降级 ----------
 def test_summaries_graceful():
     root = sandbox_root()
-    api.state.settings["d2r_root"] = root
+    _gd2 = api.state.settings.get("game_dir")
+    api.state.settings["game_dir"] = sandbox_game()
+    api.state.settings["d2r_root"] = ""
     api.state.settings["baidu_appid"] = ""
     api.state.settings["baidu_secret"] = ""
     api.state._pm_cache.clear()
@@ -328,6 +369,7 @@ def test_summaries_graceful():
     body = r.json()
     check("error" in body, "[7] 无密钥时返回 error 字段而非 500")
     check(body["summaries"] == {}, "[7] 无翻译结果时返回空字典")
+    api.state.settings["game_dir"] = _gd2 or ""
 
 
 # ---------- 8. 真实 uvicorn 上的 WebSocket 端到端 ----------

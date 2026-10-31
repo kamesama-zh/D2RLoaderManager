@@ -95,6 +95,12 @@ finally:
     # 还原 settings（测试写的 ui_mode 键不留在真实配置里）
     _state.settings.clear()
     _state.settings.update(_snapshot)
+    # 端点可能已经 save 过（把 ui_mode 等写进真实 settings.json）：
+    # 只还原内存会让磁盘留着测试值，必须再 save 一次
+    try:
+        _state.save()
+    except Exception:                            # noqa: BLE001
+        pass
     _state.save()
 
 # =============== 汇总 ===============

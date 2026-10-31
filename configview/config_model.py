@@ -140,6 +140,26 @@ def _set_value(ln, token):
     ln.value = token
 
 
+def set_array(ln, token):
+    """把数组 token 写进 Line，并**同步 `items`**。
+
+    ★ `items` 才是数组真正被渲染的字段（见 `Line.render`：
+      `return "[" + ln.arr_sep.join(ln.items) + "]"`）。
+      只改 `ln.value` 不动 `items`，序列化出来还是旧内容 ——
+      2026-11-01 实测「界面上改了数组，保存后文件没变」就是这个原因。
+    返回 False 表示 token 不是合法的 `[...]`。
+    """
+    t = (token or "").strip()
+    if len(t) < 2 or not (t.startswith("[") and t.endswith("]")):
+        return False
+    inner = t[1:-1].strip()
+    ln.vtype = "array"
+    ln.arr_sep = ", " if ", " in inner else ","
+    ln.items = _split_array_items(inner)
+    ln.value = t
+    return True
+
+
 def parse(text, fmt=None):
     """解析配置文本。返回 (lines, meta)；meta 含 fmt/newline/trailing_newline。"""
     if fmt is None:

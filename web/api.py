@@ -1222,6 +1222,17 @@ async def _on_validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": detail, "errors": items})
 
 
+def _game_on():
+    """游戏/加载器是否在跑（纯布尔）。
+
+    ★ 别用 `game_running()` —— 那是 `GET /api/game/running` 的**端点函数**，
+      返回 `{"running": bool}` 这个**非空 dict**，在 `if game_running():`
+      里恒为真。2026-11-01 因此让「新增一条」在没有游戏运行时也报
+      「游戏正在运行」，玩家完全无法操作（实测踩到）。
+    """
+    return bool(gameproc.is_game_running())
+
+
 def _running_guard(action="此操作"):
     """E7 游戏运行保护：游戏在跑时不许改文件（dll 被占用会写坏）。
 
@@ -2392,7 +2403,7 @@ def _iter_files(base):
 @app.post("/api/export-pack")
 def export_pack(req: ExportPackReq):
     """把调好的配置打成一个文件夹（结构 = 数据目录）。"""
-    if game_running():
+    if _game_on():
         raise HTTPException(409, "游戏正在运行，先关掉游戏再导出")
     want = [x for x in (req.include or []) if x in _PACK_PARTS]
     include_exe = "exe" in (req.include or [])
@@ -2505,7 +2516,7 @@ def import_pack(req: ImportPackReq):
                 "items": actions[:200], "total": len(actions),
                 "backup_hint": os.path.join(DATA_DIR, "backups")}
 
-    if game_running():
+    if _game_on():
         raise HTTPException(409, "游戏正在运行，先关掉游戏再导入")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -2573,7 +2584,7 @@ def player_options_table_add(req: TableRowAddReq):
         raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml）")
     if not os.path.isfile(req.path):
         raise HTTPException(404, "配置文件不存在")
-    if game_running():
+    if _game_on():
         raise HTTPException(409, "游戏正在运行，先关掉游戏再改配置")
     try:
         with open(req.path, "r", encoding="utf-8") as f:
@@ -3307,7 +3318,13 @@ async def update_entry(tab_id: str, req: UpdateReq):
         raise HTTPException(400, "非选项行")
     push_undo(tab)
     if req.value is not None:
-        ln.value = req.value
+        raw = str(req.value)
+        if ln.vtype == "array":
+            # 数组渲染靠 `items`，只改 value 会被序列化丢弃（实测改动无效）
+            if not cm.set_array(ln, raw):
+                raise HTTPException(400, "数组格式不对：需要写成 [\"a\", \"b\"] 这样")
+        else:
+            ln.value = raw
     if req.items is not None and ln.vtype == "array":
         ln.items = list(req.items)
     tab.modified = True

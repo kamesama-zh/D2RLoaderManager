@@ -160,6 +160,14 @@ finally:
     state.settings.clear()
     state.settings.update(_settings_before)
     state._pm_cache.clear()
+    # ★ 本测试里 `POST /api/player/env/detect {adopt:true}` 会调真实 `state.save()`，
+    #   把沙盒的临时 game_dir 写进真实 settings.json。只还原内存不够 ——
+    #   下一个测试（test_player_page）读到的就是「临时目录」或空值，
+    #   再往后 test_fixes 之类依赖 game_dir 的用例会假红（2026-11-01 实测踩到）。
+    try:
+        state.save()
+    except Exception:                            # noqa: BLE001
+        pass
     shutil.rmtree(tmp, ignore_errors=True)
 
 bad = [r for r in _results if not r[1]]
