@@ -41,6 +41,11 @@
 - **详情页与列表都渲染在 `#lib-list` 里** → 「可能发生在详情开着时」的重画必须走
   `Library._repaint()`，直接 `render()` 会把详情冲掉。
 - CSS 一律走 token：圆角/字号/间距不许裸 px。守卫：`tests/test_css_tokens.py`。
+- ★ **工具条一律 `class="toolbar …"`**（页面自己的类只做差异化附加，如 `.mods-toolbar`）：
+  顺序 = 搜索(`.search-box`) → 次要按钮 → `.spacer` → 信息 → 设置项 → 动作；
+  每页**最多一个** `.btn.primary`。自建类名会让 `tools/_probe_ui_audit.py` **量不到**
+  （模组页曾因此 `tbH` 恒 0，体检空转很久）。守卫：`test_js_static.py` 规则⑨ + E2E `q20_*`。
+  ⚠ 工具条里的竖分隔线用 `--border-light`，`--border` 在深色底上 1px 看不见。
 - ★ **给某个页面加的 CSS 规则必须带 `#page-xxx` 作用域** —— `.group-entries`
   就因为没带作用域，把插件库的「卡片网格」串到了配置编辑页（2026-10-16 用户反馈问题 2）。
 - ★★ **插件库条目的主键是 `pkg_dir`，不是 `lib_name`** —— 同一插件的多个版本
