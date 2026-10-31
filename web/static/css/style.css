@@ -415,7 +415,7 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 /* ===== 插件列表 ===== */
 .plugin-list { display: flex; flex-direction: column; gap: var(--space-2); }
 
-.plugin-row {
+#page-plugins .plugin-row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -426,14 +426,14 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   transition: all var(--transition);
 }
 
-.plugin-row:hover { border-color: var(--border-light); background: var(--bg-card-hover); }
-.plugin-row.disabled { opacity: 0.5; }
+#page-plugins .plugin-row:hover { border-color: var(--border-light); background: var(--bg-card-hover); }
+#page-plugins .plugin-row.disabled { opacity: 0.5; }
 
-.plugin-row .switch { flex-shrink: 0; }
+#page-plugins .plugin-row .switch { flex-shrink: 0; }
 
-.plugin-row .info { flex: 1; min-width: 0; }
+#page-plugins .plugin-row .info { flex: 1; min-width: 0; }
 
-.plugin-row .name {
+#page-plugins .plugin-row .name {
   font-weight: 500;
   font-size: var(--fs-body);
   overflow: hidden;
@@ -441,13 +441,13 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   white-space: nowrap;
 }
 
-.plugin-row .meta {
+#page-plugins .plugin-row .meta {
   font-size: var(--fs-micro);
   color: var(--text-muted);
   margin-top: var(--space-1);
 }
 
-.plugin-row .config-link {
+#page-plugins .plugin-row .config-link {
   font-size: var(--fs-caption);
   color: var(--accent);
   cursor: pointer;
@@ -455,7 +455,7 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   white-space: nowrap;
 }
 
-.plugin-row .no-config {
+#page-plugins .plugin-row .no-config {
   font-size: var(--fs-micro);
   color: var(--text-muted);
 }
@@ -673,7 +673,7 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .btn-icon:hover { background: var(--bg-card-hover); color: var(--text-primary); border-color: var(--border-light); }
 
 .entry-actions .btn-icon { margin: 0 1px; }
-.plugin-row .name .btn-icon,
+#page-plugins .plugin-row .name .btn-icon,
 .lib-row .name .btn-icon { margin-left: var(--space-2); vertical-align: middle; }
 
 /* ===================================================================
@@ -951,10 +951,10 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .stat-on { color: var(--green); }
 .stat-off { color: var(--text-muted); }
 
-.plugin-row .summary {
+#page-plugins .plugin-row .summary {
   font-size: var(--fs-caption); color: var(--accent); margin-top: var(--space-1);
 }
-.plugin-row .meta { font-size: var(--fs-micro); color: var(--text-muted); margin-top: var(--space-1); }
+#page-plugins .plugin-row .meta { font-size: var(--fs-micro); color: var(--text-muted); margin-top: var(--space-1); }
 
 .num-wrap { display: inline-flex; align-items: center; gap: var(--space-2); }
 .num-hint { display: none; font-size: var(--fs-micro); color: var(--red); }
@@ -1298,13 +1298,13 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .diff-same { font-size: var(--fs-caption); color: var(--text-muted); }
 
 /* ---- 小表格 ---- */
-.mini-table {
+#page-versions .mini-table {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--fs-caption);
   margin-top: var(--space-2);
 }
-.mini-table th {
+#page-versions .mini-table th {
   text-align: left;
   font-weight: 500;
   color: var(--text-muted);
@@ -1312,14 +1312,14 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   padding: var(--space-1) var(--space-2);
   white-space: nowrap;
 }
-.mini-table td {
+#page-versions .mini-table td {
   padding: var(--space-1) var(--space-2);
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border);
   vertical-align: top;
 }
-.mini-table tr.row-bad td { background: var(--red-bg); }
-.mini-table tr.row-bad td:first-child { color: var(--red); }
+#page-versions .mini-table tr.row-bad td { background: var(--red-bg); }
+#page-versions .mini-table tr.row-bad td:first-child { color: var(--red); }
 .cell-note { font-size: var(--fs-micro); color: var(--text-muted); margin-top: var(--space-1); line-height: 1.5; }
 .path-cell {
   font-family: var(--font-mono);
@@ -1526,7 +1526,7 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .plugin-notices { display: flex; flex-direction: column; gap: var(--space-2); }
 /* `.plugin-row .name .btn-icon` 的样式已并入按钮体系的统一 `.btn-icon`
    （见文件上方），这里只留 `.src` / `.stem-hint` 这类纯文字样式。 */
-.plugin-row .name .src { font-size: var(--fs-micro); color: var(--text-muted); font-weight: 400; }
+#page-plugins .plugin-row .name .src { font-size: var(--fs-micro); color: var(--text-muted); font-weight: 400; }
 .stem-hint.src { font-size: var(--fs-micro); color: var(--text-dim); margin-top: var(--space-1); }
 
 /* ===================================================================
@@ -1557,23 +1557,23 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
 }
 .launch-args-input:focus { border-color: var(--accent); }
-.launch-seed-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-.launch-seed-row label { font-size: var(--fs-caption); color: var(--text-secondary); }
-.launch-seed-row input {
+#page-launch .launch-seed-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+#page-launch .launch-seed-row label { font-size: var(--fs-caption); color: var(--text-secondary); }
+#page-launch .launch-seed-row input {
   width: 160px; padding: var(--space-2) var(--space-2); font-family: var(--font-mono); font-size: var(--fs-caption);
   background: var(--bg-input); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
 }
-.launch-seed-row input:focus { border-color: var(--accent); }
+#page-launch .launch-seed-row input:focus { border-color: var(--accent); }
 /* ★ 2026-10-22：种子收藏下拉（与上面的输入框同一套观感） */
-.launch-seed-row select.launch-seed-fav {
+#page-launch .launch-seed-row select.launch-seed-fav {
   max-width: 190px; padding: var(--space-2) var(--space-2);
   font-family: var(--font-mono); font-size: var(--fs-caption);
   background: var(--bg-input); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
 }
-.launch-seed-row select.launch-seed-fav:focus { border-color: var(--accent); }
-.launch-seed-row select.launch-seed-fav:disabled { color: var(--text-muted); }
+#page-launch .launch-seed-row select.launch-seed-fav:focus { border-color: var(--accent); }
+#page-launch .launch-seed-row select.launch-seed-fav:disabled { color: var(--text-muted); }
 .launch-search { margin: var(--space-2) 0; }
 .launch-search .search-box { max-width: 320px; }
 .toml-input {
@@ -1779,7 +1779,7 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   display: flex; gap: var(--space-2); align-items: stretch;
   flex: 1 1 auto; min-height: 0; padding: 0 var(--space-3) var(--space-3);
 }
-.editor-side {
+#page-editor .editor-side {
   /* A（2026-10-08）：宽度由 `--eside-w` 驱动（默认 300），让右边缘拖拽
      可以改它；不再写死 300。min-width 仍兜底 200（JS 也钳制到 200–600）。 */
   flex-grow: 0; flex-shrink: 0; flex-basis: var(--eside-w, 300px);
@@ -1797,7 +1797,7 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
 .editor-resizer:hover { background: var(--accent-bg); }
 /* A：拖动期间禁止选中文本（否则会把整页文字刷蓝）。 */
 body.editor-resizing, body.editor-resizing * { user-select: none; }
-.editor-side .file-list-title {
+#page-editor .editor-side .file-list-title {
   font-size: var(--fs-micro); color: var(--text-muted); padding: var(--space-1) var(--space-2) var(--space-2);
   border-bottom: 1px solid var(--border); margin-bottom: var(--space-2);
 }
@@ -1806,7 +1806,7 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
    那一套的 CSS 选择器是 `.toolbar .search-box`，作用域限定在工具条，
    侧栏里直接写 class="search-box" 不会生效。所以这里把同一套值
    原样抄一份到 `.file-search` 下，两处共用同一批变量，改主题仍一致。 */
-.editor-side .file-search {
+#page-editor .editor-side .file-search {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1816,7 +1816,7 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
   padding: var(--space-1) var(--space-2);
   margin: 0 var(--space-2) var(--space-2);
 }
-.editor-side .file-search input {
+#page-editor .editor-side .file-search input {
   flex: 1;
   min-width: 0;
   border: none;
@@ -1826,24 +1826,24 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
   font-family: inherit;
   outline: none;
 }
-.editor-side .file-search input::placeholder { color: var(--text-muted); }
+#page-editor .editor-side .file-search input::placeholder { color: var(--text-muted); }
 /* H6g：搜索框 + 「翻译文件名」按钮同一行。
    按钮**不塞进 `.file-search` 里** —— 那个选择器带输入框的边框与内边距，
    塞一个按钮进去会被撑成两倍高。外面再包一层 `.file-search-row` 做横排。 */
-.editor-side .file-search-row {
+#page-editor .editor-side .file-search-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin: 0 var(--space-2) var(--space-2);
 }
-.editor-side .file-search-row .file-search { flex: 1; margin: 0; }
+#page-editor .editor-side .file-search-row .file-search { flex: 1; margin: 0; }
 /* 文案里有emoji，占位比纯中文宽 —— 不许换行、不许被压扁 */
-.editor-side .file-search-row .btn { flex: 0 0 auto; white-space: nowrap; }
-.editor-side .scroll-area { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#page-editor .editor-side .file-search-row .btn { flex: 0 0 auto; white-space: nowrap; }
+#page-editor .editor-side .scroll-area { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 /* 窄屏下改为上下堆叠，避免两边都被压扁 */
 @media (max-width: 900px) {
   .editor-split { flex-direction: column; }
-  .editor-side { flex: 0 0 auto; max-width: none; max-height: 34vh; }
+  #page-editor .editor-side { flex: 0 0 auto; max-width: none; max-height: 34vh; }
   /* A：堆叠后是上下关系，横向拖拽条**不该出现**（也没有可拖的横向宽度）。 */
   .editor-resizer { display: none; }
 }
@@ -2130,7 +2130,7 @@ body.editor-resizing, body.editor-resizing * { user-select: none; }
    查证后确认：插件管理页本来没有侧边栏（工具条 + 通栏列表），
    真正该合并的是配置编辑页这一侧 —— 所以三段都长在 editor-side 里。
    左栏变高后**插件段固定、文件段自己滚动**，否则文件列表会被挤没。 */
-.editor-side { display: flex; flex-direction: column; overflow: hidden; }
+#page-editor .editor-side { display: flex; flex-direction: column; overflow: hidden; }
 .side-block { display: flex; flex-direction: column; min-height: 0; }
 .side-plugins { flex: 0 0 auto; max-height: 38%; }
 .side-files { flex: 1 1 auto; min-height: 0; }
@@ -2359,16 +2359,16 @@ mark {
 
 /* ---- M3：插件卡片的两条短信息并排（宽屏两列 / 窄屏一列）----
    用 minmax(0, 1fr) 而不是 1fr：否则长 id / 长文件名会把列撑破、把卡片顶宽。 */
-.plugin-row .info-sub {
+#page-plugins .plugin-row .info-sub {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1) var(--space-4);
   margin-top: var(--space-1);
 }
 /* 进网格后原来的 margin-top 会变成额外留白，交给 grid 的 row-gap 管 */
-.plugin-row .info-sub > * { margin-top: 0; }
+#page-plugins .plugin-row .info-sub > * { margin-top: 0; }
 @media (min-width: 1100px) {
-  .plugin-row .info-sub { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #page-plugins .plugin-row .info-sub { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 
 /* ---- M4：「作用范围」首次引导压缩 ----
@@ -2398,8 +2398,8 @@ mark {
    根因：`file-search` 是 `flex: 1 1 0%`，但 `min-width: auto` 让它
    按 min-content 撑住不收缩。给行与搜索框补 `min-width: 0` 即可收缩。
    （`.btn` 有 `white-space: nowrap`，(93px 的按钮) 不许再被拆字。） */
-.editor-side .file-search-row { min-width: 0; }
-.editor-side .file-search-row .file-search { min-width: 0; }
+#page-editor .editor-side .file-search-row { min-width: 0; }
+#page-editor .editor-side .file-search-row .file-search { min-width: 0; }
 .side-block.side-files { min-width: 0; }
 
 /* ===================================================================
