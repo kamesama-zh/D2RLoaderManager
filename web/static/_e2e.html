@@ -3631,6 +3631,37 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ---- 2026-10-31（待办 #45）：侧栏底部三块竖排 → 信息在上 + 两按钮一行 ----------
+    //   实测（tools/_probe_sidebar_bottom.py，1366×768）：改前 116px = 侧栏 19%，
+    //   而「已打开」列表就在它上面；改后 74px（12%），省下的 42px 全给列表。
+    //   ⚠ 这里断的是"真的一行了 + 真的矮了"，不是"有没有这个 class"。
+    try {
+      const _side21 = d2.getElementById("sidebar");
+      const _imp21 = d2.getElementById("btn-import-archive");
+      const _set21 = d2.getElementById("btn-settings");
+      const _foot21 = _side21 ? _side21.querySelector(".sidebar-footer") : null;
+      const _rI = _imp21 ? _imp21.getBoundingClientRect() : null;
+      const _rS = _set21 ? _set21.getBoundingClientRect() : null;
+      // 同一行：两者垂直方向有实质重叠（重叠 > 各自高度的一半）
+      const _sameRow = !!(_rI && _rS
+        && Math.min(_rI.bottom, _rS.bottom) - Math.max(_rI.top, _rS.top)
+           > Math.min(_rI.height, _rS.height) * 0.5);
+      push("q21_same_row", _sameRow);
+      push("q21_foot_h", _foot21 ? Math.round(_foot21.getBoundingClientRect().height) : -1);
+      // 导入到库仍是「图标 + 文字」，没被压成纯图标（宽度要吃掉行的剩余空间）
+      push("q21_import_keeps_label",
+        !!_imp21 && txt(_imp21).indexOf("导入到库") >= 0 && _rI.width >= 100);
+      // 设置被压成方形图标按钮（仍是同一套 .btn 观感，只是没文字）
+      push("q21_settings_square",
+        !!_rS && Math.abs(_rS.width - _rS.height) <= 2 && _rS.width <= 40
+        && !!_set21.getAttribute("aria-label"));
+      push("q21_foot_w",
+        !!_foot21 && Math.round(_foot21.getBoundingClientRect().width));
+    } catch (e) {
+      push("q21_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     if (Q.get("no13b") !== "1") try {
       // ---- 未归类区：默认高度 + 可键盘微调 + 记忆 ----
       //   没有未归类条目时，整段与拖拽条都应**隐藏**（这也是要断的行为）。

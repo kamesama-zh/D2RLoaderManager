@@ -69,6 +69,10 @@ WHITELIST = {
     #   刻意**不加页面作用域** —— 提示条是全局组件，哪个页都可能弹出，
     #   加 `#page-xxx` 前缀会让别的页上的按钮丢样式。
     #   这一条是显式决策（守卫白名单的意义就是逼你做这个决策），不是漏加。
+    # ★ 2026-10-31（待办 #45）：侧栏底部「导入到库 + 设置」并排那一行。
+    #   它属于**全站侧栏**（每个页面都在），加 `#page-xxx` 作用域会直接让按钮丢样式，
+    #   所以这里显式白名单，而不是漏加。
+    "side-foot-row",
     "toast-act", "toast-msg",
     "unc-title", "assoc-list", "card-title", "chk-inline", "detail-bar", "detail-sec",
     "diff-scope", "diff-total", "dz-actions", "entry-card", "health-row", "lib-avatar",
@@ -88,7 +92,7 @@ WHITELIST = {
     "plugin-stats", "readonly-bar", "root-display", "scope-picker", "settings-btn", "side-loading",
     "side-plugins", "tb-more-list", "theme-toggle", "unc-src-name", "version-card", "entry-actions",
     "entry-comment", "entry-key-row", "global-launch", "group-entries", "group-section", "health-locked",
-    "health-reason", "launch-search", "lib-cfg-label", "lib-filterbar", "lib-hub-state", "lib-rule-card",
+    "health-reason", "lib-cfg-label", "lib-filterbar", "lib-hub-state", "lib-rule-card",
     "lib-rule-desc", "lib-rule-file", "lib-rule-head", "lib-rule-item", "lib-rule-kind", "lib-rule-list",
     "lib-rule-name", "lib-rule-note", "lib-rule-prio", "loading-state", "modal-overlay", "scope-preview",
     "side-plug-sub", "side-vresizer", "add-entry-hint", "editor-resizer", "entry-controls", "launch-mod-row",

@@ -352,6 +352,10 @@ MUST = {
     "q20_launch_chip": "true",          # 右侧有"写入哪个文件"的信息 chip
     "q20_launch_dead_card": "true",     # 纯说明卡（只说"入口在顶部栏"）已删
     "q20_launch_filter": "true",        # 上提后过滤仍然真的生效
+    # ★ 2026-10-31（#45）：侧栏底部压缩（信息在上 + 两个按钮一行）
+    "q21_same_row": "true",             # 导入到库 / 设置 真在同一行
+    "q21_import_keeps_label": "true",   # 主动作仍是「图标 + 文字」，没被压成纯图标
+    "q21_settings_square": "true",      # 设置压成方形图标按钮（带 aria-label）
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",
@@ -863,8 +867,7 @@ NONEMPTY = [
 # 数值下限断言（真实环境下的量化要求）。这些是真正抓到过缺陷的断言：
 # 只填过旧设置 d2r_root 的机器上，模组范围曾经完全不被发现。
 # 数值上限断言（2026-10-31）。与 MIN 对称：有些东西**不该长**。
-MAX = {
-    # ★ 标签行必须**单行横向滚**：`#lib-tag-scroll` 是 overflow-x:auto，
+MAX = {    # ★ 标签行必须**单行横向滚**：`#lib-tag-scroll` 是 overflow-x:auto，
     #   但内部 `.lib-chips` 带 flex-wrap:wrap —— 标签一多就换行、容器长高，
     #   筛选条跟着长高挤占首屏列表（探针实测 chip 翻倍时 31px → 62px）。
     #   已用 CSS 显式 nowrap 落定；这里用「克隆一批 chip」加压来钉住：
@@ -877,6 +880,9 @@ MAX = {
     "q14_restored_delta": 2,
     # ★ #38：三个空组合计高度上限（以前三张大空态卡轻松破 400px）
     "q17_empty_groups_h": 260,   # 实测 207（三行标题）；以前三张大空态卡轻松破 400
+    # ★ #45：侧栏底部块高度上限。改前三块竖排 116px（= 侧栏 19%），改后 74px；
+    #   90 是"只要退回竖排就一定超"的位置，同时容得下小屏字体差异。
+    "q21_foot_h": 90,
     # ★ #51：F5 必须真的调到当前页的刷新（桩计数）
     "q19_f5_refresh": 1,
 }

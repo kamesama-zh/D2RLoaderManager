@@ -937,7 +937,19 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
    那一个按钮已改用 `.btn.sm`。新按钮别再引入 mini / tiny / little 之类。 */
 
 .sidebar-footer { display: flex; flex-direction: column; gap: var(--space-2); }
-.settings-btn { display: flex; align-items: center; justify-content: center; gap: var(--space-2); width: 100%; }
+/* ★ 2026-10-31（待办 #45）：两个按钮并排成一行。
+   实测（tools/_probe_sidebar_bottom.py，1366×768）：改前三块竖排吃 116px = 侧栏 19%，
+   改后 ≈74px，省下的 42px 全给「已打开」列表（一行标签约 32px）。
+   导入到库是这一栏的主动作 → 保留图标 + 文字并占满剩余宽度；
+   设置只是第二个入口（顶部菜单与 Ctrl+, 都有），压成方形图标按钮。 */
+.side-foot-row { display: flex; align-items: stretch; gap: var(--space-2); }
+.side-foot-row .btn.primary { flex: 1 1 auto; justify-content: center; }
+/* `stretch` + 不定高 → 齿轮按钮与「导入到库」**等高**（一高一矮看着像没对齐）；
+   宽度取 34px 让它仍是方的（E2E q21_settings_square 断的就是这个）。 */
+.settings-btn {
+  display: flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; width: 34px; padding: 0;
+}
 
 .field-row { display: flex; gap: var(--space-2); align-items: center; }
 .field-row input { flex: 1; }
