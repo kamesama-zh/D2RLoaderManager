@@ -614,3 +614,27 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
   padding: 8px 12px; border-bottom: 1px solid var(--line);
   background: var(--bg2);
 }
+
+/* ---- 5) 表格逐格编辑（2026-11-01）---- */
+.pd-table td { padding: 4px 8px; }
+.pd-cell {
+  width: 100%; min-width: 90px;
+  padding: 5px 8px;
+  background: transparent; color: var(--text);
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  font-family: var(--mono); font-size: 11.5px;
+  outline: none;
+}
+.pd-cell:hover { border-color: var(--line); background: var(--bg); }
+.pd-cell:focus { border-color: var(--accent-line); background: var(--bg); }
+.pd-table td.pd-cell-na { color: var(--text2); text-align: center; opacity: .5; }
+
+/* ---- 6) 编号子表「新增」块 ---- */
+.pd-subadd {
+  display: flex; align-items: center; gap: 12px;
+  margin: 12px 0 0; padding: 11px 14px;
+  border: 1px dashed var(--line); border-radius: var(--radius);
+}
+.pd-subadd .txt { flex: 1 1 auto; min-width: 0; }
+.pd-subadd .txt b { display: block; font-size: 12.5px; color: var(--text); }
+.pd-subadd .txt span { display: block; font-size: 11px; color: var(--text2); margin-top: 2px; }

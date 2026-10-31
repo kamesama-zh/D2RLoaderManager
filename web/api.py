@@ -2395,7 +2395,8 @@ def player_options_table_add(req: TableRowAddReq):
             text = f.read()
     except OSError as e:
         raise HTTPException(500, "读取失败：%s" % e)
-    new_text, err = player_options.append_table_row(text, req.table)
+    # 先按数组表 [[name]] 试，再按编号子表 [name.N] 试（buttons.9 这种）
+    new_text, err = player_options.append_row(text, req.table)
     if err:
         raise HTTPException(400, err)
     tmp = req.path + ".tmp"

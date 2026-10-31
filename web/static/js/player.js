@@ -940,39 +940,80 @@
      *  这里自动多几行，不需要改代码。 */
     tableRow: function (o, path) {
       var rows = o.rows || [];
+      var cells = o.cells || [];
+      // 列取所有行出现过的字段（page_rules 里有的用 codes、有的用 patterns）
       var cols = [];
-      rows.forEach(function (r) {
-        Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0) cols.push(k); });
+      rows.forEach(function (r, ri) {
+        (cells[ri] || []).forEach(function (c) {
+          if (cols.indexOf(c.k) < 0) cols.push(c.k);
+        });
+        if (!(cells[ri] || []).length) {
+          Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0) cols.push(k); });
+        }
       });
-      var head = '<tr>' + cols.map(function (c) {
-        return '<th>' + esc(this.colName(c)) + '</th>';
-      }, this).join("") + '</tr>';
-      var body = rows.map(function (r) {
-        return '<tr>' + cols.map(function (c) {
-          var v = r[c];
-          if (v == null) v = "";
-          var txt = (typeof v === "string") ? v
-            : (Array.isArray(v) ? v.join(", ") : String(v));
-          return '<td class="pd-mono">' + esc(txt) + '</td>';
-        }).join("") + '</tr>';
-      }).join("");
-      // 只有 .toml 能加行（JSON 配置走按行写入会毁格式，后端也会拒）
       var canAdd = /\.toml$/i.test(String(path || ""));
       var addBtn = canAdd
         ? '<button class="pd-btn sm" style="margin-left:auto" ' +
           'data-table="' + esc(o.key) + '" data-path="' + esc(path) + '" ' +
           'onclick="PD.addTableRow(this)">＋ 新增一条</button>'
         : '<span class="pd-tag-ro" style="margin-left:auto">只读</span>';
-      // 说明放表格下方单独一行：塞在标题行里会把「新增一条」挤出可视区
+
+      var head = '<tr>' + cols.map(function (c) {
+        return '<th>' + esc(this.colName(c)) + '</th>';
+      }, this).join("") + '</tr>';
+
+      var body = rows.map(function (r, ri) {
+        var byKey = {};
+        (cells[ri] || []).forEach(function (c) { byKey[c.k] = c; });
+        return '<tr>' + cols.map(function (c) {
+          var cell = byKey[c];
+          if (!cell) return '<td class="pd-cell-na">—</td>';
+          if (!canAdd || cell.i == null) {
+            return '<td class="pd-mono">' + esc(String(cell.raw == null ? "" : cell.raw)) + '</td>';
+          }
+          // 直接编辑**文件里的原始值文本**（引号/方括号都在），
+          // 不做任何格式转换 —— 改什么写什么，最不容易写坏
+          return '<td><input class="pd-cell" data-path="' + esc(path) +
+            '" data-idx="' + cell.i + '" data-vt="' + esc(cell.t || "") +
+            '" value="' + esc(String(cell.raw == null ? "" : cell.raw)) +
+            '" onchange="PD.onCell(this)"></td>';
+        }).join("") + '</tr>';
+      }).join("");
+
       return '<div class="pd-tablewrap"><div class="pd-tablehead">' +
         '<b>' + esc(o.label) + '</b>' +
         '<span>' + (o.rowcount || rows.length) + ' 条</span>' +
         addBtn + '</div>' +
         (o.desc ? '<div class="pd-tabledesc">' + esc(o.desc) + '</div>' : "") +
         (rows.length ? '<table class="pd-table">' + head + body + '</table>'
-                     : '<div class="pd-empty" style="padding:14px">还没有规则</div>') +
+                     : '<div class="pd-empty" style="padding:14px">还没有规则，点右上角新增</div>') +
         '</div>';
     },
+
+    /** 改表格里的一个格子。传的是原始 token（带引号/方括号），
+     *  后端按原 vtype 重新解析，所以不需要前端做任何格式化。 */
+    onCell: function (el) {
+      var self = this;
+      var raw = el.value;
+      var vt = el.dataset.vt || "";
+      var bad = "";
+      if (vt === "string" && !/^["']/.test(raw.trim())) {
+        bad = '文字要用引号包起来，比如 "abc"';
+      } else if (vt === "array" && (raw.trim().charAt(0) !== "[" ||
+                                    raw.trim().slice(-1) !== "]")) {
+        bad = '列表要写成 [\"a\", \"b\"] 这样';
+      }
+      if (bad) {
+        this.toast(bad, "warn");
+        el.value = el.defaultValue;
+        return;
+      }
+      this.writeOption(el.dataset.path, Number(el.dataset.idx), raw, el);
+    },
+
+    /** 编号子表（[buttons.9] 这种）加一条：复用同一个端点。 */
+    addSubtableRow: function (btn) { return this.addTableRow(btn); },
+
     colName: function (c) {
       var m = { page: "页（箱子）", codes: "收哪些物品", patterns: "匹配规则" };
       return m[c] || c;
@@ -1738,6 +1779,18 @@
           '更多选项（高级）' +
           '<svg class="chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>' +
           '</button><div class="pd-collapse-body">' + inner + '</div></div>';
+      }
+      // 声明里标了「这里可以加一条」的编号子表（buttons / category …）
+      var subs = view.subtable_add || [];
+      if (subs.length) {
+        html += subs.map(function (sb) {
+          return '<div class="pd-subadd"><div class="txt"><b>' +
+            esc(sb.label || "新增一条") + '</b>' +
+            (sb.desc ? '<span>' + esc(sb.desc) + '</span>' : "") +
+            '</div><button class="pd-btn sm" data-table="' + esc(sb.prefix) +
+            '" data-path="' + esc(path) + '" onclick="PD.addSubtableRow(this)">' +
+            '＋ 新增</button></div>';
+        }).join("");
       }
       host.innerHTML = html + this.saveBarHtml(view);
       document.body.classList.add("has-savebar");

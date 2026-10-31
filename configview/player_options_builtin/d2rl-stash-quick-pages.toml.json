@@ -99,5 +99,12 @@
  "label_map": {
   "buttons.*.label": "第 {*} 个按钮的文字",
   "buttons.*.page": "第 {*} 个按钮跳到第几页"
- }
+ },
+ "subtable_add": [
+  {
+   "prefix": "buttons",
+   "label": "再加快捷按钮",
+   "desc": "插件支持最多 16 个按钮；每加一个，仓库界面那排就多一个，点它跳到指定页"
+  }
+ ]
 }

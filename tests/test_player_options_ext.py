@@ -156,5 +156,66 @@ if new9:
     check("rules +1", len(a9["rules"]) == 2, a9.get("rules"))
     check("后面的 [tail] 还在且值不变", a9.get("tail") == {"keep": 1}, a9.get("tail"))
 
+print("\n=== 10. 表格带单元格元信息（逐格编辑用）===")
+item10 = [o for o in po.build_view(t4, d4)["groups"][0]["options"] if o["key"] == "rules"][0]
+cells = item10.get("cells") or []
+check("cells 与 rows 对齐", len(cells) == len(item10["rows"]),
+      (len(cells), len(item10["rows"])))
+check("每格带原始 token / 行号 / 类型",
+      all({"k", "raw", "t", "i"} <= set(c) for c in cells[0]), cells[0])
+check("字符串格子带引号", cells[0][0]["raw"] == '"1-2"', cells[0][0])
+check("行号是真实行索引", isinstance(cells[0][0]["i"], int), cells[0][0]["i"])
+
+print("\n=== 11. 编号子表加一条（[buttons.N]）===")
+t11 = """[top]
+a = 1
+
+[buttons.1]
+label = "1"
+page = 1
+
+[buttons.2]
+label = "2"
+page = 2
+"""
+new11, err11 = po.append_row(t11, "buttons")
+check("无错误", err11 is None, err11)
+if new11:
+    a11 = tomllib.loads(new11)
+    check("按钮数 +1", len(a11["buttons"]) == 3, a11.get("buttons"))
+    check("新按钮序号自动跟上", a11["buttons"]["3"]["page"] == 3, a11["buttons"].get("3"))
+    check("新按钮文字也带序号", a11["buttons"]["3"]["label"] == "3", a11["buttons"].get("3"))
+    check("原有按钮不变", a11["buttons"]["1"] == {"label": "1", "page": 1},
+          a11["buttons"]["1"])
+
+print("\n=== 12. append_row 自动识别两种结构 ===")
+_a, _e = po.append_row(t4, "rules")
+check("数组表走 [[rules]]", _a is not None and _e is None, _e)
+_b, _e2 = po.append_row(t11, "buttons")
+check("编号子表走 [buttons.N]", _b is not None and _e2 is None, _e2)
+_c, _e3 = po.append_row(t4, "nothing_here")
+check("都不匹配 → 报错", _c is None and _e3, _e3)
+
+print("\n=== 13. 子表加行：值不等于序号时保持原样 ===")
+t13 = """[buttons.1]
+label = "首页"
+page = 1
+code = "abc"
+"""
+new13, _ = po.append_row(t13, "buttons")
+a13 = tomllib.loads(new13)
+check("label 不因序号被改（首页 ≠ 1）", a13["buttons"]["2"]["label"] == "首页",
+      a13["buttons"]["2"])
+check("page 等于旧序号 → 变 2", a13["buttons"]["2"]["page"] == 2, a13["buttons"]["2"])
+check("其他字段原样复制", a13["buttons"]["2"]["code"] == "abc", a13["buttons"]["2"])
+
+print("\n=== 14. 声明可透传 subtable_add ===")
+d14 = decl_of("t11.toml", [{"key": "top.a", "label": "甲", "type": "number"}],
+              subtable_add=[{"prefix": "buttons", "label": "加按钮"}])
+v14 = po.build_view(t11, d14)
+check("subtable_add 出现在视图里",
+      v14.get("subtable_add") and v14["subtable_add"][0]["prefix"] == "buttons",
+      v14.get("subtable_add"))
+
 print("\n共 %d 项：通过 %d，失败 %d" % (_ok + _fail, _ok, _fail))
 sys.exit(0 if _fail == 0 else 1)

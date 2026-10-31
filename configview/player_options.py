@@ -179,6 +179,93 @@ def list_targets(data_dir):
 
 # ---------------------------------------------------------------- 视图
 
+def _find_max_index(text, prefix):
+    """`[prefix.N]` 里最大的 N（没有则 0）。"""
+    import re as _re
+    rx = _re.compile(r"^\[%s\.(\d+)\]\s*$" % _re.escape(prefix), _re.M)
+    nums = [int(m.group(1)) for m in rx.finditer(text or "")]
+    return max(nums) if nums else 0
+
+
+def append_subtable_row(text, prefix):
+    """给 `[prefix.N]` 编号子表加一条（N 自动 +1），复制最后一条的字段。
+
+    「值恰好等于旧序号」的字段会跟着换成新序号 —— 像
+    ``label = "8"`` / ``page = 8`` 这种按序号写的，新加的那条自然是 9。
+    其他字段（如 code、tooltip）原样复制，避免把用户的自定义值弄丢。
+    """
+    import re as _re
+    prefix = (prefix or "").strip()
+    if not _re.match(r"^[A-Za-z0-9_-]+$", prefix):
+        return None, "子表名不合法：%r" % (prefix,)
+    nums = _find_max_index(text, prefix)
+    if nums <= 0:
+        return None, "配置文件里没有 [%s.N] 这种子表" % prefix
+    new_n = nums + 1
+    old_head = "[%s.%d]" % (prefix, nums)
+    lines = text.splitlines(keepends=True)
+    start = None
+    for i, l in enumerate(lines):
+        if l.strip() == old_head:
+            start = i
+            break
+    if start is None:
+        return None, "找不到 [%s.%d]" % (prefix, nums)
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        t = lines[i].strip()
+        if t.startswith("[") and t.endswith("]"):
+            end = i
+            break
+    fields = []
+    for i in range(start + 1, end):
+        t = lines[i].strip()
+        if not t or t.startswith("#") or "=" not in t:
+            continue
+        k, _, v = t.partition("=")
+        v = v.strip()
+        plain = v.strip('"').strip("'")
+        if plain == str(nums):
+            # label = "8" → "9"；page = 8 → 9（引号风格保持）
+            v = ('"%d"' % new_n) if v[:1] in "\"'" else ("%d" % new_n)
+        fields.append("%s= %s" % (k.rstrip(), v))
+    if not fields:
+        return None, "上一条子表没有可复制的字段"
+    block = ["[%s.%d]\n" % (prefix, new_n)] + [f + "\n" for f in fields] + ["\n"]
+    insert_at = end
+    while insert_at > start + 1 and not lines[insert_at - 1].strip():
+        insert_at -= 1
+    lines[insert_at:insert_at] = ["\n"] + block
+    new_text = "".join(lines)
+    try:
+        import tomllib
+        before = tomllib.loads(text or "")
+        after = tomllib.loads(new_text)
+    except Exception as e:                       # noqa: BLE001
+        return None, "插入后无法解析，已放弃：%s" % e
+
+    def count(d):
+        node = d
+        for part in prefix.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        return len(node) if isinstance(node, dict) else 0
+
+    if count(after) != count(before) + 1:
+        return None, "插入后条数不符（%d → %d），已放弃" % (count(before), count(after))
+    return new_text, None
+
+
+def append_row(text, name):
+    """加一条：先按数组表 `[[name]]` 试，再按编号子表 `[name.N]` 试。"""
+    new_text, err = append_table_row(text, name)
+    if new_text:
+        return new_text, None
+    new2, err2 = append_subtable_row(text, name)
+    if new2:
+        return new2, None
+    return None, err or err2
+
+
 def append_table_row(text, table):
     """在最后一个 ``[[table]]`` 块之后插入一段同结构的新块。
 
@@ -239,19 +326,33 @@ def _collect_tables(lines):
     里面的 page/codes 是普通 entry —— 单看 flat 只能看到「段里的键」，
     看不到「一共有几条规则」。这里按块收集，才能渲染成表格。
     """
-    out, cur = {}, None
-    for ln in lines:
+    from configview import config_model as _cm
+    out, cells = {}, {}
+    cur = None
+    # 必须用 enumerate 的行下标：写回是按**行号**定位的，
+    # Line 对象本身不存自己的下标（_flatten_lines 也是这么干的）。
+    for idx, ln in enumerate(lines):
         if ln.kind == "section":
             raw = (ln.raw or "").strip()
             if raw.startswith("[[") and raw.endswith("]]"):
                 cur = raw[2:-2].strip()
                 out.setdefault(cur, []).append({})
+                cells.setdefault(cur, []).append([])
             else:
                 cur = None
             continue
         if cur is not None and ln.kind == "entry" and getattr(ln, "key", None):
             out[cur][-1][ln.key] = ln.value
-    return out
+            # 逐格编辑要的东西：原始值文本（连引号/方括号一起给前端，
+            # 改什么写什么，零转换）+ 行号 + 值类型
+            try:
+                token = _cm._value_token(ln)      # noqa: SLF001 同项目内部
+            except Exception:                     # noqa: BLE001
+                token = str(ln.value)
+            cells[cur][-1].append({"k": ln.key, "raw": token,
+                                   "t": getattr(ln, "vtype", "string"),
+                                   "i": idx})
+    return out, cells
 
 
 def _flatten_json(text):
@@ -392,14 +493,14 @@ def build_view(config_text, decl):
     from configview import config_model
     is_json = str(decl.get("target") or "").lower().endswith(".json")
     jmap = {}
-    tables = {}
+    tables, tcells = {}, {}
     if is_json:
         jmap = _flatten_json(config_text)
         flat = {}
     else:
         lines, _meta = config_model.parse(config_text)
         flat = _flatten_lines(lines)
-        tables = _collect_tables(lines)
+        tables, tcells = _collect_tables(lines)
     hide = set(decl.get("hide_keys") or [])
     groups_out = []
     declared = set()
@@ -426,6 +527,8 @@ def build_view(config_text, decl):
                     "present": bool(rows),
                     "type": "table",
                     "rows": rows,
+                    # 与 rows 一一对应的单元格元信息（键名/原始值/行号）
+                    "cells": tcells.get(o.get("key")) or [],
                     "rowcount": len(rows),
                     # 表格走原文编辑（每段 `[[名]]` 一个块），不在行级控件里改
                     "readonly": True,
@@ -504,4 +607,7 @@ def build_view(config_text, decl):
     return {"ok": True, "title": decl.get("title", ""),
             "target": decl.get("target", ""),
             "auto_append": bool(decl.get("auto_append")),
+            # 声明「这个配置里有可增的编号子表」（如 buttons、category）。
+            # 插件以后多写一段 [buttons.9]，界面上的按钮照样能加第 10 个。
+            "subtable_add": decl.get("subtable_add") or [],
             "groups": groups_out}
