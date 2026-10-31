@@ -521,11 +521,14 @@ check("[H6g-①] ★完成后 toast「已翻译 N 个」并重画列表（loadTr
 check("[H6g-①] ★翻完重读清单而不是就地改内存（口径只由后端一处说了算）",
       _fn_names.find("this.loadTree(true)") < _fn_names.find("已翻译"),
       _fn_names[:600])
+# ★ 2026-10-31（UI 审核 #50）：级别从 error 改成 **warn** ——
+#   "引擎未配置/不可达"是用户能在设置里解决的配置问题，不是系统失败；
+#   全红一片会让真正严重的错误被脱敏。详见 docs/提示分级约定-2026-10-31.md。
 check("[H6g-①] ★失败沿用库页措辞「翻译引擎未配置或不可达」",
-      'toast("翻译引擎未配置或不可达", "error")' in _fn_names,
+      'toast("翻译引擎未配置或不可达", "warn")' in _fn_names,
       _fn_names[:800])
 check("[H6g-①] ★失败不阻断（不 throw，只是 toast 后返回）",
-      'toast("翻译引擎未配置或不可达", "error");\n        return;' in _fn_names,
+      'toast("翻译引擎未配置或不可达", "warn");\n        return;' in _fn_names,
       _fn_names[:800])
 
 # nameStem 与后端 splitext 同口径

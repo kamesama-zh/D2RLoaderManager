@@ -393,7 +393,7 @@ window.Mods = {
 
   async deploy() {
     const n = this.items().filter(m => this.isOn(m.name)).length;
-    if (!n) { toast("先在左侧勾选要部署的 mod", "error"); return; }
+    if (!n) { toast("先在左侧勾选要部署的 mod", "warn"); return; }
     if (!await confirmDialog("部署 Mods",
         `将把已启用的 <b>${n}</b> 个 mod 按当前顺序叠加进产物目录：<br>` +
         `<code>${esc2((this.gameDir || "") + "\\Mods\\" + (this.state.output || ""))}</code><br><br>` +
@@ -446,7 +446,7 @@ window.Mods = {
       return;
     }
     if (!items.length) {
-      toast("没读到内容。文件夹拖拽需要桌面版；也可以先压成 .zip 再拖。", "error");
+      toast("没读到内容。文件夹拖拽需要桌面版；也可以先压成 .zip 再拖。", "warn");
       return;
     }
     // 名字：单个压缩包 → 去扩展名；目录树 → 顶层目录名；都不是就问一次

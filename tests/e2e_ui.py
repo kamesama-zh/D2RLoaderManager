@@ -325,6 +325,11 @@ MUST = {
     "q17_preview_secondary": "true",    # 预览降为次要
     "q17_path_nowrap": "true",          # 源目录路径单行
     "q17_path_ellipsis": "true",        # 超出省略，全文在 title
+    # ★ 2026-10-31（#50）：提示分级
+    "q18_warn_class": "true",
+    "q18_error_class": "true",
+    "q18_warn_not_error": "true",       # warn 不能被渲染成 error
+    "q18_color_differs": "true",        # 两档颜色必须不同（否则分级无意义）
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",

@@ -695,13 +695,13 @@ const Editor = {
       if (!r || r.ok === false) {
         // 失败**不阻断**：照常显示原名，只是没中文。措辞沿用插件库页
         // 「翻译摘要」的既有说法（用户已经见过这句）。
-        toast("翻译引擎未配置或不可达", "error");
+        toast("翻译引擎未配置或不可达", "warn");
         return;
       }
       await this.loadTree(true);
       toast("已翻译 " + (r.translated || 0) + " 个", "ok");
     } catch (e) {
-      toast("翻译引擎未配置或不可达", "error");
+      toast("翻译引擎未配置或不可达", "warn");
     } finally {
       if (btn) { btn.disabled = false; btn.innerHTML = `${icon("globe")} 翻译文件名`; }
     }
@@ -1216,7 +1216,7 @@ const Editor = {
   /** H4：打开当前范围的 config/ 目录。 */
   async openFolder() {
     const cur = currentScopeObj();
-    if (!cur) { toast("请先在设置里配置游戏目录", "error"); return; }
+    if (!cur) { toast("请先在设置里配置游戏目录", "warn"); return; }
     const sep = cur.path.indexOf("\\") >= 0 ? "\\" : "/";
     await OpenFolder.open(cur.path + sep + "config");
   },
@@ -1551,11 +1551,11 @@ const Editor = {
   async tagAdd(idx, inputEl) {
     const box = inputEl.closest(".tag-add");
     const raw = (box?.querySelector("input")?.value || "").trim();
-    if (!raw) { toast("先输入内容再添加", "error"); return; }
+    if (!raw) { toast("先输入内容再添加", "warn"); return; }
     const e = this.entry(idx);
     if (!e) return;
     if (e.items.some(v => String(v).trim() === raw)) {
-      toast("已经有同名的一项了", "error");
+      toast("已经有同名的一项了", "warn");
       return;
     }
     await this._commitTags(idx, e.items.concat([raw]));
@@ -1606,7 +1606,7 @@ const Editor = {
     const card = document.querySelector(`.entry-card[data-idx="${idx}"]`);
     const inputs = card ? Array.from(card.querySelectorAll(".array-inputs input")) : [];
     if (inputs.some(i => i.classList.contains("invalid"))) {
-      toast("数组里还有非法数字，未保存", "error");
+      toast("数组里还有非法数字，未保存", "warn");
       return;
     }
     if (!this.dirtyArrays.has(idx)) return;   // 没改过就不提交
@@ -1699,7 +1699,7 @@ const Editor = {
     if (!e) return;
     const hex = (document.getElementById("pick-hex").value || "").trim();
     if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
-      toast("颜色格式需为 #RRGGBB", "error");
+      toast("颜色格式需为 #RRGGBB", "warn");
       return;
     }
     const items = e.items.slice();
@@ -1744,7 +1744,7 @@ const Editor = {
     const key = document.getElementById("new-key").value.trim();
     const value = document.getElementById("new-value").value.trim();
     const comment = document.getElementById("new-comment").value.trim();
-    if (!key) { toast("选项名不能为空", "error"); return; }
+    if (!key) { toast("选项名不能为空", "warn"); return; }
     closeModal();
     try {
       const r = await API.addEntry(this.currentData.tab_id, atIdx, key, value, comment);
@@ -1780,7 +1780,7 @@ const Editor = {
   async doEdit(idx) {
     const key = document.getElementById("edit-key").value.trim();
     const comment = document.getElementById("edit-comment").value.trim();
-    if (!key) { toast("选项名不能为空", "error"); return; }
+    if (!key) { toast("选项名不能为空", "warn"); return; }
     closeModal();
     try {
       const r = await API.post(`/api/tab/${this.currentData.tab_id}/edit`,
@@ -1835,7 +1835,7 @@ const Editor = {
       this.ws.send(JSON.stringify({tab_id: tabId, texts, entries}));
     } catch (e) {
       if (status) status.textContent = "";
-      toast("翻译服务连接失败，界面显示原文", "error");
+      toast("翻译服务连接失败，界面显示原文", "warn");
     }
   },
 
@@ -1870,7 +1870,7 @@ const Editor = {
           if (status) status.textContent = "";
           if (!this.translateFailed) {
             this.translateFailed = true;
-            toast("翻译未完成：" + (msg.msg || "引擎错误") + "（界面继续显示原文）", "error");
+            toast("翻译未完成：" + (msg.msg || "引擎错误") + "（界面继续显示原文）", "warn");
           }
         }
       };
@@ -1902,7 +1902,7 @@ const Editor = {
     if (!e) return;
     if (e.has_key_comment) { toast("该选项已写过翻译注释，跳过"); return; }
     const text = e.tr_key;
-    if (!text) { toast("请先翻译该选项名，再写回", "error"); return; }
+    if (!text) { toast("请先翻译该选项名，再写回", "warn"); return; }
     try {
       const r = await API.writeback(this.currentData.tab_id, idx, text);
       this.currentData.data = r.data;
@@ -1924,7 +1924,7 @@ const Editor = {
       }
     }
     if (items.length === 0) {
-      toast(missing > 0 ? "还没有选项名翻译，请先翻译" : "没有可写回的翻译", "error");
+      toast(missing > 0 ? "还没有选项名翻译，请先翻译" : "没有可写回的翻译", "warn");
       return;
     }
     try {
@@ -1943,7 +1943,7 @@ const Editor = {
   /** A7：直达当前范围的 d2rloader.toml（loader 自身设置）。 */
   async openD2RLoaderToml() {
     const cur = currentScopeObj();
-    if (!cur) { toast("请先在设置里配置游戏目录", "error"); return; }
+    if (!cur) { toast("请先在设置里配置游戏目录", "warn"); return; }
     const sep = cur.path.indexOf("\\") >= 0 ? "\\" : "/";
     await window.openFile(cur.path + sep + "config" + sep + "d2rloader.toml", cur.key);
   },

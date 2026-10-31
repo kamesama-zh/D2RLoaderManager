@@ -194,7 +194,7 @@ const Plugins = {
   /** 「定位」：打开对应配置文件。跳转由编辑器按路径打开完成。 */
   openDanglingFileByIndex(idx) {
     const it = (this._dangling || [])[idx];
-    if (!it || !it.file) { toast("找不到这个配置文件", "error"); return; }
+    if (!it || !it.file) { toast("找不到这个配置文件", "warn"); return; }
     try {
       openFile(it.file);
     } catch (e) {
@@ -420,7 +420,7 @@ const Plugins = {
   /** H4：打开当前范围的 plugins/ 目录。 */
   async openFolder() {
     const cur = currentScopeObj();
-    if (!cur) { toast("请先在设置里配置游戏目录", "error"); return; }
+    if (!cur) { toast("请先在设置里配置游戏目录", "warn"); return; }
     const sep = cur.path.indexOf("\\") >= 0 ? "\\" : "/";
     await OpenFolder.open(cur.path + sep + "plugins");
   },
@@ -453,7 +453,7 @@ const Plugins = {
 
   conflictDialog(i, enable) {
     const p = (this.plugins || [])[i];
-    if (!p) { toast("插件不存在（列表可能已刷新）", "error"); return; }
+    if (!p) { toast("插件不存在（列表可能已刷新）", "warn"); return; }
     showModal(`
       <div class="modal-title">同名文件冲突</div>
       <div class="confirm-msg">
@@ -653,7 +653,7 @@ const Plugins = {
     try {
       const r = await API.pluginDelete(p.stem, scopeQuery());
       const n = (r.actions || []).length;
-      if (r.warning) toast(r.warning, "error");
+      if (r.warning) toast(r.warning, "warn");
       else toast(`已从使用目录删除 ${n} 个文件（备份在 plugins\\backup\\）`, "ok");
       await this.reload();
     } catch (e) {
@@ -1003,7 +1003,7 @@ const Settings = {
     if (!path) {
       // 浏览器模式（Bridge 不可用）时静默返回会让用户以为按钮坏了 —— 给一句话。
       if (!Bridge.ready) {
-        toast("当前是浏览器模式，无法弹出「选择文件夹」对话框，请手动填写路径", "error");
+        toast("当前是浏览器模式，无法弹出「选择文件夹」对话框，请手动填写路径", "warn");
       }
       return;
     }
@@ -1017,7 +1017,7 @@ const Settings = {
     const inp = document.getElementById("set-datadir-path");
     const box = document.getElementById("set-datadir-usage");
     const path = (inp && inp.value || "").trim();
-    if (!path) { toast("请先填新路径", "error"); return; }
+    if (!path) { toast("请先填新路径", "warn"); return; }
     if (box) box.innerHTML = `<div class="loading-state"><div class="spinner"></div></div>`;
     try {
       const r = await API.datadirCheck(path);
@@ -1050,7 +1050,7 @@ const Settings = {
   async migrateDataDir() {
     const inp = document.getElementById("set-datadir-path");
     const path = (inp && inp.value || "").trim();
-    if (!path) { toast("请先填新路径", "error"); return; }
+    if (!path) { toast("请先填新路径", "warn"); return; }
     const plan = this._ddPlan;
     if (!plan) {
       if (!await confirmDialog("还没检查",
@@ -1162,7 +1162,7 @@ const Settings = {
     const gameDir = document.getElementById("set-game").value.trim();
     if (gameDir) {
       const ok = await this.validate(gameDir);
-      if (!ok) { toast("目录校验未通过，请检查后重试", "error"); return; }
+      if (!ok) { toast("目录校验未通过，请检查后重试", "warn"); return; }
     }
     // I2：主题只由「跟随系统」复选框决定。
     //  - 勾选 → "system"；

@@ -3384,6 +3384,37 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ---- 2026-10-31（UI 审核 #50）：提示分级 ----------
+    //  error 曾占 75%（171 处），一大半是预期内的用户问题（没选东西 / 请先填 /
+    //  得是整数），全红一片会让真错误被脱敏。本轮降级 43 处到 warn。
+    //   ⚠ `warn` 这一档**样式表里以前根本没有**（只有 ok/error/out），
+    //     所以必须断言"它和 error 看起来不一样"，否则降级等于把红色变成默认色。
+    try {
+      const _old = d2.getElementById("toast-box");
+      if (_old) _old.remove();
+      w2.toast("校验提示：请先填名字", "warn");
+      w2.toast("真失败：写盘失败", "error");
+      await sleep(120);
+      const _b = d2.getElementById("toast-box");
+      const _all = _b ? _b.querySelectorAll(".toast") : [];
+      const _w = _all.length >= 2 ? _all[_all.length - 2] : null;
+      const _e = _all.length ? _all[_all.length - 1] : null;
+      push("q18_warn_class", !!(_w && _w.classList.contains("warn")));
+      push("q18_error_class", !!(_e && _e.classList.contains("error")));
+      push("q18_warn_not_error",
+        !!(_w && !_w.classList.contains("error")));
+      // 两者边框色必须不同（warn=黄 / error=红）—— 这条才是"分级有意义"的证据
+      push("q18_color_differs",
+        !!(_w && _e)
+        && w2.getComputedStyle(_w).borderTopColor
+           !== w2.getComputedStyle(_e).borderTopColor);
+      push("q18_warn_color", _w ? w2.getComputedStyle(_w).borderTopColor : "");
+      if (_b) _b.remove();
+    } catch (e) {
+      push("q18_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     if (Q.get("no13b") !== "1") try {
       // ---- 未归类区：默认高度 + 可键盘微调 + 记忆 ----
       //   没有未归类条目时，整段与拖拽条都应**隐藏**（这也是要断的行为）。

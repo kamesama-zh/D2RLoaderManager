@@ -583,6 +583,17 @@ def main():
     check("_presetGroup" in _ljs23 and "显示与运行" in _ljs23,
           "[23] ★启动参数按性质分两组（显示与运行 / 重置与固定）")
 
+    # ---------- 提示分级（2026-10-31，UI 审核 #50）----------
+    check(".toast.warn" in _css22,
+          "[24] ★包内 warn 这一档有独立样式（否则降级 = 变默认色）")
+    _libjs24 = get(port, "/js/library.js")
+    check('"请先填标签名", "warn"' in _libjs24,
+          "[24] ★包内表单校验类提示已用 warn（error 只留给真实失败）")
+    _edjs24 = get(port, "/js/editor.js")
+    check('"选项名不能为空", "warn"' in _edjs24
+          and '"翻译引擎未配置或不可达", "warn"' in _edjs24,
+          "[24] 编辑页：校验提示与配置缺失都用 warn")
+
     _mp20 = json.loads(get(port, "/api/mods-page", timeout=60))
     check("src_dir" in _mp20 and _mp20.get("src_dir", "").endswith("mods-src"),
           f"[20] /api/mods-page 指向 mods-src（{_mp20.get('src_dir', '')[:40]}）")

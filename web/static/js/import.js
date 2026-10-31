@@ -197,7 +197,7 @@ const Import = {
   /** D3：先入库，再启用（库里是唯一本体）。 */
   async toLibrary(enable = true) {
     const plans = (this.plans || []).filter(p => p.source && !p.error);
-    if (!plans.length) { toast("没有可导入的包", "error"); return; }
+    if (!plans.length) { toast("没有可导入的包", "warn"); return; }
     this.showBusy(enable ? "正在入库并启用…" : "正在导入进库…");
     const done = [];
     const failed = [];
@@ -302,7 +302,7 @@ const Import = {
 
   async install(mode) {
     const plans = (this.plans || []).filter(p => p.installable && !p.is_release);
-    if (!plans.length) { toast("没有可安装的包", "error"); return; }
+    if (!plans.length) { toast("没有可安装的包", "warn"); return; }
     const conflicts = plans.reduce((n, p) => n + (p.conflicts || []).length, 0);
     if (conflicts && mode === "skip") {
       // 有冲突时先让用户选，避免「以为装上了其实被跳过」
@@ -367,7 +367,7 @@ const Import = {
     // 全都没勾就直接拦下来 —— 不然会「什么都没装」还弹成功提示
     const pickedAll = plans.map(p => ({p, only: this.pickedFor(p.source)}));
     if (pickedAll.every(x => x.only && x.only.length === 0)) {
-      toast("一个文件都没勾选，无事可做", "error");
+      toast("一个文件都没勾选，无事可做", "warn");
       return;
     }
     this.showBusy("正在安装…");

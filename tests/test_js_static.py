@@ -252,6 +252,53 @@ if _ev_bad:
 else:
     ok.append("addEventListener 的监听器都是函数引用（没有「绑定即执行」）")
 
+# --------------- ⑦ 表单校验类提示不许用 error（2026-10-31，UI 审核 #50）
+# 背景：toast 级别统计里 error 曾占 ~75%（171 处），其中一大半是**预期内的用户问题**：
+# 「没选东西」「请先填」「得是整数」…… 全红一片会让用户对真正严重的错误脱敏。
+# 本轮把 43 处降级成 warn（error 75% → 49%），并留这条守卫防回弹。
+#
+# 判据只认**明确的表单校验措辞**（宁可漏抓，不要误伤）：
+#   「不能为空」「请先填」「得是整数」「未选择/没有选择」「一个都没」「没有勾选」
+# 反例说明：plugins.js 的「插件文件被占用，请先关闭游戏后重试」**不是**表单校验，
+# 是一次真实写失败的说明 —— 那个继续用 error 是对的，不能被抓。
+_LEVEL_BAD = ("不能为空", "请先填", "得是整数", "未选择", "没有选择",
+              "一个都没", "没有勾选", "未勾选")
+_old_pages = ("versions.js", "snapshots.js")   # 已合并进「环境档案」，等 #46 删除，不再管
+_lv_bad = []
+for path in all_js():
+    base = os.path.basename(path)
+    if base in _old_pages:
+        continue
+    s = _visible_src(io.open(path, encoding="utf-8").read())
+    for m in re.finditer(r"""toast\(\s*([^;]{0,160}?),\s*["']error["']\s*\)""", s):
+        txt = m.group(1)
+        if any(k in txt for k in _LEVEL_BAD):
+            ln = s[:m.start()].count("\n") + 1
+            _lv_bad.append("%s:%d「%s」" % (base, ln, " ".join(txt.split())[:32]))
+
+
+def _level_scan(src):
+    """给反向对照用：返回命中的消息片段（不读磁盘）。"""
+    out = []
+    for m in re.finditer(r"""toast\(\s*([^;]{0,160}?),\s*["']error["']\s*\)""", src):
+        if any(k in m.group(1) for k in _LEVEL_BAD):
+            out.append(" ".join(m.group(1).split())[:32])
+    return out
+
+
+# 反向对照：合成的违规写法必须被抓到（证明这条守卫有牙齿）
+_fake_lv = _level_scan('toast("名字不能为空", "error"); '
+                       'toast("请先填路径", "error"); '
+                       'toast("保存失败：" + errText(e), "error");')
+if _lv_bad:
+    bad.append("表单校验类提示用了 error（应为 warn，避免对真正的错误脱敏）：%s"
+               % "、".join(sorted(set(_lv_bad))[:6]))
+elif len(_fake_lv) != 2:
+    bad.append("★反向对照失败：合成的两条校验提示应被抓到，实际 %d 条（守卫失效）"
+               % len(_fake_lv))
+else:
+    ok.append("表单校验类提示都用 warn（error 只留给真实失败；含反向对照）")
+
 for line in ok:
     print("  PASS " + line)
 for line in bad:

@@ -1798,7 +1798,7 @@ const Library = {
       if (it) picks.push({type: it.type, key: it.key});
     });
     if (!picks.length) {
-      toast("没有勾选任何项", "error");
+      toast("没有勾选任何项", "warn");
       return;
     }
     closeModal();
@@ -1807,7 +1807,7 @@ const Library = {
       const n = (r.done || []).length;
       const bad = (r.failed || []).length;
       if (bad) {
-        toast(`清理完成 ${n} 项，${bad} 项没成功`, "error");
+        toast(`清理完成 ${n} 项，${bad} 项没成功`, "warn");
       } else {
         toast(`已清理 ${n} 项（移到备份，不是删除）`, "ok");
       }
@@ -2117,8 +2117,8 @@ const Library = {
   /** H1：按下标切换勾选。value 传 **str**（血泪线②）。 */
   async toggleByIndex(i) {
     const e = (this.entries || [])[i];
-    if (!e) { toast("插件不存在（列表可能已刷新）", "error"); return; }
-    if (!e.lib_exists) { toast("库本体文件缺失，无法勾选：" + e.lib_name, "error"); return; }
+    if (!e) { toast("插件不存在（列表可能已刷新）", "warn"); return; }
+    if (!e.lib_exists) { toast("库本体文件缺失，无法勾选：" + e.lib_name, "warn"); return; }
     const want = !this.isChecked(e);
     try {
       // ★ 2026-10-15：`pkg_dir` 必须带上 —— 同名多版本（同 lib_name、不同 pkg_dir）
@@ -2152,7 +2152,7 @@ const Library = {
       if ((r.failed || []).length) {
         // **不吞错**：哪几个没成功、为什么，必须让用户看见
         toast(`${verb}：成功 ${r.done_count} 个，失败 ${r.failed.length} 个 —— ` +
-              r.failed.map(f => `${f.lib_name}（${f.error}）`).join("；"), "error");
+              r.failed.map(f => `${f.lib_name}（${f.error}）`).join("；"), "warn");
       } else {
         toast(`${verb}完成：${r.done_count} 个`, "ok");
       }
@@ -2376,9 +2376,9 @@ const Library = {
     this._syncTagDraft();
     const inp = document.getElementById("tag-new");
     const v = (inp?.value || "").trim();
-    if (!v) { toast("请先填标签名", "error"); return; }
+    if (!v) { toast("请先填标签名", "warn"); return; }
     if ((this._tagDraft || []).indexOf(v) >= 0) {
-      toast(`已经有「${v}」这个标签了`, "error"); return;
+      toast(`已经有「${v}」这个标签了`, "warn"); return;
     }
     this._tagDraft = (this._tagDraft || []).concat([v]);
     this._renderTagModal();
@@ -2650,7 +2650,7 @@ const Library = {
       await this.reload();
       if ((r.failed || []).length) {
         toast(`导入：成功 ${(r.added || []).length} 个，失败 ${r.failed.length} 个 —— ` +
-              r.failed.map(f => `${f.path}（${f.error}）`).join("；"), "error");
+              r.failed.map(f => `${f.path}（${f.error}）`).join("；"), "warn");
       } else {
         toast(`已导入 ${(r.added || []).length} 个到库里（未启用，勾上才生效）`, "ok");
       }

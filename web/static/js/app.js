@@ -1162,7 +1162,7 @@ function confirmDialog(title, msg) {
 
 // ---- 打开文件 ----
 async function openFile(path, scope) {
-  if (!path) { toast("未选择文件", "error"); return; }
+  if (!path) { toast("未选择文件", "warn"); return; }
   try {
     const r = await API.open(path, scope || scopeQuery());
     // ★ 2026-10-07修的缺陷：这个文件**已经打开着** → 后端返回 reused=true。
@@ -1454,7 +1454,7 @@ async function saveCurrent() {
   //   用户以为程序卡死。对比「另存为」是有 toast 的，两处行为不一致。
   //   状态可见原则：点了没反应比报错更糟，至少要告诉用户为什么没动静。
   if (!App.currentTab) {
-    toast("没有打开的配置文件可保存", "error");
+    toast("没有打开的配置文件可保存", "warn");
     return;
   }
   try {
@@ -1605,7 +1605,7 @@ const HubCheck = {
 const OpenFolder = {
   _stub: null,
   async open(dir) {
-    if (!dir) { toast("没有可打开的目录", "error"); return null; }
+    if (!dir) { toast("没有可打开的目录", "warn"); return null; }
     if (OpenFolder._stub) return OpenFolder._stub(dir);
     try {
       const r = await API.reveal(dir);

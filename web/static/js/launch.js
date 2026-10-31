@@ -418,7 +418,7 @@ const Launch = {
 
   /** 改一项 → 只走行模型 update + save（注释 / 缩进 / 键序不动）。 */
   async setEntry(idx, value) {
-    if (this._tabId == null) { toast("尚未打开 d2rloader.toml", "error"); return; }
+    if (this._tabId == null) { toast("尚未打开 d2rloader.toml", "warn"); return; }
     // 契约守卫：后端 value 必须是字符串。内联事件理论上只会传字符串，
     // 但布尔/数字/undefined 一旦漏进来就是 422，这里统一归一化兜底。
     value = (value === null || value === undefined) ? "" : String(value);
@@ -620,9 +620,9 @@ const Launch = {
   async saveSeedFav() {
     const inp = document.getElementById("launch-seed");
     const v = (inp && inp.value || "").trim();
-    if (!v) { toast("先填一个种子值再收藏", "error"); return; }
+    if (!v) { toast("先填一个种子值再收藏", "warn"); return; }
     if (!/^-?\d+$/.test(v)) {
-      toast("种子得是整数（例如 446413409）", "error");
+      toast("种子得是整数（例如 446413409）", "warn");
       return;
     }
     const favs = this._seedFavs().filter(f => String(f.value) !== v);
@@ -649,7 +649,7 @@ const Launch = {
   async removeSeedFav() {
     const sel = document.getElementById("launch-seed-fav");
     const v = (sel && sel.value || "").trim();
-    if (!v) { toast("先在下拉里选一条要删的收藏", "error"); return; }
+    if (!v) { toast("先在下拉里选一条要删的收藏", "warn"); return; }
     const left = this._seedFavs().filter(f => String(f.value) !== v);
     try {
       await API.saveSettings({ seed_favorites: left });
@@ -695,7 +695,7 @@ const Launch = {
   async launchFlow() {
     const env = this._env || {};
     if (!env.exe_exists) {
-      toast("找不到 D2RLoader.exe，无法启动", "error");
+      toast("找不到 D2RLoader.exe，无法启动", "warn");
       return;
     }
     // 1) 参数有改动 → 先落盘（loader 读的是已落盘的文件）
