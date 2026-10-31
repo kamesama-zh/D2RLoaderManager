@@ -510,3 +510,107 @@ html[data-skin="focus"] .pd-chipf.on { outline: 1px solid var(--accent-line); }
 .pd-quick-item .x { opacity: 0; font-size: 13px; padding: 0 2px; }
 .pd-quick-item:hover .x { opacity: .85; }
 .pd-quick-empty { font-size: 11px; color: var(--text2); padding: 0 10px 4px; opacity: .75; }
+
+/* =====================================================================
+   配置页增强（2026-11-01）
+   1) 底部常驻保存条：贴在内容区底部，不随内容滚走
+   2) 颜色：色块 + 色盘（不给玩家看 RGBA 数字）
+   3) 规则表：[[page_rules]] 这类「分类 → 箱子」自动长行
+   ===================================================================== */
+
+/* ---- 1) 保存条 ---- */
+.pd-savebar {
+  position: sticky; bottom: 0; z-index: 30;
+  display: flex; align-items: center; gap: 10px;
+  margin: 14px -2px 0; padding: 10px 14px;
+  background: var(--bg2);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, .32);
+}
+.pd-savebar .txt { font-size: 12px; color: var(--text2); }
+.pd-savebar .sp { flex: 1 1 auto; }
+.pd-savebar .pd-btn { margin: 0; }
+body.has-savebar .pd-content { padding-bottom: 6px; }
+
+/* ---- 2) 颜色 ---- */
+.pd-colorpick {
+  display: flex; align-items: center; gap: 8px;
+  min-width: 160px; max-width: 220px; width: 100%;
+  padding: 6px 10px; cursor: pointer;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  font-family: var(--font); font-size: 12.5px; text-align: left;
+}
+.pd-colorpick:hover { border-color: var(--accent-line); }
+.pd-colorpick[disabled] { opacity: .5; cursor: not-allowed; }
+.pd-colorpick .chip {
+  width: 16px; height: 16px; border-radius: 4px; flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, .28);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25);
+}
+.pd-colorpick .cn { flex: 1 1 auto; overflow: hidden;
+                    text-overflow: ellipsis; white-space: nowrap; }
+.pd-colorpick svg { color: var(--text2); flex: 0 0 auto; }
+
+.pd-colorpop {
+  position: fixed; z-index: 240; width: 246px; padding: 11px;
+  background: var(--bg2); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: 0 12px 34px rgba(0, 0, 0, .6);
+}
+.pd-colorpop .cp-h { font-size: 10.5px; color: var(--text2); margin-bottom: 7px; }
+.pd-colorpop .cp-grid {
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;
+}
+.pd-colorpop .cp-cell {
+  width: 100%; aspect-ratio: 1 / 1; padding: 0; cursor: pointer;
+  border-radius: 6px; border: 1px solid rgba(255, 255, 255, .18);
+  position: relative; transition: transform .1s;
+}
+.pd-colorpop .cp-cell:hover { transform: scale(1.14); z-index: 1; }
+.pd-colorpop .cp-cell.on { box-shadow: 0 0 0 2px var(--accent); }
+.pd-colorpop .cp-cell.on::after {
+  content: ""; position: absolute; left: 6px; right: 6px; top: 9px; height: 4px;
+  border-left: 1.8px solid #fff; border-bottom: 1.8px solid #fff;
+  transform: rotate(-45deg); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .85));
+}
+
+/* ---- 3) 规则表 ---- */
+.pd-tablewrap {
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  margin: 10px 0; overflow: hidden;
+}
+.pd-tablehead {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  padding: 9px 12px; background: var(--bg2); border-bottom: 1px solid var(--line);
+}
+.pd-tablehead b { font-size: 12.5px; color: var(--text); font-weight: 600; }
+.pd-tablehead span { font-size: 11px; color: var(--text2); }
+.pd-table { width: 100%; border-collapse: collapse; }
+.pd-table th {
+  text-align: left; font-size: 11px; font-weight: 600; color: var(--text2);
+  padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--bg);
+}
+.pd-table td {
+  font-size: 11.5px; color: var(--text); padding: 7px 12px;
+  border-bottom: 1px solid var(--line2);
+}
+.pd-table tr:last-child td { border-bottom: none; }
+
+/* ---- 4) 只读行 ---- */
+.pd-row.ro .r-name { color: var(--text2); }
+.pd-ro {
+  font-size: 12px; color: var(--text2); font-family: var(--mono);
+  max-width: 220px; display: inline-block;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  vertical-align: middle;
+}
+.pd-tag-ro {
+  font-size: 10px; padding: 1px 5px; border-radius: 4px;
+  background: var(--line2); color: var(--text2);
+  vertical-align: middle; margin-left: 6px;
+}
+.pd-tabledesc {
+  font-size: 11px; color: var(--text2); line-height: 1.6;
+  padding: 8px 12px; border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+}

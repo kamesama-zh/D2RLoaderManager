@@ -1,0 +1,429 @@
+{
+ "version": 1,
+ "target": "gold-pet.toml",
+ "title": "金宠自动拾取",
+ "auto_append": true,
+ "auto_append_target": "common",
+ "groups": [
+  {
+   "id": "common",
+   "name": "常用",
+   "desc": "让宠物帮你自动捡东西：按类别过滤、掉落播报、捡完自动存仓",
+   "options": [
+    {
+     "key": "use_filter",
+     "label": "启用拾取过滤",
+     "type": "bool",
+     "desc": "总开关：关掉后所有过滤规则都不生效"
+    },
+    {
+     "key": "pickup_range",
+     "label": "拾取范围",
+     "type": "number",
+     "desc": "数值越大捡得越远，太大会捡到视野外的东西",
+     "unit": "格",
+     "min": 0,
+     "max": 99999,
+     "step": 10
+    },
+    {
+     "key": "pickup_toggle_key",
+     "label": "拾取总开关按键",
+     "type": "text",
+     "desc": "在游戏里按它切换开/关"
+    },
+    {
+     "key": "chat_notice",
+     "label": "在聊天框提示",
+     "type": "bool",
+     "desc": "捡到东西时在聊天框写一行"
+    },
+    {
+     "key": "pickup_gold",
+     "label": "拾取金币",
+     "type": "bool"
+    },
+    {
+     "key": "pickup_runes",
+     "label": "拾取符文",
+     "type": "bool"
+    },
+    {
+     "key": "pickup_gems",
+     "label": "拾取宝石",
+     "type": "bool"
+    },
+    {
+     "key": "pickup_keys",
+     "label": "拾取钥匙",
+     "type": "bool"
+    },
+    {
+     "key": "pickup_essences",
+     "label": "拾取精华",
+     "type": "bool"
+    },
+    {
+     "key": "pickup_shards",
+     "label": "拾取碎片",
+     "type": "bool"
+    },
+    {
+     "key": "pickup_token",
+     "label": "拾取令牌",
+     "type": "bool"
+    },
+    {
+     "key": "pickup_jewels",
+     "label": "拾取珠宝",
+     "type": "bool"
+    },
+    {
+     "key": "pickup_charms",
+     "label": "拾取护身符",
+     "type": "bool"
+    },
+    {
+     "key": "gem_chipped",
+     "label": "拾取碎裂宝石",
+     "type": "bool"
+    },
+    {
+     "key": "gem_flawed",
+     "label": "拾取瑕疵宝石",
+     "type": "bool"
+    },
+    {
+     "key": "gem_normal",
+     "label": "拾取普通宝石",
+     "type": "bool"
+    },
+    {
+     "key": "gem_flawless",
+     "label": "拾取无瑕宝石",
+     "type": "bool"
+    },
+    {
+     "key": "gem_blemished",
+     "label": "拾取有瑕宝石",
+     "type": "bool"
+    },
+    {
+     "key": "gem_perfect",
+     "label": "拾取完美宝石",
+     "type": "bool"
+    },
+    {
+     "key": "gem_amethyst",
+     "label": "拾取紫宝石（含各级）",
+     "type": "bool"
+    },
+    {
+     "key": "gem_sapphire",
+     "label": "拾取蓝宝石（含各级）",
+     "type": "bool"
+    },
+    {
+     "key": "gem_emerald",
+     "label": "拾取绿宝石（含各级）",
+     "type": "bool"
+    },
+    {
+     "key": "gem_ruby",
+     "label": "拾取红宝石（含各级）",
+     "type": "bool"
+    },
+    {
+     "key": "gem_diamond",
+     "label": "拾取钻石（含各级）",
+     "type": "bool"
+    },
+    {
+     "key": "gem_topaz",
+     "label": "拾取黄宝石（含各级）",
+     "type": "bool"
+    },
+    {
+     "key": "gem_skull",
+     "label": "拾取骷髅（含各级）",
+     "type": "bool"
+    },
+    {
+     "key": "gem_obsidian",
+     "label": "拾取黑曜石（含各级）",
+     "type": "bool"
+    },
+    {
+     "key": "rune_low",
+     "label": "拾取低级符文",
+     "type": "bool"
+    },
+    {
+     "key": "rune_mid",
+     "label": "拾取中级符文",
+     "type": "bool"
+    },
+    {
+     "key": "rune_high",
+     "label": "拾取高级符文",
+     "type": "bool"
+    },
+    {
+     "key": "jewel_magic",
+     "label": "拾取魔法珠宝",
+     "type": "bool"
+    },
+    {
+     "key": "jewel_rare",
+     "label": "拾取稀有珠宝",
+     "type": "bool"
+    },
+    {
+     "key": "jewel_unique",
+     "label": "拾取暗金珠宝",
+     "type": "bool"
+    },
+    {
+     "key": "charm_magic",
+     "label": "拾取魔法护身符",
+     "type": "bool"
+    },
+    {
+     "key": "charm_set",
+     "label": "拾取套装护身符",
+     "type": "bool"
+    },
+    {
+     "key": "charm_rare",
+     "label": "拾取稀有护身符",
+     "type": "bool"
+    },
+    {
+     "key": "charm_unique",
+     "label": "拾取暗金护身符",
+     "type": "bool"
+    },
+    {
+     "key": "charm_crafted",
+     "label": "拾取手工护身符",
+     "type": "bool"
+    },
+    {
+     "key": "esr_rune_new",
+     "label": "拾取新符文",
+     "type": "bool",
+     "desc": "东方太阳专属"
+    },
+    {
+     "key": "esr_rune_null",
+     "label": "拾取空符文",
+     "type": "bool"
+    },
+    {
+     "key": "esr_rune_origin",
+     "label": "拾取原始符文",
+     "type": "bool"
+    },
+    {
+     "key": "esr_rune_han",
+     "label": "拾取汉符文",
+     "type": "bool"
+    },
+    {
+     "key": "esr_rune_crystal",
+     "label": "拾取水晶符文",
+     "type": "bool"
+    },
+    {
+     "key": "esr_coupon_normal",
+     "label": "拾取普通兑换券",
+     "type": "bool"
+    },
+    {
+     "key": "esr_coupon_exceptional",
+     "label": "拾取精良兑换券",
+     "type": "bool"
+    },
+    {
+     "key": "esr_coupon_elite",
+     "label": "拾取精英兑换券",
+     "type": "bool"
+    },
+    {
+     "key": "esr_coupon_ring",
+     "label": "拾取戒指兑换券",
+     "type": "bool"
+    },
+    {
+     "key": "esr_coupon_amulet",
+     "label": "拾取项链兑换券",
+     "type": "bool"
+    },
+    {
+     "key": "esr_coupon_wildcard",
+     "label": "拾取通用兑换券",
+     "type": "bool"
+    },
+    {
+     "key": "esr_scroll_asc",
+     "label": "拾取升华卷轴",
+     "type": "bool"
+    },
+    {
+     "key": "esr_scroll_unid",
+     "label": "拾取未鉴定卷轴",
+     "type": "bool"
+    },
+    {
+     "key": "esr_decal",
+     "label": "拾取贴花",
+     "type": "bool"
+    },
+    {
+     "key": "esr_treasure_map",
+     "label": "拾取藏宝图",
+     "type": "bool"
+    },
+    {
+     "key": "esr_material_cube",
+     "label": "拾取方块材料",
+     "type": "bool"
+    },
+    {
+     "key": "esr_material_misc",
+     "label": "拾取杂项材料",
+     "type": "bool"
+    },
+    {
+     "key": "drop_announce",
+     "label": "播报掉落的物品",
+     "type": "bool",
+     "desc": "掉在地上就喊一句，不只是捡到"
+    },
+    {
+     "key": "announce_unique",
+     "label": "播报暗金",
+     "type": "bool"
+    },
+    {
+     "key": "announce_set",
+     "label": "播报套装",
+     "type": "bool"
+    },
+    {
+     "key": "announce_rare",
+     "label": "播报稀有",
+     "type": "bool"
+    },
+    {
+     "key": "announce_magic",
+     "label": "播报魔法",
+     "type": "bool"
+    },
+    {
+     "key": "announce_superior",
+     "label": "播报精良",
+     "type": "bool"
+    },
+    {
+     "key": "announce_codes",
+     "label": "额外播报的物品代码",
+     "type": "list",
+     "desc": "填物品代码，比如 r33"
+    },
+    {
+     "key": "pickup_categories",
+     "label": "拾取哪些分类",
+     "type": "list",
+     "desc": "分类名清单，如 runes / gems / potis"
+    },
+    {
+     "key": "pickup_codes",
+     "label": "只捡这些物品代码",
+     "type": "list",
+     "desc": "留空表示不限"
+    },
+    {
+     "key": "extra_pickup_codes",
+     "label": "额外加捡的物品代码",
+     "type": "list",
+     "desc": "在分类之外补充"
+    },
+    {
+     "key": "blacklist",
+     "label": "永不拾取的物品代码",
+     "type": "text",
+     "desc": "逗号分隔，如 hp1,hp2,mp1"
+    },
+    {
+     "key": "deposit_to_stash",
+     "label": "捡完自动存进仓库",
+     "type": "bool"
+    },
+    {
+     "key": "deposit_page",
+     "label": "存到第几页",
+     "type": "number",
+     "desc": "499 = 交给模组自己决定",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "deposit_step_delay_ms",
+     "label": "每件之间间隔",
+     "type": "number",
+     "desc": "太快可能被服务器丢包",
+     "unit": "毫秒",
+     "min": 0,
+     "max": 5000,
+     "step": 10
+    },
+    {
+     "key": "deposit_codes",
+     "label": "只存这些物品代码",
+     "type": "list",
+     "desc": "留空表示按分类"
+    },
+    {
+     "key": "deposit_blacklist",
+     "label": "不存的物品代码",
+     "type": "text",
+     "desc": "逗号分隔"
+    },
+    {
+     "key": "ui_toggle_button",
+     "label": "显示总开关按钮",
+     "type": "bool"
+    },
+    {
+     "key": "ui_button_offset_x",
+     "label": "按钮水平位置",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "ui_button_offset_y",
+     "label": "按钮垂直位置",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "ui_button_tooltip",
+     "label": "按钮提示文字",
+     "type": "text"
+    },
+    {
+     "key": "ui_toggle_hotkey",
+     "label": "总开关快捷键",
+     "type": "text",
+     "desc": "如 F7"
+    }
+   ]
+  }
+ ]
+}

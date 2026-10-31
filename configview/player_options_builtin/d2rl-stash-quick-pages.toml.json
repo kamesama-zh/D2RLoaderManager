@@ -1,0 +1,103 @@
+{
+ "version": 1,
+ "target": "d2rl-stash-quick-pages.toml",
+ "title": "仓库快捷页",
+ "auto_append": true,
+ "auto_append_target": "common",
+ "groups": [
+  {
+   "id": "common",
+   "name": "常用",
+   "desc": "在仓库界面加一排页码按钮，一键跳页；按钮可以自己加",
+   "options": [
+    {
+     "key": "stash-quick-pages.enabled",
+     "label": "是否开启",
+     "type": "bool"
+    },
+    {
+     "key": "stash-quick-pages.bar_x",
+     "label": "按钮条水平位置",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "stash-quick-pages.bar_y",
+     "label": "按钮条垂直位置",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "stash-quick-pages.button_width",
+     "label": "按钮宽度",
+     "type": "number",
+     "min": 0,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "stash-quick-pages.button_height",
+     "label": "按钮高度",
+     "type": "number",
+     "min": 0,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "stash-quick-pages.gap",
+     "label": "按钮间距",
+     "type": "number",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "stash-quick-pages.scale",
+     "label": "整体缩放",
+     "type": "number",
+     "min": 0.1,
+     "max": 10,
+     "step": 0.05
+    },
+    {
+     "key": "stash-quick-pages.page_count",
+     "label": "显示几个按钮",
+     "type": "number",
+     "desc": "0 = 按下面的按钮数量自动",
+     "min": 0,
+     "max": 99,
+     "step": 1
+    },
+    {
+     "key": "stash-quick-pages.steps_per_frame",
+     "label": "滚动速度",
+     "type": "number",
+     "desc": "0 = 默认",
+     "min": 0,
+     "max": 99,
+     "step": 1
+    },
+    {
+     "key": "stash-quick-pages.button_sprite",
+     "label": "按钮图片",
+     "type": "text",
+     "desc": "留空用默认"
+    },
+    {
+     "key": "stash-quick-pages.point_size",
+     "label": "文字大小",
+     "type": "text",
+     "desc": "如 $MediumFontSize"
+    }
+   ]
+  }
+ ],
+ "label_map": {
+  "buttons.*.label": "第 {*} 个按钮的文字",
+  "buttons.*.page": "第 {*} 个按钮跳到第几页"
+ }
+}

@@ -58,7 +58,9 @@ r = client.post("/api/player/decl", json={"name": "..\\evil", "decl": DECL})
 check("守卫：反斜杠穿越被拒", r.status_code == 400, r.text[:120])
 
 # =============== 2. 读：未声明 ===============
-r = client.get("/api/player/decl?name=gold-pet.toml")
+# 用一个确定没有任何声明（内置/用户都没有）的名字：gold-pet 现在内置了
+# 完整中文声明，拿它测「未声明」会被内置命中，属于数据变化而不是缺陷。
+r = client.get("/api/player/decl?name=__no_such_decl__.toml")
 check("读：未声明 → ok:false, source:null",
       r.status_code == 200 and r.json() == {"ok": False, "source": None, "decl": None},
       r.text[:120])
@@ -104,7 +106,13 @@ r = client.post("/api/player/decl/delete", json={"name": "gold-pet.toml", "decl"
 check("删：返回 removed:true", r.status_code == 200 and r.json()["removed"] is True,
       r.text[:120])
 r = client.get("/api/player/decl?name=gold-pet.toml")
-check("删：读回 no_decl", r.json() == {"ok": False, "source": None, "decl": None})
+# 删掉用户声明后**不一定**是 no_decl —— 该配置若已有内置声明（gold-pet
+# 2026-11-01 起内置了完整中文声明），就会回落到 builtin。断言只要求
+# 「用户那份没了」，这样不依赖「有没有内置」这种数据事实。
+_j = r.json()
+check("删：用户声明已不存在（回落到内置或 no_decl）",
+      _j.get("source") != "user" and _j.get("ok") in (True, False),
+      str(_j)[:160])
 r = client.post("/api/player/decl/delete", json={"name": "gold-pet.toml", "decl": {}})
 check("删：幂等（再删 removed:false）",
       r.status_code == 200 and r.json()["removed"] is False)

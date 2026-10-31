@@ -1,0 +1,146 @@
+{
+ "version": 1,
+ "target": "ruffneckk-bulk-currency-deposit.toml",
+ "title": "一键存入材料",
+ "auto_append": true,
+ "auto_append_target": "common",
+ "groups": [
+  {
+   "id": "common",
+   "name": "常用",
+   "desc": "把背包里的符文、宝石、材料一次性存进共享仓库",
+   "options": [
+    {
+     "key": "deposit.enabled",
+     "label": "是否开启",
+     "type": "bool",
+     "desc": "关掉后按钮和快捷键都失效"
+    },
+    {
+     "key": "deposit.inventory_button_enabled",
+     "label": "在背包里显示按钮",
+     "type": "bool",
+     "desc": "有的模组自带按钮，就把这个关掉"
+    },
+    {
+     "key": "deposit.target_page",
+     "label": "存到第几页",
+     "type": "number",
+     "desc": "共享仓库的目标页号",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "deposit.page_candidates",
+     "label": "候选页（依次尝试）",
+     "type": "list",
+     "desc": "目标页存满时按这里的顺序换页"
+    },
+    {
+     "key": "deposit.whitelist_mode",
+     "label": "改成白名单模式",
+     "type": "bool",
+     "desc": "开启后只有下面列出的物品会被存入"
+    },
+    {
+     "key": "deposit.include_item_codes",
+     "label": "只存这些物品",
+     "type": "list",
+     "desc": "留空表示所有材料都存"
+    },
+    {
+     "key": "deposit.exclude_item_codes",
+     "label": "这些物品不存",
+     "type": "list"
+    },
+    {
+     "key": "deposit.blacklist_codes",
+     "label": "永远不存的物品",
+     "type": "list"
+    },
+    {
+     "key": "deposit.exclude_quest_items",
+     "label": "跳过任务物品",
+     "type": "bool"
+    },
+    {
+     "key": "deposit.quest_allow_codes",
+     "label": "任务物品里允许存的",
+     "type": "list",
+     "desc": "例外清单"
+    },
+    {
+     "key": "deposit.require_native_eligibility",
+     "label": "只存模组认可的材料",
+     "type": "bool"
+    },
+    {
+     "key": "deposit.skip_known_failures",
+     "label": "跳过已知存不进去的",
+     "type": "bool"
+    },
+    {
+     "key": "deposit.sdk_fallback",
+     "label": "主方式失败时换备用方式",
+     "type": "bool"
+    },
+    {
+     "key": "deposit.sdk_page",
+     "label": "备用方式的页号",
+     "type": "number",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "deposit.sdk_page_span",
+     "label": "备用方式最多试几页",
+     "type": "number",
+     "min": 1,
+     "max": 99,
+     "step": 1
+    },
+    {
+     "key": "deposit.use_goldpet_filter",
+     "label": "沿用金宠的拾取过滤",
+     "type": "bool"
+    },
+    {
+     "key": "button.x",
+     "label": "按钮水平位置",
+     "type": "number",
+     "desc": "背包界面里的坐标",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "button.y",
+     "label": "按钮垂直位置",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "button.tooltip",
+     "label": "按钮提示文字",
+     "type": "text"
+    },
+    {
+     "key": "d2rl.match",
+     "label": "要求联机双方设置一致",
+     "type": "bool",
+     "desc": "不一致的玩家进不了同一局"
+    },
+    {
+     "key": "page_rules",
+     "label": "分类存到指定的箱子",
+     "type": "table",
+     "desc": "每条规则 = 一页（可写 505-506 这样的范围）+ 该页收哪些物品代码。以后新增分类或箱子，这里会自动多出一行，不用改程序。"
+    }
+   ]
+  }
+ ]
+}

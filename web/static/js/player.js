@@ -74,6 +74,21 @@
   ];
   var PRESET_FLAGS = PRESETS.map(function (p) { return p.flag; });
 
+  // 预制色板（玩家不该记 RGBA）。顺序：中性 → 暖 → 红蓝 → 绿紫 → 暗色。
+  // 与声明里的 colors.* 配合：点一下就是「一定能看见的颜色」。
+  var PD_PALETTE = [
+    { n: "米白", h: "#EBEBE0" }, { n: "纯白", h: "#FFFFFF" }, { n: "暖白", h: "#FFF6E8" },
+    { n: "浅灰", h: "#C8C8BE" }, { n: "淡金", h: "#F2E2A8" }, { n: "青白", h: "#DFFBFF" },
+    { n: "暴击金", h: "#FFD645" }, { n: "琥珀", h: "#FFA733" }, { n: "电光黄", h: "#FFF259" },
+    { n: "火焰橙", h: "#FF731E" }, { n: "深橙", h: "#E85A00" }, { n: "熔岩红", h: "#C22A12" },
+    { n: "血红", h: "#E63535" }, { n: "深红", h: "#A81E1E" }, { n: "冰霜蓝", h: "#73C7FF" },
+    { n: "电蓝", h: "#8FD8FF" }, { n: "浅蓝", h: "#BEE3FF" }, { n: "薄荷", h: "#A8F0E0" },
+    { n: "毒素绿", h: "#59E64C" }, { n: "翠绿", h: "#2FD98C" }, { n: "酸黄绿", h: "#B6E635" },
+    { n: "魔法紫", h: "#B873FF" }, { n: "粉紫", h: "#E08CE8" }, { n: "深紫", h: "#8A5BD6" },
+    { n: "纯黑", h: "#0A0A08" }, { n: "深褐", h: "#291C08" }, { n: "暗褐", h: "#291C05" },
+    { n: "深灰", h: "#404040" }, { n: "藏青", h: "#10192B" }, { n: "暗紫", h: "#1E1030" }
+  ];
+
   var PD = {
     env: null,           // /api/launch
     modsInfo: null,      // /api/mods
@@ -838,13 +853,23 @@
     // loadHome/renderConfigView 都会重建，inline 挂在元素自身上，
     // 不存在「绑定的对象和界面上看到的不是同一批节点」这类竞态。
     optionRow: function (o, inAdvanced, path) {
+      // 规则表（如 [[page_rules]] = 分类 → 箱子）：整行占满，不走「左说明右控件」
+      if (o.type === "table") return this.tableRow(o, path);
       var miss = !o.present;
+      var ro = !!o.readonly;
       var sub = o.desc ? '<div class="r-sub">' + esc(o.desc) + '</div>' : "";
-      if (miss) sub = '<div class="r-sub">配置文件里没有这个键（模组可能未安装或是别的版本）</div>';
+      if (miss) sub = '<div class="r-sub">配置文件里没有这个键（插件可能未安装或是别的版本）</div>';
+      if (ro && !miss && o.jit) sub = '<div class="r-sub">只读：这个配置文件不是行格式，改动请点右上「打开文件」</div>';
       var dp = ' data-path="' + esc(path || "") + '" data-idx="' +
         (o.idx != null ? o.idx : "") + '"';
       var ctrl = "";
-      if (o.type === "bool") {
+      if (ro) {
+        // JSON 配置：只展示当前值，不给控件（按行写入会毁掉 JSON 格式）
+        var shown = o.value;
+        if (o.type === "bool") shown = (String(o.value) === "true" ? "已开启" : "已关闭");
+        else if (o.type === "list") shown = this.listSummary(o.value);
+        ctrl = '<span class="pd-ro">' + esc(String(shown == null ? "" : shown)) + '</span>';
+      } else if (o.type === "bool") {
         ctrl = '<label class="pd-switch"><input type="checkbox" data-opt-bool="' + esc(o.key) +
           '"' + dp + ' onchange="PD.onOptBool(this)"' +
           (String(o.value) === "true" ? " checked" : "") + (miss ? " disabled" : "") +
@@ -864,22 +889,191 @@
               esc(c.label) + '</option>';
           }).join("") + '</select>';
       } else if (o.type === "color") {
-        ctrl = '<input class="pd-input" style="max-width:130px" type="text" data-opt-color="' +
-          esc(o.key) + '"' + dp + ' value="' + esc(o.value) +
-          '" oninput="PD.onOptInput(this)" onchange="PD.onOptText(this)"' +
-          (miss ? " disabled" : "") + '>';
+        // 色盘：不给玩家看 [0.92, 0.92, 0.88, 1.0] 这种数字
+        var info = this.colorInfo(o.value);
+        ctrl = '<button class="pd-colorpick" data-opt-color-pick="' + esc(o.key) + '"' + dp +
+          ' data-raw="' + esc(o.value) + '" onclick="PD.openColor(this)"' +
+          (miss ? " disabled" : "") + ' title="点一下换色">' +
+          '<span class="chip" style="background:' + info.hex + '"></span>' +
+          '<span class="cn">' + esc(info.name) + '</span>' +
+          '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>';
+      } else if (o.type === "list") {
+        ctrl = '<span class="pd-ro" title="' + esc(String(o.value)) + '">' +
+          esc(this.listSummary(o.value)) + '</span>';
       } else {
         ctrl = '<input class="pd-input" style="max-width:220px" type="text" data-opt-text="' +
           esc(o.key) + '"' + dp + ' value="' + esc(o.value) +
           '" oninput="PD.onOptInput(this)" onchange="PD.onOptText(this)"' +
           (miss ? " disabled" : "") + '>';
       }
-      return '<div class="pd-row' + (miss ? " miss" : "") + '">' +
+      return '<div class="pd-row' + (miss ? " miss" : "") + (ro ? " ro" : "") + '">' +
         '<div class="r-main"><div class="r-name">' + esc(o.label) +
         (o.type === "number" && o.unit ? ' <span class="pd-mono">（' + esc(o.unit) + '）</span>' : "") +
+        (ro ? ' <span class="pd-tag-ro">只读</span>' : "") +
         '</div>' + sub + '</div>' +
         '<div class="r-side">' + ctrl + '</div></div>';
     },
+
+    /** 规则表加一条：复制上一条的字段，格式与原文件一致。
+     *  之所以「抄上一条」而不是给空值：字段名与类型必须和原文件对得上
+     *  （有的规则用 codes、有的用 patterns），抄一份最稳，玩家只改页号。 */
+    addTableRow: async function (btn) {
+      if (!this.guardWrite()) return;
+      var path = btn.dataset.path, table = btn.dataset.table;
+      var self = this;
+      btn.disabled = true;
+      btn.textContent = "新增中…";
+      try {
+        await Api.post("/api/player/options/table-add", {path: path, table: table});
+        // 文件被外部改过 → 丢掉 tab 缓存，重开时读新内容
+        this._tabs.delete(path);
+        this.toast("已新增一条，请把页号改成你要的", "ok");
+        this.renderConfigView(this._cfgIdx || 0);
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = "＋ 新增一条";
+        this.toast("新增失败：" + errText(e), "err");
+      }
+    },
+
+    /** 规则表：[[page_rules]] 这类数组表 → 表格。插件以后多写几段，
+     *  这里自动多几行，不需要改代码。 */
+    tableRow: function (o, path) {
+      var rows = o.rows || [];
+      var cols = [];
+      rows.forEach(function (r) {
+        Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0) cols.push(k); });
+      });
+      var head = '<tr>' + cols.map(function (c) {
+        return '<th>' + esc(this.colName(c)) + '</th>';
+      }, this).join("") + '</tr>';
+      var body = rows.map(function (r) {
+        return '<tr>' + cols.map(function (c) {
+          var v = r[c];
+          if (v == null) v = "";
+          var txt = (typeof v === "string") ? v
+            : (Array.isArray(v) ? v.join(", ") : String(v));
+          return '<td class="pd-mono">' + esc(txt) + '</td>';
+        }).join("") + '</tr>';
+      }).join("");
+      // 只有 .toml 能加行（JSON 配置走按行写入会毁格式，后端也会拒）
+      var canAdd = /\.toml$/i.test(String(path || ""));
+      var addBtn = canAdd
+        ? '<button class="pd-btn sm" style="margin-left:auto" ' +
+          'data-table="' + esc(o.key) + '" data-path="' + esc(path) + '" ' +
+          'onclick="PD.addTableRow(this)">＋ 新增一条</button>'
+        : '<span class="pd-tag-ro" style="margin-left:auto">只读</span>';
+      // 说明放表格下方单独一行：塞在标题行里会把「新增一条」挤出可视区
+      return '<div class="pd-tablewrap"><div class="pd-tablehead">' +
+        '<b>' + esc(o.label) + '</b>' +
+        '<span>' + (o.rowcount || rows.length) + ' 条</span>' +
+        addBtn + '</div>' +
+        (o.desc ? '<div class="pd-tabledesc">' + esc(o.desc) + '</div>' : "") +
+        (rows.length ? '<table class="pd-table">' + head + body + '</table>'
+                     : '<div class="pd-empty" style="padding:14px">还没有规则</div>') +
+        '</div>';
+    },
+    colName: function (c) {
+      var m = { page: "页（箱子）", codes: "收哪些物品", patterns: "匹配规则" };
+      return m[c] || c;
+    },
+    listSummary: function (value) {
+      var t = String(value == null ? "" : value).trim();
+      if (!t || t === "[]") return "（空）";
+      var arr = null;
+      try { arr = JSON.parse(t.replace(/'/g, '"')); } catch (e) { arr = null; }
+      if (Array.isArray(arr)) {
+        if (!arr.length) return "（空）";
+        var head = arr.slice(0, 3).join(", ");
+        return arr.length > 3 ? (head + " …共 " + arr.length + " 项") : head;
+      }
+      return t.length > 26 ? (t.slice(0, 26) + "…") : t;
+    },
+
+    // ---------------------------------------------------------------- 色盘
+    /** 把配置里的颜色值统一成 hex 显示。
+     *  两种格式都要认：toml 数组 `[0.92, 0.92, 0.88, 1.0]` 与 `#C75CFFFF`。 */
+    colorInfo: function (value) {
+      var raw = String(value == null ? "" : value).trim();
+      var hex = "#888888", name = "颜色";
+      if (raw.charAt(0) === "#") {
+        hex = raw.slice(0, 7);
+      } else if (raw.charAt(0) === "[") {
+        var nums = raw.replace(/[\[\]]/g, "").split(",");
+        if (nums.length >= 3) {
+          var rgb = nums.slice(0, 3).map(function (x) {
+            var v = parseFloat(x);
+            if (isNaN(v)) v = 0;
+            return Math.max(0, Math.min(255, Math.round(v * 255)));
+          });
+          hex = "#" + rgb.map(function (n) {
+            var h = n.toString(16);
+            return h.length < 2 ? "0" + h : h;
+          }).join("");
+        }
+      }
+      var hit = null;
+      (PD_PALETTE || []).forEach(function (c) {
+        if (c.h.toLowerCase() === hex.toLowerCase()) hit = c;
+      });
+      if (hit) name = hit.n;
+      return { hex: hex, name: name };
+    },
+
+    /** 打开色盘（定位到按钮下方；内容区可滚，用 fixed 防裁切）。 */
+    openColor: function (btn) {
+      if (btn.disabled) return;
+      PD.closeColor();
+      var self = this;
+      var info = this.colorInfo(btn.dataset.raw);
+      var pop = document.createElement("div");
+      pop.className = "pd-colorpop";
+      pop.innerHTML = '<div class="cp-h">常用的</div><div class="cp-grid">' +
+        PD_PALETTE.map(function (c) {
+          var on = c.h.toLowerCase() === info.hex.toLowerCase() ? " on" : "";
+          return '<button class="cp-cell' + on + '" data-hex="' + c.h +
+                 '" data-name="' + c.n + '" title="' + c.n +
+                 '" style="background:' + c.h + '"></button>';
+        }).join("") + '</div>';
+      document.body.appendChild(pop);
+      var r = btn.getBoundingClientRect();
+      var pw = pop.offsetWidth, ph = pop.offsetHeight;
+      var left = Math.max(10, Math.min(r.right - pw, window.innerWidth - pw - 10));
+      var top = r.bottom + 6;
+      if (top + ph > window.innerHeight - 10) top = Math.max(10, r.top - ph - 6);
+      pop.style.left = left + "px";
+      pop.style.top = top + "px";
+      pop.querySelectorAll(".cp-cell").forEach(function (cell) {
+        cell.addEventListener("click", function (e) {
+          e.stopPropagation();
+          var hex = cell.dataset.hex;
+          // 按原格式写回：数组格式写数组，hex 格式写 hex
+          var out = (String(btn.dataset.raw).trim().charAt(0) === "[")
+            ? self.hexToArray(hex) : self.hexToHash(hex);
+          btn.dataset.raw = out;
+          btn.querySelector(".chip").style.background = hex;
+          btn.querySelector(".cn").textContent = cell.dataset.name;
+          btn.closest(".pd-row").classList.add("pending");
+          self.writeOption(btn.dataset.path, Number(btn.dataset.idx), out, btn);
+          PD.closeColor();
+        });
+      });
+      this._colorPop = pop;
+    },
+    closeColor: function () {
+      if (this._colorPop) { this._colorPop.remove(); this._colorPop = null; }
+    },
+    hexToArray: function (hex) {
+      var h = hex.replace("#", "");
+      var f = function (i) {
+        return (parseInt(h.substr(i, 2), 16) / 255).toFixed(2);
+      };
+      return "[" + f(0) + ", " + f(2) + ", " + f(4) + ", 1.0]";
+    },
+    hexToHash: function (hex) {
+      return hex.toUpperCase() + "FF";
+    },
+
     // ---- inline 事件处理器（选项行）----
     /** oninput：只是把「有未保存的修改」显示出来（真正写入在 onchange / 失焦）。 */
     onOptInput: function (el) {
@@ -1481,6 +1675,7 @@
       this.renderConfigView(0);
     },
     renderConfigView: async function (i) {
+      this._cfgIdx = i;
       var host = document.getElementById("pd-cfg-view");
       var it = (this._cfgList || [])[i];
       if (!it) return;
@@ -1523,8 +1718,11 @@
           '</div><div class="pd-card-body">' +
           mainG.map(function (g) {
             var rows = g.options.map(function (o) { return self.optionRow(o, false, path); }).join("");
-            return (g.name && g.id !== "main" ? '<div class="pd-sub" style="margin:6px 0 2px">' +
-                    esc(g.name) + '</div>' : "") + rows;
+            // 只有一个分组时不再重复组名（标题里已经写了「常用选项」）
+            var multi = (view.groups || []).length > 1;
+            return (multi && g.name && g.id !== "main"
+                    ? '<div class="pd-sub" style="margin:6px 0 2px">' + esc(g.name) + '</div>'
+                    : "") + rows;
           }).join("") + '</div></div>';
       }
       if (advG.length) {
@@ -1541,8 +1739,46 @@
           '<svg class="chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>' +
           '</button><div class="pd-collapse-body">' + inner + '</div></div>';
       }
-      host.innerHTML = html;
+      host.innerHTML = html + this.saveBarHtml(view);
+      document.body.classList.add("has-savebar");
     },
+
+    /** 底部常驻保存条：一直贴在内容区底部，不随内容滚走（用户 2026-11-01 要求）。
+     *  自动保存是默认行为，这条负责「看得见已经保存到哪儿」+ 一个手动落盘口。 */
+    saveBarHtml: function (view) {
+      var n = 0;
+      (view.groups || []).forEach(function (g) {
+        (g.options || []).forEach(function (o) {
+          if (o.present && !o.readonly) n++;
+        });
+      });
+      return '<div class="pd-savebar" id="pd-savebar">' +
+        '<span class="txt" id="pd-savebar-txt">' + n + ' 项可改 · 改完立即保存</span>' +
+        '<span class="sp"></span>' +
+        '<button class="pd-btn ghost" onclick="PD.resetConfig()">恢复默认</button>' +
+        '<button class="pd-btn primary" onclick="PD.flushSave()">保存</button>' +
+        '</div>';
+    },
+    /** 「保存」：把当前打开的这个配置立刻落盘（自动保存之外的显式兜底）。 */
+    flushSave: async function () {
+      if (!this.guardWrite()) return;
+      var p = this._saveTarget;
+      if (!p) { this.toast("没有打开中的配置", "warn"); return; }
+      this.setSave("busy", "保存中…", "正在写入 " + p);
+      try {
+        var t = await this.ensureTab(p);
+        await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
+        this.setSave("saved", "已保存 " + new Date().toTimeString().slice(0, 8), "");
+        this.toast("已保存", "ok");
+      } catch (e) {
+        this.setSave("err", "保存失败", errText(e));
+        this.toast("保存失败：" + errText(e), "err");
+      }
+    },
+    resetConfig: function () {
+      this.toast("恢复默认请到开发者模式的文件编辑器里做（避免一键清空全部设置）", "warn");
+    },
+
     /** 未声明配置：机翻兼容显示（需求确认 Q3）。
      *  全部键名机翻中文（走翻译缓存），勾选暴露与否不在玩家侧 —— 这里
      *  只做「看得懂、改得了」的最小兼容：bool 给开关，其它给文本框。
@@ -1695,3 +1931,14 @@
     PD.init();
   }
 })();
+
+// 色盘：点别处、按 Esc、内容区滚动都收起（否则浮层会和按钮脱节）
+document.addEventListener("click", function () {
+  if (window.PD && PD.closeColor) PD.closeColor();
+});
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape" && window.PD && PD.closeColor) PD.closeColor();
+});
+document.addEventListener("scroll", function () {
+  if (window.PD && PD.closeColor) PD.closeColor();
+}, true);

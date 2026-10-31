@@ -53,7 +53,11 @@ from configview.paths import bundle_dir
 BUILTIN_SUBDIR = os.path.join("configview", "player_options_builtin")
 USER_SUBDIR = "player-options"
 
-ALLOWED_TYPES = ("bool", "number", "text", "select", "color")
+ALLOWED_TYPES = ("bool", "number", "text", "select", "color", "list", "table")
+
+# 运行期 vtype → 声明 type 的兜底映射（auto_append 用）
+_VTYPE_TO_TYPE = {"bool": "bool", "number": "number",
+                  "string": "text", "array": "list"}
 
 
 # ---------------------------------------------------------------- 目录
@@ -150,17 +154,128 @@ def load_decl(name, data_dir):
 
 
 def list_targets(data_dir):
-    """可声明的目标清单（内置 ∪ 用户），前端用来提示「哪些文件适配过」。"""
+    """可声明的目标清单（内置 ∪ 用户），前端用来提示「哪些文件适配过」。
+
+    以声明里的 ``target`` 为准，而不是从文件名反推 —— 配置本身是 .json 时
+    （如 ``d2rl-auto-organize.json``）两者差一个后缀，反推会得到
+    ``d2rl-auto-organize`` 这种对不上的名字。
+    """
     names = set()
     for d in (builtin_dir(), user_dir(data_dir)):
-        if os.path.isdir(d):
-            for fn in os.listdir(d):
-                if fn.endswith(".json"):
-                    names.add(fn[:-5])
+        if not os.path.isdir(d):
+            continue
+        for fn in os.listdir(d):
+            if not fn.endswith(".json"):
+                continue
+            path = os.path.join(d, fn)
+            try:
+                decl = _read_json_file(path)
+            except (OSError, ValueError):
+                continue
+            tgt = (decl or {}).get("target")
+            names.add(tgt if tgt else fn[:-5])
     return sorted(names)
 
 
 # ---------------------------------------------------------------- 视图
+
+def append_table_row(text, table):
+    """在最后一个 ``[[table]]`` 块之后插入一段同结构的新块。
+
+    返回 ``(new_text, error)``；``error`` 非空时不改原文。
+    只做**局部插入**，不动任何已有行 —— 前缀注释、缩进、引号风格都原样保留。
+    """
+    import re as _re
+    table = (table or "").strip()
+    if not _re.match(r"^[A-Za-z0-9_.-]+$", table):
+        return None, "表名不合法：%r" % (table,)
+    lines = text.splitlines(keepends=True)
+    head = "[[%s]]" % table
+    starts = [i for i, l in enumerate(lines) if l.strip() == head]
+    if not starts:
+        return None, "配置文件里没有 [[%s]] 这一段" % table
+    last = starts[-1]
+    # 块尾 = 下一个 section 起始行，或文件末尾
+    end = len(lines)
+    for i in range(last + 1, len(lines)):
+        t = lines[i].strip()
+        if t.startswith("[") and t.endswith("]"):
+            end = i
+            break
+    # 抄最后一个块的字段（跳过注释与空行）
+    fields = []
+    for i in range(last + 1, end):
+        t = lines[i].strip()
+        if t and not t.startswith("#") and "=" in t:
+            fields.append(t)
+    if not fields:
+        return None, "上一条规则没有可复制的字段"
+    block = [head + "\n"] + [f + "\n" for f in fields] + ["\n"]
+    # 插在块尾；若前面已经是空行，就不再补一个，避免连出两个空行
+    insert_at = end
+    while insert_at > last + 1 and not lines[insert_at - 1].strip():
+        insert_at -= 1
+    lines[insert_at:insert_at] = ["\n"] + block
+    new_text = "".join(lines)
+
+    # 结构校验：能解析、且该表条数正好 +1，否则拒绝（绝不写出一份读不回来的文件）
+    try:
+        import tomllib
+        before = tomllib.loads(text or "")
+        after = tomllib.loads(new_text)
+    except Exception as e:                      # noqa: BLE001
+        return None, "插入后无法解析，已放弃：%s" % e
+    b = before.get(table) or []
+    a = after.get(table) or []
+    if len(a) != len(b) + 1:
+        return None, "插入后条数不符（%d → %d），已放弃" % (len(b), len(a))
+    return new_text, None
+
+
+def _collect_tables(lines):
+    """`[[name]]` 数组表 → ``{name: [ {键: 值}, ... ]}``。
+
+    config_model 把 `[[page_rules]]` 当成一个 section（raw 保留双方括号），
+    里面的 page/codes 是普通 entry —— 单看 flat 只能看到「段里的键」，
+    看不到「一共有几条规则」。这里按块收集，才能渲染成表格。
+    """
+    out, cur = {}, None
+    for ln in lines:
+        if ln.kind == "section":
+            raw = (ln.raw or "").strip()
+            if raw.startswith("[[") and raw.endswith("]]"):
+                cur = raw[2:-2].strip()
+                out.setdefault(cur, []).append({})
+            else:
+                cur = None
+            continue
+        if cur is not None and ln.kind == "entry" and getattr(ln, "key", None):
+            out[cur][-1][ln.key] = ln.value
+    return out
+
+
+def _flatten_json(text):
+    """JSON 配置 → {全名: 值}。只用于展示（写入链路按行，不支持 JSON）。"""
+    import json as _json
+    try:
+        data = _json.loads(text)
+    except ValueError:
+        return {}
+    out = {}
+
+    def walk(prefix, node):
+        if not isinstance(node, dict):
+            return
+        for k, v in node.items():
+            full = prefix + k
+            if isinstance(v, dict):
+                walk(full + ".", v)
+            else:
+                out[full] = v
+
+    walk("", data)
+    return out
+
 
 def _flatten_lines(lines):
     """把 config_model.parse 的行数组摊平成 {(section, key): 条目}。
@@ -195,8 +310,72 @@ def _match(flat, key):
         hit = flat.get((sec, k))
         if hit is not None:
             return hit
+    # 顶层键优先：remote-stash 顶层有 `enabled`，同时 diagnostics.enabled
+    # 也在表里，只按「全表唯一」判会永远歧义 → 顶层那份必须先命中。
+    top = flat.get(("", key))
+    if top is not None:
+        return top
     hits = [v for (_sec, k), v in flat.items() if k == key]
     return hits[0] if len(hits) == 1 else None
+
+
+_PASSTHROUGH = ("key", "label", "type", "desc", "advanced", "choices",
+                "min", "max", "unit", "step")
+
+
+def _item_of(decl_opt, hit, extra=None):
+    """声明项 + 命中值 → 前端可渲染的 item（唯一入口，避免两处逻辑漂移）。"""
+    item = {k: decl_opt[k] for k in _PASSTHROUGH if k in decl_opt}
+    item.setdefault("advanced", False)
+    item["present"] = hit is not None
+    if hit:
+        item["value"] = hit["value"]
+        item["vtype"] = hit["vtype"]
+        item["idx"] = hit["idx"]
+    if extra:
+        item.update(extra)
+    return item
+
+
+def _wild_label(key, short, label_map):
+    """label_map 查表，支持 `*` 通配（`buttons.*.label` 管住所有按钮）。
+
+    插件里 `buttons.1.page` / `buttons.2.page` 这种按序号长出来的键，
+    静态枚举覆盖不全；一条通配规则就能管住未来新增的第 N 个。
+    """
+    if key in label_map:
+        return label_map[key]
+    if short in label_map:
+        return label_map[short]
+    import fnmatch
+    for pat, val in label_map.items():
+        if "*" not in pat or not fnmatch.fnmatchcase(key, pat):
+            continue
+        # `{*}` = 通配符命中的那段（buttons.3.page → "3"），
+        # 否则一排按钮全叫「按钮文字」，玩家分不清改的是第几个
+        if "{*}" in val:
+            import re as _re
+            rx = _re.escape(pat).replace(r"\*", "(.+?)")
+            m = _re.match("^" + rx + "$", key)
+            if m:
+                return val.replace("{*}", m.group(1), 1)
+        return val
+    return ""
+
+
+def _auto_item(key, hit, label_map):
+    """未声明键 → 自动项。label 用映射表，映射不到就给键名并标记来源。"""
+    short = key.split(".")[-1]
+    label = (_wild_label(key, short, label_map)
+             or short.replace("_", " ").replace("-", " "))
+    declared_type = _VTYPE_TO_TYPE.get(hit.get("vtype"), "text")
+    return {
+        "key": key, "label": label, "type": declared_type,
+        "advanced": False, "present": True,
+        "value": hit["value"], "vtype": hit["vtype"], "idx": hit["idx"],
+        # 前端据此在行尾标一个灰点：「这个选项还没有中文名」
+        "label_source": "auto",
+    }
 
 
 def build_view(config_text, decl):
@@ -205,33 +384,124 @@ def build_view(config_text, decl):
     - 每个选项附 ``value``/``vtype``/``idx``/``present``；
     - ``hide_keys`` 里的键整体剔除（有专属控件，不进通用表单）；
     - ``present=false`` = 配置文件里找不到该键（mod 未装或版本不同），
-      前端应置灰而不是渲染一个假开关。
+      前端应置灰而不是渲染一个假开关；
+    - ``auto_append=true`` 时，把配置里有、声明里没写的键自动追加到
+      ``auto_append_target``（默认第一个分组）末尾 —— 插件升级新增配置
+      不需要改代码，界面自动长出新行。
     """
     from configview import config_model
-    lines, _meta = config_model.parse(config_text)
-    flat = _flatten_lines(lines)
+    is_json = str(decl.get("target") or "").lower().endswith(".json")
+    jmap = {}
+    tables = {}
+    if is_json:
+        jmap = _flatten_json(config_text)
+        flat = {}
+    else:
+        lines, _meta = config_model.parse(config_text)
+        flat = _flatten_lines(lines)
+        tables = _collect_tables(lines)
     hide = set(decl.get("hide_keys") or [])
     groups_out = []
+    declared = set()
     for g in decl.get("groups") or []:
         opts_out = []
         for o in g.get("options") or []:
+            declared.add(o.get("key"))
             if o.get("key") in hide:
                 continue
+            if is_json:
+                val = jmap.get(o.get("key"))
+                shown = "" if val is None else (
+                    str(val).lower() if isinstance(val, bool) else str(val))
+                opts_out.append(_item_of(o, None, {
+                    "present": val is not None,
+                    "value": shown,
+                    # JSON 走按行写入会毁格式 → 标只读，前端渲染成展示行
+                    "readonly": True,
+                }))
+                continue
+            if o.get("type") == "table":
+                rows = tables.get(o.get("key")) or []
+                item = _item_of(o, None, {
+                    "present": bool(rows),
+                    "type": "table",
+                    "rows": rows,
+                    "rowcount": len(rows),
+                    # 表格走原文编辑（每段 `[[名]]` 一个块），不在行级控件里改
+                    "readonly": True,
+                    "value": str(len(rows)),
+                })
+                item["present"] = True
+                opts_out.append(item)
+                continue
             hit = _match(flat, o.get("key"))
-            item = {k: o[k] for k in
-                    ("key", "label", "type", "desc", "advanced",
-                     "choices", "min", "max", "unit") if k in o}
-            item.setdefault("advanced", False)
-            item["present"] = hit is not None
-            if hit:
-                item["value"] = hit["value"]
-                item["vtype"] = hit["vtype"]
-                item["idx"] = hit["idx"]
-            opts_out.append(item)
+            opts_out.append(_item_of(o, hit))
         if opts_out:
             groups_out.append({"id": g.get("id") or "",
                                "name": g["name"],
+                               "desc": g.get("desc") or "",
                                "advanced": bool(g.get("advanced", False)),
                                "options": opts_out})
+
+    if is_json and decl.get("auto_append") and groups_out:
+        label_map = decl.get("label_map") or {}
+        extra = []
+        for key, val in jmap.items():
+            if key in declared or key.split(".")[-1] in declared:
+                continue
+            if isinstance(val, list):
+                typ = "list"
+            elif isinstance(val, bool):
+                typ = "bool"
+            elif isinstance(val, (int, float)):
+                typ = "number"
+            else:
+                typ = "text"
+            shown = str(val).lower() if isinstance(val, bool) else str(val)
+            item = _auto_item(key, {"vtype": "string", "value": shown,
+                                    "idx": None}, label_map)
+            item.update({"type": typ, "value": shown, "readonly": True,
+                         "present": True})
+            extra.append(item)
+        if extra:
+            groups_out[0]["options"].extend(extra)
+
+    if decl.get("auto_append") and groups_out and not is_json:
+        label_map = decl.get("label_map") or {}
+        # 已声明键的「短名」也要算进去：声明写 general.enabled、
+        # 配置里是 general.enabled 时 _match 命中的是全名，短名集合用来
+        # 挡住「同名不同段」的误追加。
+        declared_short = {str(k).split(".")[-1] for k in declared if k}
+        extra = []
+        for (sec, key), hit in flat.items():
+            full = (sec + "." + key) if sec else key
+            if full in declared or key in declared:
+                continue
+            if full in hide or key in hide:
+                continue
+            # 数组块（`[[page_rules]]` 摊成 section "[page_rules]"）内部
+            # 字段不是独立选项，整块由 page_rules 那一行代表
+            if sec.startswith("["):
+                continue
+            # 裸键只有在全表唯一时才算（重名键必须显式声明，与 _match 同哲学）
+            if _match(flat, full) is not hit:
+                continue
+            item = _auto_item(full, hit, label_map)
+            # 短名撞车（不同段有同名键）时用全名，避免两行完全一样
+            if key in declared_short:
+                item["label"] = item["label"] + "（" + sec + "）" if sec else item["label"]
+            extra.append(item)
+        if extra:
+            tgt = decl.get("auto_append_target")
+            idx = 0
+            if tgt:
+                for i, g in enumerate(groups_out):
+                    if g["id"] == tgt or g["name"] == tgt:
+                        idx = i
+                        break
+            groups_out[idx]["options"].extend(extra)
+
     return {"ok": True, "title": decl.get("title", ""),
-            "target": decl.get("target", ""), "groups": groups_out}
+            "target": decl.get("target", ""),
+            "auto_append": bool(decl.get("auto_append")),
+            "groups": groups_out}

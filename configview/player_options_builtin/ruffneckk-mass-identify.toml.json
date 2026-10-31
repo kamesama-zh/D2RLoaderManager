@@ -1,0 +1,73 @@
+{
+ "version": 1,
+ "target": "ruffneckk-mass-identify.toml",
+ "title": "一键鉴定",
+ "auto_append": true,
+ "auto_append_target": "common",
+ "groups": [
+  {
+   "id": "common",
+   "name": "常用",
+   "desc": "把背包、方块、仓库里的未鉴定物品一次性鉴定掉",
+   "options": [
+    {
+     "key": "mass_identify.enabled",
+     "label": "是否开启",
+     "type": "bool"
+    },
+    {
+     "key": "mass_identify.includeCube",
+     "label": "包含赫拉迪姆方块",
+     "type": "bool"
+    },
+    {
+     "key": "mass_identify.includePersonalStash",
+     "label": "包含个人仓库",
+     "type": "bool"
+    },
+    {
+     "key": "mass_identify.includeSharedStash",
+     "label": "包含共享仓库",
+     "type": "bool"
+    },
+    {
+     "key": "mass_identify.freeIdentification",
+     "label": "鉴定不花钱",
+     "type": "bool",
+     "desc": "需要模组支持"
+    },
+    {
+     "key": "button.enabled",
+     "label": "显示按钮",
+     "type": "bool"
+    },
+    {
+     "key": "button.offsetX",
+     "label": "按钮水平位置",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "button.offsetY",
+     "label": "按钮垂直位置",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "diagnostics.enabled",
+     "label": "记录调试日志",
+     "type": "bool"
+    },
+    {
+     "key": "d2rl.match",
+     "label": "要求联机双方设置一致",
+     "type": "bool"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,151 @@
+{
+ "version": 1,
+ "target": "ruffneckk-remote-stash.toml",
+ "title": "远程仓库",
+ "auto_append": true,
+ "auto_append_target": "common",
+ "groups": [
+  {
+   "id": "common",
+   "name": "常用",
+   "desc": "在任何地方打开共享仓库，不用回城",
+   "options": [
+    {
+     "key": "enabled",
+     "label": "是否开启",
+     "type": "bool"
+    },
+    {
+     "key": "inventory_button_enabled",
+     "label": "在背包里显示按钮",
+     "type": "bool"
+    },
+    {
+     "key": "hotkey_enabled",
+     "label": "启用快捷键",
+     "type": "bool"
+    },
+    {
+     "key": "hotkey",
+     "label": "打开仓库的按键",
+     "type": "text",
+     "desc": "支持 SHIFT+R 这样的组合键"
+    },
+    {
+     "key": "close_remote_stash_and_inventory_together",
+     "label": "关一个就一起关",
+     "type": "bool",
+     "desc": "远程仓库和背包同时关闭"
+    },
+    {
+     "key": "button.placement",
+     "label": "按钮位置方式",
+     "type": "select",
+     "desc": "自定义坐标，或跟随模组布局",
+     "choices": [
+      {
+       "value": "custom",
+       "label": "自定义坐标"
+      },
+      {
+       "value": "mod",
+       "label": "跟随模组布局"
+      }
+     ]
+    },
+    {
+     "key": "button.anchor",
+     "label": "按钮对齐方式",
+     "type": "text",
+     "desc": "如 topLeft / center"
+    },
+    {
+     "key": "button.offset_x",
+     "label": "按钮水平偏移",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "button.offset_y",
+     "label": "按钮垂直偏移",
+     "type": "number",
+     "min": -4096,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "button.width",
+     "label": "按钮宽度",
+     "type": "number",
+     "min": 0,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "button.height",
+     "label": "按钮高度",
+     "type": "number",
+     "min": 0,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "button.sprite_file",
+     "label": "按钮图片文件",
+     "type": "text",
+     "desc": "留空用默认"
+    },
+    {
+     "key": "button.lowend_sprite_file",
+     "label": "低配版按钮图片",
+     "type": "text",
+     "desc": "留空用默认"
+    },
+    {
+     "key": "button.normal_frame",
+     "label": "普通状态帧",
+     "type": "number",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "button.pressed_frame",
+     "label": "按下状态帧",
+     "type": "number",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "button.disabled_frame",
+     "label": "不可用状态帧",
+     "type": "number",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "button.hovered_frame",
+     "label": "悬停状态帧",
+     "type": "number",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "diagnostics.enabled",
+     "label": "记录调试日志",
+     "type": "bool"
+    },
+    {
+     "key": "d2rl.match",
+     "label": "要求联机双方设置一致",
+     "type": "bool"
+    }
+   ]
+  }
+ ]
+}

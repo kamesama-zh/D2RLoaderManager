@@ -1,0 +1,109 @@
+{
+ "version": 1,
+ "target": "auto-belt-refill.toml",
+ "title": "腰带自动补充",
+ "auto_append": true,
+ "auto_append_target": "common",
+ "groups": [
+  {
+   "id": "common",
+   "name": "常用",
+   "desc": "血瓶蓝瓶用掉后自动从背包补满腰带",
+   "options": [
+    {
+     "key": "general.enabled",
+     "label": "是否开启",
+     "type": "bool",
+     "desc": "关掉后重启游戏不再自动补腰带"
+    },
+    {
+     "key": "general.auto_refill",
+     "label": "自动补充",
+     "type": "bool",
+     "desc": "腰带空出位置就立刻补上，不用按快捷键"
+    },
+    {
+     "key": "general.fill_key",
+     "label": "补满腰带按键",
+     "type": "text",
+     "desc": "按一下把腰带补满"
+    },
+    {
+     "key": "general.snapshot_key",
+     "label": "记录当前腰带按键",
+     "type": "text",
+     "desc": "把当前腰带内容记成模板"
+    },
+    {
+     "key": "general.prefer_large",
+     "label": "优先用大瓶",
+     "type": "bool",
+     "desc": "大瓶优先于小瓶补充"
+    },
+    {
+     "key": "general.auto_poll_frames",
+     "label": "自动检测间隔（帧）",
+     "type": "number",
+     "desc": "数字越小反应越快，太小会费性能",
+     "min": 1,
+     "max": 120,
+     "step": 1
+    },
+    {
+     "key": "general.debug_logs",
+     "label": "记录调试日志",
+     "type": "bool",
+     "desc": "排查问题才开"
+    },
+    {
+     "key": "column1.locked",
+     "label": "锁定第 1 列",
+     "type": "bool",
+     "desc": "锁住的列不会被自动替换"
+    },
+    {
+     "key": "column1.consumables",
+     "label": "第 1 列可放的物品",
+     "type": "list",
+     "desc": "留空表示按游戏默认规则"
+    },
+    {
+     "key": "column2.locked",
+     "label": "锁定第 2 列",
+     "type": "bool",
+     "desc": "锁住的列不会被自动替换"
+    },
+    {
+     "key": "column2.consumables",
+     "label": "第 2 列可放的物品",
+     "type": "list",
+     "desc": "留空表示按游戏默认规则"
+    },
+    {
+     "key": "column3.locked",
+     "label": "锁定第 3 列",
+     "type": "bool",
+     "desc": "锁住的列不会被自动替换"
+    },
+    {
+     "key": "column3.consumables",
+     "label": "第 3 列可放的物品",
+     "type": "list",
+     "desc": "留空表示按游戏默认规则"
+    },
+    {
+     "key": "column4.locked",
+     "label": "锁定第 4 列",
+     "type": "bool",
+     "desc": "锁住的列不会被自动替换"
+    },
+    {
+     "key": "column4.consumables",
+     "label": "第 4 列可放的物品",
+     "type": "list",
+     "desc": "留空表示按游戏默认规则"
+    }
+   ]
+  }
+ ]
+}

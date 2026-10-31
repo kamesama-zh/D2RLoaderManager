@@ -1,0 +1,203 @@
+{
+ "version": 1,
+ "target": "d2rl-auto-organize.json",
+ "title": "自动整理背包",
+ "auto_append": true,
+ "auto_append_target": "common",
+ "groups": [
+  {
+   "id": "common",
+   "name": "常用",
+   "desc": "捡完东西自动把背包排好，也可以顺带把材料存进仓库",
+   "options": [
+    {
+     "key": "enabled",
+     "label": "是否开启",
+     "type": "bool",
+     "desc": "关掉后一切整理动作停止"
+    },
+    {
+     "key": "singleItemVerify",
+     "label": "单件逐个验证",
+     "type": "bool",
+     "desc": "每整理一件都校验一次，稳但慢"
+    },
+    {
+     "key": "cubeTopLeft",
+     "label": "赫拉迪姆方块放左上角",
+     "type": "bool"
+    },
+    {
+     "key": "moveUnknownSize",
+     "label": "移动未知大小的物品",
+     "type": "bool",
+     "desc": "不确定尺寸的物品也参与整理"
+    },
+    {
+     "key": "maxOpsPerBatch",
+     "label": "每批最多整理几件",
+     "type": "number",
+     "desc": "一批做完再等下一帧，数字小一点更不容易卡",
+     "min": 1,
+     "max": 256,
+     "step": 1
+    },
+    {
+     "key": "logPlan",
+     "label": "记录整理计划",
+     "type": "bool",
+     "desc": "把每次整理方案写进日志，排查用"
+    },
+    {
+     "key": "sizeDescending",
+     "label": "按体积从大到小排",
+     "type": "bool"
+    },
+    {
+     "key": "gridCols",
+     "label": "背包列数",
+     "type": "number",
+     "min": 1,
+     "max": 20,
+     "step": 1
+    },
+    {
+     "key": "gridRows",
+     "label": "背包行数",
+     "type": "number",
+     "min": 1,
+     "max": 20,
+     "step": 1
+    },
+    {
+     "key": "stashPage",
+     "label": "仓库页号",
+     "type": "number",
+     "desc": "整理目标仓库页",
+     "min": 0,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "stashGridCols",
+     "label": "仓库列数",
+     "type": "number",
+     "min": 1,
+     "max": 20,
+     "step": 1
+    },
+    {
+     "key": "stashGridRows",
+     "label": "仓库行数",
+     "type": "number",
+     "min": 1,
+     "max": 20,
+     "step": 1
+    },
+    {
+     "key": "sortKeys",
+     "label": "排序依据（按顺序）",
+     "type": "list",
+     "desc": "从左到右的优先级，比如先按类型再按体积"
+    },
+    {
+     "key": "depositAfterOrganize",
+     "label": "整理后顺便存材料",
+     "type": "bool"
+    },
+    {
+     "key": "depositMaterialsFirst",
+     "label": "优先存材料",
+     "type": "bool",
+     "desc": "先存材料再整理其余物品"
+    },
+    {
+     "key": "depositMaxItems",
+     "label": "一次最多存几件",
+     "type": "number",
+     "min": 1,
+     "max": 9999,
+     "step": 1
+    },
+    {
+     "key": "useCurrentStashPage",
+     "label": "使用当前打开的仓库页",
+     "type": "bool",
+     "desc": "关掉则用上面的固定页号"
+    },
+    {
+     "key": "useUiPageText",
+     "label": "按界面显示的页号计算",
+     "type": "bool"
+    },
+    {
+     "key": "uiPageOffset",
+     "label": "页号偏移量",
+     "type": "number",
+     "desc": "界面页号和实际页号不一致时才调",
+     "min": -999,
+     "max": 999,
+     "step": 1
+    },
+    {
+     "key": "blacklistSources",
+     "label": "黑名单来源",
+     "type": "list",
+     "desc": "自己或插件内置的黑名单"
+    },
+    {
+     "key": "blacklist",
+     "label": "永不整理的物品代码",
+     "type": "list",
+     "desc": "这些物品不会被移动"
+    }
+   ]
+  }
+ ],
+ "label_map": {
+  "typeOrder": "类型排序",
+  "useSequencer": "严格按顺序执行",
+  "debugLogUiMessages": "记录界面消息日志",
+  "jumpBeforeSort": "整理前先跳到目标页",
+  "stepsPerFrame": "每帧执行步数",
+  "resetSteps": "重置步数",
+  "pageJumpMode": "跳页方式",
+  "readPageFromDropdownLog": "从下拉框记录读取页号",
+  "readPageNative": "用游戏原生接口读取页号",
+  "readPageFromPageTextLog": "从页文字记录读取页号",
+  "scratchInBag": "先在背包内暂存",
+  "bigFirstInGroup": "组内大件优先",
+  "engineAutoSortScope": "引擎自动整理范围",
+  "adoptRatio": "沿用上次布局的比例",
+  "strategy": "整理策略",
+  "pagesAhead": "提前备好几页",
+  "maxPagesPerRun": "一次最多跑几页",
+  "categoryStartPage": "分类的起始页",
+  "dryRun": "试运行（只算不动）",
+  "adoptMinItems": "沿用布局所需最少件数",
+  "categoryStartFrom": "分类从第几页开始",
+  "groupByQuality": "按品质分组",
+  "mergeRingAmulet": "戒指项链合并排列",
+  "maxSpillPages": "最多溢出几页",
+  "categoryPages": "分类对应的页",
+  "fullScanCategory": "全量扫描分类",
+  "nativeSort.enabled": "启用原生整理",
+  "nativeSort.backpackHotkey": "背包整理快捷键",
+  "nativeSort.stashHotkey": "仓库整理快捷键",
+  "nativeSort.stashMode": "仓库整理模式",
+  "nativeSort.backpack.enabled": "显示背包整理按钮",
+  "nativeSort.backpack.offsetX": "背包按钮水平位置",
+  "nativeSort.backpack.offsetY": "背包按钮垂直位置",
+  "nativeSort.backpack.tooltip": "背包按钮提示文字",
+  "nativeSort.backpack.sprite": "背包按钮图标",
+  "nativeSort.backpack.spritePlace": "背包按钮图标布局",
+  "nativeSort.backpack.spriteFrame": "背包按钮图标帧",
+  "nativeSort.stash.enabled": "显示仓库整理按钮",
+  "nativeSort.stash.offsetX": "仓库按钮水平位置",
+  "nativeSort.stash.offsetY": "仓库按钮垂直位置",
+  "nativeSort.stash.tooltip": "仓库按钮提示文字",
+  "nativeSort.stash.sprite": "仓库按钮图标",
+  "nativeSort.stash.spritePlace": "仓库按钮图标布局",
+  "nativeSort.stash.spriteFrame": "仓库按钮图标帧"
+ }
+}

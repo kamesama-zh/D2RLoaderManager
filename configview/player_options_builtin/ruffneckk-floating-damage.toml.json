@@ -1,0 +1,395 @@
+{
+ "version": 1,
+ "target": "ruffneckk-floating-damage.toml",
+ "title": "伤害数字显示",
+ "auto_append": true,
+ "auto_append_target": "common",
+ "groups": [
+  {
+   "id": "common",
+   "name": "常用",
+   "desc": "打怪时飘出来的伤害数字：大小、颜色、动画、连击合并、位置",
+   "options": [
+    {
+     "key": "general.enabled",
+     "label": "是否开启",
+     "type": "bool",
+     "desc": "关掉后重启游戏不再显示任何伤害数字"
+    },
+    {
+     "key": "general.max_numbers_on_screen",
+     "label": "屏幕上最多同时显示的数字个数",
+     "type": "number",
+     "desc": "怪物太多时超出的数字会被丢弃",
+     "min": 1,
+     "max": 4096,
+     "step": 1
+    },
+    {
+     "key": "general.font_index",
+     "label": "字体",
+     "type": "select",
+     "desc": "选「Kodia」需要模组自带字体，取不到会自动退回 Segoe UI",
+     "choices": [
+      {
+       "value": "0",
+       "label": "Segoe UI（系统默认）"
+      },
+      {
+       "value": "1",
+       "label": "Arial"
+      },
+      {
+       "value": "2",
+       "label": "Calibri"
+      },
+      {
+       "value": "3",
+       "label": "Georgia"
+      },
+      {
+       "value": "4",
+       "label": "Verdana"
+      },
+      {
+       "value": "5",
+       "label": "Tahoma"
+      },
+      {
+       "value": "6",
+       "label": "Trebuchet MS"
+      },
+      {
+       "value": "7",
+       "label": "Consolas"
+      },
+      {
+       "value": "8",
+       "label": "Times New Roman"
+      },
+      {
+       "value": "9",
+       "label": "Courier New"
+      },
+      {
+       "value": "10",
+       "label": "Comic Sans MS"
+      },
+      {
+       "value": "11",
+       "label": "Impact"
+      },
+      {
+       "value": "12",
+       "label": "Kodia（模组字体）"
+      }
+     ]
+    },
+    {
+     "key": "general.color_by_damage_type",
+     "label": "按伤害类型给数字上色",
+     "type": "bool",
+     "desc": "关：只有普通／暴击两种颜色。开：火红、电黄、冰蓝、毒绿各一色"
+    },
+    {
+     "key": "appearance.text_size",
+     "label": "文字大小",
+     "type": "number",
+     "desc": "按 4K 基准像素算，会跟着分辨率缩放",
+     "min": 1,
+     "max": 512,
+     "step": 0.5
+    },
+    {
+     "key": "appearance.critical_hit_size",
+     "label": "暴击文字大小",
+     "type": "number",
+     "desc": "暴击单独给一个更大的字号",
+     "min": 1,
+     "max": 512,
+     "step": 0.5
+    },
+    {
+     "key": "appearance.text_outline_width",
+     "label": "描边粗细",
+     "type": "number",
+     "desc": "0 = 不描边，亮地面上会看不清",
+     "min": 0,
+     "max": 16,
+     "step": 1
+    },
+    {
+     "key": "appearance.shadow_left_right_offset",
+     "label": "阴影左右偏移",
+     "type": "number",
+     "desc": "0 是自带的紧凑阴影",
+     "min": -512,
+     "max": 512,
+     "step": 0.5
+    },
+    {
+     "key": "appearance.shadow_up_down_offset",
+     "label": "阴影上下偏移",
+     "type": "number",
+     "desc": "负数往上、正数往下",
+     "min": -512,
+     "max": 512,
+     "step": 0.5
+    },
+    {
+     "key": "animation.display_time_seconds",
+     "label": "普通数字停留时长",
+     "type": "number",
+     "unit": "秒",
+     "min": 0.01,
+     "max": 60,
+     "step": 0.05
+    },
+    {
+     "key": "animation.critical_display_time_seconds",
+     "label": "暴击数字停留时长",
+     "type": "number",
+     "unit": "秒",
+     "min": 0.01,
+     "max": 60,
+     "step": 0.05
+    },
+    {
+     "key": "animation.fade_out_start",
+     "label": "从何时开始淡出",
+     "type": "number",
+     "desc": "0.75 表示活到 75% 寿命时开始变透明",
+     "min": 0,
+     "max": 1,
+     "step": 0.05
+    },
+    {
+     "key": "animation.spawn_size",
+     "label": "出现时的初始大小",
+     "type": "number",
+     "desc": "1.0 = 直接满尺寸",
+     "min": 0.001,
+     "max": 16,
+     "step": 0.01
+    },
+    {
+     "key": "animation.pop_bounce_size",
+     "label": "弹出时的最大放大倍数",
+     "type": "number",
+     "desc": "设 1.0 就没有弹跳",
+     "min": 0.001,
+     "max": 16,
+     "step": 0.05
+    },
+    {
+     "key": "animation.pop_in_time_seconds",
+     "label": "弹出动画时长",
+     "type": "number",
+     "desc": "越短越「脆」",
+     "unit": "秒",
+     "min": 0,
+     "max": 10,
+     "step": 0.01
+    },
+    {
+     "key": "combining.enable_hit_combining",
+     "label": "把连击伤害合并成一个总数",
+     "type": "bool",
+     "desc": "同一只怪短时间被连打，数字会累加而不是刷出一堆"
+    },
+    {
+     "key": "combining.max_combined_hit_size",
+     "label": "合并后的最大显示数字",
+     "type": "number",
+     "desc": "超过只显示到上限",
+     "min": 1,
+     "max": 2147483647,
+     "step": 1
+    },
+    {
+     "key": "combining.combine_window_ms",
+     "label": "多久内的连击算同一次",
+     "type": "number",
+     "unit": "毫秒",
+     "min": 0,
+     "max": 60000,
+     "step": 50
+    },
+    {
+     "key": "combining.extend_display_on_hit_seconds",
+     "label": "再中一次时延长显示",
+     "type": "number",
+     "unit": "秒",
+     "min": 0,
+     "max": 60,
+     "step": 0.05
+    },
+    {
+     "key": "combining.hit_pulse_size",
+     "label": "命中时脉冲放大倍数",
+     "type": "number",
+     "desc": "每次累加时弹一下",
+     "min": 0.001,
+     "max": 16,
+     "step": 0.05
+    },
+    {
+     "key": "layout.spread_numbers_horizontally",
+     "label": "多目标时分列显示",
+     "type": "bool",
+     "desc": "减少数字重叠"
+    },
+    {
+     "key": "layout.number_of_columns",
+     "label": "最多分几列",
+     "type": "number",
+     "min": 1,
+     "max": 64,
+     "step": 1
+    },
+    {
+     "key": "layout.column_spacing",
+     "label": "列间距",
+     "type": "number",
+     "unit": "像素",
+     "min": -4096,
+     "max": 4096,
+     "step": 2
+    },
+    {
+     "key": "layout.stack_height_step",
+     "label": "同列堆叠间距",
+     "type": "number",
+     "unit": "像素",
+     "min": -4096,
+     "max": 4096,
+     "step": 2
+    },
+    {
+     "key": "dps.show_dps_counter",
+     "label": "显示每秒伤害统计",
+     "type": "bool",
+     "desc": "只在游戏内显示，城里不出现"
+    },
+    {
+     "key": "dps.horizontal_position_percent",
+     "label": "水平位置",
+     "type": "number",
+     "desc": "0 最左、100 最右",
+     "unit": "%",
+     "min": 0,
+     "max": 100,
+     "step": 1
+    },
+    {
+     "key": "dps.vertical_position_percent",
+     "label": "垂直位置",
+     "type": "number",
+     "desc": "0 最上、100 最下",
+     "unit": "%",
+     "min": 0,
+     "max": 100,
+     "step": 1
+    },
+    {
+     "key": "dps.dps_sample_time_seconds",
+     "label": "统计窗口",
+     "type": "number",
+     "desc": "取最近多少秒算瞬时 DPS",
+     "unit": "秒",
+     "min": 0.01,
+     "max": 600,
+     "step": 0.5
+    },
+    {
+     "key": "hotkey.toggle_hotkey_enabled",
+     "label": "启用快捷键",
+     "type": "bool",
+     "desc": "按键不会被游戏吃掉"
+    },
+    {
+     "key": "hotkey.toggle_hotkey",
+     "label": "隐藏／显示数字的键",
+     "type": "text",
+     "desc": "如 SHIFT+Z、CTRL+F5、MOUSE4"
+    },
+    {
+     "key": "colors.normal",
+     "label": "普通伤害颜色",
+     "type": "color"
+    },
+    {
+     "key": "colors.critical",
+     "label": "暴击伤害颜色",
+     "type": "color",
+     "desc": "默认金黄色"
+    },
+    {
+     "key": "colors.physical",
+     "label": "物理伤害颜色",
+     "type": "color",
+     "desc": "开了按类型上色才生效"
+    },
+    {
+     "key": "colors.fire",
+     "label": "火焰伤害颜色",
+     "type": "color"
+    },
+    {
+     "key": "colors.lightning",
+     "label": "闪电伤害颜色",
+     "type": "color"
+    },
+    {
+     "key": "colors.cold",
+     "label": "冰冷伤害颜色",
+     "type": "color"
+    },
+    {
+     "key": "colors.poison",
+     "label": "毒素伤害颜色",
+     "type": "color"
+    },
+    {
+     "key": "colors.magic",
+     "label": "魔法伤害颜色",
+     "type": "color"
+    },
+    {
+     "key": "colors.outline",
+     "label": "描边颜色",
+     "type": "color",
+     "desc": "数字外圈那层深色"
+    },
+    {
+     "key": "colors.shadow",
+     "label": "阴影颜色",
+     "type": "color",
+     "desc": "数字下面的投影"
+    },
+    {
+     "key": "diagnostics.enabled",
+     "label": "记录调试日志",
+     "type": "bool",
+     "desc": "正常玩别开"
+    }
+   ]
+  }
+ ],
+ "label_map": {
+  "animation.settle_time_seconds": "回落到原大小时长",
+  "animation.upward_drift_speed": "向上飘动速度",
+  "animation.sideways_spread": "左右散开幅度",
+  "animation.spawn_height_offset": "出生高度偏移",
+  "combining.hit_pulse_time_seconds": "命中脉冲时长",
+  "combining.show_tick_popups": "额外显示每次命中的小数字",
+  "combining.tick_popup_time_seconds": "小数字停留时长",
+  "combining.tick_popup_size": "小数字大小",
+  "combining.tick_popup_travel": "小数字移动距离",
+  "combining.tick_popup_height_offset": "小数字高度偏移",
+  "layout.column_reuse_time_seconds": "列复用等待时间",
+  "layout.max_stack_height": "最大堆叠高度",
+  "preview.preview_number_count": "预览时显示几个数字",
+  "preview.preview_spread": "预览时的散开距离"
+ }
+}

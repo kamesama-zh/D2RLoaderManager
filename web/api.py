@@ -2343,6 +2343,75 @@ def player_options_view(path: str):
     return view
 
 
+class TableRowAddReq(BaseModel):
+    path: str            # 目标配置文件绝对路径
+    table: str           # 表名（如 page_rules）
+
+
+def _cfg_write_allowed(path):
+    """写配置的白名单：只允许**游戏目录或数据目录下**的 .toml。
+
+    写操作比读操作危险得多（一次写坏就是玩家的配置没了），所以这里
+    不只看扩展名，还要求落在已知根目录内 —— 防止任何拼接出来的路径
+    把文件写到别处去。
+    """
+    p = os.path.abspath(path or "")
+    if not p.lower().endswith(".toml"):
+        return False
+    roots = [DATA_DIR]
+    try:
+        g = state.game_root()
+    except Exception:                        # noqa: BLE001
+        g = None
+    if g:
+        roots.append(g)
+    for r in roots:
+        if not r:
+            continue
+        r = os.path.abspath(r)
+        try:
+            if os.path.commonpath([p, r]) == r:
+                return True
+        except ValueError:                   # 不同盘符
+            continue
+    return False
+
+
+@app.post("/api/player/options/table-add")
+def player_options_table_add(req: TableRowAddReq):
+    """给 `[[表名]]` 这类数组表**加一条**（复制上一条的字段，保证格式合法）。
+
+    用途：插件以后新增「分类 → 箱子」规则时，玩家在界面上点一下就能加，
+    不用手工抠 toml。插入是纯文本级局部插入，不改任何已有行。
+    """
+    if not _cfg_write_allowed(req.path):
+        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml）")
+    if not os.path.isfile(req.path):
+        raise HTTPException(404, "配置文件不存在")
+    if game_running():
+        raise HTTPException(409, "游戏正在运行，先关掉游戏再改配置")
+    try:
+        with open(req.path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise HTTPException(500, "读取失败：%s" % e)
+    new_text, err = player_options.append_table_row(text, req.table)
+    if err:
+        raise HTTPException(400, err)
+    tmp = req.path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+        os.replace(tmp, req.path)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise HTTPException(500, "写入失败：%s" % e)
+    return {"ok": True, "table": req.table}
+
+
 class PlayerDeclReq(BaseModel):
     name: str            # 目标配置文件名（如 gold-pet.toml），不是声明文件路径
     decl: dict
