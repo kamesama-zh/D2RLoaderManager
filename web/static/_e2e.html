@@ -3261,6 +3261,129 @@ async function runSandbox() {
         e && e.message ? String(e.message).slice(0, 200) : String(e));
     }
 
+    // ---- 2026-10-31（UI 审核 #41）：写盘成功后给「去启动游戏」----
+    //   部署 Mods / 应用档案完成后，用户最可能接着做的就是启动游戏；
+    //   以前只弹一句"完成"，全项目 switchPage("launch") 命中 0。
+    //   这里验证 toastDone 这个**两处共用**的收尾函数：
+    //   ① 飘一条带按钮的提示；② 按钮真的可点（.toast-box 是 pointer-events:none，
+    //      按钮要自己接回来）；③ 点了切到启动页；④ 普通 toast 不长按钮（向后兼容）。
+    try {
+      w2.switchPage("library");
+      await sleep(900);
+      push("q16_helper", typeof w2.toastDone === "function");
+
+      // 清掉可能残留的旧提示，避免断言认错条
+      const _oldBox = d2.getElementById("toast-box");
+      if (_oldBox) _oldBox.remove();
+
+      w2.toastDone("部署完成：写 3 个文件");
+      const _box = d2.getElementById("toast-box");
+      const _t = _box ? _box.querySelector(".toast") : null;
+      const _btn = _t ? _t.querySelector(".toast-act") : null;
+      push("q16_toast_has_btn", !!_btn);
+      push("q16_btn_label", _btn ? txt(_btn).trim() : "");
+      push("q16_msg_kept", _t ? txt(_t).indexOf("部署完成") >= 0 : false);
+      // ★ pointer-events 必须放行，否则"看得见点不着"
+      push("q16_btn_clickable",
+        !!_btn && getComputedStyle(_btn).pointerEvents !== "none");
+
+      if (_btn) {
+        _btn.click();
+        await sleep(900);
+        push("q16_switched", w2.App.currentPage);
+        push("q16_launch_active",
+          !!d2.getElementById("page-launch")
+          && d2.getElementById("page-launch").classList.contains("active"));
+      }
+
+      // ④ 向后兼容：普通 toast 不该长出按钮
+      w2.toast("普通提示", "ok");
+      const _box2 = d2.getElementById("toast-box");
+      const _last = _box2 ? _box2.querySelectorAll(".toast") : [];
+      const _lastEl = _last.length ? _last[_last.length - 1] : null;
+      push("q16_plain_no_btn",
+        !!_lastEl && !_lastEl.querySelector(".toast-act"));
+      if (_box2) _box2.remove();
+
+      // ★ 收尾必须切走启动页并等一会儿。
+      //   点了「去启动游戏」会进启动页，而启动页的 load() 是**异步**的，
+      //   它会按后端状态写 App.gameRunning —— 如果还挂在途就往下跑，
+      //   后面的 F3q（q6_*）刚把 gameRunning 设成 true，会被这条迟到响应
+      //   改回 false，于是 q6_relocked_class 假红（实测踩到）。
+      //   切页会 abort 上一页的在途请求（App.beginLoad/cancelLoad），再给点时间落定。
+      w2.switchPage("library");
+      await sleep(800);
+    } catch (e) {
+      push("q16_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
+    // ---- 2026-10-31（UI 审核 #38 / #42 / #43）：空态与主次 ----------
+    //  #38 环境档案：三类全空时不再画三张大空态卡（每张一句"还没有…"占满首屏），
+    //      改成一条合并引导 + 三个只剩标题的空组；
+    //  #42 模组页空态：源目录完整路径单行省略（以前折 3 行）；
+    //  #43 模组页主次：终点动作「部署 Mods」加图标 + primary，「预览」降为 sm。
+    //  ⚠ #38 用**受控数据**（临时把 Packs.data 置空再 render），因为本机不一定
+    //     真有三类全空的环境；量完立刻还原，别污染后面的段落。
+    try {
+      // #38 —— 先在档案页制造"全空"
+      w2.switchPage("packs");
+      await sleep(1400);
+      const _savedData = w2.Packs.data;
+      const _savedCollapsed = JSON.parse(JSON.stringify(w2.Packs.collapsed || {}));
+      w2.Packs.data = {packs: [], counts: {full: 0, snapshot: 0, auto: 0}};
+      w2.Packs.render();
+      await sleep(300);
+
+      const _pg18 = d2.getElementById("page-packs");
+      const _groups = _pg18.querySelectorAll(".packs-group");
+      const _empties = _pg18.querySelectorAll(".packs-group.is-empty");
+      push("q17_groups_still_3", _groups.length);      // 三类信息不丢
+      push("q17_groups_empty_all", _empties.length);   // 全是空组
+      // 空组不能有折叠按钮（给了也点不开 = 死按钮）
+      push("q17_empty_no_toggle",
+        _pg18.querySelectorAll(".packs-group.is-empty .packs-sec-toggle").length);
+      push("q17_merged_hint", !!_pg18.querySelector(".packs-empty"));
+      // 几何：三个空组加起来应当很矮（以前三张大卡轻松破 400px）
+      let _sum = 0;
+      Array.prototype.forEach.call(_groups, g => {
+        _sum += Math.round(g.getBoundingClientRect().height);
+      });
+      push("q17_empty_groups_h", _sum);
+
+      // 还原真实数据
+      w2.Packs.data = _savedData;
+      w2.Packs.collapsed = _savedCollapsed;
+      w2.Packs.render();
+      await sleep(200);
+
+      // #43 —— 模组页主次
+      w2.switchPage("mods");
+      await sleep(1200);
+      const _dp = d2.getElementById("mods-btn-deploy");
+      push("q17_deploy_primary",
+        !!_dp && _dp.classList.contains("primary"));
+      // 「预览」按钮应当是次要的（btn sm），不再是和部署平级
+      const _pv = Array.from(d2.querySelectorAll("#page-mods .btn"))
+        .find(b => txt(b).indexOf("预览") >= 0);
+      push("q17_preview_secondary",
+        !!_pv && _pv.classList.contains("sm") && !_pv.classList.contains("primary"));
+
+      // #42 —— 路径单行省略：注入一个临时元素量计算样式（空态不一定出现）
+      const _pm = d2.getElementById("page-mods");
+      const _tmp = d2.createElement("code");
+      _tmp.className = "mods-path";
+      _tmp.textContent = "C:/Users/x/AppData/Roaming/D2RLoader管理器/mods-src";
+      _pm.appendChild(_tmp);
+      const _cs = w2.getComputedStyle(_tmp);
+      push("q17_path_nowrap", _cs.whiteSpace === "nowrap");
+      push("q17_path_ellipsis", _cs.textOverflow === "ellipsis");
+      _tmp.remove();
+    } catch (e) {
+      push("q17_EXCEPTION",
+        e && e.message ? String(e.message).slice(0, 200) : String(e));
+    }
+
     if (Q.get("no13b") !== "1") try {
       // ---- 未归类区：默认高度 + 可键盘微调 + 记忆 ----
       //   没有未归类条目时，整段与拖拽条都应**隐藏**（这也是要断的行为）。
@@ -4364,7 +4487,11 @@ async function runSandbox() {
       await sleep(1000);
       w15.API.gameRunning = _origGR;
       push("q3_poll_calls", String(_grN));
-      push("q3_poll_no_overlap", _grN === 1);
+      // ★ 2026-10-31：断言从「必须恰好 1 次」改成「**至多** 1 次」。
+      //   原因：应用自己的 8 秒轮询随时可能在途，那时这三次调用**都被守卫跳过**，
+      //   实测就出现过 _grN === 0（守卫工作得完全正确，断言却红了）。
+      //   这条断言要表达的是「不自我叠加」—— 变成 3 才说明守卫失效。
+      push("q3_poll_no_overlap", _grN <= 1);
 
       // ---- ③ /api/library 并发（索引写锁）----
       const _st = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(function () {

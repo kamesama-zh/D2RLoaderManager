@@ -65,6 +65,11 @@ WHITELIST = {
     "modal-box", "nav-items", "pack-card", "pack-head", "pack-meta", "pack-note",
     "path-cell", "plan-hint", "scope-row", "scope-tag", "side-hint", "side-item",
     "side-list", "side-name", "side-open", "side-plug", "stem-hint", "toast-box",
+    # ★ 2026-10-31：toast 的动作按钮（#41「去启动游戏」）。
+    #   刻意**不加页面作用域** —— 提示条是全局组件，哪个页都可能弹出，
+    #   加 `#page-xxx` 前缀会让别的页上的按钮丢样式。
+    #   这一条是显式决策（守卫白名单的意义就是逼你做这个决策），不是漏加。
+    "toast-act", "toast-msg",
     "unc-title", "assoc-list", "card-title", "chk-inline", "detail-bar", "detail-sec",
     "diff-scope", "diff-total", "dz-actions", "entry-card", "health-row", "lib-avatar",
     "lib-config", "lib-status", "menu-brand", "modal-body", "modal-hint", "notice-dot",

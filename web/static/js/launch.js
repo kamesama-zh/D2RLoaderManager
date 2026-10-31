@@ -19,15 +19,22 @@
 // ⚠ 早前这里写的是「-txt（由 loader 自行处理）故不放」，那是错的：2026-10-06 实测
 // `logs/d2rloader.log` 的 `D2R command line:` 里 -txt 正常出现在实际启动命令中。
 // 真正不放的只有 -mod —— 它由「启动页的模组下拉」写入，不该出现在手填参数里。
+// ★ 2026-10-31（UI 审核 #40）：按**性质**分组，不再 7 个混排两行。
+//   `run` = 影响显示/读取方式（安全，随时可撤）；
+//   `reset` = 重置存档状态或固定随机种子（**会改变存档行为**，标 warn）。
+//   以前"窗口化"和"重置地图"并排，性质完全不同却看不出区别。
 const LAUNCH_PRESETS = [
-  { id: "window",    flag: "-w",                label: "窗口化" },
-  { id: "txt",       flag: "-txt",              label: "用 txt 文件",
+  { id: "window",    group: "run",   flag: "-w",                label: "窗口化" },
+  { id: "txt",       group: "run",   flag: "-txt",              label: "用 txt 文件",
     hint: "让游戏读 .txt 而不是 .bin（配合 -mod / -direct）。读盘更快、模组里的 txt 改动直接生效。⚠ 游戏更新后可能要重新提取文件，否则可能崩溃" },
-  { id: "noSound",   flag: "-ns",               label: "无声音" },
-  { id: "resetMaps", flag: "-resetofflinemaps", label: "重置地图" },
-  { id: "respec",    flag: "-enablerespec",     label: "重置技能点" },
-  { id: "seed",      flag: "-seed",             label: "固定种子", hasValue: true },
-  { id: "skipIntro", flag: "-skiplogovideo",    label: "跳过片头" },
+  { id: "noSound",   group: "run",   flag: "-ns",               label: "无声音" },
+  { id: "skipIntro", group: "run",   flag: "-skiplogovideo",    label: "跳过片头" },
+  { id: "resetMaps", group: "reset", warn: true, flag: "-resetofflinemaps", label: "重置地图",
+    hint: "每次启动都会清掉离线地图进度 —— 这是「破坏性」的，别和别的参数一起长期开着" },
+  { id: "respec",    group: "reset", warn: true, flag: "-enablerespec",     label: "重置技能点",
+    hint: "允许在游戏里重置技能点（不是自动重置）。开了以后存档行为会变" },
+  { id: "seed",      group: "reset", flag: "-seed",             label: "固定种子", hasValue: true,
+    hint: "固定随机种子，便于复现刷图/掉落；不同种子得到的世界不同" },
 ];
 
 const Launch = {
@@ -174,12 +181,8 @@ const Launch = {
             <code>${esc2(tomlPath)}</code>（改值只动该行，注释与键序一字不动）。
           </div>
           <div class="launch-presets" id="launch-presets">
-            ${LAUNCH_PRESETS.map(p => `
-              <label class="preset-chk" title="${esc2(p.hint ? p.flag + " — " + p.hint : p.flag)}">
-                <input type="checkbox" id="preset-${p.id}">
-                <span>${esc2(p.label)}</span>
-                <code>${esc2(p.flag)}${p.hasValue ? " &lt;值&gt;" : ""}</code>
-              </label>`).join("")}
+            ${this._presetGroup("run", "显示与运行", "随时可撤，不影响存档")}
+            ${this._presetGroup("reset", "重置与固定", "会改变存档 / 世界生成，开之前先看清")}
           </div>
           <div class="launch-args-row">
             <input type="text" id="launch-args" class="launch-args-input"
@@ -525,6 +528,37 @@ const Launch = {
   },
 
   /** 手改文本 → 回算各 checkbox 的勾选态与种子输入框。 */
+  /**
+   * 渲染一组启动参数复选框（2026-10-31，UI 审核 #40）。
+   *
+   * 为什么不直接 `LAUNCH_PRESETS.map(...)`：7 个参数混排时，
+   * 「窗口化」和「重置地图」并排、字号权重完全一样 —— 前者随时可撤、
+   * 后者每次都清离线地图进度，性质差得远。按 `group` 分组后每组带一句说明，
+   * 破坏性的（`warn: true`）在标签上标黄。
+   *
+   * ⚠ id 仍是 `preset-<id>`（`syncPresets` / 勾选回调按 id 找），
+   *   改的只是外层结构，E2E 与既有逻辑不受影响。
+   */
+  _presetGroup(group, title, note) {
+    const list = LAUNCH_PRESETS.filter(p => (p.group || "run") === group);
+    if (!list.length) return "";
+    return `<div class="preset-group" data-group="${esc2(group)}">
+      <div class="preset-group-head">
+        <span class="preset-group-title">${esc2(title)}</span>
+        <span class="preset-group-note">${esc2(note)}</span>
+      </div>
+      <div class="preset-group-body">
+        ${list.map(p => `
+          <label class="preset-chk${p.warn ? " warn" : ""}"
+                 title="${esc2(p.hint ? p.flag + " — " + p.hint : p.flag)}">
+            <input type="checkbox" id="preset-${p.id}">
+            <span>${esc2(p.label)}</span>
+            <code>${esc2(p.flag)}${p.hasValue ? " &lt;值&gt;" : ""}</code>
+          </label>`).join("")}
+      </div>
+    </div>`;
+  },
+
   syncPresets() {
     const tk = this._tokens(this._readArgs());
     LAUNCH_PRESETS.forEach(p => {

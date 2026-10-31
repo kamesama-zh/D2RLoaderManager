@@ -203,16 +203,23 @@ window.Mods = {
                title="部署到 &lt;游戏&gt;/Mods/&lt;产物名&gt;，启动时用 -mod &lt;产物名&gt;"
                onchange="Mods.setOutput(this.value)">
         <span class="lib-meta">已启用 <b>${onCount}</b>/${list.length}</span>
-        <button class="btn" onclick="Mods.preview()"
+        <!-- ★ 2026-10-31（UI 审核 #43）：这一页的**终点动作**只有「部署 Mods」，
+             以前和「预览」同为 .btn，一眼看不出该点哪个。
+             现在：预览降为 btn sm（次要），部署加图标 + primary（主操作）。 -->
+        <button class="btn sm" onclick="Mods.preview()"
                 title="只算不写：看看会写哪些文件、谁覆盖谁">预览</button>
-        <button class="btn primary" onclick="Mods.deploy()"
-                title="按顺序把已启用的 mod 叠加进产物目录（会先备份被覆盖的文件）">部署 Mods</button>
+        <button class="btn primary" id="mods-btn-deploy" onclick="Mods.deploy()"
+                title="按顺序把已启用的 mod 叠加进产物目录（会先备份被覆盖的文件）">${icon("box")} 部署 Mods</button>
       </div>
       <div class="mods-list" id="mods-list">
         ${rowsHtml || `<div class="empty-state mods-empty">
            <div class="icon">📦</div><div class="title">还没有模组</div>
            <div class="desc">把 mod 文件夹（或 .zip / .7z）<b>直接拖到本页</b>，<br>
-             或者放进 <code>${esc2(this.srcDir)}</code> 后点「刷新」。</div>
+             或者放进下面这个目录后点「刷新」：</div>
+           <!-- ★ 2026-10-31（UI 审核 #42）：完整路径在居中窄栏里会折成 3 行，
+                把"该往哪放"这个关键信息拆散了。改成单独一行 + 省略号，
+                全文留在 title（悬停可看），这才是路径该有的显示方式。 -->
+           <code class="mods-path" title="${esc2(this.srcDir)}">${esc2(this.srcDir)}</code>
            <button class="btn" onclick="Mods.openSrc()">打开源目录</button></div>`}
       </div>`;
     this.applySearch();
@@ -398,10 +405,13 @@ window.Mods = {
         return;
       }
       const bad = (r.errors || []).length;
-      toast(`部署完成：写 ${r.written} 个文件，清理 ${r.removed} 个` +
+      const msg = `部署完成：写 ${r.written} 个文件，清理 ${r.removed} 个` +
             (bad ? `，${bad} 个出错（见日志）` : "") +
-            ((r.conflicts || []).length ? `，覆盖 ${r.conflicts.length} 处` : ""),
-            bad ? "error" : "ok");
+            ((r.conflicts || []).length ? `，覆盖 ${r.conflicts.length} 处` : "");
+      // ★ 2026-10-31（UI 审核 #41）：干净部署完就直接给「去启动游戏」——
+      //   这一步是用户紧接着要做的；有错误时不挂动作（先看日志更要紧）。
+      if (bad) toast(msg, "error");
+      else toastDone(msg);
       if (bad) console.warn("部署错误：", r.errors);
       await this.load();
     } catch (e) { toast("部署失败：" + errText(e), "error"); }

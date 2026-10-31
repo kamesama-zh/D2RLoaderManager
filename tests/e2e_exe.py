@@ -567,6 +567,22 @@ def main():
     check("/api/library/config-states" in (_oa22.get("paths") or {}),
           "[22] 包内提供 /api/library/config-states（编辑配置靠它取路径）")
 
+    # ---------- UI 审核 B 批（2026-10-31）：去启动引导 / 空态 / 主次 / 参数分组 ----------
+    _ajs23 = get(port, "/js/app.js")
+    check("toastDone" in _ajs23 and "去启动游戏" in _ajs23,
+          "[23] ★包内写盘成功后有「去启动游戏」动作（toastDone）")
+    check(".toast-act" in _css22 and "pointer-events: auto" in _css22,
+          "[23] 提示里的动作按钮可点（.toast-box 是 pointer-events:none）")
+    _pkjs23 = get(port, "/js/packs.js")
+    check("is-empty" in _pkjs23 and "packs-empty" in _pkjs23,
+          "[23] 环境档案空组只占一行 + 全空给一条合并引导")
+    _mjjs23 = get(port, "/js/mods.js")
+    check("mods-path" in _mjjs23 and "mods-btn-deploy" in _mjjs23,
+          "[23] 模组页：源目录路径单行 + 部署按钮有主次标识")
+    _ljs23 = get(port, "/js/launch.js")
+    check("_presetGroup" in _ljs23 and "显示与运行" in _ljs23,
+          "[23] ★启动参数按性质分两组（显示与运行 / 重置与固定）")
+
     _mp20 = json.loads(get(port, "/api/mods-page", timeout=60))
     check("src_dir" in _mp20 and _mp20.get("src_dir", "").endswith("mods-src"),
           f"[20] /api/mods-page 指向 mods-src（{_mp20.get('src_dir', '')[:40]}）")

@@ -363,7 +363,20 @@ const Bridge = {
 };
 
 // ---- 轻提示：任何失败都要让用户看得见，不能只写 console ----
-function toast(msg, kind) {
+/**
+ * 右下角轻提示。
+ *
+ * `opts.action = {label, onClick}`（2026-10-31，UI 审核 #41）：给提示挂一个**动作按钮**。
+ * 起因：部署 Mods / 应用档案成功后只弹一句「完成」，而用户此刻最想做的下一件事
+ * 就是"启动游戏看看生效了没" —— 却要自己跑去左栏找「启动」。全项目
+ * `switchPage("launch")` 命中 0，就是这个断点。
+ *
+ * ⚠ 两个细节：
+ *   ① `.toast-box` 是 `pointer-events: none`（提示不该挡住底下的点击），
+ *      所以按钮要单独 `pointer-events: auto`，否则看得见点不着；
+ *   ② 带动作时停留 12s（默认 4.2s），别让人还没抬手就消失了。
+ */
+function toast(msg, kind, opts) {
   let box = document.getElementById("toast-box");
   if (!box) {
     box = document.createElement("div");
@@ -373,9 +386,41 @@ function toast(msg, kind) {
   }
   const el = document.createElement("div");
   el.className = "toast " + (kind || "info");
-  el.textContent = msg;
+  // ★ 用 textContent 而不是 innerHTML：msg 里可能带用户文件名/路径，
+  //   拼进 HTML 会被当成标签解析（原来就是 textContent，这里保持不变）
+  const txt = document.createElement("span");
+  txt.className = "toast-msg";
+  txt.textContent = msg;
+  el.appendChild(txt);
+
+  const remove = () => { el.classList.add("out"); setTimeout(() => el.remove(), 300); };
+  const act = opts && opts.action;
+  if (act && act.label) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "toast-act";
+    b.textContent = act.label;
+    b.addEventListener("click", () => {
+      try { if (typeof act.onClick === "function") act.onClick(); }
+      finally { remove(); }
+    });
+    el.appendChild(b);
+    setTimeout(remove, 12000);
+  } else {
+    setTimeout(remove, 4200);
+  }
   box.appendChild(el);
-  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 4200);
+}
+
+/**
+ * 「写盘成功」类操作的统一收尾提示（2026-10-31，UI 审核 #41）。
+ *
+ * 部署 Mods / 应用档案都属于「改完了就等着进游戏看效果」的动作，
+ * 提示里直接给一个「去启动游戏」，省掉"自己去左栏找"的那一步。
+ * 集中成一个函数是为了两处口径一致 —— 不要各写一遍 action 对象。
+ */
+function toastDone(msg) {
+  toast(msg, "ok", {action: {label: "去启动游戏", onClick: () => switchPage("launch")}});
 }
 
 /** 把任意异常转成能给人看的一句话。

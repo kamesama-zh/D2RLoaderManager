@@ -943,7 +943,21 @@ html[data-theme="light"] .theme-toggle .ico-moon { display: none; }
   background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border);
   box-shadow: var(--shadow); transition: opacity .25s, transform .25s;
   word-break: break-all;
+  /* ★ 2026-10-31（#41）：提示现在可能带一个动作按钮，改成横向排布 */
+  display: flex; align-items: center; gap: var(--space-2);
 }
+.toast-msg { flex: 1 1 auto; min-width: 0; }
+/* ⚠ `.toast-box` 是 `pointer-events: none`（提示不该挡住底下的点击），
+   所以按钮必须自己把事件接回来 —— 否则看得见点不着。 */
+.toast-act {
+  flex: 0 0 auto; pointer-events: auto;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-caption); font-family: inherit;
+  color: var(--accent); background: var(--accent-bg);
+  border: 1px solid var(--accent); border-radius: var(--radius-sm);
+  cursor: pointer; white-space: nowrap;
+}
+.toast-act:hover { filter: brightness(1.15); }
 .toast.ok { border-color: var(--green); }
 .toast.error { border-color: var(--red); }
 /* ★ 2026-10-31：补上 warn 级别。
@@ -2807,3 +2821,43 @@ mark {
 #page-editor .side-plugins.collapsed { max-height: none; overflow: visible; }
 #page-editor .side-plugins.collapsed .search-box,
 #page-editor .side-plugins.collapsed .side-list { display: none; }
+
+/* ===== 模组页空态：源目录路径单行省略（2026-10-31，UI 审核 #42）=====
+   完整路径（如 C:\Users\...\D2RLoader管理器\mods-src）在 300px 宽的居中
+   说明文字里会折成 3 行，把"该往哪放"拆散。单行 + ellipsis，全文在 title。 */
+#page-mods .mods-path {
+  display: block; max-width: min(100%, 460px);
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--font-mono); font-size: var(--fs-micro);
+  color: var(--text-secondary);
+  background: var(--bg-input); border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ===== 环境档案页：空组只占一行（2026-10-31，UI 审核 #38）=====
+   三类全空时原来画三张大空态卡，占满首屏。现在空组只留标题一行：
+   ① 头部内边距压小；② 那个静态点替掉折叠按钮（空组给按钮=死按钮）。 */
+#page-packs .packs-group.is-empty .card-head { padding: var(--space-1) var(--space-3); }
+#page-packs .packs-sec-dot {
+  display: inline-block; width: var(--space-3); text-align: center;
+  color: var(--text-dim);
+}
+#page-packs .packs-empty { margin-bottom: var(--space-2); }
+
+/* ===== 启动页：参数按性质分组（2026-10-31，UI 审核 #40）=====
+   `run`（窗口化 / txt / 无声音 / 跳过片头）整体可撤销；
+   `reset`（重置地图 / 重置技能点 / 固定种子）**会改变存档或世界生成**，
+   以前和前者并排、权重一样，用户看不出哪几个是有后果的。
+   现在分组 + 组内一句说明；破坏性的标签标黄（`.warn`）。 */
+#page-launch .preset-group + .preset-group { margin-top: var(--space-2); }
+#page-launch .preset-group-head {
+  display: flex; align-items: baseline; gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+#page-launch .preset-group-title {
+  font-size: var(--fs-caption); font-weight: 600; color: var(--text-secondary);
+}
+#page-launch .preset-group-note { font-size: var(--fs-micro); color: var(--text-muted); }
+#page-launch .preset-group-body { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+#page-launch .preset-chk.warn span { color: var(--yellow); }

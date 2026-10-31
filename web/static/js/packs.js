@@ -88,6 +88,18 @@ const Packs = {
           · 快照 ${counts.snapshot || 0} · 自动 ${counts.auto || 0}</span>
       </div>
       <div class="packs-groups">
+        ${(!all.length && !kw) ? `
+        <!-- ★ 2026-10-31（UI 审核 #38）：一份档案都没有时，先给**一条**合并引导，
+             而不是让三个空组各占一张大卡、每张一句"还没有…"。
+             组标题仍照常显示（空组只留一行，见 _group）—— 这样"有哪三类"
+             这个信息不丢，但不再占满首屏。 -->
+        <div class="empty-state sm packs-empty">
+          <div class="icon">🗂</div>
+          <div class="title">还没有任何档案</div>
+          <div class="desc">档案 = 某一刻的三件套 + 各范围配置层的快照。
+            应用后可以成套切回，也可以只还原某一个范围。</div>
+          <button class="btn primary" onclick="Packs.createFlow()">＋ 新建第一份档案</button>
+        </div>` : ""}
         ${this._group("完整环境", full, "state", false,
           "一份档案 = 三件套 + 各范围的配置层（含插件）；应用时成套切换")}
         ${this._group("单范围快照", snap, "snapshot", false,
@@ -100,24 +112,30 @@ const Packs = {
   },
 
   _group(title, list, kind, startCollapsed, note) {
-    const isCollapsed = this.collapsed[kind] === undefined
-      ? startCollapsed : !!this.collapsed[kind];
+    // ★ 2026-10-31（UI 审核 #38）：**空组不再画大空态卡片**。
+    //   以前三类全空时是"三张大卡占满首屏，每张只有一句还没有…"，
+    //   用户还得往下滚才看得到别的东西。现在空组只留一行标题（约 44px）：
+    //   ① 空组强制收折，body 不渲染；
+    //   ② 空组**不给折叠按钮**（给了也点不开 → 死按钮），改成一个静态点；
+    //   ③ 空组把"该怎么开始"写在右侧小字里，比一整块空态更省地方。
+    const empty = !list.length;
+    const isCollapsed = empty
+      ? true
+      : (this.collapsed[kind] === undefined ? startCollapsed : !!this.collapsed[kind]);
     const arrow = isCollapsed ? "▸" : "▾";
-    let body = "";
-    if (!isCollapsed) {
-      body = list.length
-        ? list.map(p => this._card(p)).join("")
-        : '<div class="empty-state sm"><div class="title">还没有' + title
-          + '</div><div class="desc">点上方「＋ 新建档案」即可</div></div>';
-    }
-    return `<div class="card packs-group">
+    const body = isCollapsed ? "" : list.map(p => this._card(p)).join("");
+    const head = empty
+      ? '<span class="packs-sec-dot" title="这一类还没有档案">·</span>'
+      : `<button class="packs-sec-toggle" title="折叠 / 展开"
+                 onclick="Packs.toggleGroup('${kind}')">${arrow}</button>`;
+    const noteTxt = empty ? "还没有 —— 点上方「＋ 新建档案」" : note;
+    return `<div class="card packs-group${empty ? " is-empty" : ""}">
       <div class="card-head">
         <div class="card-title">
-          <button class="packs-sec-toggle" title="折叠 / 展开"
-                  onclick="Packs.toggleGroup('${kind}')">${arrow}</button>
+          ${head}
           ${title}（${list.length}）
         </div>
-        <span class="card-note dim">${note}</span>
+        <span class="card-note dim">${noteTxt}</span>
       </div>
       ${body}
     </div>`;
@@ -262,7 +280,8 @@ const Packs = {
       if (r && r.ok === false) {
         toast("应用未完成：" + errText(r.error || r.msg || "详见客户端日志"), "error");
       } else {
-        toast("已应用：" + (p.label || p.dir_name || ""), "ok");
+        // ★ 同上（#41）：应用完档案最可能接着做的就是启动游戏
+        toastDone("已应用：" + (p.label || p.dir_name || ""));
       }
       await this.load();
     } catch (e) {

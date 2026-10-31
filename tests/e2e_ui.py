@@ -307,6 +307,24 @@ MUST = {
     "q15_html_nofactory_ok": "true",    # 库里没存出厂配置也要能给入口
     "q15_open_called": "true",          # 点了真的走到统一 openFile
     "q15_open_is_effective_cfg": "true", # 打开的是使用目录里的那份，不是库里原件
+    # ★ 2026-10-31（#41）：写盘成功后给「去启动游戏」
+    "q16_helper": "true",
+    "q16_toast_has_btn": "true",
+    "q16_btn_label": "去启动游戏",
+    "q16_msg_kept": "true",             # 按钮不该把原提示挤掉
+    "q16_btn_clickable": "true",        # .toast-box 是 pointer-events:none，按钮必须自己接回来
+    "q16_switched": "launch",           # 点了真的切到启动页
+    "q16_launch_active": "true",
+    "q16_plain_no_btn": "true",         # 向后兼容：普通 toast 不长按钮
+    # ★ 2026-10-31（#38 / #42 / #43）：空态与主次
+    "q17_groups_still_3": "3",          # 空的时候三类标题仍在（信息不丢）
+    "q17_groups_empty_all": "3",
+    "q17_empty_no_toggle": "0",         # 空组不给折叠按钮（防死按钮）
+    "q17_merged_hint": "true",          # 全空时给一条合并引导
+    "q17_deploy_primary": "true",       # 部署是主操作
+    "q17_preview_secondary": "true",    # 预览降为次要
+    "q17_path_nowrap": "true",          # 源目录路径单行
+    "q17_path_ellipsis": "true",        # 超出省略，全文在 title
     # ★ 2026-10-15：四态补齐（「当前安装」）+ 详情「切换到此版本」真的点得动
     #   （原来调的是不存在的 `API.install` → 必抛 TypeError，从没生效过）
     "f3k_has_installed_state": "true",
@@ -830,6 +848,8 @@ MAX = {
     "q13_tag_h_growth_max": 24,
     # ★ 配置编辑左栏插件段折叠/恢复（#37）：复原后高度偏差只允许几像素
     "q14_restored_delta": 2,
+    # ★ #38：三个空组合计高度上限（以前三张大空态卡轻松破 400px）
+    "q17_empty_groups_h": 260,   # 实测 207（三行标题）；以前三张大空态卡轻松破 400
 }
 
 MIN = {
