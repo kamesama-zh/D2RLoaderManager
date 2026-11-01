@@ -562,6 +562,12 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
 }
 .pd-colorpick .cn { flex: 1 1 auto; overflow: hidden;
                     text-overflow: ellipsis; white-space: nowrap; }
+/* 「未设置」的色块：虚线空块。插件模板里常把颜色写成占位 #RRGGBB，
+   那种值不是真颜色，画成实心灰块会被误认成「已经设过色了」 */
+.pd-colorpick .chip.empty {
+  background: transparent; border: 1px dashed var(--line);
+  box-shadow: none;
+}
 .pd-colorpick svg { color: var(--text2); flex: 0 0 auto; }
 
 .pd-colorpop {

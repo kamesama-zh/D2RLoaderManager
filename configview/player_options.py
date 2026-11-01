@@ -70,6 +70,12 @@ ALLOWED_COL_TYPES = ("page_range", "item_tags", "pattern_tags", "text", "number"
 _VTYPE_TO_TYPE = {"bool": "bool", "number": "number",
                   "string": "text", "array": "list"}
 
+# ★ 2026-11-01：没声明的键，值长得像颜色就给**色盘**而不是十六进制文本框。
+#   宽松匹配：插件模板里常把占位写成 `"#RRGGBB"`（字母 R/G/B 并不是十六进制），
+#   那种也当「颜色槽」—— 玩家点一下就能换成真颜色。
+#   严格判定（是不是真颜色）在 `colorInfo` 里做，前端会显示「未设置」。
+_COLORISH_RE = __import__("re").compile(r"^#[0-9A-Za-z]{6}([0-9A-Za-z]{2})?$")
+
 
 # ---------------------------------------------------------------- 目录
 
@@ -108,9 +114,16 @@ def validate_decl(decl):
         if not str(g.get("name") or "").strip():
             errs.append(where + " 缺少 name（分组中文名）")
         opts = g.get("options")
-        if not isinstance(opts, list) or not opts:
+        # ★ 2026-11-01：允许 `auto_append_target` 指向的那个组**暂时没有**自己的
+        #   选项 —— 它的内容完全由「配置里有、声明里没写」的键自动补出来
+        #   （典型：d2rl-stash-quick-pages 的 [buttons.N] 有 1..16 个，声明里
+        #   没法逐个列举）。除它以外，空组仍然是错。
+        tgt = decl.get("auto_append_target")
+        is_auto_group = bool(tgt) and (g.get("id") == tgt or g.get("name") == tgt)
+        if not isinstance(opts, list) or (not opts and not is_auto_group):
             errs.append(where + " 缺少 options（分组下至少一个选项）")
             continue
+        opts = opts or []
         for oi, o in enumerate(opts):
             w = "%s.options[%d]" % (where, oi)
             if not str(o.get("key") or "").strip():
@@ -843,6 +856,8 @@ def _auto_item(key, hit, label_map):
     label = (_wild_label(key, short, label_map)
              or short.replace("_", " ").replace("-", " "))
     declared_type = _VTYPE_TO_TYPE.get(hit.get("vtype"), "text")
+    if declared_type == "text" and _COLORISH_RE.match(str(hit.get("value") or "")):
+        declared_type = "color"
     return {
         "key": key, "label": label, "type": declared_type,
         "advanced": False, "present": True,
@@ -1272,10 +1287,25 @@ def build_view(config_text, decl, game_root=None, data_dir=None):
         if extra:
             tgt = decl.get("auto_append_target")
             idx = 0
+            found = False
             if tgt:
                 for i, g in enumerate(groups_out):
                     if g["id"] == tgt or g["name"] == tgt:
-                        idx = i
+                        idx, found = i, True
+                        break
+            if tgt and not found:
+                # ★ 2026-11-01：目标组声明了、但**当前没有自己的选项**（比如
+                #   「每个按钮」这种只靠自动补行填充的组），groups_out 里就没有
+                #   它，`idx` 会退回 0 —— 于是按钮的颜色/页号挤进了「常用」。
+                #   这里按声明的名字补一个空组，自动补的行就会落到它下面。
+                for g in decl.get("groups") or []:
+                    if g.get("id") == tgt or g.get("name") == tgt:
+                        groups_out.append({"id": g.get("id") or "",
+                                           "name": g["name"],
+                                           "desc": g.get("desc") or "",
+                                           "advanced": bool(g.get("advanced", False)),
+                                           "options": []})
+                        idx = len(groups_out) - 1
                         break
             groups_out[idx]["options"].extend(extra)
 

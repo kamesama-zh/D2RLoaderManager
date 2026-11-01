@@ -1009,9 +1009,13 @@
           (miss ? " disabled" : "") +
           // 调色板里没有的颜色只能显示「自定义」——把色值放进 title，
           // 鼠标一停就知道到底是哪个色
-          ' title="当前 ' + esc(info.hex + (info.alpha && info.alpha !== "FF"
-              ? " · 透明度 " + info.alpha : "")) + '，点一下换色">' +
-          '<span class="chip" style="background:' + info.hex + '"></span>' +
+          ' title="' + esc(info.valid === false
+              ? "还没设置颜色（配置里是占位 " + (o.value || "") + "），点一下选颜色"
+              : "当前 " + info.hex + (info.alpha && info.alpha !== "FF"
+                  ? " · 透明度 " + info.alpha : "") + "，点一下换色") + '">' +
+          (info.valid === false
+            ? '<span class="chip empty"></span>'
+            : '<span class="chip" style="background:' + info.hex + '"></span>') +
           '<span class="cn">' + esc(info.name) + '</span>' +
           '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>';
       } else if (o.type === "list") {
@@ -1431,6 +1435,12 @@
     colorInfo: function (value) {
       var raw = String(value == null ? "" : value).trim();
       var hex = "#888888", name = "颜色";
+      // 插件模板里的占位（`#RRGGBB`、`#RRGGBBAA`）不是真颜色：别拿它当色值
+      // 画个灰块、也别叫「自定义」，直接说「未设置」，玩家一看就知道要改。
+      if (raw.charAt(0) === "#" &&
+          !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(raw)) {
+        return { hex: "", name: "未设置（用默认色）", valid: false, alpha: "" };
+      }
       if (raw.charAt(0) === "#") {
         hex = raw.slice(0, 7);
       } else if (raw.charAt(0) === "[") {
@@ -1499,7 +1509,9 @@
           var out = (String(btn.dataset.raw).trim().charAt(0) === "[")
             ? self.hexToArray(hex) : self.hexToHash(hex, btn.dataset.raw);
           btn.dataset.raw = out;
-          btn.querySelector(".chip").style.background = hex;
+          var chipEl = btn.querySelector(".chip");
+          // 原本是「未设置」（虚线空块）→ 选完就变成实色块
+          if (chipEl) { chipEl.classList.remove("empty"); chipEl.style.background = hex; }
           btn.querySelector(".cn").textContent = cell.dataset.name;
           btn.closest(".pd-row").classList.add("pending");
           self.writeOption(btn.dataset.path, Number(btn.dataset.idx), out, btn);
@@ -1522,12 +1534,21 @@
       return "[" + f(0) + ", " + f(2) + ", " + f(4) + ", 1.0]";
     },
     hexToHash: function (hex, raw) {
-      // ★ 原值是 #RRGGBBAA 时，保留原来那两位透明度。
-      //   mapsense 这类配置大量用半透明：投射物 #FF00007F、箱子填充 B0、
-      //   「上锁标记」甚至是 00（全透明 = 不显示）。以前一律拼 "FF"，
-      //   玩家点一下颜色盘，半透明的标记全变不透明、本该隐形的也亮了。
-      var m = /^#[0-9a-fA-F]{8}$/.exec(String(raw == null ? "" : raw).trim());
-      return hex.toUpperCase() + (m ? m[0].slice(7).toUpperCase() : "FF");
+      // 按**原值的位数**写回，别自作主张补 alpha：
+      //   #RRGGBBAA（8 位，mapsense 那种半透明）→ 保留原来那两位 alpha。
+      //     以前一律拼 "FF"：投射物 #FF00007F 点一下就变全不透明、
+      //     本该隐形的 #00FFFFFF 也亮起来。
+      //   #RRGGBB（6 位，如 d2rl-stash-quick-pages 的按钮文字色）→ 就写 6 位。
+      //     补成 8 位的话插件不认这个格式，等于白改。
+      //   形态判定（不要求是真颜色）：模板里的 `#RRGGBB` / `#RRGGBBAA` 占位
+      //   也要按它的位数写回。
+      var t = String(raw == null ? "" : raw).trim();
+      // 8 位**真颜色**（#RRGGBBAA）：保留它原来的透明度
+      if (/^#[0-9a-fA-F]{8}$/.test(t)) return hex.toUpperCase() + t.slice(7).toUpperCase();
+      // 8 位**占位**（#RRGGBBAA 这种模板文字）：位数照旧写 8 位，透明度给不透明。
+      // 不能直接抄占位那两位 —— "AA" 虽然长得像十六进制，但语义是假的。
+      if (/^#[0-9A-Za-z]{6}[0-9A-Za-z]{2}$/.test(t)) return hex.toUpperCase() + "FF";
+      return hex.toUpperCase();
     },
 
     // ---- inline 事件处理器（选项行）----

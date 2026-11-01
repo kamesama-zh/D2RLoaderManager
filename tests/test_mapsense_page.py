@@ -185,8 +185,10 @@ def main():
     check("全透明颜色说人话（透明（不显示））", 'name: "透明（不显示）"' in js, "")
     check("逐项 advanced 会被挪进「更多选项」",
           "o.advanced ? moved : keep" in js and "g.name + \" · 高级\"" in js, "")
+    # 2026-11-01 改成条件表达式：真颜色给「当前 #RRGGBB · 透明度 xx」，
+    # 模板占位给「还没设置颜色（配置里是占位 …）」
     check("颜色按钮 title 带真实色值（自定义色也能认出来）",
-          'title="当前 ' in js, "")
+          '"当前 " + info.hex' in js and "还没设置颜色" in js, "")
 
     print("\n=== 6. 顶栏窄窗口不折成竖排（CSS）===")
     css = io.open(os.path.join(ROOT, "web", "static", "css", "player.css"),

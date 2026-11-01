@@ -3,7 +3,7 @@
  "target": "d2rl-stash-quick-pages.toml",
  "title": "仓库快捷页",
  "auto_append": true,
- "auto_append_target": "common",
+ "auto_append_target": "buttons",
  "groups": [
   {
    "id": "common",
@@ -94,11 +94,18 @@
      "desc": "如 $MediumFontSize"
     }
    ]
+  },
+  {
+   "id": "buttons",
+   "name": "每个按钮（文字 / 页号 / 颜色）",
+   "desc": "仓库界面那一排按钮，逐个改文字、跳到第几页、文字颜色",
+   "options": []
   }
  ],
  "label_map": {
-  "buttons.*.label": "第 {*} 个按钮的文字",
-  "buttons.*.page": "第 {*} 个按钮跳到第几页"
+  "buttons.*.label": "第 {*} 个按钮 · 文字",
+  "buttons.*.page": "第 {*} 个按钮 · 跳到第几页",
+  "buttons.*.color": "第 {*} 个按钮 · 文字颜色"
  },
  "subtable_add": [
   {
