@@ -2402,9 +2402,41 @@ def _iter_files(base):
             yield os.path.relpath(full, base).replace(os.sep, "/"), full
 
 
+def _find_exe():
+    """找到「程序本体」exe 的绝对路径（找不到返回 ""）。
+
+    ★ 2026-11-01 用户报「勾了本体，包里却没有 exe」。根因是这里原来写的是
+      `from configview.paths import app_dir` —— **paths 里根本没有这个函数**
+      （只有 bundle_dir / exe_dir），ImportError 被外层 `except: pass` 吞掉，
+      于是永远静默跳过。现在显式列候选路径，找不到就由调用方明说。
+    """
+    name = "D2RLoader管理器.exe"
+    cands = []
+    try:
+        from configview.paths import bundle_dir, exe_dir
+        cands += [os.path.join(exe_dir(), name),
+                  os.path.join(bundle_dir(), name),
+                  os.path.join(bundle_dir(), "dist", name)]
+    except Exception:                      # noqa: BLE001
+        pass
+    cands.append(os.path.join(os.getcwd(), name))
+    for c in cands:
+        try:
+            if c and os.path.isfile(c):
+                return os.path.abspath(c)
+        except OSError:
+            continue
+    return ""
+
+
 @app.post("/api/export-pack")
 def export_pack(req: ExportPackReq):
-    """把调好的配置打成一个文件夹（结构 = 数据目录）。"""
+    """把调好的配置打成一个文件夹：**本体 exe + 一个 zip + 说明.txt**。
+
+    ★ 2026-11-01 用户要求「一个本体加一个压缩包，压缩包直接往启动器一丢
+      自动识别并加载」。所以配置数据不再散成一堆文件夹，而是打成一个
+      `配置包-<时间戳>.zip`（结构 = 数据目录），拖到启动器窗口或 exe 上即可导入。
+    """
     if _game_on():
         raise HTTPException(409, "游戏正在运行，先关掉游戏再导出")
     want = [x for x in (req.include or []) if x in _PACK_PARTS]
@@ -2420,71 +2452,99 @@ def export_pack(req: ExportPackReq):
         raise HTTPException(400, "目标文件夹里已经有东西了，换一个空文件夹")
     os.makedirs(dst, exist_ok=True)
 
+    stage = os.path.join(dst, "_stage")
+    os.makedirs(stage, exist_ok=True)
     n_files = 0
     n_bytes = 0
     written = []
-    for part in want:
-        src, rel = _pack_src(part)
-        if not src or not os.path.exists(src):
-            continue
-        for sub, full in _iter_files(src):
-            # 跳过备份/临时文件，别把 .bak 一起发出去
-            if ".bak" in os.path.basename(full) or full.endswith(".tmp"):
+    notes = []                              # 没打进去的东西要说清楚，不能静默跳过
+    try:
+        for part in want:
+            src, rel = _pack_src(part)
+            if not src or not os.path.exists(src):
+                # 以前这里默默 `continue`，勾了「中文名与优化界面」却一个文件
+                # 都没有，界面上只看到「已生成」，没人知道少了什么。
+                if part == "decls":
+                    notes.append("中文名与优化界面：你还没自定义过声明"
+                                 "（内置声明随程序走，不用带）")
+                else:
+                    notes.append("%s：%s 不存在，跳过了" % (part, rel))
                 continue
-            out_rel = (rel + "/" + sub) if sub else rel
-            out = os.path.join(dst, out_rel.replace("/", os.sep))
-            os.makedirs(os.path.dirname(out), exist_ok=True)
-            shutil.copy2(full, out)
-            n_files += 1
-            n_bytes += os.path.getsize(out)
-        written.append(rel)
+            n_part = 0
+            for sub, full in _iter_files(src):
+                # 跳过备份/临时文件，别把 .bak 一起发出去
+                if ".bak" in os.path.basename(full) or full.endswith(".tmp"):
+                    continue
+                out = os.path.join(stage, ((rel + "/" + sub) if sub else rel)
+                                   .replace("/", os.sep))
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                shutil.copy2(full, out)
+                n_part += 1
+                n_bytes += os.path.getsize(out)
+            if n_part:
+                written.append("%s（%d 个文件）" % (rel, n_part))
+            else:
+                notes.append("%s：目录是空的，跳过了" % rel)
+
+        zip_name = "配置包-%s.zip" % stamp
+        zip_path = os.path.join(dst, zip_name)
+        # mods-src 可能有几个 GB：太大的包别压缩，省得导出一等等半天
+        comp = zipfile.ZIP_STORED if n_bytes > 300 * 1024 * 1024 \
+            else zipfile.ZIP_DEFLATED
+        with zipfile.ZipFile(zip_path, "w", comp, compresslevel=6) as z:
+            for sub, full in _iter_files(stage):
+                arc = sub.replace(os.sep, "/")
+                z.write(full, arc)
+        n_files = len(written)
+        zip_size = os.path.getsize(zip_path)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
     if include_exe:
-        try:
-            from configview.paths import app_dir
-            exe = os.path.join(app_dir(), "D2RLoader管理器.exe")
-            if os.path.isfile(exe):
-                shutil.copy2(exe, os.path.join(dst, os.path.basename(exe)))
-                n_files += 1
-                n_bytes += os.path.getsize(exe)
-                written.append("D2RLoader管理器.exe")
-        except Exception:                      # noqa: BLE001
-            pass
+        exe = _find_exe()
+        if exe:
+            base = os.path.basename(exe)
+            shutil.copy2(exe, os.path.join(dst, base))
+            written.append("%s（%d MB）" % (base, max(1, os.path.getsize(exe) // (1024 * 1024))))
+        else:
+            notes.append("程序本体：没找到 D2RLoader管理器.exe —— "
+                         "用源码跑的（python run.py）导不出本体，"
+                         "请用打包后的 exe 导出，或手动把 dist 里那个 exe 放进去")
 
     # 一页纸说明：对方照着做就行，不用你解释
     readme = (
         "D2R 启动器 · 配置包\n"
         "====================\n\n"
-        "怎么用：\n"
+        "怎么用（已经装过启动器的人）：\n"
         "1. 完全退出 D2R 和启动器；\n"
-        "2. 把这个文件夹里的所有内容，覆盖到你的「D2RLoader管理器」目录；\n"
-        "   （d2rloader 文件夹覆盖到游戏目录里同名的那个）\n"
-        "3. 打开启动器 —— 插件参数、中文界面都会跟着过来；\n"
-        "4. 如果你也拿到了从 mod（mods-src 文件夹），进「模组」页点一次「部署修改」。\n\n"
+        "2. 把「%s」直接拖到启动器窗口里（或拖到 exe 图标上），\n"
+        "   程序会自动识别并问你一句，点「导入」即可；\n"
+        "   也可以在「配置」页「导入配置包」里选它。\n\n"
+        "怎么用（对方还没有启动器）：\n"
+        "1. 先运行本文件夹里的「D2RLoader管理器.exe」（没有的话让对方自己下载）；\n"
+        "2. 再把「%s」拖进启动器窗口。\n\n"
         "这个包里**没有** settings.json（那里面是本机的绝对路径），\n"
         "所以你的游戏目录不会被改掉，第一次启动会自动认。\n\n"
         "包含内容：\n"
-    )
+    ) % (zip_name, zip_name)
     for w in written:
         readme += "  - " + w + "\n"
+    if notes:
+        readme += "\n没放进去的：\n"
+        for w in notes:
+            readme += "  - " + w + "\n"
     with open(os.path.join(dst, "说明.txt"), "w", encoding="utf-8") as f:
         f.write(readme)
 
-    return {"ok": True, "path": dst, "files": n_files, "bytes": n_bytes,
-            "parts": written}
+    return {"ok": True, "path": dst, "files": n_files, "bytes": zip_size,
+            "zip": zip_path, "zip_name": zip_name,
+            "parts": written, "notes": notes}
 
 
-@app.post("/api/import-pack")
-def import_pack(req: ImportPackReq):
-    """读取配置包：先预览（覆盖/新增/跳过），确认后再真的写；写前先备份。"""
-    src = os.path.abspath((req.path or "").strip())
+def _pack_scan(src):
+    """配置包目录 → [(相对路径, 真实目标, 动作)]。只读，不写任何东西。"""
     if not os.path.isdir(src):
-        raise HTTPException(400, "配置包文件夹不存在：%s" % req.path)
-    if not os.path.isfile(os.path.join(src, "说明.txt")) and \
-            not any(os.listdir(src)):
-        raise HTTPException(400, "这个文件夹是空的")
-
-    # 包内相对路径 → 真实目标
+        raise HTTPException(400, "配置包文件夹不存在：%s" % src)
     actions = []
     for sub, full in _iter_files(src):
         if not sub:
@@ -2508,19 +2568,13 @@ def import_pack(req: ImportPackReq):
                             "action": "skip" if same else "overwrite"})
         else:
             actions.append({"rel": sub, "dst": dst, "action": "create"})
+    return actions
 
-    counts = {"overwrite": 0, "create": 0, "skip": 0}
-    for a in actions:
-        counts[a["action"]] += 1
 
-    if req.dry_run:
-        return {"ok": True, "dry_run": True, "counts": counts,
-                "items": actions[:200], "total": len(actions),
-                "backup_hint": os.path.join(DATA_DIR, "backups")}
-
+def _pack_apply(src, actions):
+    """按扫描结果真的写盘（覆盖前先备份）。返回摘要。"""
     if _game_on():
         raise HTTPException(409, "游戏正在运行，先关掉游戏再导入")
-
     stamp = time.strftime("%Y%m%d-%H%M%S")
     bak = os.path.join(DATA_DIR, "backups", "import-" + stamp)
     done = {"overwrite": 0, "create": 0, "skip": 0}
@@ -2536,9 +2590,165 @@ def import_pack(req: ImportPackReq):
         os.makedirs(os.path.dirname(a["dst"]), exist_ok=True)
         shutil.copy2(os.path.join(src, a["rel"].replace("/", os.sep)), a["dst"])
         done[a["action"]] += 1
-
     return {"ok": True, "dry_run": False, "counts": done,
             "backup_dir": bak if done["overwrite"] else ""}
+
+
+@app.post("/api/import-pack")
+def import_pack(req: ImportPackReq):
+    """读取配置包：先预览（覆盖/新增/跳过），确认后再真的写；写前先备份。"""
+    src = os.path.abspath((req.path or "").strip())
+    if not os.path.isdir(src):
+        raise HTTPException(400, "配置包文件夹不存在：%s" % req.path)
+    if not any(os.listdir(src)):
+        raise HTTPException(400, "这个文件夹是空的")
+    actions = _pack_scan(src)
+    if req.dry_run:
+        counts = {"overwrite": 0, "create": 0, "skip": 0}
+        for a in actions:
+            counts[a["action"]] += 1
+        return {"ok": True, "dry_run": True, "counts": counts,
+                "items": actions[:200], "total": len(actions),
+                "backup_hint": os.path.join(DATA_DIR, "backups")}
+    return _pack_apply(src, actions)
+
+
+# ---------------------------------------------------------------- zip 配置包
+def _safe_extract(zip_path, dst):
+    """解压到 dst，挡掉「../」这类越界成员（zip slip）。"""
+    os.makedirs(dst, exist_ok=True)
+    root = os.path.abspath(dst)
+    with zipfile.ZipFile(zip_path) as z:
+        for info in z.infolist():
+            name = info.filename.replace("\\", "/")
+            if name.startswith("/") or ".." in name.split("/"):
+                continue
+            out = os.path.abspath(os.path.join(root, name))
+            if not out.startswith(root + os.sep) and out != root:
+                continue
+            if info.is_dir():
+                os.makedirs(out, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with z.open(info) as fsrc, open(out, "wb") as fdst:
+                shutil.copyfileobj(fsrc, fdst)
+    return root
+
+
+def _pack_root(extracted):
+    """zip 里可能套了一层文件夹 → 找到真正放着 d2rloader/ 或 说明.txt 的那层。"""
+    entries = [e for e in os.listdir(extracted) if not e.startswith(".")]
+    if len(entries) == 1 and os.path.isdir(os.path.join(extracted, entries[0])):
+        inner = os.path.join(extracted, entries[0])
+        if any(os.path.exists(os.path.join(inner, n))
+               for n in ("d2rloader", "说明.txt", "modwall.json",
+                         "name_overrides.json", "player-options", "mods-src")):
+            return inner
+    return extracted
+
+
+def pack_zip_to_dir(zip_path):
+    """zip → 临时解包目录。返回 ``(包根, 错误, 临时根)``。
+
+    ★ 清理必须用**返回的临时根**，不能用 `dirname(包根)` 反推 —— 包里有顶层
+      文件夹时 包根 = 临时根/子目录，dirname 才是临时根；没有顶层文件夹时
+      包根 == 临时根，`dirname(包根)` 就是 **%TEMP% 本身**。第一版就是这么写的，
+      收尾时去删整个 Temp 目录（被 safe-delete 拦下才没出事）。
+    """
+    tmp = tempfile.mkdtemp(prefix="d2rpack_")
+    try:
+        _safe_extract(zip_path, tmp)
+    except (zipfile.BadZipFile, OSError) as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return None, "这个 zip 解不开：%s" % e, ""
+    root = _pack_root(tmp)
+    if not any(os.listdir(root)):
+        shutil.rmtree(tmp, ignore_errors=True)
+        return None, "zip 里是空的", ""
+    return root, None, tmp
+
+
+def _remember_pack_tmp(path):
+    """记住这次上传的解包目录，下次上传时把旧的清掉（别在 %TEMP% 里堆）。"""
+    try:
+        olds = getattr(state, "_pack_tmp", []) or []
+        olds.append(path)
+        while len(olds) > 2:
+            shutil.rmtree(olds.pop(0), ignore_errors=True)
+        state._pack_tmp = olds
+    except Exception:                      # noqa: BLE001
+        pass
+
+
+@app.post("/api/import-pack/upload")
+async def import_pack_upload(file: UploadFile = File(...)):
+    """把拖进来的 zip 存成临时文件 → 解包 → 返回预览（**不写任何真实配置**）。
+
+    异步 def：读上传体是 IO，不能占着同步线程（与项目既有 async 纪律一致）。
+    """
+    name = (file.filename or "pack.zip").lower()
+    if not name.endswith(".zip"):
+        raise HTTPException(400, "只认 .zip 配置包（拖动整个文件夹不行，先压成 zip）")
+    tmp_zip = os.path.join(tempfile.mkdtemp(prefix="d2rzip_"), "pack.zip")
+    try:
+        with open(tmp_zip, "wb") as f:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+        root, err, keep = pack_zip_to_dir(tmp_zip)
+        if err:
+            raise HTTPException(400, err)
+        _remember_pack_tmp(keep)
+        actions = _pack_scan(root)
+        counts = {"overwrite": 0, "create": 0, "skip": 0}
+        for a in actions:
+            counts[a["action"]] += 1
+        return {"ok": True, "dry_run": True, "counts": counts,
+                "items": actions[:200], "total": len(actions),
+                "extract_dir": root, "zip_name": file.filename,
+                "backup_hint": os.path.join(DATA_DIR, "backups")}
+    finally:
+        try:
+            os.remove(tmp_zip)
+        except OSError:
+            pass
+        shutil.rmtree(os.path.dirname(tmp_zip), ignore_errors=True)
+
+
+def import_pack_from_zip(zip_path, dry_run=False):
+    """给「把 zip 拖到 exe 上」用的：解包 → 扫描 →（直接）应用。
+
+    返回 ``{ok, counts, backup_dir, total, error}``；失败不抛，交给调用方提示。
+    """
+    root, err, tmp = pack_zip_to_dir(zip_path)
+    if err:
+        return {"ok": False, "error": err}
+    try:
+        actions = _pack_scan(root)
+        counts = {"overwrite": 0, "create": 0, "skip": 0}
+        for a in actions:
+            counts[a["action"]] += 1
+        if dry_run:
+            return {"ok": True, "dry_run": True, "counts": counts,
+                    "total": len(actions)}
+        res = _pack_apply(root, actions)
+        res["total"] = len(actions)
+        return res
+    except HTTPException as e:
+        return {"ok": False, "error": str(e.detail)}
+    finally:
+        # 只删自己建的临时根（见 pack_zip_to_dir 的注释：别用 dirname 反推）
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@app.get("/api/pack/flash")
+def pack_flash():
+    """启动时自动导入的结果（拖到 exe 上那种），页面加载时取一次并清掉。"""
+    msg = getattr(state, "_pack_flash", None)
+    state._pack_flash = None
+    return {"ok": True, "flash": msg or {}}
 
 
 class TableRowAddReq(BaseModel):
@@ -5612,6 +5822,12 @@ async def save_settings(req: SettingsReq):
     # 保存前就把旧填法归一化，避免后面到处判分支
     if new.get("game_dir"):
         new["game_dir"] = scope_mod.normalize_game_dir(new["game_dir"])
+    # 启动默认界面只认这两个值 —— 别的值会让根路由落到意料之外的页面
+    if "ui_mode" in new:
+        if new["ui_mode"] not in ("player", "dev"):
+            new.pop("ui_mode")
+        else:
+            new["ui_mode"] = new["ui_mode"]
     state.settings.update(new)
     saved = state.save()
     state.translator.settings = state.settings

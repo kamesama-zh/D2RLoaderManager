@@ -198,6 +198,21 @@ def main():
     url = f"http://127.0.0.1:{port}"
     server = _start_server(port)
 
+    # ★ 2026-11-01：把配置包 zip **拖到 exe 图标上**启动时，Windows 会把它当
+    #   命令行参数传进来。这里在服务起来之后直接导入（用户是主动拖的，不再多问
+    #   一次），结果存进 state._pack_flash，页面加载时弹一条提示。
+    packs = [a for a in sys.argv[1:]
+             if a.lower().endswith(".zip") and os.path.isfile(a)]
+    if packs:
+        try:
+            import web.api as api_mod
+            res = api_mod.import_pack_from_zip(packs[0]) or {}
+            res["name"] = os.path.basename(packs[0])
+            api_state._pack_flash = res
+        except Exception as e:               # noqa: BLE001  自动导入失败不挡住启动
+            api_state._pack_flash = {"name": os.path.basename(packs[0]),
+                                     "ok": False, "error": str(e)}
+
     if settings.get("use_browser", False):
         webbrowser.open(url)
         print(f"{APP_TITLE} 已在浏览器打开: {url}")

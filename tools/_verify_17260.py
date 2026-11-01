@@ -77,6 +77,7 @@ DRIVER = r"""<!doctype html><html><head><meta charset="utf-8">
 <script>
 var R = [];
 var ERRS = [];
+var PACK_B64 = "__PACK_B64__";
 function ck(n, c, extra) { R.push((c ? "PASS " : "FAIL ") + n + ((c || !extra) ? "" : " | " + extra)); }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 function done() { document.getElementById("out").textContent = "RESULT||" + R.join("||"); }
@@ -217,6 +218,40 @@ window.onerror = function (m) { ERRS.push(String(m)); return false; };
       var a4 = t3 ? t3.querySelectorAll('input.pd-pagein[data-end="0"]')[0] : null;
       ck("改 JSON 分类页号后回显 12", !!a4 && a4.value === "12", a4 ? a4.value : "none");
     }
+    // ---------- 六、把配置包 zip 拖进窗口（自动识别 → 确认 → 导入） ----------
+    // 浏览器里没法真的「拖」，用 dropPack 走同一条链路：上传 → 预览 → 确认 → 导入。
+    // confirm 在无头模式下恒返回 false，这里换成恒 true 才能验到导入那一步。
+    try {
+      var bin = atob(PACK_B64);
+      var arr = new Uint8Array(bin.length);
+      for (var bi = 0; bi < bin.length; bi++) arr[bi] = bin.charCodeAt(bi);
+      var zf = new (W().File)([arr], "\u914d\u7f6e\u5305-\u62d6\u52a8\u6d4b\u8bd5.zip",
+                             {type: "application/zip"});
+      W().confirm = function () { return true; };
+      // 预览卡片在导入完成后会被「已导入」替换掉，所以在这里先截一份
+      var prevSeen = null;
+      var origRender = PD.renderPackPreview;
+      PD.renderPackPreview = function (r, p) {
+        prevSeen = r;
+        return origRender.call(PD, r, p);
+      };
+      await PD.dropPack(zf);
+      await sleep(2500);
+      var c0 = (prevSeen && prevSeen.counts) || {};
+      ck("\u62d6\u5165 zip \u2192 \u81ea\u52a8\u8bc6\u522b\u5e76\u51fa\u9884\u89c8", !!prevSeen);
+      ck("\u9884\u89c8\u91cc\u6709\u8986\u76d6/\u65b0\u589e\u8ba1\u6570",
+         !!prevSeen && (("overwrite" in c0) || ("create" in c0)),
+         prevSeen ? JSON.stringify(c0) : "none");
+      ck("\u9884\u89c8\u8bf4\u660e\u91cc\u6709\u300c\u5c06\u8986\u76d6\u300d",
+         !!prevSeen && !!prevSeen.extract_dir,
+         prevSeen ? String(prevSeen.extract_dir) : "none");
+      var pkr = D().getElementById("pd-pk-res");
+      ck("\u786e\u8ba4\u540e\u663e\u793a\u300c\u5df2\u5bfc\u5165\u300d",
+         !!pkr && /\u5df2\u5bfc\u5165/.test(pkr.textContent),
+         pkr ? pkr.textContent.slice(0, 120) : "none");
+    } catch (e) {
+      ck("\u62d6\u62fd\u5bfc\u5165\u94fe\u8def", false, String((e && e.stack) || e));
+    }
     ck("全程没有 JS 报错", ERRS.length === 0, ERRS.join(" ; "));
   } catch (e) {
     ck("脚本异常", false, String((e && e.stack) || e));
@@ -258,9 +293,23 @@ def main():
     url = "http://127.0.0.1:%d" % PORT
     print("服务:", url)
 
+    # 造一个「配置包」zip，用来验拖拽导入。
+    # ★ 故意放一个**新文件**（而不是覆盖现有配置）：导入成功后沙盒里会多出
+    #   这个标记文件，既能证明「真写盘了」，又不会把上面验收过的页号冲掉。
+    import base64
+    import zipfile
+    zbuf = os.path.join(tmp, "pack.zip")
+    with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("d2rloader/config/zzz-pack-marker.toml",
+                   "# 这个文件是验收用的配置包带来的\nmarker = true\n")
+        z.writestr("说明.txt", "test pack\n")
+    b64 = base64.b64encode(io.open(zbuf, "rb").read()).decode("ascii")
+    marker_file = os.path.join(os.path.dirname(cfg_dep), "zzz-pack-marker.toml")
+
     drv_path = os.path.join(ROOT, "web", "static", "_verify_table.html")
     _w(drv_path, DRIVER.replace("CFG_DEP", json.dumps(cfg_dep))
-                     .replace("CFG_ORG", json.dumps(cfg_org)))
+                     .replace("CFG_ORG", json.dumps(cfg_org))
+                     .replace("__PACK_B64__", b64))
     try:
         prof = tempfile.mkdtemp(prefix="verify_prof_")
         cmd = [CHROME, "--headless=new", "--disable-gpu", "--no-first-run",
@@ -312,6 +361,12 @@ def main():
            cp[0] if cp else None)
         ck("其它分类仍是整数页号", all(isinstance(x.get("first"), int) for x in cp))
         ck("JSON 缩进未被重排（仍是 2 空格）", '\n  "categoryPages": [' in org_txt)
+        ck("拖拽导入真的写了文件（配置包里那个新文件到位了）",
+           os.path.isfile(marker_file) and
+           "marker" in io.open(marker_file, encoding="utf-8").read(), marker_file)
+        ck("导入没有动到已有配置（页号仍是 41-42）",
+           (tomllib.loads(io.open(cfg_dep, encoding="utf-8").read())
+            .get("page_rules") or [{}])[0].get("page") == "41-42")
 
         print("\n结论：浏览器断言失败 %d 项，文件复核%s"
               % (len(fails), "全部通过" if ok_all else "有失败"))

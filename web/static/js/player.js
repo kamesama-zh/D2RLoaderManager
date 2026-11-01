@@ -2120,11 +2120,15 @@
       try {
         var r = await Api.post("/api/export-pack", {include: parts});
         var kb = Math.round((r.bytes || 0) / 1024);
+        var notes = (r.notes || []).map(function (n) {
+          return '<div class="pd-hint-line" style="color:#E8C36B">· ' + esc(n) + '</div>';
+        }).join("");
         out.innerHTML = '<div class="pd-pkdone"><b>已生成</b>' +
           '<div class="pd-mono">' + esc(r.path) + '</div>' +
-          '<div class="pd-hint-line">' + (r.files || 0) + ' 个文件 · ' +
+          '<div class="pd-hint-line">配置包：<b>' + esc(r.zip_name || "") + '</b>（' +
           (kb > 1024 ? (Math.round(kb / 1024) + " MB") : (kb + " KB")) +
-          '　·　把这个文件夹整个发给对方</div>' +
+          '）· 把它拖进启动器窗口就能导入</div>' +
+          notes +
           '<button class="pd-btn sm" style="margin-top:8px" ' +
           'onclick="PD.revealPack(this)" data-path="' + esc(r.path) + '">打开文件夹</button></div>';
         this.toast("配置包已生成", "ok");
@@ -2132,6 +2136,129 @@
         this.toast("导出失败：" + errText(e), "err");
       } finally {
         btn.disabled = false; btn.textContent = "生成配置包";
+      }
+    },
+
+    /** 渲染「将覆盖 / 新增 / 跳过」预览卡片（手动预览与拖拽导入共用）。 */
+    renderPackPreview: function (r, path) {
+      var res = document.getElementById("pd-pk-res");
+      if (!res) return;
+      var c = r.counts || {};
+      var items = (r.items || []).map(function (a) {
+        var tag = a.action === "overwrite"
+          ? '<span class="pd-src warn">覆盖</span>'
+          : (a.action === "create" ? '<span class="pd-src ok">新增</span>'
+                                   : '<span class="pd-src">跳过</span>');
+        return '<tr><td class="pd-mono">' + esc(a.rel) + '</td><td>' + tag + '</td></tr>';
+      }).join("");
+      var title = r.zip_name ? ('配置包「' + esc(r.zip_name) + '」') : "";
+      res.innerHTML = '<div class="pd-pkprev"><b>' + title + ' 将覆盖 ' + (c.overwrite || 0) +
+        ' · 新增 ' + (c.create || 0) + ' · 跳过 ' + (c.skip || 0) +
+        '</b>（共 ' + (r.total || 0) + ' 个）</div>' +
+        '<div class="pd-pklist-scroll"><table class="pd-table">' + items + '</table></div>' +
+        '<div class="pd-hint-line">覆盖前会把原文件备份到 backups\import-时间戳\，导错了能退回去。</div>' +
+        '<button class="pd-btn primary" style="width:100%;margin-top:10px" ' +
+        'data-path="' + esc(path) + '" onclick="PD.doImportPack(this)">确认导入</button>';
+    },
+
+    /** 拖进窗口的 zip → 上传解包 → 预览 → 一次确认 → 导入。
+     *  为什么还要确认一次：覆盖的是玩家自己的配置，手滑拖错文件也得有回头路。 */
+    dropPack: async function (file) {
+      if (!/\.zip$/i.test(file.name)) {
+        this.toast("只认 .zip 配置包（文件夹请先压成 zip）", "warn");
+        return;
+      }
+      this.goPage("sync");
+      var res = document.getElementById("pd-pk-res");
+      if (res) res.innerHTML = '<div class="pd-hint-line">正在读取「' +
+        esc(file.name) + '」…</div>';
+      try {
+        var fd = new FormData();
+        fd.append("file", file);
+        var resp = await fetch("/api/import-pack/upload", {method: "POST", body: fd});
+        var data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "上传失败");
+        this.renderPackPreview(data, data.extract_dir);
+        var c = data.counts || {};
+        var go = window.confirm("识别到配置包：\n" + file.name + "\n\n" +
+          "将覆盖 " + (c.overwrite || 0) + " 个、新增 " + (c.create || 0) +
+          " 个文件（覆盖前自动备份）。\n\n现在导入吗？");
+        if (go) await this.importPackPath(data.extract_dir);
+      } catch (e) {
+        this.toast("配置包读取失败：" + errText(e), "err");
+      }
+    },
+
+    /** 绑定「拖文件进窗口」——只有拖的是文件才拦，正常拖选文字不受影响。 */
+    bindPackDrop: function () {
+      var self = this;
+      var depth = 0;
+      function hasFiles(e) {
+        var t = e.dataTransfer && e.dataTransfer.types;
+        return t && Array.prototype.indexOf.call(t, "Files") >= 0;
+      }
+      window.addEventListener("dragenter", function (e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        depth++;
+        document.body.classList.add("pd-dragging");
+      });
+      window.addEventListener("dragover", function (e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();      // 不拦的话浏览器会直接把 zip 当成下载打开
+        e.dataTransfer.dropEffect = "copy";
+      });
+      window.addEventListener("dragleave", function (e) {
+        if (!hasFiles(e)) return;
+        depth = Math.max(0, depth - 1);
+        if (!depth) document.body.classList.remove("pd-dragging");
+      });
+      window.addEventListener("drop", function (e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        depth = 0;
+        document.body.classList.remove("pd-dragging");
+        var f = e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) self.dropPack(f);
+      });
+    },
+
+    /** 启动时若带了「拖到 exe 上」的配置包，这里把结果告诉玩家（取一次就清）。 */
+    checkPackFlash: async function () {
+      try {
+        var r = await Api.get("/api/pack/flash");
+        var f = (r && r.flash) || {};
+        if (!f || !f.name) return;
+        if (f.ok === false) {
+          this.toast("配置包导入失败（" + f.name + "）：" + (f.error || ""), "err");
+          return;
+        }
+        var c = f.counts || {};
+        this.toast("已导入配置包「" + f.name + "」：覆盖 " + (c.overwrite || 0) +
+                   "、新增 " + (c.create || 0), "ok");
+      } catch (e) { /* 没有 flash 就什么都不做 */ }
+    },
+
+    /** 真正执行导入（按钮与拖拽都走它）。 */
+    importPackPath: async function (path) {
+      try {
+        var r = await Api.post("/api/import-pack", {path: path, dry_run: false});
+        var c = r.counts || {};
+        this.toast("导入完成：覆盖 " + (c.overwrite || 0) + "、新增 " + (c.create || 0), "ok");
+        var res = document.getElementById("pd-pk-res");
+        if (res) {
+          res.innerHTML = '<div class="pd-pkdone"><b>已导入</b>' +
+            '<div class="pd-hint-line">覆盖 ' + (c.overwrite || 0) + ' · 新增 ' +
+            (c.create || 0) + ' · 跳过 ' + (c.skip || 0) + '</div>' +
+            (r.backup_dir ? '<div class="pd-hint-line">原文件已备份到 ' +
+              esc(r.backup_dir) + '</div>' : "") +
+            '<div class="pd-hint-line">如果包里带了从 mod，记得去「模组」页点一次「部署修改」。' +
+            ' 配置页按 F5 刷新一下就能看到新值。</div></div>';
+        }
+        return true;
+      } catch (e) {
+        this.toast("导入失败：" + errText(e), "err");
+        return false;
       }
     },
 
@@ -2149,21 +2276,7 @@
       btn.disabled = true; btn.textContent = "读取中…";
       try {
         var r = await Api.post("/api/import-pack", {path: path, dry_run: true});
-        var c = r.counts || {};
-        var items = (r.items || []).map(function (a) {
-          var tag = a.action === "overwrite"
-            ? '<span class="pd-src warn">覆盖</span>'
-            : (a.action === "create" ? '<span class="pd-src ok">新增</span>'
-                                     : '<span class="pd-src">跳过</span>');
-          return '<tr><td class="pd-mono">' + esc(a.rel) + '</td><td>' + tag + '</td></tr>';
-        }).join("");
-        res.innerHTML = '<div class="pd-pkprev"><b>将覆盖 ' + (c.overwrite || 0) +
-          ' · 新增 ' + (c.create || 0) + ' · 跳过 ' + (c.skip || 0) +
-          '</b>（共 ' + (r.total || 0) + ' 个）</div>' +
-          '<div class="pd-pklist-scroll"><table class="pd-table">' + items + '</table></div>' +
-          '<div class="pd-hint-line">覆盖前会把原文件备份到 backups\import-时间戳\，导错了能退回去。</div>' +
-          '<button class="pd-btn primary" style="width:100%;margin-top:10px" ' +
-          'data-path="' + esc(path) + '" onclick="PD.doImportPack(this)">确认导入</button>';
+        this.renderPackPreview(r, path);
       } catch (e) {
         res.innerHTML = '<div class="pd-empty"><b>读取失败</b>' + esc(errText(e)) + '</div>';
       } finally {
@@ -2172,23 +2285,9 @@
     },
 
     doImportPack: async function (btn) {
-      var path = btn.dataset.path;
       btn.disabled = true; btn.textContent = "导入中…";
-      try {
-        var r = await Api.post("/api/import-pack", {path: path, dry_run: false});
-        var c = r.counts || {};
-        this.toast("导入完成：覆盖 " + (c.overwrite || 0) + "、新增 " + (c.create || 0), "ok");
-        document.getElementById("pd-pk-res").innerHTML =
-          '<div class="pd-pkdone"><b>已导入</b>' +
-          '<div class="pd-hint-line">覆盖 ' + (c.overwrite || 0) + ' · 新增 ' +
-          (c.create || 0) + ' · 跳过 ' + (c.skip || 0) + '</div>' +
-          (r.backup_dir ? '<div class="pd-hint-line">原文件已备份到 ' +
-            esc(r.backup_dir) + '</div>' : "") +
-          '<div class="pd-hint-line">如果包里带了从 mod，记得去「模组」页点一次「部署修改」。</div></div>';
-      } catch (e) {
-        this.toast("导入失败：" + errText(e), "err");
-        btn.disabled = false; btn.textContent = "确认导入";
-      }
+      var ok = await this.importPackPath(btn.dataset.path);
+      if (!ok) { btn.disabled = false; btn.textContent = "确认导入"; }
     },
 
     // ==================== 常用配置（导航二级页） ====================
@@ -2665,6 +2764,7 @@
       this.bindNav();
       this.bindSkins();
       this.bindModDrop();      // 改进项 3：拖入文件夹 = 复制进 Mods 并登记
+      this.bindPackDrop();     // 2026-11-01：把配置包 zip 拖进窗口 = 自动识别导入
       document.getElementById("btn-launch").addEventListener("click", function () { self.launch(); });
       document.getElementById("btn-close-game").addEventListener("click", function () { self.closeGame(); });
       document.getElementById("btn-refresh").addEventListener("click", function () {
@@ -2703,6 +2803,8 @@
         var btn = document.querySelector('.pd-nav[data-page="' + hp + '"]');
         if (btn) btn.click();
       }
+      // 「把 zip 拖到 exe 上」那种启动：结果在这里报给玩家（取一次就清）
+      this.checkPackFlash();
     },
   };
 

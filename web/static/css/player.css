@@ -828,3 +828,16 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
   color: var(--text2); opacity: .75;
 }
 .pd-rowdel:hover { color: var(--danger); background: var(--danger-soft); opacity: 1; }
+
+/* ---- 9) 拖配置文件包进窗口（2026-11-01）---- */
+.pd-dragging body::after,
+body.pd-dragging::after {
+  content: "把 .zip 配置包松手放下 —— 会自动识别并问你要不要导入";
+  position: fixed; left: 0; right: 0; top: 0; bottom: 0;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; text-align: center; white-space: pre-wrap;
+  font-size: 15px; font-weight: 600; color: var(--accent);
+  background: rgba(13, 17, 23, .82);
+  border: 2px dashed var(--accent-line);
+  z-index: 9999; pointer-events: none;
+}

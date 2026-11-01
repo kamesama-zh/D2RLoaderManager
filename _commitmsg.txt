@@ -1,0 +1,35 @@
+配置包 = 本体 + zip，zip 一丢就导入；设置里加「启动时默认进入」
+
+1) 用户报：勾了「程序本体」生成的包里没有 exe（34 文件 / 223 KB 全是配置）
+   根因：export_pack 里 `from configview.paths import app_dir` —— paths 里
+   根本没有这个函数（只有 bundle_dir / exe_dir），ImportError 被外层
+   `except Exception: pass` 吞掉 → 永远静默跳过，界面照样显示「已生成」。
+   - 新增 `_find_exe()`：exe_dir → bundle_dir → bundle_dir/dist → cwd
+   - 新增 `notes`：任何没打进包的项都要说出来（界面 + 说明.txt 都写）
+
+2) 配置包新形态（用户要求「一个本体加一个压缩包」）
+   - 输出目录 = exe（可选）+ 配置包-<时间>.zip + 说明.txt
+   - zip 结构 = 数据目录；> 300MB 自动改 ZIP_STORED，省得导出等半天
+
+3) zip 直接往启动器一丢
+   - 拖进窗口：遮罩 → /api/import-pack/upload（预览阶段不写真实配置）→
+     「将覆盖 N/新增 M」→ 一次确认（覆盖前自动备份）→ 完成提示
+   - 拖到 exe 上：命令行带 .zip，启动时自动导入，结果进 _pack_flash，
+     页面加载时弹提示（/api/pack/flash）
+   - 安全：只认 zip；zip slip 防护（../evil.txt 实测被丢）；解包目录轮换清理
+
+4) ★ 顺手躲过一个大坑：pack_zip_to_dir 第一版用 dirname(root) 反推临时根，
+   zip 没有顶层文件夹时 root == 临时根 → dirname 就是 %TEMP% 本身，收尾会去
+   删整个 Temp（被 safe-delete 拦下）。现改成返回临时根并用它清理，
+   守卫里加了「不许用 dirname 反推」的断言。
+
+5) 开发者设置里加「启动时默认进入」（玩家模式 / 开发者模式）
+   - 写 settings.ui_mode，与菜单「切换到玩家模式」、玩家页「切换到开发者模式」
+     是同一个设置；参与脏检查
+   - 后端只收 player/dev（脏值忽略，否则根路由会落到意外页面）
+
+验证：新守卫 test_pack_zip 35/35、test_ui_mode_setting 15/15；
+全量单测 83 文件零失败；UI E2E 933/0；打包态 186/186；
+17260 验收浏览器 26 项 + 文件复核 9 项全绿；
+打包 exe 真实导出 = exe(22.9MB) + zip(78KB) + 说明，根路径是玩家页，托盘可退出。
+版本 26.11.1.03。

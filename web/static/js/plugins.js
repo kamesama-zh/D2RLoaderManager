@@ -827,6 +827,20 @@ const Settings = {
           </select>
           <div class="modal-hint">下次启动生效</div>
         </div>
+        <!-- ★ 2026-11-01 用户要求：开发者界面里给一个「默认打开哪个界面」的选项。
+             它和「文件 → 切换到玩家模式」写的是同一个 settings.ui_mode，
+             区别只是这里能**事先**定好，不用每次启动再点一次。 -->
+        <div class="modal-field">
+          <label>启动时默认进入</label>
+          <select id="set-uimode" style="width:100%">
+            <option value="player">玩家模式（只保留 启动 / 模组 / 插件 / 配置 四页）</option>
+            <option value="dev">开发者模式（完整编辑器与插件库）</option>
+          </select>
+          <div class="modal-hint">
+            下次启动生效。菜单里的「切换到玩家模式」、玩家页的「切换到开发者模式」
+            也会改这一项 —— 三处是同一个设置。
+          </div>
+        </div>
         <div class="modal-field">
           <label>主题（H7）</label>
           <label class="chk"><input type="checkbox" id="set-theme-system"> 跟随系统（亮/暗自动匹配系统设置）</label>
@@ -906,6 +920,9 @@ const Settings = {
       document.getElementById("set-ai-url").value = s.ai_base_url || "";
       document.getElementById("set-ai-model").value = s.ai_model || "";
       document.getElementById("set-browser").value = s.use_browser ? "1" : "0";
+      // 默认界面：只有明确写了 player 才算玩家模式，其余一律开发者（与 /api/mode 同口径）
+      document.getElementById("set-uimode").value =
+        (s.ui_mode === "player") ? "player" : "dev";
       const sysChk = document.getElementById("set-theme-system");
       if (sysChk) sysChk.checked = (s.theme === "system");
       const meta = App.meta || {};
@@ -1182,6 +1199,8 @@ const Settings = {
       ai_api_key: document.getElementById("set-ai-key").value,
       ai_model: document.getElementById("set-ai-model").value.trim(),
       use_browser: document.getElementById("set-browser").value === "1",
+      // 启动默认界面（与 /api/mode、菜单「切换到玩家模式」同一个设置项）
+      ui_mode: document.getElementById("set-uimode").value === "player" ? "player" : "dev",
       theme: theme,
     };
     try {
@@ -1213,6 +1232,7 @@ const Settings = {
       ai_api_key: g("set-ai-key"),
       ai_model: g("set-ai-model").trim(),
       use_browser: g("set-browser") === "1",
+      ui_mode: g("set-uimode"),
       theme_system: !!(document.getElementById("set-theme-system") || {}).checked,
     };
   },
