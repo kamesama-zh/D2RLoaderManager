@@ -2544,6 +2544,12 @@ class TableRowAddReq(BaseModel):
     table: str           # 表名（如 page_rules）
 
 
+class TableRowDelReq(BaseModel):
+    path: str
+    table: str
+    index: int           # 第几条（0 起，与表格里的显示顺序一致）
+
+
 def _cfg_write_allowed(path):
     """写配置的白名单：只允许**游戏目录或数据目录下**的 .toml。
 
@@ -2607,6 +2613,43 @@ def player_options_table_add(req: TableRowAddReq):
             pass
         raise HTTPException(500, "写入失败：%s" % e)
     return {"ok": True, "table": req.table}
+
+
+@app.post("/api/player/options/table-del")
+def player_options_table_del(req: TableRowDelReq):
+    """删掉 `[[表名]]` 里的第 N 条（和「新增一条」配套）。
+
+    删除比新增危险（删错就是玩家自己写的规则没了），所以：
+    - 白名单同新增（只许游戏/数据目录下的 .toml）
+    - 删完**复验条数正好 -1**，不符就放弃写入
+    - 顺手把这条规则头顶的说明注释一起带走（否则留下孤儿注释）
+    """
+    if not _cfg_write_allowed(req.path):
+        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml）")
+    if not os.path.isfile(req.path):
+        raise HTTPException(404, "配置文件不存在")
+    if _game_on():
+        raise HTTPException(409, "游戏正在运行，先关掉游戏再改配置")
+    try:
+        with open(req.path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise HTTPException(500, "读取失败：%s" % e)
+    new_text, err = player_options.delete_table_row(text, req.table, req.index)
+    if err:
+        raise HTTPException(400, err)
+    tmp = req.path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline=chr(10)) as f:
+            f.write(new_text)
+        os.replace(tmp, req.path)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise HTTPException(500, "写入失败：%s" % e)
+    return {"ok": True, "table": req.table, "index": req.index}
 
 
 class PlayerDeclReq(BaseModel):
@@ -3290,13 +3333,21 @@ async def update_entry(tab_id: str, req: UpdateReq):
         if req.value is None:
             raise HTTPException(400, "缺少新值")
         cur = _json_value_at(tab.doc, span_path)
+        vt = jsonconf.vtype_of(cur)
         try:
-            new_val = jsonconf.coerce(req.value, jsonconf.vtype_of(cur))
+            if vt in ("array", "object"):
+                # 数组/对象：前端传的是 JSON 字面量文本（`["a", "b"]`）。
+                # 原来这里一律走 coerce（只懂标量），数组会被当普通字符串塞回去，
+                # 文件立刻变成非法 JSON —— 所以 JSON 配置以前干脆整篇标只读。
+                new_val = json.loads(req.value) if isinstance(req.value, str) else req.value
+            else:
+                new_val = jsonconf.coerce(req.value, vt)
         except ValueError as e:
-            raise HTTPException(400, str(e))
+            raise HTTPException(400, "值格式不对：%s" % e)
         push_undo(tab)
         try:
-            tab.text = jsonconf.set_scalar(tab.doc, span_path, new_val)
+            # set_value 支持任意值；set_scalar 只懂标量（数组会被渲染成 Python repr）
+            tab.text = jsonconf.set_value(tab.doc, span_path, new_val)
         except KeyError as e:
             raise HTTPException(400, str(e))
         try:
@@ -3324,6 +3375,13 @@ async def update_entry(tab_id: str, req: UpdateReq):
             if not cm.set_array(ln, raw):
                 raise HTTPException(400, "数组格式不对：需要写成 [\"a\", \"b\"] 这样")
         else:
+            # 字符串行：格子给玩家看的是**带引号的原文**，玩家照着连引号一起输
+            # 进来很常见；这里已经知道该行是 string，再存一层引号就会被渲染成
+            # `""5133-515""` —— 文件直接坏掉（2026-11-01 用户实测就是这么坏的）。
+            if ln.vtype == "string":
+                q = raw[:1]
+                if len(raw) >= 2 and q in ("\"", "'") and raw[-1] == q:
+                    raw = raw[1:-1]
             ln.value = raw
     if req.items is not None and ln.vtype == "array":
         ln.items = list(req.items)

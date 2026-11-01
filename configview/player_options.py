@@ -319,6 +319,66 @@ def append_table_row(text, table):
     return new_text, None
 
 
+def delete_table_row(text, table, index):
+    """删除第 ``index`` 条 ``[[table]]`` 规则（0 起），返回 ``(new_text, error)``。
+
+    块范围与 ``append_table_row`` 对称：
+    - **起点**：``[[table]]`` 那行；如果上面紧贴着注释行（中间没有空行），
+      一起删 —— 那些注释是这条规则的说明，留下会变成「解释内容已被删掉」的孤儿注释；
+    - **终点**：下一个 section 起始行（或文件末尾），再去掉尾随空行。
+
+    删完必须复验：能解析、且该表条数正好 -1，否则**放弃写入** ——
+    绝不写出一份读不回来的配置。
+    """
+    import re as _re
+    table = (table or "").strip()
+    if not _re.match(r"^[A-Za-z0-9_.-]+$", table):
+        return None, "表名不合法：%r" % (table,)
+    try:
+        idx = int(index)
+    except (TypeError, ValueError):
+        return None, "条号不合法：%r" % (index,)
+
+    lines = text.splitlines(keepends=True)
+    head = "[[%s]]" % table
+    starts = [i for i, l in enumerate(lines) if l.strip() == head]
+    if not starts:
+        return None, "配置文件里没有 [[%s]] 这一段" % table
+    if idx < 0 or idx >= len(starts):
+        return None, "条号越界：只有 %d 条" % len(starts)
+
+    s = starts[idx]
+    start = s
+    while start > 0 and lines[start - 1].strip().startswith("#"):
+        start -= 1
+    end = len(lines)
+    for i in range(s + 1, len(lines)):
+        t = lines[i].strip()
+        if t.startswith("[") and t.endswith("]"):
+            end = i
+            break
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    del lines[start:end]
+    # 删掉的是中间那条时，前后块会贴在一起 → 补一个空行保持可读
+    if 0 < start < len(lines) and lines[start].strip().startswith("["):
+        if lines[start - 1].strip():
+            lines.insert(start, chr(10))
+    new_text = "".join(lines)
+
+    try:
+        import tomllib
+        before = tomllib.loads(text or "")
+        after = tomllib.loads(new_text)
+    except Exception as e:                      # noqa: BLE001
+        return None, "删除后无法解析，已放弃：%s" % e
+    b = before.get(table) or []
+    a = after.get(table) or []
+    if len(a) != len(b) - 1:
+        return None, "删除后条数不符（%d → %d），已放弃" % (len(b), len(a))
+    return new_text, None
+
+
 def _collect_tables(lines):
     """`[[name]]` 数组表 → ``{name: [ {键: 值}, ... ]}``。
 
@@ -356,26 +416,78 @@ def _collect_tables(lines):
 
 
 def _flatten_json(text):
-    """JSON 配置 → {全名: 值}。只用于展示（写入链路按行，不支持 JSON）。"""
+    """JSON 配置 → {全名: 值}（保留旧调用点）。"""
+    vals, _paths = _flatten_json_paths(text)
+    return vals
+
+
+def _flatten_json_paths(text):
+    """JSON 配置 → ({全名: 值}, {全名: 键名元组})。
+
+    为什么要路径：JSON 的写入链路（`JsonTab`）**不用行号**，它按
+    `path`（键名序列）做区间替换。前端只知道全名（`blacklist`），
+    得由后端把路径一并给它，改值时才定位得到。
+
+    ★ 2026-11-01：此前 JSON 一律标只读，理由是「按行写会毁格式」——
+      但 JSON 走的是 `jsonconf.set_scalar / set_value` 的定点替换，
+      注释、缩进、键序全保留，**本来就能安全编辑**。那条只读是误判。
+    """
     import json as _json
     try:
         data = _json.loads(text)
     except ValueError:
-        return {}
-    out = {}
+        return {}, {}
+    vals, paths = {}, {}
 
-    def walk(prefix, node):
+    def walk(prefix, node, path):
         if not isinstance(node, dict):
             return
         for k, v in node.items():
-            full = prefix + k
+            full = prefix + str(k)
             if isinstance(v, dict):
-                walk(full + ".", v)
+                walk(full + ".", v, path + (k,))
             else:
-                out[full] = v
+                vals[full] = v
+                paths[full] = path + (k,)
 
-    walk("", data)
-    return out
+    walk("", data, ())
+    return vals, paths
+
+
+def _json_vtype(val):
+    """JSON 值 → 前端控件类型。
+
+    `objarray`（元素是对象的数组，如 `categoryPages`）单独一类：
+    拿逗号分隔的文本框改对象数组只会写坏，所以这一类保持只读。
+    """
+    if isinstance(val, bool):
+        return "bool"
+    if isinstance(val, (int, float)):
+        return "number"
+    if isinstance(val, str):
+        return "text"
+    if isinstance(val, list):
+        return "list" if all(not isinstance(x, (dict, list)) for x in val) else "objarray"
+    if isinstance(val, dict):
+        return "object"
+    return "text"
+
+
+def _json_shown(val):
+    """JSON 值 → 输入框里显示/回填的文本。
+
+    约定与前端 `listText/listToken` 对齐：
+    - bool → `true` / `false`（与 `jsonconf.coerce` 往返一致）
+    - 数组 → 逗号分隔（`"a, b"`），前端就是照这个格式编辑
+    - 其它 → str
+    """
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, list):
+        return ", ".join(str(x) for x in val)
+    return str(val)
 
 
 def _flatten_lines(lines):
@@ -495,7 +607,7 @@ def build_view(config_text, decl):
     jmap = {}
     tables, tcells = {}, {}
     if is_json:
-        jmap = _flatten_json(config_text)
+        jmap, jpaths = _flatten_json_paths(config_text)
         flat = {}
     else:
         lines, _meta = config_model.parse(config_text)
@@ -512,14 +624,23 @@ def build_view(config_text, decl):
                 continue
             if is_json:
                 val = jmap.get(o.get("key"))
-                shown = "" if val is None else (
-                    str(val).lower() if isinstance(val, bool) else str(val))
-                opts_out.append(_item_of(o, None, {
+                shown = _json_shown(val)
+                typ = _json_vtype(val) if val is not None else (o.get("type") or "text")
+                extra = {
                     "present": val is not None,
                     "value": shown,
-                    # JSON 走按行写入会毁格式 → 标只读，前端渲染成展示行
-                    "readonly": True,
-                }))
+                    "type": typ if typ != "objarray" else "list",
+                    # 写入要用的键名路径（JSON 不走行号）
+                    "jpath": list(jpaths.get(o.get("key")) or ()),
+                }
+                if typ in ("object", "objarray"):
+                    # 对象 / 对象数组没法用一个输入框改，保持只读（用高级编辑器）
+                    extra["readonly"] = True
+                    if typ == "objarray":
+                        extra["value"] = str(len(val)) + " 条（在高级编辑器里改）"
+                    else:
+                        extra["value"] = json.dumps(val, ensure_ascii=False)
+                opts_out.append(_item_of(o, None, extra))
                 continue
             if o.get("type") == "table":
                 rows = tables.get(o.get("key")) or []
@@ -552,19 +673,20 @@ def build_view(config_text, decl):
         for key, val in jmap.items():
             if key in declared or key.split(".")[-1] in declared:
                 continue
-            if isinstance(val, list):
-                typ = "list"
-            elif isinstance(val, bool):
-                typ = "bool"
-            elif isinstance(val, (int, float)):
-                typ = "number"
-            else:
-                typ = "text"
-            shown = str(val).lower() if isinstance(val, bool) else str(val)
+            typ = _json_vtype(val)
+            shown = _json_shown(val)
             item = _auto_item(key, {"vtype": "string", "value": shown,
                                     "idx": None}, label_map)
-            item.update({"type": typ, "value": shown, "readonly": True,
-                         "present": True})
+            item.update({"type": typ if typ != "objarray" else "list",
+                         "value": shown,
+                         "present": True,
+                         "jpath": list(jpaths.get(key) or ())})
+            if typ in ("object", "objarray"):
+                item["readonly"] = True
+                if typ == "objarray":
+                    item["value"] = str(len(val)) + " 条（在高级编辑器里改）"
+                else:
+                    item["value"] = json.dumps(val, ensure_ascii=False)
             extra.append(item)
         if extra:
             groups_out[0]["options"].extend(extra)

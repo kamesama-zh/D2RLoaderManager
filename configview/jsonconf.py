@@ -16,6 +16,7 @@
 其余字节（注释、空行、缩进、键序、尾随逗号风格）**一个都不动**。
 这样天然满足 F2「保持原缩进与键序」。
 """
+import json
 import re
 
 _NUM_RE = re.compile(r"^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$")
@@ -227,6 +228,56 @@ def scalar_token(value):
     if isinstance(value, (int, float)):
         return repr(value) if isinstance(value, float) else str(value)
     return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def value_token(value, like_text=None, base_indent=0):
+    """把**任意** JSON 值渲染成文本（数组 / 对象也支持）。
+
+    与 `scalar_token` 的区别：那个只懂标量，数组会被 `str()` 成 Python repr
+    （`['a', 'b']` 单引号），写进 JSON 就是非法文本。
+
+    排版规则（尽量与原文件一字不差，diff 才干净）：
+    - 原值单行（`["type", "name"]`）→ 输出单行
+    - 原值跨多行 → 按**原文推断**的每层缩进宽度重排。
+      缩进宽度不能写死 4：`d2rl-auto-organize.json` 用的是 **2 空格**
+      （`  "blacklist": [` / `    "box",`），按 4 排会把 `]` 顶到行首，
+      整个文件看起来被重排过。
+    - `base_indent` = 该值所在行的行首缩进（`[` 所在的列），用来把 `]` 对齐回去。
+    """
+    if not isinstance(value, (list, dict)):
+        return scalar_token(value)
+    if like_text is None or chr(10) not in like_text:
+        return json.dumps(value, ensure_ascii=False, separators=(", ", ": "))
+
+    m = re.search(chr(10) + r"([ \t]+)", like_text)
+    first = len(m.group(1)) if m else base_indent + 2
+    ind = max(1, first - base_indent)     # 每层缩进宽度（原文推断，通常 2）
+    body = json.dumps(value, ensure_ascii=False, indent=ind)
+    out = [body.split(chr(10))[0]]
+    for ln in body.split(chr(10))[1:]:
+        stripped = ln.lstrip(" ")
+        depth = (len(ln) - len(stripped)) // ind
+        out.append(" " * (base_indent + ind * depth) + stripped)
+    return chr(10).join(out)
+
+
+def set_value(doc, path, new_value):
+    """把 path 处的值替换为任意 JSON 值（含数组 / 对象），其余字节不动。
+
+    ★ 与 `set_scalar` 的分工：标量用哪个都行；**数组必须用这个** ——
+      `set_scalar` 走 `scalar_token`，数组会被渲染成 Python repr，写出去是坏 JSON
+      （2026-11-01：`blacklist` / `typeOrder` 这类数组因此一直没敢开放编辑）。
+    """
+    span = doc.spans.get(path)
+    if span is None:
+        raise KeyError(f"路径不存在: {path}")
+    start, end = span
+    like = doc.text[start:end]
+    # 该值所在行的行首缩进（`[` 的列），用来把收尾的 `]` 对齐回原位
+    line_start = doc.text.rfind(chr(10), 0, start) + 1
+    head = doc.text[line_start:start]
+    base = len(head) - len(head.lstrip(" "))
+    return doc.text[:start] + value_token(new_value, like, base) + doc.text[end:]
 
 
 def set_scalar(doc, path, new_value):

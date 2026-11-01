@@ -736,3 +736,10 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
   max-height: 260px; overflow-y: auto;
   border: 1px solid var(--line); border-radius: var(--radius-sm);
 }
+
+/* ---- 7) 表格行删除按钮（2026-11-01）---- */
+.pd-rowdel {
+  padding: 3px 8px !important; font-size: 11px !important;
+  color: var(--text2); opacity: .75;
+}
+.pd-rowdel:hover { color: var(--danger); background: var(--danger-soft); opacity: 1; }

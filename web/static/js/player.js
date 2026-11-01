@@ -482,8 +482,13 @@
       this._chain = this._chain.then(async function () {
         try {
           var t = await self.ensureTab(path);
-          var r = await Api.post("/api/tab/" + t.id + "/update",
-                                 {idx: idx, value: String(value)});
+          var payload = {value: String(value)};
+          var jp = el && el.dataset ? el.dataset.jpath : "";
+          if (jp) {
+            try { payload.path = JSON.parse(jp); } catch (e) { payload.path = null; }
+          }
+          if (!payload.path) payload.idx = idx;      // TOML：按行号
+          var r = await Api.post("/api/tab/" + t.id + "/update", payload);
           if (r && r.data) t.data = r.data;   // 同步页面缓存（否则重渲染显示旧值）
           await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
           self.setSaved(el);
@@ -910,6 +915,11 @@
       if (ro && !miss && o.jit) sub = '<div class="r-sub">只读：这个配置文件不是行格式，改动请点右上「打开文件」</div>';
       var dp = ' data-path="' + esc(path || "") + '" data-idx="' +
         (o.idx != null ? o.idx : "") + '"';
+      // JSON 配置没有「行号」，写入要按键名路径定位（后端 JsonTab 的约定）。
+      // 把路径挂在行上，写回时原样带上；TOML 项没有 jpath，走原来的 idx。
+      if (o.jpath && o.jpath.length) {
+        dp += ' data-jpath="' + esc(JSON.stringify(o.jpath)) + '"';
+      }
       var ctrl = "";
       if (ro) {
         // JSON 配置：只展示当前值，不给控件（按行写入会毁掉 JSON 格式）
@@ -990,6 +1000,28 @@
       }
     },
 
+    /** 删掉表格里的一条规则。删前二次确认 —— 这是玩家自己写的配置。 */
+    delTableRow: async function (btn) {
+      if (!this.guardWrite()) return;
+      var path = btn.dataset.path, table = btn.dataset.table;
+      var i = Number(btn.dataset.index), n = Number(btn.dataset.count);
+      if (!window.confirm("删掉这条规则？\n\n（这是配置里的第 " + (i + 1) +
+                          " 条，共 " + n + " 条；删除后不可撤销）")) return;
+      btn.disabled = true;
+      btn.textContent = "删除中…";
+      try {
+        await Api.post("/api/player/options/table-del",
+                       {path: path, table: table, index: i});
+        this._tabs.delete(path);          // 文件已变，丢掉缓存重读
+        this.toast("已删除第 " + (i + 1) + " 条", "ok");
+        this.renderConfigView(this._cfgIdx || 0);
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = "删除";
+        this.toast("删除失败：" + errText(e), "err");
+      }
+    },
+
     /** 规则表：[[page_rules]] 这类数组表 → 表格。插件以后多写几段，
      *  这里自动多几行，不需要改代码。 */
     tableRow: function (o, path) {
@@ -1014,7 +1046,7 @@
 
       var head = '<tr>' + cols.map(function (c) {
         return '<th>' + esc(this.colName(c)) + '</th>';
-      }, this).join("") + '</tr>';
+      }, this).join("") + (canAdd ? '<th style="width:56px">操作</th>' : "") + '</tr>';
 
       var body = rows.map(function (r, ri) {
         var byKey = {};
@@ -1031,7 +1063,12 @@
             '" data-idx="' + cell.i + '" data-vt="' + esc(cell.t || "") +
             '" value="' + esc(String(cell.raw == null ? "" : cell.raw)) +
             '" onchange="PD.onCell(this)"></td>';
-        }).join("") + '</tr>';
+        }).join("") +
+          (canAdd ? '<td><button class="pd-btn sm ghost pd-rowdel" title="删掉这一条"' +
+            ' data-table="' + esc(o.key) + '" data-path="' + esc(path) +
+            '" data-index="' + ri + '" data-count="' + rows.length +
+            '" onclick="PD.delTableRow(this)">删除</button></td>' : "") +
+          '</tr>';
       }).join("");
 
       return '<div class="pd-tablewrap"><div class="pd-tablehead">' +
@@ -1113,7 +1150,11 @@
         .split(",").map(function (x) { return x.trim(); })
         .filter(function (x) { return x !== ""; });
       var old = String(rawOld == null ? "" : rawOld).trim();
-      var numeric = /^\[\s*-?\d/.test(old);   // 原来是数字数组？
+      // JSON 配置里数组是按「逗号分隔」显示的（`1, 2, 3`），TOML 是 `[1, 2]`。
+      // 两种形态都要能认出「这是数字数组」，否则数字会被加上引号变成字符串，
+      // 插件读配置时类型就对不上了。
+      var numeric = /^\[\s*-?\d/.test(old) ||
+                    /^-?\d+(\.\d+)?(\s*,\s*-?\d+(\.\d+)?)*$/.test(old);
       var out = items.map(function (x) {
         if (numeric && /^-?\d+(\.\d+)?$/.test(x)) return x;
         return '"' + x.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
