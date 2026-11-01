@@ -1170,7 +1170,8 @@
       var common = ' type="number" min="' + mn + '" max="' + mx + '"' +
         ' data-path="' + esc(path) + '" data-table="' + esc(o.key) + '"' +
         ' data-column="' + esc(cd.key) + '" data-row="' + ri + '"' +
-        ' onchange="PD.onPageCell(this)"';
+        ' onchange="PD.onPageCell(this)"' +
+        ' onkeydown="PD.onPageKey(this, event)"';
       // data-saved = 文件里当前的值。校验没过时把输入框回滚到它 ——
       // 否则格子停在玩家刚敲的错数字上，看着像「已经改成功了」。
       return '<div class="pd-pager">' +
@@ -1334,6 +1335,13 @@
         restore();
         return;
       }
+      // 小数会被后端 int() 悄悄截断（2.5 → 2），页号又不是小数，直接说清楚
+      if (s !== Math.floor(s) || e !== Math.floor(e) ||
+          !isFinite(s) || !isFinite(e)) {
+        this.toast("页号必须是整数（" + s + " / " + e + " 不是）", "warn");
+        restore();
+        return;
+      }
       if (s < mn || e > mx) {
         this.toast("页号需在 " + mn + " – " + mx + " 之间", "warn");
         restore();
@@ -1347,13 +1355,26 @@
       this.writeTableCell({
         path: el.dataset.path, table: el.dataset.table,
         row: Number(el.dataset.row), column: el.dataset.column
-      }, { start: s, end: e });
+      }, { start: s, end: e }, {inplace: true});
     },
 
-    /** 表格一格写盘（结构化值，不传 token）。成功后整页重渲染 ——
-     *  同一项重渲染会保住滚动位置（见 renderConfigView 的 keepScroll）。 */
-    writeTableCell: function (info, value) {
+    /** 页号框里按回车 = 立刻提交（不然只有离开输入框才保存）。
+     *  顺手挡掉回车冒泡，别让它去点到底部的「保存」按钮。 */
+    onPageKey: function (el, ev) {
+      if (!ev || ev.key !== "Enter") return;
+      ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      this.onPageCell(el);
+    },
+
+    /** 表格一格写盘（结构化值，不传 token）。
+     *
+     *  ``opts.inplace``：写成功后**就地**更新这一格，不重建 DOM（页号用）。
+     *  不传就整页重渲染（标签 chips 要把新标签画出来，必须重建）——
+     *  重建会保住滚动位置与正在编辑的现场（见 renderConfigView）。 */
+    writeTableCell: function (info, value, opts) {
       var self = this;
+      opts = opts || {};
       if (!this.guardWrite()) return Promise.resolve(false);
       this.setSave("busy", "保存中…", "正在写入 " + (info.path || ""));
       this._chain = this._chain.then(async function () {
@@ -1365,7 +1386,14 @@
           self._tabs.delete(info.path);      // 文件已变，丢掉 tab 缓存重读
           self.setSave("saved", "已保存", "改动立即生效");
           self.toast("已保存", "ok");
-          self.renderConfigView(self._cfgIdx || 0);
+          // 2026-11-01（用户反馈「输入的数值没有被真实保存」）：
+          //   页号格以前保存完就整块重建 DOM。重建会把**焦点**连同玩家刚敲
+          //   进去、还没提交的下一个数一起丢掉 —— 实测：改起始页 → 按 Tab
+          //   → 焦点落到 body → 接着敲的结束页数字根本没进输入框，文件里
+          //   只存下一半。所以页号格改成**就地回写**：只把这一格两个框的
+          //   「已保存底稿」换掉，一个节点都不重建。
+          var done = opts.inplace && self.applyPageValue(info, value);
+          if (!done) self.renderConfigView(self._cfgIdx || 0);
           return true;
         } catch (e) {
           self.setSaveFailed(e);
@@ -1374,6 +1402,91 @@
         }
       }).catch(function () { /* 已 toast */ });
       return this._chain;
+    },
+
+    /** 保存成功后**就地**更新这一格的两个页号框（不重建 DOM）。
+     *
+     *  - 两框的 `data-saved`（文件里的真值）都换成刚写进去的；
+     *  - `.value` 只跳过**当前焦点**那一个框 —— 玩家可能正在那里敲下一个数，
+     *    写下去就把他的字抹了（这正是这次要修的坑）。
+     */
+    applyPageValue: function (info, v) {
+      var host = document.getElementById("pd-cfg-view");
+      if (!host || !v) return false;
+      var q = function (end) {
+        return host.querySelector('input.pd-pagein[data-table="' + info.table +
+          '"][data-row="' + info.row + '"][data-column="' + info.column +
+          '"][data-end="' + end + '"]');
+      };
+      var a = q(0), b = q(1);
+      if (!a || !b) return false;
+      [[a, v.start], [b, v.end]].forEach(function (pair) {
+        var el = pair[0];
+        var val = String(pair[1] == null ? "" : pair[1]);
+        el.dataset.saved = val;               // 以后校验失败要回滚到这里
+        // 这一格刚刚写进文件了，文件才是准的 —— 除了玩家**正在敲**的那个框，
+        // 其余一律对齐到文件（「007」写成 7 之后框里也该是 7）。
+        if (document.activeElement !== el) el.value = val;
+      });
+      return true;
+    },
+
+    /** 一个输入框的身份（重建前后不变）。 */
+    cellKey: function (el) {
+      return [el.dataset.table, el.dataset.row, el.dataset.column,
+              el.dataset.end].join("|");
+    },
+
+    /** 重建 DOM **之前**抓现场：焦点在哪一格、光标位置、以及已经敲进去但
+     *  还没提交的数。重建后原样放回去。
+     *
+     *  为什么需要：保存、刷新、加删一行都会整块重建表格；重建等于把旧节点
+     *  连根拔掉 —— 焦点没了，敲进去的字也没了。玩家看到的就是「我明明输了
+     *  数字，它自己变回去了」。
+     */
+    snapshotEditing: function () {
+      var out = {focus: null, dirty: {}};
+      var host = document.getElementById("pd-cfg-view");
+      if (!host) return out;
+      var self = this;
+      var els = host.querySelectorAll("input.pd-pagein");
+      Array.prototype.forEach.call(els, function (el) {
+        if (el.value !== (el.dataset.saved == null ? "" : el.dataset.saved)) {
+          out.dirty[self.cellKey(el)] = el.value;
+        }
+      });
+      var ae = document.activeElement;
+      if (ae && ae.classList && ae.classList.contains("pd-pagein") &&
+          host.contains(ae)) {
+        out.focus = {key: self.cellKey(ae), sel: null};
+        try { out.focus.sel = [ae.selectionStart, ae.selectionEnd]; } catch (e) {}
+      }
+      return out;
+    },
+    restoreEditing: function (snap) {
+      if (!snap) return;
+      var host = document.getElementById("pd-cfg-view");
+      if (!host) return;
+      var find = function (key) {
+        var p = String(key).split("|");
+        return host.querySelector('input.pd-pagein[data-table="' + p[0] +
+          '"][data-row="' + p[1] + '"][data-column="' + p[2] +
+          '"][data-end="' + p[3] + '"]');
+      };
+      Object.keys(snap.dirty || {}).forEach(function (k) {
+        var el = find(k);
+        if (el) el.value = snap.dirty[k];     // 没提交的字原样放回新节点
+      });
+      if (snap.focus) {
+        var f = find(snap.focus.key);
+        if (f) {
+          try {
+            f.focus();
+            if (snap.focus.sel) f.setSelectionRange(snap.focus.sel[0],
+                                                    snap.focus.sel[1]);
+          } catch (e) {}
+        }
+      }
     },
 
     colName: function (c) {
@@ -2656,6 +2769,10 @@
       // 同一项重渲染（刷新 / 加行之后）要把「滚到哪儿」和「更多选项开没开」
       // 一起保住。否则每次刷新都弹回顶部，看着就像下半部分内容丢了。
       var same = (i === this._cfgIdx);
+      // ★ 2026-11-01：还要保住**玩家正在编辑的现场**（焦点格子、光标位置、
+      //   已经敲进去但还没提交的数）。重建会把旧节点连根拔掉 —— 焦点没了、
+      //   字也没了，玩家看到的就是「输入的数值自己变回去了」。
+      var editing = same ? this.snapshotEditing() : null;
       var cbox = document.querySelector(".pd-content");
       // 优先用 `loadConfig` 在**清空内容之前**抓到的位置：那时滚动高度还在，
       // 一旦把 host 换成骨架屏，内容塌陷会把 scrollTop 夹回 0（实测就是这样归零的）
@@ -2768,12 +2885,15 @@
         var cm = document.getElementById("pd-cfg-more");
         if (cm) cm.classList.add("open");
       }
-      if (keepScroll || (keepInner && Object.keys(keepInner).length)) {
+      if (keepScroll || (keepInner && Object.keys(keepInner).length) || editing) {
         // 等这一帧布局算完再设，否则 scrollTop 会被浏览器按旧高度夹回 0
         var self2 = this;
         requestAnimationFrame(function () {
           if (cbox && keepScroll) cbox.scrollTop = keepScroll;
           self2.restoreInnerScroll(keepInner);
+          // 先还原「敲了没提交」的字，再还原焦点 —— 顺序反过来会被后面的
+          // 赋值把光标顶到末尾
+          self2.restoreEditing(editing);
         });
       }
     },
@@ -2801,6 +2921,12 @@
       if (!p) { this.toast("没有打开中的配置", "warn"); return; }
       this.setSave("busy", "保存中…", "正在写入 " + p);
       try {
+        // ★ 2026-11-01（用户反馈「输入的数值没有被真实保存」）：
+        //   先把排队中的单元格/选项写入**做完**，再丢掉 tab 缓存从磁盘重读。
+        //   不然点「保存」时会拿一份**改动之前**的缓存整份写回去，把刚落的
+        //   改动原样盖掉 —— 表现就是「我明明点了保存，值又变回去了」。
+        try { await this._chain; } catch (e) { /* 前面失败已 toast */ }
+        this._tabs.delete(p);
         var t = await this.ensureTab(p);
         await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
         this.setSave("saved", "已保存 " + new Date().toTimeString().slice(0, 8), "");
