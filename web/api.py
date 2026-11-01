@@ -369,6 +369,20 @@ def _cleanup_tmp(days=1):
 
 
 # ---- 会话状态 ----
+def _file_sig(path):
+    """文件的「指纹」：mtime(ns) + 字节数。用来发现「磁盘在别处被改过」。
+
+    为什么需要：tab 是内存里的一份快照。新增/删除行、改表格格、导入配置包
+    这些入口都**绕过 tab** 直接写文件；只要 tab 还拿着旧快照，
+    按行号改就会越界，保存还会把别人刚写的改动整份盖掉。
+    """
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 class Tab:
     """一个打开的 **TOML** 配置文件会话（行模型，可撤销）。"""
 
@@ -384,6 +398,7 @@ class Tab:
         self.translations = {}     # (kind, idx) -> 译文
         self.scope_key = None
         self.baseline = None       # {key: 值} 基线，用于 A5 改动标记
+        self.disk_sig = None       # 读入时的文件指纹（见 _file_sig）
 
     def snapshot(self):
         return [ln.copy() for ln in self.lines]
@@ -415,6 +430,7 @@ class JsonTab:
         self.meta = {}
         self.scope_key = None
         self.baseline = None
+        self.disk_sig = None       # 读入时的文件指纹（见 _file_sig）
 
     def snapshot(self):
         return self.text
@@ -764,6 +780,11 @@ class AppState:
         if reuse:
             tid, existing = self.find_tab_by_path(path, scope_key)
             if tid is not None:
+                # ★ 自动自愈：这个 tab 没被改过、但磁盘已经变了（新增/删除行、
+                #   改表格格、导入配置包都绕过 tab 直接写文件）→ 从磁盘重读。
+                #   不重读的话，界面拿到的还是旧行号，改一格就「行索引越界」。
+                if not existing.modified and existing.disk_sig != _file_sig(path):
+                    self._reload_tab(existing, path)
                 return tid, existing, True
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             text = f.read()
@@ -777,6 +798,7 @@ class AppState:
             tab.lines = lines
             tab.meta = meta
             tab.fmt = meta.get("fmt", "kv")
+        tab.disk_sig = _file_sig(path)
         tab.scope_key = scope_key
         tab.baseline = statepack.baseline_values(
             DATA_DIR, scope_key, os.path.basename(path)) if scope_key else None
@@ -784,6 +806,45 @@ class AppState:
         with self._lock:
             self.tabs[tab_id] = tab
         return tab_id, tab, False
+
+    def _reload_tab(self, tab, path=None):
+        """把 tab 的内容重读成磁盘上的最新版本（tab_id 不变）。"""
+        path = path or tab.path
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            return False
+        if isinstance(tab, JsonTab):
+            try:
+                doc = jsonconf.parse(text, path)
+            except Exception:                  # noqa: BLE001  半截文件就别动
+                return False
+            tab.text = text
+            tab.doc = doc
+        else:
+            lines, meta = cm.parse(text)
+            tab.lines = lines
+            tab.meta = meta
+            tab.fmt = meta.get("fmt", "kv")
+        tab.disk_sig = _file_sig(path)
+        tab.modified = False
+        tab.undo_stack.clear()
+        return True
+
+    def reload_tabs_for(self, path):
+        """磁盘被**绕过 tab** 改过之后调用：把这个文件开着的 tab 全部重读。
+
+        返回重读的个数。前端手里的 tab_id 继续有效（不换 id），
+        所以下一次 /update /save 用的就是新行号。
+        """
+        if not path:
+            return 0
+        norm = os.path.normcase(os.path.abspath(path))
+        with self._lock:
+            targets = [t for t in self.tabs.values()
+                       if os.path.normcase(os.path.abspath(t.path)) == norm]
+        return sum(1 for t in targets if self._reload_tab(t))
 
     def close_tab(self, tab_id):
         with self._lock:
@@ -2837,6 +2898,8 @@ def player_options_table_add(req: TableRowAddReq):
         except OSError:
             pass
         raise HTTPException(500, "写入失败：%s" % e)
+    # 文件已经变了：开着的 tab 必须跟着重读，否则界面按旧行号改 → 行索引越界
+    state.reload_tabs_for(req.path)
     return {"ok": True, "table": req.table}
 
 
@@ -3083,6 +3146,8 @@ def player_options_table_cell(req: TableCellReq):
         except OSError:
             pass
         raise HTTPException(500, "写入失败：%s" % e)
+    # 同上：表格格是直接写文件的，开着的 tab 要跟着重读
+    state.reload_tabs_for(req.path)
     return {"ok": True, "table": req.table, "index": req.index,
             "column": req.column, "token": token}
 
@@ -3720,11 +3785,17 @@ def player_folders(scope: Optional[str] = None):
 # ==================== 配置文件编辑 ====================
 
 @app.post("/api/open")
-async def open_file(path: str, scope: Optional[str] = None):
+async def open_file(path: str, scope: Optional[str] = None, fresh: int = 0):
+    """打开一个文件。
+
+    ``fresh=1``：**别复用**已打开的同路径 tab，从磁盘重读一份新内容。
+    前端在「新增/删除行、改表格格」这类会绕过 tab 的写盘之后用它，
+    免得拿着旧行号去改 → 行索引越界。
+    """
     if not os.path.isfile(path):
         raise HTTPException(404, f"文件不存在: {path}")
     try:
-        tab_id, tab, reused = state.open_tab(path, scope)
+        tab_id, tab, reused = state.open_tab(path, scope, reuse=not fresh)
     except jsonconf.JsonParseError as e:
         raise HTTPException(400, f"JSON 语法错误：{e}")
     except Exception as e:
@@ -3897,6 +3968,15 @@ class TabSaveReq(BaseModel):
 @app.post("/api/tab/{tab_id}/save")
 async def save_tab(tab_id: str, req: Optional[TabSaveReq] = None):
     tab = state.tab(tab_id)
+    # ★ 2026-11-01（用户反馈「新增的条目一保存就没了」）：保存前先确认磁盘
+    #   还是我们读进来的那一份。别的入口（新增/删除行、改表格格、导入配置包）
+    #   会**绕过 tab** 直接写文件 —— 这时 tab 里的内容已经过时，拿它整份写回
+    #   会把那些改动原样抹掉（实测：新增的 [buttons.9] 被整段删掉）。
+    #   发现不一致就拒绝，并把这个 tab 重读成最新内容，让他再改一次。
+    if tab.disk_sig is not None and _file_sig(tab.path) != tab.disk_sig:
+        state.reload_tabs_for(tab.path)
+        raise HTTPException(409, "文件在别处被改过（新增/删除行，或导入了配置包），"
+                                 "继续保存会覆盖掉那些改动。已重新载入最新内容，请再改一次。")
     # ★ 2026-10-22（用户要求：只读横幅加「允许编辑」）：
     #   只放开**配置保存**这一条路径（dll/插件/快照那些写操作仍然一律拦住 ——
     #   那些写坏了是"插件不加载"，配置写坏了还能从备份找回来，风险等级不同）。
@@ -3942,6 +4022,7 @@ async def save_tab(tab_id: str, req: Optional[TabSaveReq] = None):
     with open(tab.path, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     tab.modified = False
+    tab.disk_sig = _file_sig(tab.path)      # 刚写完，指纹跟上，免得下次误判
     tab.undo_stack.clear()
     out = {"ok": True, "bak": bak if os.path.exists(bak) else None,
            "data": tab.data()}
@@ -3985,6 +4066,7 @@ async def save_tab_as(tab_id: str, req: SaveAsReq):
 
     tab.path = dst
     tab.modified = False
+    tab.disk_sig = _file_sig(dst)
     tab.undo_stack.clear()
     return {"ok": True, "path": dst, "name": os.path.basename(dst),
             "fmt": tab.fmt, "kind": tab.kind, "modified": False, "bak": bak,

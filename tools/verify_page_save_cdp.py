@@ -204,6 +204,28 @@ def file_rows(cfg):
 
 
 async def run(c, cfg):
+    # ⚠ 不要写死任何页号：用户随时会改这份配置（本轮就撞上了）。
+    #   开跑前先读一遍当前值，所有期望都由它算出来。
+    init = file_rows(cfg)
+    order = list(init.items())                 # [(key, (first, last)), ...]
+
+    def plan(i):
+        """给第 i 行挑一个「改得动」的新起始页，以及它应得的结束页。"""
+        key, (f, l) = order[i]
+        if f + 1 <= l:
+            return key, f + 1, l
+        if f - 1 >= 1:
+            return key, f - 1, l
+        return key, f, l
+
+    k13, s13, e13 = plan(13)
+    k14, s14, e14 = plan(14)
+    k15, s15, e15 = plan(15)
+    k16, s16, e16 = plan(16)
+    k17, s17, e17 = plan(17)
+    k18, s18, e18 = plan(18)
+    print("起始值:", {k: init[k] for k in (k13, k14, k15, k16, k17, k18)})
+
     await c.call("Page.enable")
     await c.call("Runtime.enable")
     ck("页面加载出 PD", await wait_js(
@@ -216,13 +238,13 @@ async def run(c, cfg):
     await asyncio.sleep(0.6)
 
     print("\n一、改起始页 → Tab → 焦点该落在同一行的结束页")
-    r = await c.js(rect_js(SEL0, 13))            # book 2~9
+    r = await c.js(rect_js(SEL0, 13))
     await c.click_at(r["x"], r["y"])
     await asyncio.sleep(0.15)
     await c.select_all()
-    await c.key("3")
+    await c.key(str(s13))
     await asyncio.sleep(0.1)
-    ck("起点框里敲进 3", (await c.js(rect_js(SEL0, 13)))["v"] == "3",
+    ck("起点框里敲进 %d" % s13, (await c.js(rect_js(SEL0, 13)))["v"] == str(s13),
        await c.js(rect_js(SEL0, 13)))
     await c.press("Tab", 9)
     await asyncio.sleep(0.45)
@@ -234,31 +256,38 @@ async def run(c, cfg):
 
     print("\n二、接着敲的数字要进框、也要进文件")
     await c.select_all()
-    await c.key("8")
+    await c.key(str(s13))
     await asyncio.sleep(0.1)
-    ck("结束框里是 8（没被重建抹掉）", (await c.js(rect_js(SEL1, 13)))["v"] == "8",
+    ck("结束框里是 %d（没被重建抹掉）" % s13,
+       (await c.js(rect_js(SEL1, 13)))["v"] == str(s13),
        await c.js(rect_js(SEL1, 13)))
     await c.press("Tab", 9)                      # 离开 = 提交
     await asyncio.sleep(2.0)
-    ck("界面回显 3~8", await c.js(vals_js(13)) == "3~8", await c.js(vals_js(13)))
+    want = "%d~%d" % (s13, s13)
+    ck("界面回显 %s" % want, await c.js(vals_js(13)) == want,
+       await c.js(vals_js(13)))
     rows = file_rows(cfg)
-    ck("文件里 book 真是 3~8", rows.get("book") == (3, 8), rows.get("book"))
+    ck("文件里 %s 真是 %s" % (k13, want), rows.get(k13) == (s13, s13),
+       rows.get(k13))
 
     print("\n三、连改两行都要落盘")
-    for idx, val, key in ((14, "4", "key"), (15, "7", "scroll")):
+    for idx, val in ((14, s14), (15, s15)):
         rr = await c.js(rect_js(SEL0, idx))
         await c.click_at(rr["x"], rr["y"])
         await asyncio.sleep(0.12)
         await c.select_all()
-        await c.key(val)
+        await c.key(str(val))
         await c.press("Tab", 9)
         await asyncio.sleep(0.25)
     await asyncio.sleep(2.0)
     rows = file_rows(cfg)
-    ck("key 改成 4~6 并落盘", rows.get("key") == (4, 6), rows.get("key"))
-    ck("scroll 改成 7~9 并落盘", rows.get("scroll") == (7, 9), rows.get("scroll"))
+    ck("%s 改成 %d~%d 并落盘" % (k14, s14, e14), rows.get(k14) == (s14, e14),
+       rows.get(k14))
+    ck("%s 改成 %d~%d 并落盘" % (k15, s15, e15), rows.get(k15) == (s15, e15),
+       rows.get(k15))
     ck("界面回显跟文件一致",
-       (await c.js(vals_js(14))) == "4~6" and (await c.js(vals_js(15))) == "7~9",
+       (await c.js(vals_js(14))) == "%d~%d" % (s14, e14) and
+       (await c.js(vals_js(15))) == "%d~%d" % (s15, e15),
        (await c.js(vals_js(14))) + " / " + (await c.js(vals_js(15))))
 
     print("\n四、整页重新加载后值还在")
@@ -270,31 +299,32 @@ async def run(c, cfg):
                "PD.goPage('config'); 1" % json.dumps(cfg.replace("\\", "/")))
     await wait_js(c, "!!document.querySelector('.pd-tablescroll')")
     await asyncio.sleep(0.8)
-    ck("重载后第 14 行仍是 3~8", await c.js(vals_js(13)) == "3~8",
-       await c.js(vals_js(13)))
-    ck("重载后第 15/16 行仍是 4~6 / 7~9",
-       (await c.js(vals_js(14))) == "4~6" and (await c.js(vals_js(15))) == "7~9",
+    ck("重载后第 14 行仍是 %d~%d" % (s13, s13),
+       await c.js(vals_js(13)) == "%d~%d" % (s13, s13), await c.js(vals_js(13)))
+    ck("重载后第 15/16 行仍是 %d~%d / %d~%d" % (s14, e14, s15, e15),
+       (await c.js(vals_js(14))) == "%d~%d" % (s14, e14) and
+       (await c.js(vals_js(15))) == "%d~%d" % (s15, e15),
        (await c.js(vals_js(14))) + " / " + (await c.js(vals_js(15))))
 
     print("\n五、回车提交")
-    rr = await c.js(rect_js(SEL0, 16))           # potion 20~23
+    rr = await c.js(rect_js(SEL0, 16))
     await c.click_at(rr["x"], rr["y"])
     await asyncio.sleep(0.12)
     await c.select_all()
-    await c.key("21")
+    await c.key(str(s16))
     await c.press("Enter", 13)
     await asyncio.sleep(1.8)
     rows = file_rows(cfg)
-    ck("在框里按回车就落盘（potion 21~23）", rows.get("potion") == (21, 23),
-       rows.get("potion"))
+    ck("在框里按回车就落盘（%s %d~%d）" % (k16, s16, e16),
+       rows.get(k16) == (s16, e16), rows.get(k16))
 
     print("\n六、保存不许换掉 DOM 节点（换了就会丢焦点、丢正在敲的字）")
-    rr = await c.js(rect_js(SEL0, 17))           # rune 24~28
+    rr = await c.js(rect_js(SEL0, 17))
     await c.click_at(rr["x"], rr["y"])
     await asyncio.sleep(0.12)
     await c.js("document.querySelectorAll('%s')[17].__probe = 'kept'; 1" % SEL0)
     await c.select_all()
-    await c.key("25")
+    await c.key(str(s17))
     await c.press("Enter", 13)
     await asyncio.sleep(1.6)
     kept = await c.js("document.querySelectorAll('%s')[17].__probe" % SEL0)
@@ -304,27 +334,28 @@ async def run(c, cfg):
     ck("保存后焦点还留在那一格（回车提交不打断输入）",
        "17/0" in act and "pd-pagein" in act, act)
     rows = file_rows(cfg)
-    ck("rune 落盘 25~28", rows.get("rune") == (25, 28), rows.get("rune"))
+    ck("%s 落盘 %d~%d" % (k17, s17, e17), rows.get(k17) == (s17, e17),
+       rows.get(k17))
 
     print("\n七、改完立刻点底部「保存」，不许把刚落的改动盖回去")
-    rr = await c.js(rect_js(SEL0, 18))           # gem 29~32
+    rr = await c.js(rect_js(SEL0, 18))
     await c.click_at(rr["x"], rr["y"])
     await asyncio.sleep(0.1)
     await c.select_all()
-    await c.key("30")
+    await c.key(str(s18))
     btn = await c.js(JS_BTN)
     ck("找到底部「保存」按钮", bool(btn) and "保存" in (btn or {}).get("t", ""), btn)
     if btn:
         await c.click_at(btn["x"], btn["y"])     # 敲完立刻点（不等提交）
         await asyncio.sleep(2.2)
     rows = file_rows(cfg)
-    ck("gem 落盘 30~32（没被缓存盖回去）", rows.get("gem") == (30, 32),
-       rows.get("gem"))
+    ck("%s 落盘 %d~%d（没被缓存盖回去）" % (k18, s18, e18),
+       rows.get(k18) == (s18, e18), rows.get(k18))
 
     ck("全程没有 JS 异常", not c.errs, " ; ".join(c.errs[:3]))
 
     # 截图（停在改过的行上）
-    rr = await c.js(rect_js(SEL0, 13))
+    await c.js(rect_js(SEL0, 13))
     await asyncio.sleep(0.3)
 
 

@@ -266,7 +266,9 @@ def append_subtable_row(text, prefix):
         if plain == str(nums):
             # label = "8" → "9"；page = 8 → 9（引号风格保持）
             v = ('"%d"' % new_n) if v[:1] in "\"'" else ("%d" % new_n)
-        fields.append("%s= %s" % (k.rstrip(), v))
+        # 冒号左右都要空格：`label= "x"` 虽然合法，但和文件里其它行不一致，
+        # 玩家一眼看不出这是机器写的
+        fields.append("%s = %s" % (k.rstrip(), v))
     if not fields:
         return None, "上一条子表没有可复制的字段"
     block = ["[%s.%d]\n" % (prefix, new_n)] + [f + "\n" for f in fields] + ["\n"]

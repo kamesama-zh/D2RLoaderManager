@@ -129,19 +129,29 @@ window.onerror = function (m) { ERRS.push(String(m)); return false; };
     box.scrollTop = 120;
     await sleep(200);
     var tblTop0 = tbl.scrollTop, boxTop0 = box.scrollTop;
+    tbl.__probe = "kept";           // 记住这个节点，用来判断有没有被重建
 
     var a = D().querySelectorAll('input.pd-pagein[data-end="0"]')[8];
     var b = D().querySelectorAll('input.pd-pagein[data-end="1"]')[8];
     ck("找到第 9 行的两个页号框", !!a && !!b);
     a.value = "200"; b.value = "210";
     a.dispatchEvent(new (W().Event)("change", {bubbles: true}));
-    await sleep(2500);
+    await sleep(1500);
+    // 无头 + 虚拟时间下，滚动恢复与布局会抢跑；等它稳定再判，别抓中间态
+    for (var w = 0; w < 12; w++) {
+      var tt = D().querySelector(".pd-tablescroll"), bb = D().querySelector(".pd-content");
+      if (tt && bb && Math.abs(tt.scrollTop - tblTop0) <= 2 &&
+          Math.abs(bb.scrollTop - boxTop0) <= 2) break;
+      await sleep(200);
+    }
 
     var tbl2 = D().querySelector(".pd-tablescroll");
     var box2 = D().querySelector(".pd-content");
     var a2 = D().querySelectorAll('input.pd-pagein[data-end="0"]')[8];
     ck("页号改成 200–210 并回显", !!a2 && a2.value === "200",
        a2 ? a2.value : "none");
+    ck("改完没有重建表格（页号格就地回写）", !!tbl2 && tbl2.__probe === "kept",
+       tbl2 ? String(tbl2.__probe) : "none");
     ck("表格内部滚动位置保住了（不再跳回第一条）",
        Math.abs(tbl2.scrollTop - tblTop0) <= 2,
        tblTop0 + " -> " + tbl2.scrollTop);
