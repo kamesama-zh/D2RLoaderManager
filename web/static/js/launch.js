@@ -29,6 +29,11 @@ const LAUNCH_PRESETS = [
     hint: "让游戏读 .txt 而不是 .bin（配合 -mod / -direct）。读盘更快、模组里的 txt 改动直接生效。⚠ 游戏更新后可能要重新提取文件，否则可能崩溃" },
   { id: "noSound",   group: "run",   flag: "-ns",               label: "无声音" },
   { id: "skipIntro", group: "run",   flag: "-skiplogovideo",    label: "跳过片头" },
+  // ★ 2026-11-01（用户要求）：开启 mod 语音要带 `-locale ENUS`。
+  //   值是**固定**的（`value`），勾上就写 `-locale ENUS`，取消连值一起删。
+  { id: "locale",    group: "run",   flag: "-locale", value: "ENUS",
+    label: "英语语音（开 mod 配音）",
+    hint: "游戏按英语加载语音，模组自带的配音才会播出来" },
   { id: "resetMaps", group: "reset", warn: true, flag: "-resetofflinemaps", label: "重置地图",
     hint: "每次启动都会清掉离线地图进度 —— 这是「破坏性」的，别和别的参数一起长期开着" },
   { id: "respec",    group: "reset", warn: true, flag: "-enablerespec",     label: "重置技能点",
@@ -517,16 +522,19 @@ const Launch = {
     if (!p) return;
     let tk = this._tokens(this._readArgs());
 
-    if (p.hasValue) {
+    if (p.hasValue || p.value) {
       const i = tk.indexOf(p.flag);
       if (checked) {
         if (i < 0) {
-          const si = document.getElementById("launch-seed");
-          let v = si ? si.value.trim() : "";
-          if (!v) v = "0";
+          // 固定值参数（-locale ENUS）不用问输入框；可填值的（-seed）才读它
+          let v = p.value || "";
+          if (!v) {
+            const si = document.getElementById("launch-seed");
+            v = (si ? si.value.trim() : "") || "0";
+            if (si) si.value = v;
+          }
           tk.push(p.flag);
           tk.push(v);
-          if (si) si.value = v;
         }
       } else if (i >= 0) {
         const remove = [i];
@@ -569,7 +577,7 @@ const Launch = {
                  title="${esc2(p.hint ? p.flag + " — " + p.hint : p.flag)}">
             <input type="checkbox" id="preset-${p.id}">
             <span>${esc2(p.label)}</span>
-            <code>${esc2(p.flag)}${p.hasValue ? " &lt;值&gt;" : ""}</code>
+            <code>${esc2(p.flag)}${p.hasValue ? " &lt;值&gt;" : (p.value ? " " + esc2(p.value) : "")}</code>
           </label>`).join("")}
       </div>
     </div>`;

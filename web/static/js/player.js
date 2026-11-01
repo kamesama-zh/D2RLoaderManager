@@ -65,6 +65,12 @@
     {id: "noSound", group: "run", flag: "-ns", label: "无声音",
      desc: "深夜游玩不想吵到别人时再开"},
     {id: "skipIntro", group: "run", flag: "-skiplogovideo", label: "跳过片头动画"},
+    // ★ 2026-11-01（用户要求）：开启 mod 语音要带 `-locale ENUS`。
+    //   与「固定种子」不同，这个参数的值是**固定的**（p.value），玩家不用填，
+    //   勾上就写 `-locale ENUS`，取消就连值一起删掉。
+    {id: "locale", group: "run", flag: "-locale", value: "ENUS",
+     label: "英语语音（开 mod 配音）",
+     desc: "启动时带 -locale ENUS：游戏按英语加载语音，模组自带的配音才会播出来"},
     {id: "resetMaps", group: "reset", flag: "-resetofflinemaps", label: "重置离线地图",
      desc: "每次启动都会清掉离线地图进度，破坏性选项", warn: true},
     {id: "respec", group: "reset", flag: "-enablerespec", label: "允许洗点",
@@ -536,17 +542,51 @@
       // 2026-10-31 修正（用户实测反馈）：**不得打乱用户已有参数的顺序**。
       // 规则：
       //   ① 原串顺序原样保留 —— 非预置 token 原位保留，开着的预置 flag 也原位保留；
-      //   ② 关掉的预置 flag 原地删除（-seed 连同它的值一起删）；
+      //   ② 关掉的预置 flag 原地删除（带值的连它的值一起删）；
       //   ③ 新勾选的预置 flag 追加到**末尾**（按 PRESETS 顺序）。
       // 这样「打开窗口化」只会把一个 -w 追加到末尾，不会把 -seed 挪位置。
+      //
+      // ★ 2026-11-01：原来这里只认 `-seed` 那一个带值参数（`changes.seedValue`
+      //   + `self.seedValue()` 写死）。加了 `-locale ENUS` 之后必须**按预置区分**，
+      //   否则两个带值参数会互相读对方的值。
+      //   现在约定：带值参数的值改动走 `changes[<id>Value]`（seed → seedValue），
+      //   固定值参数（`p.value`，如 -locale ENUS）根本不给改值。
       var self = this;
       var raw = this.argsTokens();
+      // 「这个 flag 后面跟的那个 token 是不是它的值」——判据同 `valueAfter`：
+      // 以 `-` 开头且不是数字的是另一个参数；负数种子（-123456）要当值。
+      var nextIsValue = function (tok) {
+        return !!tok && (tok.charAt(0) !== "-" || /^-?\d+$/.test(tok));
+      };
+      var valueOf = function (p) {
+        var i = raw.indexOf(p.flag);
+        if (i < 0) return "";
+        var nxt = raw[i + 1];
+        return nextIsValue(nxt) ? nxt : "";
+      };
+      var wantsValue = function (p) { return !!p.hasValue || !!p.value; };
+      // 「新加这个参数」时的值 / 「它本来就在，原位保留」时的值 —— 两者不一样：
+      //   新加：固定值型用自己的值（-locale ENUS）；
+      //   保留：文件里是什么就是什么，**没有值就不留**（不凭空造一个，
+      //         和裸 `-seed` 的处理保持一致）。
+      var valueForNew = function (p) {
+        var k = p.id + "Value";
+        if (p.hasValue && changes[k] !== undefined) return changes[k];
+        return p.value || valueOf(p);
+      };
+      var valueForKeep = function (p, origV) {
+        var k = p.id + "Value";
+        if (p.hasValue && changes[k] !== undefined) return changes[k];
+        return origV || "";
+      };
       var stateOf = function (p) {
         if (changes[p.id] !== undefined) return !!changes[p.id];
-        // 带值型预置（-seed）的「值」走的是 `changes.seedValue`，不是
-        // `changes[p.id]`。不认它的话：填了种子 `stateOf` 仍是 false →
-        // 值写不进去；清空时又不会删掉残留的裸 `-seed`。
-        if (p.hasValue && changes.seedValue !== undefined) return !!changes.seedValue;
+        // 带值型预置的「值」走 `changes[<id>Value]`，不是 `changes[p.id]`。
+        // 不认它的话：填了值 `stateOf` 仍是 false → 值写不进去；
+        // 清空时又不会删掉残留的裸 flag。
+        if (p.hasValue && changes[p.id + "Value"] !== undefined) {
+          return !!changes[p.id + "Value"];
+        }
         return self.presetOn(p);
       };
       var presetOf = function (flag) {
@@ -559,18 +599,15 @@
         var tk = raw[i];
         var p = presetOf(tk);
         if (!p) { out.push(tk); continue; }
-        if (p.hasValue) {
+        if (wantsValue(p)) {
           // 「原值」的判定不能只看「不在预置表里」—— 用户自己加的参数
-          // （`-enablerespec` 这种）也不在预置表，会被当成种子值吞掉，
-          // 于是清空种子后它从参数串里整个消失。判据同 `valueAfter`：
-          // 以 `-` 开头且不是数字的，一定是另一个参数。
+          // （`-enablerespec` 这种）也不在预置表，会被当成值吞掉，
+          // 于是清空后它从参数串里整个消失。
           var _nxt = raw[i + 1];
-          var origV = (_nxt && (_nxt.charAt(0) !== "-" || /^-?\d+$/.test(_nxt)))
-            ? _nxt : null;
+          var origV = nextIsValue(_nxt) ? _nxt : null;
           if (origV) i++;                       // 原值无论开关都跳过（下面按需写回）
           if (stateOf(p)) {
-            var v = changes["seedValue"] !== undefined ? changes["seedValue"]
-                                                        : (origV || self.seedValue());
+            var v = valueForKeep(p, origV);
             // 值为空时**连 flag 一起不写**：裸 `-seed` 会把后面的参数
             // 当成自己的值（清空种子后输入框里冒出 `-enablerespec` 就是这来的）。
             // 等价于关掉这个参数，也顺手把历史遗留的裸 `-seed` 清掉。
@@ -583,8 +620,8 @@
       PRESETS.forEach(function (p) {
         if (!stateOf(p)) return;
         if (raw.indexOf(p.flag) >= 0) return;    // 已在原位保留，别重复加
-        if (p.hasValue) {
-          var v = changes["seedValue"] !== undefined ? changes["seedValue"] : self.seedValue();
+        if (wantsValue(p)) {
+          var v = valueForNew(p);
           if (!v) return;                        // 没值就别追加裸 flag
           out.push(p.flag); out.push(v);
         } else {
@@ -625,10 +662,11 @@
       if (!p) return;
       var changes = {};
       changes[id] = !this.presetOn(p);
-      if (p.hasValue && changes[id] && !this.seedValue()) {
-        // 刚勾选固定种子但还没有值：留空让用户填，先不写入
-        this.toast("固定随机种子：先在输入框里填一个种子值再离开", "warn");
-        var row = document.querySelector('[data-preset="seed"] input.pd-input');
+      // 需要玩家自己填值的（如固定种子）先别写：留空只会在参数串里留个裸 flag。
+      // 固定值的（`p.value`，如 -locale ENUS）不需要这一步。
+      if (p.hasValue && !p.value && changes[id] && !this.valueAfter(p.flag)) {
+        this.toast("这个参数需要先填一个值再离开", "warn");
+        var row = document.querySelector('[data-preset="' + id + '"] input.pd-input');
         if (row) row.focus();
         return;
       }
@@ -837,7 +875,12 @@
                   esc(p.desc) + '</div>' : "") + '</div>';
             }
             return '<div class="pd-row" data-preset="' + p.id + '">' +
-              '<div class="r-main"><div class="r-name">' + esc(p.label) + '</div>' +
+              '<div class="r-main"><div class="r-name">' + esc(p.label) +
+              // 固定值参数把实际写进去的东西亮出来（-locale ENUS），
+              // 玩家不用猜勾了之后文件里会多什么
+              (p.value ? ' <span class="pd-mono" style="color:var(--text2)">' +
+                esc(p.flag + " " + p.value) + '</span>' : "") +
+              '</div>' +
               (p.desc ? '<div class="r-sub' + (p.warn ? " warn" : "") + '">' +
                 esc(p.desc) + '</div>' : "") + '</div>' +
               '<div class="r-side"><label class="pd-switch">' +

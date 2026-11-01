@@ -63,7 +63,23 @@ const cases = [
   ["-w -seed 446413409 -txt", {seed:false},
    "-w -txt"],
   ["-w -txt", {}, "-w -txt"],
-  ["", {window:true}, "-w"]
+  ["", {window:true}, "-w"],
+  // ---- 2026-11-01：加 -locale ENUS（固定值参数）后不能影响上面的既有规则 ----
+  // 开：追加 flag + 它的固定值
+  ["-w -txt", {locale:true}, "-w -txt -locale ENUS"],
+  // 关：flag 和值一起删，别留个裸 -locale 去吃后面的参数
+  ["-w -locale ENUS -txt", {locale:false}, "-w -txt"],
+  // 原位保留：开别的参数不能把 locale 挪到末尾
+  ["-locale ENUS -w", {noSound:true}, "-locale ENUS -w -ns"],
+  // 文件里是别的语言时**不许**被改回 ENUS（玩家自己选的 zhCN 得留着）
+  ["-locale zhCN -w", {window:false}, "-locale zhCN"],
+  // 两个带值参数互不串味：改种子不能碰 locale，反之亦然
+  ["-locale ENUS -seed 446413409 -w", {seedValue:"123"},
+   "-locale ENUS -seed 123 -w"],
+  ["-locale ENUS -seed 446413409 -w", {locale:false},
+   "-seed 446413409 -w"],
+  // 裸 -locale（值丢了）和裸 -seed 一样处理：不凭空造值，直接清掉这个坏参数
+  ["-w -locale", {noSound:true}, "-w -ns"]
 ];
 let bad = 0;
 for (const c of cases){

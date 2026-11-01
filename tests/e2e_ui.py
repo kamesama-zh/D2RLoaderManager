@@ -2276,8 +2276,13 @@ def main():
                 res3.get("modpick_opts") == "2", res3.get("modpick_opts", ""))
             _pc("语言卡两个下拉", res3.get("lang_selects") == "2",
                 res3.get("lang_selects", ""))
-            _pc("启动参数预置 6 个开关（种子为输入框）",
-                res3.get("preset_toggles") == "6", res3.get("preset_toggles", ""))
+            # 2026-11-01：7 个开关（种子仍是输入框，不算在这里）
+            _pc("启动参数预置 7 个开关（种子为输入框）",
+                res3.get("preset_toggles") == "7", res3.get("preset_toggles", ""))
+            _pc("「英语语音」开关在，并写明会写 -locale ENUS",
+                res3.get("locale_preset") == "1" and
+                "-locale ENUS" in (res3.get("locale_row_txt") or ""),
+                res3.get("locale_row_txt", ""))
             _pc("种子收藏三件套+输入框共 4 个控件",
                 res3.get("seed_controls") == "4", res3.get("seed_controls", ""))
             _pc("更多选项折叠容器", res3.get("more_collapse") == "1")

@@ -61,6 +61,10 @@ function done() {
     // ---- 首页：语言卡 / 参数预置 / 种子三件套 / 更多选项 ----
     push("lang_selects", q("#pd-home-body select.pd-select[data-opt]").length);
     push("preset_toggles", q("[data-preset-toggle]").length);
+    // 2026-11-01：加了「英语语音（-locale ENUS）」——E2E 顺手确认它带了固定值
+    push("locale_preset", q('[data-preset-toggle="locale"]').length);
+    var lrow = q('[data-preset="locale"]')[0];
+    push("locale_row_txt", lrow ? lrow.innerText.replace(/\s+/g, " ").slice(0, 80) : "");
     push("seed_controls",
       (d.getElementById("pd-seed") ? 1 : 0) +
       (d.getElementById("pd-seed-fav-btn") ? 1 : 0) +
