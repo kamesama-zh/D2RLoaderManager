@@ -1,0 +1,18 @@
+# 开发 / 构建 / 测试依赖（不装也能跑程序，只是不能打包、不能跑 E2E）
+# 安装：.venv\Scripts\pip install -r requirements-dev.txt
+
+-r requirements.txt
+
+# --- 打包 ---
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.7
+altgraph==0.17.5
+pefile==2024.8.26
+
+# --- 工具脚本 ---
+pillow==12.3.0                  # tools/make_icon.py 生成 .ico（PyInstaller 图标也走 PIL）
+psutil==7.2.2                   # 残留进程检查 / 端到端互斥
+httpx==0.28.1                   # fastapi.testclient 用
+httpcore==1.0.9
+websockets==17.2                # 前端翻译 WS 的测试
+brotli==1.2.0

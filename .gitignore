@@ -63,3 +63,20 @@ _e2e.out
 
 # ---- 2026-10-31：UI 审计截图（探针产物，可随时重跑生成）----
 /tests/ui_audit/
+
+# ---- 2026-11-01：上传 GitHub 前补齐（分类归拢，规则不变只是写清楚）----
+# 用户真实数据：从 mod 暂存区（内容因人而异，空目录入库没意义）
+/mods-src/
+# 配置包 / 一键导入的临时解包与输出
+/分享/
+/d2rpack_*/
+/d2rzip_*/
+# 随手放在项目根的 exe（打包产物只在 dist/，根目录那份是手工拷的）
+/D2RLoader管理器.exe
+# 验收用的临时驱动页（tools/_verify_*.py 跑完会删，防手滑提交）
+/web/static/_verify_*.html
+# 各类缓存目录
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/

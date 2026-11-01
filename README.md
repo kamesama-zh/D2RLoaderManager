@@ -1,0 +1,154 @@
+# D2RLoader管理器
+
+> 给 **D2R（Diablo II Resurrected）+ D2RLoader 插件体系**做的图形化管理器。
+> 把散落在 `d2rloader/config` 里的一堆 `toml` / `json` 变成中文界面：
+> 管插件、管模组叠加、管背包整理规则，并能把整套配置打成一个包发给别人。
+
+- 版本号：见 [`assets/VERSION`](assets/VERSION)（`年.月.当周第几周.当周第几版`，由 `tools/bump_version.py` 维护）
+- 技术栈：FastAPI + uvicorn（后端）· 原生 JS（无框架前端）· pywebview（桌面壳）· PyInstaller（打包）
+- 平台：Windows（托盘、文件对话框、进程检测都走 Win32）
+
+---
+
+## 功能一览
+
+| 能力 | 说明 |
+|---|---|
+| 双模式界面 | **玩家模式**（只管启动/模组/插件/配置）与**开发者模式**（完整编辑器）；启动默认进哪个可在设置里定 |
+| 插件配置中文化 | 声明驱动：`configview/player_options_builtin/*.json` 描述「哪个配置文件的哪个键叫什么中文名、用什么控件」。插件升级新增键会自动补行 |
+| 玩家配置界面 | 布尔/数字/文本/下拉/颜色/数组/列表全覆盖；**对象数组**（如自动整理背包的 `categoryPages`）渲染成表格 |
+| 规则表「界面层」 | 表格格子不显示文件原始 token：页号是起/止数字框，物品是中文标签 chips；写回由服务端构造 token 并复验 |
+| 物品类型标签库 | 从插件自带的 `sizes.json` / `names.json` 求值出「符文/宝石/咒符/兑换券…」等标签，玩家只选类型、不碰代码 |
+| 模组页 | 主 mod（路径引用，不复制）+ 从 mod（勾选后就地叠加），被替换的原文件进 `Mods\_launcher_backups` |
+| 插件库 / Hub | 本地插件包管理、版本切换、更新检查 |
+| 配置包 | 导出 = **本体 exe + 一个 zip + 说明.txt**；zip 拖进窗口（或拖到 exe 上）自动识别并导入，覆盖前自动备份 |
+| 网页模式 + 托盘 | 用系统浏览器打开，常驻托盘图标：「打开配置页面」/「退出启动器」 |
+
+---
+
+## 目录结构
+
+```
+configview/        后端领域层（不依赖 HTTP）
+  player_options.py    玩家选项声明渲染 + 规则表读写
+  item_tags.py         物品类型标签库
+  config_model.py      TOML/kv 无损行模型
+  jsonconf.py          JSON/JSONC 区间替换（保注释、保缩进）
+  modwall.py           主/从 mod 账本
+web/               HTTP 层与前端
+  api.py               全部 API 端点
+  app.py               启动入口（桌面窗口 / 浏览器 + 托盘）
+  tray.py              Windows 托盘（纯 ctypes）
+  static/              前端页面、JS、CSS
+tests/             守卫式测试（单元 + 真实 DOM E2E + 打包态 E2E）
+tools/             版本号、图标生成、离屏预览等开发工具
+assets/            图标与版本号
+docs/              设计与排查记录
+```
+
+---
+
+## 快速开始（从源码跑）
+
+前置：Windows 10/11、Python 3.13、Git。
+
+```bat
+git clone <你的仓库地址> D2RLoaderManager
+cd D2RLoaderManager
+
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+
+copy settings.example.json settings.json
+python run.py
+```
+
+启动后默认监听 `http://127.0.0.1:17260`（被占用会自动往后找端口）。
+首次启动到 **设置（Ctrl+,）** 里填游戏目录；想用浏览器而不是桌面窗口，
+把「运行模式」改成「用系统浏览器打开」——这时程序会常驻一个托盘图标，
+右键「退出启动器」才算真正关掉。
+
+> ⚠️ 请务必用项目自己的 `.venv` 跑。系统 Python 缺 `fastapi` 等依赖时，
+> 有些测试会**静默跳过**，看起来「全过」其实一行没跑。
+
+---
+
+## 配置与数据放在哪
+
+| 位置 | 内容 | 是否入库 |
+|---|---|---|
+| `settings.json` | 本机路径与密钥（百度翻译/AI Key） | ❌ 已忽略 |
+| `translate_cache.json` | 翻译缓存 | ❌ 已忽略 |
+| `<数据目录>/player-options/*.json` | 你自己写的玩家声明（覆盖内置） | ❌ 不入库 |
+| `<数据目录>/backups/` | 导入/覆盖前的备份 | ❌ 已忽略 |
+| `assets/VERSION` | 版本号（单调递增） | ✅ |
+
+数据目录：源码态就是项目根；打包态是 `%APPDATA%\D2RLoader管理器`，
+若存在指针文件 `data_dir.txt` 则以它为准（换盘搬家用，**别提交**）。
+
+---
+
+## 测试（三条链，各管一段）
+
+| 链 | 命令 | 能证明什么 | 证明不了什么 |
+|---|---|---|---|
+| 后端单测 | `.venv\Scripts\python.exe tests\test_xxx.py` | 接口与引擎逻辑对 | 界面是否真渲染、交互是否真能走通 |
+| 真实 DOM E2E | `set D2RL_E2E_STUB_RUNNING_GUARD=1 && .venv\Scripts\python.exe tests\e2e_ui.py` | 界面渲染、CSS 生效、点下去真的调接口 | 打包态是否漏收依赖 |
+| 打包实机 | `.venv\Scripts\python.exe tests\e2e_exe.py` | 打进 exe 的东西完整、onefile 真能启动 | 交互细节 |
+
+跑全部单测（PowerShell）：
+
+```powershell
+Get-ChildItem tests\test_*.py | ForEach-Object { .\.venv\Scripts\python.exe $_.FullName }
+```
+
+几条硬约定（踩过的坑，见 `测试与验收经验.md`）：
+
+- **缺依赖只在打包态炸**：函数内部才 `import` 的包必须显式 `hiddenimports`
+- **端点函数不能当布尔**：`game_running()` 返回的是函数本身，永远真
+- **间隔性卡死**是 `--dump-dom` 与虚拟时钟的相位竞争，不是代码坏
+
+---
+
+## 打包
+
+```bat
+.venv\Scripts\python.exe tools\bump_version.py
+.venv\Scripts\python.exe -m PyInstaller --noconfirm D2RLoaderManager.spec
+```
+
+产物：`dist\D2RLoader管理器.exe`（onefile）。图标与版本号随包（spec 里显式收录，
+漏了只会在打包态暴露）。打包前先确认没有残留进程占着 `dist` 里的 exe。
+
+---
+
+## 分支与提交流程
+
+- `main` 保持可发布；不直接往 `main` 推功能
+- 分支命名：`feat/短描述`、`fix/短描述`、`docs/短描述`、`chore/短描述`
+  （例：`feat/pack-drag-import`、`fix/tag-popup-close`）
+- 提交信息：**一句话标题（动词开头）+ 空行 + 为什么改 / 怎么改 / 怎么验**；
+  一次提交只做一件事，别把格式化混进功能提交
+- 合并：PR → 自测三链 → squash merge 到 `main`，删掉功能分支
+- 发版：`bump_version.py` 递增 → 打包 → `git tag -a v26.11.1.03 -m "…"` → `git push --tags`
+
+示例提交信息：
+
+```
+修标签面板点击即关闭：label 的焦点滚动被当成「滚走」
+
+点 <label> 会让浏览器把列表滚到该项可见，那个 scroll 被全局监听当成
+玩家滚走了，面板立刻关掉。改成 div + role=checkbox，并让 scroll 监听
+跳过面板内部。
+验证：tests/test_table_ui_layer.py 81 项全过。
+```
+
+---
+
+## 免责声明
+
+- 本仓库**不包含**游戏本体、也不分发第三方插件/模组；`实验用插件包/`、
+  `D2RMM Custom*/` 等第三方下载物一律不入库
+- 插件与模组的版权归各自作者所有；本工具只做本地配置的读写与编排
+- 使用前请自行备份 `d2rloader/config`（程序覆盖前会自动备份到 `backups\`）
