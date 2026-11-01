@@ -6902,8 +6902,12 @@ def game_running():
     界面卡在「正在运行」时，先看这个接口的返回，就能分清是**后端认为还在跑**
     还是**前端没刷新**。
     """
+    _reap_children()
     procs = gameproc.list_game_processes()
     return {"running": bool(procs), "processes": procs,
+            # ★ 2026-11-02：已退出但残留的同名进程（线程 0）单独报，**不算运行中**。
+            #   以前它们会被当成「还在跑」，界面就永远显示「已在运行」。
+            "ghosts": gameproc.ghost_processes(),
             "error": gameproc.last_error() or ""}
 
 
@@ -6931,6 +6935,33 @@ async def reveal_path(req: RevealReq):
     return {"ok": True, "opened": p, "path": p, "error": None}
 
 
+#: 本进程亲手起过的子进程（Popen）。用来**回收句柄**。
+#:
+#: 为什么必须回收（2026-11-02 实测）：Windows 上只要还有句柄指向一个进程，
+#: 即使它已经退出，它的内核对象也不会销毁 —— toolhelp32 快照里会留一条
+#: 「线程 0、句柄 0」的记录。Task Manager 不显示它，于是用户看到的是
+#: 「任务管理器里没有，启动器却说在运行」。启动器自己起的进程最容易踩这个坑：
+#: 起完就把 Popen 丢了，谁也没去 wait()。
+_CHILDREN = []
+
+
+def _reap_children():
+    """收掉已经退出的子进程（`wait()` 会把我们持有的句柄关掉）。
+
+    每次轮询（`/api/game/running`、`/api/launch`）都顺手跑一次，开销可以忽略。
+    """
+    alive = []
+    for pr in list(_CHILDREN):
+        try:
+            if pr.poll() is None:
+                alive.append(pr)
+            else:
+                pr.wait()               # 已退出 → 立刻返回，并关闭句柄
+        except Exception:               # noqa: BLE001  子进程状态读不到就算了
+            pass
+    _CHILDREN[:] = alive
+
+
 def _launch_env():
     """启动页环境：exe 路径、是否存在、loader/游戏是否已在运行、当前参数。
 
@@ -6939,6 +6970,7 @@ def _launch_env():
       这种自相矛盾的组合）。同时把命中进程的 pid/name 一起给出去 —— 界面要显示
       「谁在跑、PID 多少」，用户才能拿任务管理器对得上。
     """
+    _reap_children()
     game = state.game_root()
     exe = os.path.join(game, "D2RLoader.exe") if game else ""
     procs = gameproc.list_game_processes()
@@ -6952,6 +6984,8 @@ def _launch_env():
         "game_running": any((p.get("name") or "").lower() == "d2r.exe"
                             for p in procs),
         "processes": procs,
+        # 已退出但还留在进程快照里的同名条目（线程 0）。不参与判断，只给排查用
+        "ghosts": gameproc.ghost_processes(),
         "detect_error": gameproc.last_error() or "",
         "launch_arguments": _read_launch_arguments(game),
     }
@@ -7027,10 +7061,29 @@ async def launch_game(req: Optional[LaunchReq] = None):
         DETACHED_PROCESS = 0x00000008
         CREATE_NEW_PROCESS_GROUP = 0x00000200
         flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    _reap_children()
     try:
         proc = subprocess.Popen([exe], cwd=game, creationflags=flags)
     except OSError as e:
         return {"ok": False, "launched": False, "reason": f"启动失败：{e}"}
+    _CHILDREN.append(proc)                 # 记下来，退出后好收句柄
+    # ★ 2026-11-02：起完立刻看它还在不在。
+    #   实测 D2RLoader.exe 有「一起来就崩」的情况（0xc0000409 / ucrtbase.dll，
+    #   事件查看器 Application Error）。旧代码照样回 ok:true，用户以为在跑；
+    #   而崩溃残留的那条记录又会被当成「已在运行」，两边一起把人绕晕。
+    await asyncio.sleep(1.2)
+    code = proc.poll()
+    if code is not None:
+        _reap_children()
+        if not gameproc.list_game_processes():
+            return {
+                "ok": False, "launched": False, "pid": proc.pid,
+                "exited": True, "exit_code": code,
+                "reason": "D2RLoader.exe 启动后立刻退出了（退出码 %s / 0x%08X）。"
+                          "多半是它自己崩了：打开「事件查看器 → Windows 日志 → "
+                          "应用程序」，找同一时间点的 Application Error 能看到"
+                          "出错的模块；也可能是启动参数或模组有问题。"
+                          % (code, code & 0xFFFFFFFF)}
     return {"ok": True, "launched": True, "pid": proc.pid, "exe": exe,
             # ★ 标明这次是「已有实例的情况下又开了一个」，界面提示要区别开
             "second": force,

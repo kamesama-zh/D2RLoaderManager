@@ -59,6 +59,13 @@ _real_popen = api.subprocess.Popen
 class _FakeProc:
     pid = 424242
 
+    def poll(self):
+        """启动后 1.2 秒会问一次「还在不在」；假进程永远活着（返回 None）。"""
+        return None
+
+    def wait(self, *a, **k):
+        return 0
+
 
 def _run(force=None, running=False, exe_exists=True):
     """跑一次端点，返回 (结果, Popen 调用次数)。"""

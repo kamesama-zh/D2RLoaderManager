@@ -290,7 +290,13 @@ const Launch = {
    */
   _statusHtml(env) {
     env = env || {};
-    const btn = 'data-role="recheck" title="点一下立即重新检测"';
+    // 已退出但还留在进程快照里的同名条目（线程 0）—— 不参与判断，
+    // 只在提示里说一声，免得用户看任务管理器对不上时无从下手。
+    const ghosts = this._ghosts || [];
+    const ghostTip = ghosts.length
+      ? `（另有 ${ghosts.length} 个已退出的残留进程 ${ghosts.map(
+          g => `PID ${g.pid}`).join("、")}，已忽略）` : "";
+    const btn = `data-role="recheck" title="点一下立即重新检测${ghostTip}"`;
     // ★ 顺序很讲究：**先判「在跑」，再判「找不到 exe」**。
     //   `_env` 是异步拉的（/api/launch），首屏那一刻 exe_exists 还是 undefined，
     //   老顺序会先命中「找不到 D2RLoader.exe」，把真实的「正在运行」盖掉 ——
@@ -848,6 +854,7 @@ const Launch = {
     // 渲染与去重键同时更新 —— 别让"键已变、界面没变"有发生的窗口。
     this._running = !!(env.loader_running || env.game_running);
     this._procs = Array.isArray(env.processes) ? env.processes : [];
+    this._ghosts = Array.isArray(env.ghosts) ? env.ghosts : [];
     this._lastRunning = this._running;
     this._renderGlobalBar();
   },
@@ -877,8 +884,9 @@ const Launch = {
    * @param {boolean} running  `/api/game/running` 的 running
    * @param {Array}   procs    `/api/game/running` 的 processes（[{pid,name}]）
    */
-  syncGlobalRunning(running, procs) {
-    this.applyRunning(!!running, Array.isArray(procs) ? procs : []);
+  syncGlobalRunning(running, procs, ghosts) {
+    this.applyRunning(!!running, Array.isArray(procs) ? procs : [],
+                      Array.isArray(ghosts) ? ghosts : []);
   },
 
   /**
@@ -886,9 +894,10 @@ const Launch = {
    * 这是「运行状态」的唯一渲染入口 —— 去重键和显示永远同源，不会再出现
    * 「键说没跑、界面说在跑」这种自相矛盾。
    */
-  applyRunning(running, procs) {
+  applyRunning(running, procs, ghosts) {
     this._running = !!running;
     this._procs = procs || [];
+    if (ghosts !== undefined) this._ghosts = ghosts || [];
     const env = this._env || {};
     const chip = document.getElementById("launch-status");
     if (chip) chip.innerHTML = this._statusHtml(env);
@@ -923,7 +932,7 @@ const Launch = {
   async forceCheck() {
     try {
       const r = await API.gameRunning();
-      this.applyRunning(!!r.running, r.processes || []);
+      this.applyRunning(!!r.running, r.processes || [], r.ghosts || []);
     } catch (e) {
       this.markUnknown(errText(e));
     }

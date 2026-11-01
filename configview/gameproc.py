@@ -22,6 +22,11 @@ import sys
 GAME_PROCESS = "D2R.exe"
 LOADER_PROCESS = "D2RLoader.exe"
 
+#: OpenProcess 的访问权（win32 常量；`_exited` 与关闭流程共用）
+_PROCESS_TERMINATE = 0x0001
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_SYNCHRONIZE = 0x00100000
+
 #: 只要其中任一个在跑，就算「游戏正在运行」。名字保持官方大小写，
 #: 比较时统一转小写（见 `_matches` 与 `is_game_running`）。
 GAME_PROCESSES = (GAME_PROCESS, LOADER_PROCESS)
@@ -129,10 +134,16 @@ def _entry_type():
 
 
 def _snapshot_processes():
-    """走一遍进程快照 → ``[(pid, 名字), ...]``；失败返回 [] 并记 `last_error()`。
+    """走一遍进程快照 → ``[(pid, 名字, 线程数), ...]``；失败返回 [] 并记 `last_error()`。
 
     两个调用方（找第一个命中 / 列出全部命中）共用这一份，避免一个有 argtypes
     一个没有这种「修了一半」的状态。
+
+    ★ 为什么要带线程数（2026-11-02）：Windows 上**已经退出**的进程只要内核对象
+      还被谁引用着，就仍然会出现在这个快照里 —— 而且线程数是 0。
+      任务管理器不显示这类「幽灵」，于是用户看到「任务管理器里没有，
+      启动器却说在运行」。实测就是这么来的：D2RLoader.exe 启动即崩溃
+      （0xc0000409），崩溃后那条记录留了一整晚。
     """
     global _LAST_ERROR
     _LAST_ERROR["text"] = ""
@@ -153,7 +164,7 @@ def _snapshot_processes():
         ok = k32.Process32First(snap, ctypes.byref(entry))
         while ok:
             name = entry.szExeFile.decode("mbcs", "replace")
-            out.append((int(entry.th32ProcessID), name))
+            out.append((int(entry.th32ProcessID), name, int(entry.cntThreads)))
             ok = k32.Process32Next(snap, ctypes.byref(entry))
     finally:
         try:
@@ -163,11 +174,58 @@ def _snapshot_processes():
     return out
 
 
+def _exited(pid):
+    """这个 PID 对应的进程是不是**已经退出**了（但内核对象还被人拿着）。
+
+    返回 True=已退出，False=还在跑，None=打不开（权限不足等，不敢乱判）。
+
+    判据用 `WaitForSingleObject(h, 0)`：进程退出后句柄变「已触发」。
+    比 `GetExitCodeProcess()` 靠谱 —— 后者返回 259 时既可能是 STILL_ACTIVE，
+    也可能是一个真的以 259 退出的进程。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = _k32()
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL,
+                                    wintypes.DWORD)
+        k32.WaitForSingleObject.restype = wintypes.DWORD
+        k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        h = k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE,
+                            False, int(pid))
+        if not h:
+            return None
+        try:
+            return k32.WaitForSingleObject(h, 0) == 0     # WAIT_OBJECT_0
+        finally:
+            k32.CloseHandle(h)
+    except Exception:                        # noqa: BLE001  打桩环境没有这些 API
+        return None
+
+
+def is_live_entry(pid, threads):
+    """快照里这一条是**活着的进程**吗？
+
+    1. 线程数 0 ⇒ 一定是已退出（活进程至少有一个主线程）—— 这就是幽灵；
+    2. 线程数 > 0 时再用 `_exited()` 确认一次（极少数进程正在退出途中）。
+    """
+    try:
+        if threads is not None and int(threads) <= 0:
+            return False
+    except (TypeError, ValueError):
+        pass
+    return _exited(pid) is not True
+
+
 def _find_game_process(exe_name=None):
     """走一遍进程快照，返回命中的进程名（小写）；没命中或失败返回 ""。
 
     打桩点：测试用假 kernel32 替掉 `ctypes.windll.kernel32`，
     走的是与真实运行完全相同的代码路径，见 tests/test_gameproc.py。
+
+    ★ 2026-11-02：已退出但残留的条目（线程数 0）不算「在跑」，见 `is_live_entry`。
     """
     wanted = GAME_PROCESSES if exe_name is None else (exe_name,)
     want = set((w or "").lower() for w in wanted if w)
@@ -176,8 +234,8 @@ def _find_game_process(exe_name=None):
     if not sys.platform.startswith("win"):
         return ""
     try:
-        for _pid, name in _snapshot_processes():
-            if (name or "").lower() in want:
+        for pid, name, threads in _snapshot_processes():
+            if (name or "").lower() in want and is_live_entry(pid, threads):
                 return name.lower()
         return ""
     except Exception as e:
@@ -209,10 +267,6 @@ class GameRunningError(RuntimeError):
 #   · 失败要带**原因**（权限不足 / 进程已退出 / 快照失败），不许闷掉
 #   · 结束后**复查**一遍，避免「报告成功但进程还在」
 
-#: OpenProcess 的访问权（win32 常量）
-_PROCESS_TERMINATE = 0x0001
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_SYNCHRONIZE = 0x00100000
 #: 等多久确认进程真的退出（毫秒）。TerminateProcess 是异步的，
 #: 不等一下就会「报告成功、进程其实还在」。
 _TERMINATE_WAIT_MS = 3000
@@ -233,11 +287,31 @@ def list_game_processes(exe_name=None):
         return []
     try:
         return [{"pid": pid, "name": name}
-                for pid, name in _snapshot_processes()
-                if (name or "").lower() in want]
+                for pid, name, threads in _snapshot_processes()
+                if (name or "").lower() in want and is_live_entry(pid, threads)]
     except Exception as e:
         global _LAST_ERROR
         _LAST_ERROR["text"] = "%s: %s" % (type(e).__name__, e)
+        return []
+
+
+def ghost_processes(exe_name=None):
+    """列出**已退出但还留在快照里**的同名条目（幽灵）。
+
+    界面/日志用它解释「为什么以前会一直显示在运行」：这些条目线程数是 0，
+    不占文件、不影响写盘，但它们会让「按名字找进程」的检测误判。
+    """
+    if not sys.platform.startswith("win"):
+        return []
+    wanted = GAME_PROCESSES if exe_name is None else (exe_name,)
+    want = set((w or "").lower() for w in wanted if w)
+    if not want:
+        return []
+    try:
+        return [{"pid": pid, "name": name, "threads": threads}
+                for pid, name, threads in _snapshot_processes()
+                if (name or "").lower() in want and not is_live_entry(pid, threads)]
+    except Exception:                        # noqa: BLE001
         return []
 
 

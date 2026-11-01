@@ -75,6 +75,8 @@ class _FakeK32:
         p = self.procs[i]
         e.th32ProcessID = p["pid"]
         e.szExeFile = p["name"].encode("mbcs")
+        # 活进程至少有主线程；2026-11-02 起检测按线程数剔掉「已退出的幽灵」
+        e.cntThreads = 1
 
     def CloseHandle(self, h):
         return True
@@ -99,7 +101,11 @@ class _FakeK32:
         return 1
 
     def WaitForSingleObject(self, h, ms):
-        return 0
+        # ms == 0 = 「现在就问它在不在」（检测用）：活进程 → WAIT_TIMEOUT(258)
+        # ms > 0  = 结束之后等它退干净：这里当它退了 → WAIT_OBJECT_0(0)
+        # 2026-11-02 起 `gameproc._exited()` 就靠这个把「已退出的幽灵」剔掉，
+        # 桩如果一律回 0，所有活进程都会被当幽灵过滤掉（实测 6 条断言全红）。
+        return 258 if ms == 0 else 0
 
     def GetLastError(self):
         return getattr(self, "_last", 0)

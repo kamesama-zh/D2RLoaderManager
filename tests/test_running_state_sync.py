@@ -121,6 +121,8 @@ try:
             entry = ctypes.cast(ref, ctypes.POINTER(_ENTRY)).contents
             entry.szExeFile = self.names[self.i].encode("mbcs")
             entry.th32ProcessID = 1000 + self.i
+            # 活进程至少有主线程（2026-11-02 起按线程数剔掉「已退出的幽灵」）
+            entry.cntThreads = 1
             return 1
 
         def CloseHandle(self, h):
@@ -159,17 +161,18 @@ try:
     print("\n=== 3. 前端：状态由当次结果驱动，不再被去重锁死 ===")
     # ⚠ 只在**函数体**里找。注释里引用老写法是做说明，不算违规 ——
     #   上一轮就吃过「注释里的同形字样被静态守卫当成真调用点」的亏。
-    _i = launch_src.index("  syncGlobalRunning(running, procs) {")
+    # 2026-11-02：多了第三个参数 ghosts（已退出的残留进程），这里只认前缀
+    _i = launch_src.index("  syncGlobalRunning(running, procs")
     _j = launch_src.index("  /**\n   * 用**一次检测结果**刷新状态芯片")
     _sync_body = launch_src[_i:_j]
     check("老写法（先写键、按布尔去重）已废",
           "if (running === this._lastRunning) return" not in _sync_body,
           _sync_body[:150])
     check("有唯一渲染入口 applyRunning",
-          "applyRunning(running, procs) {" in launch_src)
+          "applyRunning(running, procs" in launch_src)
     check("syncGlobalRunning 只转交给 applyRunning",
           "this.applyRunning(" in _sync_body, _sync_body[:150])
-    _a = launch_src.index("  applyRunning(running, procs) {")
+    _a = launch_src.index("  applyRunning(running, procs")
     _b = launch_src.index("  /** 检测连续失败时把芯片标成「状态未知」")
     _apply_body = launch_src[_a:_b]
     check("applyRunning 里先渲染、后写去重键（顺序不能反）",
@@ -179,19 +182,19 @@ try:
     check("检测失败会标「状态未知」", "markUnknown" in launch_src and
           "状态未知" in launch_src)
     check("轮询把 processes 传给界面",
-          "Launch.syncGlobalRunning(r.running, r.processes)" in app_src)
+          "Launch.syncGlobalRunning(r.running, r.processes" in app_src)
     check("轮询失败不再纯静默（连续 2 次标记未知）",
           "_pollFails" in app_src and "Launch.markUnknown" in app_src)
     check("切回前台立刻补一跳", "visibilitychange" in app_src)
 
     print("\n=== 4. 真 JS 跑一遍（node）===")
-    i = launch_src.index("  applyRunning(running, procs) {")
+    i = launch_src.index("  applyRunning(running, procs")
     j = launch_src.index("  /** 检测连续失败时把芯片标成「状态未知」")
     body = launch_src[i:j].rstrip().rstrip(",")
     k = launch_src.index("  _statusHtml(env) {")
     l = launch_src.index("  // ---------- I5：默认模组")
     body2 = launch_src[k:l].rstrip().rstrip(",")
-    i2 = launch_src.index("  syncGlobalRunning(running, procs) {")
+    i2 = launch_src.index("  syncGlobalRunning(running, procs")
     j2 = launch_src.index("  /**\n   * 用**一次检测结果**刷新状态芯片")
     body3 = launch_src[i2:j2].rstrip().rstrip(",")
     # markUnknown 也要一起抠出来（失败态是本次修复的重点之一）

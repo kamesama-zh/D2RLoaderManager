@@ -1600,7 +1600,7 @@ async function pollGameRunning() {
     //   那两个请求只要有一次没成功，芯片就永远停在上一次的样子。
     //   现在把「当次检测结果 + 进程明细」直接交给它，单请求、当场渲染。
     if (window.Launch) {
-      try { Launch.syncGlobalRunning(r.running, r.processes); } catch (e) {}
+      try { Launch.syncGlobalRunning(r.running, r.processes, r.ghosts); } catch (e) {}
     }
     if (r.running !== App.gameRunning) {
       App.gameRunning = r.running;

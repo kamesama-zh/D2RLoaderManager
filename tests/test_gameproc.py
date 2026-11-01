@@ -32,10 +32,16 @@ def check(name, cond, detail=""):
 # ---------- 打桩：伪造一次进程快照 ----------
 
 class _FakeK32:
-    """模拟 kernel32 的三个 API。names 是快照里存在的进程名。"""
+    """模拟 kernel32 的三个 API。names 是快照里存在的进程名。
 
-    def __init__(self, names):
+    `dead` 里的名字会被伪装成「已退出但还留在快照里」的幽灵（线程数 0）——
+    2026-11-02 真实踩到的就是这种：D2RLoader.exe 启动即崩溃，记录留了一整晚，
+    启动器据此一直显示「已在运行」。
+    """
+
+    def __init__(self, names, dead=()):
         self.names = list(names)
+        self.dead = {n.lower() for n in dead}
         self._i = 0
         self.close_calls = 0
         self.snap_calls = 0
@@ -55,7 +61,10 @@ class _FakeK32:
     def _step(self, entry_ptr):
         if self._i >= len(self.names):
             return False
-        entry_ptr._obj.szExeFile = self.names[self._i].encode("mbcs")
+        name = self.names[self._i]
+        entry_ptr._obj.szExeFile = name.encode("mbcs")
+        # 活进程至少有一个线程；幽灵（已退出）是 0
+        entry_ptr._obj.cntThreads = 0 if name in self.dead else 1
         return True
 
     def CloseHandle(self, h):
@@ -82,7 +91,7 @@ class _FakeKernel32Module:
         return self._fake.CloseHandle(h)
 
 
-def with_names(names, fn):
+def with_names(names, fn, dead=()):
     """在伪造的进程列表下跑 fn(fake)，返回 fn 的结果。
 
     注意：这里替换的是 `ctypes.windll` 整个对象，且必须让
@@ -93,7 +102,7 @@ def with_names(names, fn):
     表现为一堆断言莫名 FAIL、看不出真实原因。
     """
     import ctypes
-    fake = _FakeK32([n.lower() for n in names])
+    fake = _FakeK32([n.lower() for n in names], dead=[n.lower() for n in dead])
 
     class _FakeWinDLL:
         kernel32 = _FakeKernel32Module(fake)
@@ -173,6 +182,47 @@ with_names(["notepad.exe", "d2rloader.exe"],
            lambda k: (holder3.update(k=k), gameproc.is_game_running())[1])
 check("两个候选名共用一次快照（不是每个名字开一次）",
       holder3["k"].snap_calls == 1, f"snap_calls={holder3['k'].snap_calls}")
+
+
+# ---------- 2b. 幽灵进程（已退出但残留）不算「在跑」----------
+#
+# 2026-11-02 实机：D2RLoader.exe 启动即崩（0xc0000409 / ucrtbase.dll），
+# 崩掉的那条记录一直留在进程快照里（线程 0、句柄 0、任务管理器不显示）。
+# 旧实现按名字一撞就返回 True → 界面永远显示「已在运行」。
+
+r = with_names(["d2rloader.exe"], lambda k: gameproc.is_game_running(),
+               dead=["d2rloader.exe"])
+check("★幽灵进程（线程 0）不算在运行（「一直显示已在运行」的正面回归）",
+      r is False, f"得到 {r}")
+
+r = with_names(["d2rloader.exe"], lambda k: gameproc.list_game_processes(),
+               dead=["d2rloader.exe"])
+check("★list_game_processes 不把幽灵算进运行列表", r == [], f"得到 {r}")
+
+r = with_names(["d2rloader.exe"], lambda k: gameproc.ghost_processes(),
+               dead=["d2rloader.exe"])
+check("ghost_processes 单独把幽灵报出来（供排查，不参与判断）",
+      len(r) == 1 and r[0]["name"] == "d2rloader.exe" and r[0]["threads"] == 0,
+      f"得到 {r}")
+
+r = with_names(["d2rloader.exe"], lambda k: gameproc.which_game_process(),
+               dead=["d2rloader.exe"])
+check("which_game_process 也不会被幽灵顶成「d2rloader.exe 在跑」", r == "",
+      f"得到 {r!r}")
+
+# 混合：真在跑 + 一条幽灵 → 仍然判「在跑」，但幽灵要能单独报出来
+r = with_names(["d2rloader.exe", "d2r.exe"], lambda k: gameproc.is_game_running(),
+               dead=["d2rloader.exe"])
+check("真进程 + 幽灵并存时，判为在跑（不能被幽灵误带的规则误伤）",
+      r is True, f"得到 {r}")
+
+raised = False
+try:
+    with_names(["d2rloader.exe"], lambda k: gameproc.assert_not_running(),
+               dead=["d2rloader.exe"])
+except gameproc.GameRunningError:
+    raised = True
+check("★幽灵进程不能挡住写操作（assert_not_running 放行）", raised is False)
 
 
 # ---------- 3. which_game_process ----------
