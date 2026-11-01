@@ -503,12 +503,29 @@
     },
     presetOn: function (p) {
       var t = this.argsTokens();
-      return t.indexOf(p.flag) >= 0;
+      if (t.indexOf(p.flag) < 0) return false;
+      // 带值型预置（-seed）后面没有值就不算「开」：光秃秃一个 `-seed`
+      // 不仅没意义，还会把紧跟其后的参数当成自己的值吞掉
+      if (p.hasValue) return !!this.valueAfter(p.flag);
+      return true;
+    },
+    /** `flag` 后面那个「值型」token（下一个 token 是另一个 flag 就算没有）。
+     *  ★ 必须排除以 `-` 开头的 token：`-seed -enablerespec` 这种残缺串里，
+     *    直接把 `-enablerespec` 当成种子值读出来，就是玩家看到的
+     *    「删掉数字后输入框里冒出别的参数」。 */
+    valueAfter: function (flag) {
+      var t = this.argsTokens();
+      var i = t.indexOf(flag);
+      if (i < 0) return "";
+      var nxt = t[i + 1];
+      if (!nxt) return "";
+      // 以 `-` 开头但不是数字的，是另一个 flag（如 `-enablerespec`）；
+      // 负数种子（`-123456`）要照旧当值，不能一并当 flag 排除。
+      if (nxt.charAt(0) === "-" && !/^-?\d+$/.test(nxt)) return "";
+      return nxt;
     },
     seedValue: function () {
-      var t = this.argsTokens();
-      var i = t.indexOf("-seed");
-      return i >= 0 ? (t[i + 1] || "") : "";
+      return this.valueAfter("-seed");
     },
     rebuildArgs: function (changes) {
       // 2026-10-31 修正（用户实测反馈）：**不得打乱用户已有参数的顺序**。
@@ -520,7 +537,12 @@
       var self = this;
       var raw = this.argsTokens();
       var stateOf = function (p) {
-        return changes[p.id] !== undefined ? !!changes[p.id] : self.presetOn(p);
+        if (changes[p.id] !== undefined) return !!changes[p.id];
+        // 带值型预置（-seed）的「值」走的是 `changes.seedValue`，不是
+        // `changes[p.id]`。不认它的话：填了种子 `stateOf` 仍是 false →
+        // 值写不进去；清空时又不会删掉残留的裸 `-seed`。
+        if (p.hasValue && changes.seedValue !== undefined) return !!changes.seedValue;
+        return self.presetOn(p);
       };
       var presetOf = function (flag) {
         var hit = null;
@@ -533,13 +555,21 @@
         var p = presetOf(tk);
         if (!p) { out.push(tk); continue; }
         if (p.hasValue) {
-          var origV = (raw[i + 1] && PRESET_FLAGS.indexOf(raw[i + 1]) < 0) ? raw[i + 1] : null;
+          // 「原值」的判定不能只看「不在预置表里」—— 用户自己加的参数
+          // （`-enablerespec` 这种）也不在预置表，会被当成种子值吞掉，
+          // 于是清空种子后它从参数串里整个消失。判据同 `valueAfter`：
+          // 以 `-` 开头且不是数字的，一定是另一个参数。
+          var _nxt = raw[i + 1];
+          var origV = (_nxt && (_nxt.charAt(0) !== "-" || /^-?\d+$/.test(_nxt)))
+            ? _nxt : null;
           if (origV) i++;                       // 原值无论开关都跳过（下面按需写回）
           if (stateOf(p)) {
-            out.push(tk);
             var v = changes["seedValue"] !== undefined ? changes["seedValue"]
                                                         : (origV || self.seedValue());
-            if (v) out.push(v);
+            // 值为空时**连 flag 一起不写**：裸 `-seed` 会把后面的参数
+            // 当成自己的值（清空种子后输入框里冒出 `-enablerespec` 就是这来的）。
+            // 等价于关掉这个参数，也顺手把历史遗留的裸 `-seed` 清掉。
+            if (v) { out.push(tk); out.push(v); }
           }
           continue;
         }
@@ -548,10 +578,12 @@
       PRESETS.forEach(function (p) {
         if (!stateOf(p)) return;
         if (raw.indexOf(p.flag) >= 0) return;    // 已在原位保留，别重复加
-        out.push(p.flag);
         if (p.hasValue) {
           var v = changes["seedValue"] !== undefined ? changes["seedValue"] : self.seedValue();
-          if (v) out.push(v);
+          if (!v) return;                        // 没值就别追加裸 flag
+          out.push(p.flag); out.push(v);
+        } else {
+          out.push(p.flag);
         }
       });
       return out.join(" ");
@@ -601,7 +633,16 @@
     applySeed: function (input) {
       var v = (input.value || "").trim();
       if (v && !/^\d+$/.test(v)) { this.toast("种子值应为数字", "warn"); return; }
-      this.writeArgs(this.rebuildArgs({seedValue: v}));
+      var next = this.rebuildArgs({seedValue: v});
+      this.writeArgs(next);
+      // 写完之后把「其它启动参数」那一框同步刷新 —— 否则种子加/删了，
+      // 界面上唯一能看出变化的地方还是旧内容，玩家会以为「点了没用」。
+      this.syncArgsBox(next);
+    },
+    /** 把新的参数串同步到「其它启动参数」输入框（不整页重渲染，避免抢焦点）。 */
+    syncArgsBox: function (next) {
+      var box = document.getElementById("pd-args-raw");
+      if (box && box.value !== next) box.value = next;
     },
     applyRawArgs: function (input) {
       var v = (input.value || "").trim();
@@ -637,6 +678,8 @@
           }).join("")
         : '<option value="">还没有收藏</option>';
       sel.disabled = !favs.length;
+      sel.title = favs.length ? "选一条收藏，直接套用"
+                              : "还没有收藏：先在左边填种子值，再点「收藏」";
       if (del) del.disabled = !favs.length;
     },
     saveSeedFav: async function () {
@@ -661,6 +704,7 @@
       if (inp) inp.value = v;
       this.applySeed(inp);          // 与手输同一套逻辑：写入 -seed 后面的值
       this.refreshSeedFavs();
+      this.toast("已应用种子 " + v, "ok");
     },
     removeSeedFav: async function () {
       var sel = document.getElementById("pd-seed-favs");
@@ -2095,7 +2139,12 @@
         '<div id="pd-cfg-view"></div>';
       var self = this;
       var startIdx = 0;
-      if (keepPath) {
+      if (inject && inject.path) {
+        // 从「常用配置」点进来的那份**优先级最高**：注入项已经 unshift 到首位，
+        // 直接选 0。原来这里无条件按 keepPath（上次选中的）恢复，于是
+        // 「点哪个书签都停在原来那份」——玩家看到的是一个永远不变、
+        // 还可能是只读 JSON 的页面，自然会以为「选项全部不可编辑」。
+      } else if (keepPath) {
         list.forEach(function (x, k) {
           if (x.plugin && x.plugin.config_path === keepPath) startIdx = k;
         });
