@@ -649,6 +649,19 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
 .pd-pagein:focus { border-color: var(--accent); }
 .pd-pager .pd-dash { color: var(--text2); font-size: 11px; }
 
+/* 长表（如 39 条「分类对应的页」）内部滚动 + 吸顶表头：
+   页面本身不被撑成一条长条，表头始终可见（与短表同一套视觉，只是多了滚动）。 */
+.pd-tablescroll { max-height: none; }
+.pd-tablescroll.tall {
+  max-height: 424px; overflow-y: auto;
+  border-top: 1px solid var(--line);
+}
+.pd-tablescroll.tall .pd-table th {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--bg);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
 .pd-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .pd-chip {
   display: inline-flex; align-items: center; gap: 4px;
@@ -680,6 +693,7 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
   display: flex; align-items: center; gap: 8px;
   padding: 6px 8px; border-radius: var(--radius-sm);
   font-size: 12px; color: var(--text); cursor: pointer;
+  user-select: none; outline: none;
 }
 .pd-tagopt:hover { background: var(--bg2); }
 .pd-tagopt .box {

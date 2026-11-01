@@ -280,6 +280,87 @@ console.log(JSON.stringify({h1: h1, h2: h2}));
         except Exception:                              # noqa: BLE001
             pass
 
+    # =============== 8. JSON 对象数组也走同一套界面层 ===============
+    print("\n=== 8. 分类对应的页（JSON 对象数组）===")
+    ORG = json.dumps({"categoryPages": [
+        {"key": "material:ore", "first": 10, "last": 19},
+        {"key": "*:unique", "first": 50, "last": 69},
+    ], "blacklist": []}, ensure_ascii=False, indent=2) + "\n"
+    decl2, _s2, err2 = po.load_decl("d2rl-auto-organize.json", tmp)
+    check("自动整理背包声明可用", decl2 is not None and err2 is None, err2)
+    v2 = po.build_view(ORG, decl2, game_root=game, data_dir=tmp)
+    t3 = [o for g in v2["groups"] for o in g["options"] if o.get("type") == "table"][0]
+    check("JSON 对象数组渲染成表格（2 条）", t3["rowcount"] == 2, t3["rowcount"])
+    check("行操作关闭（分类由插件定义，不能加删）", t3["row_ops"] == "", t3["row_ops"])
+    check("格子可编辑", t3["editable"] is True)
+    check("分类列只读 + 显示中文", t3["columns"][0]["readonly"] is True and
+          t3["cells"][0][0]["shown"] == "材料 · 矿石", t3["cells"][0][0])
+    c1 = {c["k"]: c for c in t3["cells"][0]}
+    check("页号列解析成起止", c1["page"]["page"] == {"start": 10, "end": 19}, c1["page"])
+    check("页号列是 page_range + fields 声明",
+          t3["columns"][1]["type"] == "page_range" and
+          t3["columns"][1]["fields"] == ["first", "last"], t3["columns"][1])
+
+    outj, ej = po.set_json_cell(ORG, [(("categoryPages", 0, "first"), 11),
+                                      (("categoryPages", 0, "last"), 19)])
+    check("JSON 单元格写入成功", ej is None, ej)
+    d2 = json.loads(outj)
+    check("只改了一条的 first", d2["categoryPages"][0]["first"] == 11
+          and d2["categoryPages"][1]["first"] == 50, d2["categoryPages"])
+    check("只差 1 行（注释/缩进/键序不动）",
+          len([1 for a, b in zip(ORG.splitlines(), outj.splitlines()) if a != b]) == 1,
+          outj)
+    badj, ebj = po.set_json_cell(ORG, [(("categoryPages", 0, "nope"), 1)])
+    check("不存在的字段拒绝写", badj is None and "找不到" in ebj, ebj)
+
+    jf = os.path.join(game, "d2rl-auto-organize.json")
+    io.open(jf, "w", encoding="utf-8", newline="\n").write(ORG)
+    # 上一节的 finally 调过 api.state.reload()，game_dir 被还原成真机路径了，
+    # 不重设回来，下面写沙盒文件会被白名单挡掉（403）
+    api.state.settings["game_dir"] = game
+    r = client.post("/api/player/options/table-cell",
+                    json={"path": jf, "table": "categoryPages", "index": 1,
+                          "column": "page", "value": {"start": 50, "end": 66}})
+    check("接口改 JSON 页号 200", r.status_code == 200, r.text[:140])
+    got = json.loads(io.open(jf, encoding="utf-8").read())
+    check("JSON 页号写进文件", got["categoryPages"][1]["last"] == 66,
+          got["categoryPages"][1])
+    r = client.post("/api/player/options/table-cell",
+                    json={"path": jf, "table": "categoryPages", "index": 1,
+                          "column": "page", "value": {"start": 1200, "end": 66}})
+    check("JSON 页号越界被拒（400）", r.status_code == 400, r.text[:140])
+    r = client.post("/api/player/options/table-cell",
+                    json={"path": jf, "table": "categoryPages", "index": 0,
+                          "column": "key", "value": {"text": "x"}})
+    check("只读的分类列被拒（400）", r.status_code == 400, r.text[:140])
+
+    # =============== 9. 标签面板交互 + 托盘 ===============
+    print("\n=== 9. 面板交互 / 托盘 ===")
+    check("面板选项是 div（label 会因焦点滚动触发关闭）",
+          'class="pd-tagopt' in js_src and '<label class="pd-tagopt' not in js_src)
+    check("面板内部点击不外泄",
+          'pop.addEventListener("click"' in js_src and
+          'pop.addEventListener("pointerdown"' in js_src)
+    check("滚动监听跳过面板内部", 't.closest(".pd-tagpop, .pd-colorpop")' in js_src)
+    check("表格用 thead/tbody（表头不再算成数据行）",
+          "<thead>" in js_src and "<tbody>" in js_src)
+    css_src = io.open(os.path.join(ROOT, "web", "static", "css", "player.css"),
+                      encoding="utf-8").read()
+    check("长表内部滚动 + 吸顶表头（CSS）", ".pd-tablescroll.tall" in css_src)
+    check("页号非法时输入框回滚（data-saved）", "data-saved" in js_src)
+    tray_src = os.path.join(ROOT, "web", "tray.py")
+    check("托盘模块存在", os.path.isfile(tray_src))
+    tsrc = io.open(tray_src, encoding="utf-8").read() if os.path.isfile(tray_src) else ""
+    check("托盘用 Shell_NotifyIcon", "Shell_NotifyIconW" in tsrc and "NIM_ADD" in tsrc)
+    check("托盘菜单有「打开配置页面」「退出启动器」",
+          "打开配置页面" in tsrc and "退出启动器" in tsrc)
+    app_src = io.open(os.path.join(ROOT, "web", "app.py"), encoding="utf-8").read()
+    check("网页模式接入托盘 + 可退出",
+          "tray.start(" in app_src and "quit_evt" in app_src)
+    check("托盘图标随包（spec 收录 icon.ico）",
+          "assets/icon.ico" in io.open(os.path.join(ROOT, "D2RLoaderManager.spec"),
+                                       encoding="utf-8").read())
+
     print("\n共 %d 项：通过 %d，失败 %d" % (_ok + _fail, _ok, _fail))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

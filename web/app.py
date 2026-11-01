@@ -201,11 +201,41 @@ def main():
     if settings.get("use_browser", False):
         webbrowser.open(url)
         print(f"{APP_TITLE} 已在浏览器打开: {url}")
+        # ★ 2026-11-01：网页模式没有窗口，只有浏览器标签页 —— 标签页一关，
+        #   进程就变成一个「任务管理器里看不见名字的孤儿」。所以常驻一个托盘
+        #   图标：双击/菜单打开页面，菜单里能正常退出。
+        quit_evt = threading.Event()
+        tray_ok = False
+        try:
+            from web import tray
+            tray_ok = tray.start(url, title=APP_TITLE,
+                                 on_quit=lambda: quit_evt.set())
+        except Exception:                   # noqa: BLE001  托盘不可用不该挡住启动
+            tray_ok = False
+        if tray_ok:
+            print("已驻留托盘图标：双击打开页面，右键可退出启动器")
+            try:
+                while not quit_evt.is_set():
+                    quit_evt.wait(0.5)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                try:
+                    tray.stop()
+                except Exception:           # noqa: BLE001
+                    pass
+            server.should_exit = True
+            time.sleep(0.2)
+            return
+        # 托盘不可用（精简系统 / 非 Windows）：退回原来的行为，
+        # 至少别让「关不掉」变成关闭按钮之外的一个新问题
+        print("托盘不可用：关掉进程请用任务管理器结束 " + APP_TITLE + ".exe")
         try:
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
             pass
+        server.should_exit = True
         return
 
     import webview

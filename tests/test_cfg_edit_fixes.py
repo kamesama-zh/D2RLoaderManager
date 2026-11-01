@@ -97,7 +97,9 @@ try:
         check("跳过色块按钮与色盘内部",
               ".pd-colorpick" in body and ".pd-colorpop" in body, body[:160])
     # 滚动误关也要有保护（平滑滚动/布局抖动会补一个 scroll）
-    ms = re.search(r'document\.addEventListener\("scroll", function \(\) \{(.{0,400}?)\}, true\);',
+    # 监听签名允许带事件参数（2026-11-01：为跳过面板内部滚动，改成了 (e)）
+    # 窗口从 400 放宽到 900：函数体里多了「面板内部滚动不算」那几行
+    ms = re.search(r'document\.addEventListener\("scroll", function \(e?\) \{(.{0,900}?)\}, true\);',
                    js_src, re.S)
     check("scroll 监听有「刚打开 300ms 内不关」保护",
           bool(ms) and "_colorOpenedAt" in ms.group(1),

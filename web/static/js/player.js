@@ -1043,16 +1043,21 @@
      *  玩家只能操作界面允许的内容；token 一律由后端用「页号 / 标签 id」重新构造。 */
     tableRow: function (o, path) {
       var rows = o.rows || [], cells = o.cells || [], cols = o.columns || [];
-      var canEdit = /\.toml$/i.test(String(path || ""));
+      // 两个开关分开：canEdit = 能不能改格子；rowOps = 能不能加/删行。
+      // JSON 对象数组（如「分类对应的页」）可以改页号，但分类由插件定义，
+      // 加一行/删一行只会让插件读到自己不认识的分类 —— 所以不给加删。
+      var canEdit = o.editable !== false;
+      var rowOps = o.row_ops === "toml";
       var self = this;
-      var addBtn = canEdit
+      var addBtn = rowOps
         ? '<button class="pd-btn sm" style="margin-left:auto" ' +
           'data-table="' + esc(o.key) + '" data-path="' + esc(path) + '" ' +
           'onclick="PD.addTableRow(this)">＋ 新增一条</button>'
-        : '<span class="pd-tag-ro" style="margin-left:auto">只读</span>';
+        : (canEdit ? ""                       // 表格本身能改格子，别挂「只读」误导人
+                   : '<span class="pd-tag-ro" style="margin-left:auto">只读</span>');
       var head = '<tr>' + cols.map(function (c) {
         return '<th>' + esc(c.label || c.key) + '</th>';
-      }).join("") + (canEdit ? '<th style="width:64px">操作</th>' : "") + '</tr>';
+      }).join("") + (rowOps ? '<th style="width:64px">操作</th>' : "") + '</tr>';
       var body = rows.map(function (r, ri) {
         var byKey = {};
         (cells[ri] || []).forEach(function (c) { byKey[c.k] = c; });
@@ -1068,7 +1073,7 @@
           }
           return '<td>' + self.plainCell(cell) + '</td>';
         }).join("");
-        var del = canEdit
+        var del = rowOps
           ? '<td><button class="pd-btn sm ghost pd-rowdel" title="删掉这一条"' +
             ' data-table="' + esc(o.key) + '" data-path="' + esc(path) +
             '" data-index="' + ri + '" data-count="' + rows.length +
@@ -1083,8 +1088,10 @@
         addBtn + '</div>' +
         (o.desc ? '<div class="pd-tabledesc">' + esc(o.desc) + '</div>' : "") +
         (rows.length
-          ? '<table class="pd-table" data-tagsets="' +
-            esc(JSON.stringify(o.tag_sets || {})) + '">' + head + body + '</table>'
+          ? '<div class="pd-tablescroll' + (rows.length > 10 ? " tall" : "") + '">' +
+            '<table class="pd-table" data-tagsets="' +
+            esc(JSON.stringify(o.tag_sets || {})) + '"><thead>' + head +
+            '</thead><tbody>' + body + '</tbody></table></div>'
           : '<div class="pd-empty" style="padding:14px">还没有规则，点右上角新增</div>') +
         '</div>';
     },
@@ -1107,12 +1114,14 @@
         ' data-path="' + esc(path) + '" data-table="' + esc(o.key) + '"' +
         ' data-column="' + esc(cd.key) + '" data-row="' + ri + '"' +
         ' onchange="PD.onPageCell(this)"';
+      // data-saved = 文件里当前的值。校验没过时把输入框回滚到它 ——
+      // 否则格子停在玩家刚敲的错数字上，看着像「已经改成功了」。
       return '<div class="pd-pager">' +
         '<input class="pd-pagein" value="' + esc(p.start == null ? "" : p.start) + '"' +
-        common + ' data-end="0">' +
+        common + ' data-end="0" data-saved="' + esc(p.start == null ? "" : p.start) + '">' +
         '<span class="pd-dash">~</span>' +
         '<input class="pd-pagein" value="' + esc(p.end == null ? "" : p.end) + '"' +
-        common + ' data-end="1">' +
+        common + ' data-end="1" data-saved="' + esc(p.end == null ? "" : p.end) + '">' +
         '</div>';
     },
 
@@ -1171,14 +1180,20 @@
       try { cur = JSON.parse(btn.dataset.tags || "[]"); } catch (e) { cur = []; }
       var pop = document.createElement("div");
       pop.className = "pd-colorpop pd-tagpop";
+      // ★ 2026-11-01：这里原来是 <label>。点 label 会让浏览器把焦点交给
+      //   里面的控件、并**把 .pd-taglist 滚动到该项可见** —— 那个 scroll
+      //   事件被下面的全局监听当成「玩家滚走了」，面板立刻被关掉，
+      //   表现就是「点一下就没了」。改成 div 自己管状态，不再有焦点滚动。
       pop.innerHTML = '<div class="cp-h">' +
         (kind === "pattern" ? "选预设的名称规则" : "选这一页收哪些物品类型") + '</div>' +
         '<div class="pd-taglist">' + all.map(function (t) {
           var on = cur.indexOf(t.id) >= 0 ? " on" : "";
-          return '<label class="pd-tagopt' + on + '" data-id="' + esc(t.id) + '">' +
+          return '<div class="pd-tagopt' + on + '" role="checkbox" tabindex="-1"' +
+            ' aria-checked="' + (on ? "true" : "false") + '"' +
+            ' data-id="' + esc(t.id) + '">' +
             '<span class="box"></span><span class="nm">' + esc(t.label) + '</span>' +
             '<span class="cnt">' + (t.kind === "pattern" ? "按规则" : t.count + " 种") +
-            '</span></label>';
+            '</span></div>';
         }).join("") + '</div>' +
         '<div class="pd-tagfoot">' +
         '<button class="pd-btn sm ghost" onclick="PD.closeTags()">取消</button>' +
@@ -1195,9 +1210,14 @@
       pop.querySelectorAll(".pd-tagopt").forEach(function (el) {
         el.addEventListener("click", function (e) {
           e.preventDefault();
+          e.stopPropagation();
           el.classList.toggle("on");
+          el.setAttribute("aria-checked", el.classList.contains("on") ? "true" : "false");
         });
       });
+      // 面板内部的点击一律不外泄：否则会被 document 上的「点外面就关」收走
+      pop.addEventListener("click", function (e) { e.stopPropagation(); });
+      pop.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
       this._tagPop = pop;
       this._tagBtn = btn;
       this._tagOpenedAt = Date.now();
@@ -1235,16 +1255,23 @@
       var e = Number(String(b.value).trim());
       var mn = Number(a.getAttribute("min") || 1);
       var mx = Number(a.getAttribute("max") || 999);
+      var restore = function () {
+        if (a.dataset.saved != null) a.value = a.dataset.saved;
+        if (b.dataset.saved != null) b.value = b.dataset.saved;
+      };
       if (!String(a.value).trim() || !String(b.value).trim() || isNaN(s) || isNaN(e)) {
         this.toast("起止页都要填数字（只有一页就填成同一个数）", "warn");
+        restore();
         return;
       }
       if (s < mn || e > mx) {
         this.toast("页号需在 " + mn + " – " + mx + " 之间", "warn");
+        restore();
         return;
       }
       if (s > e) {
         this.toast("起始页不能大于结束页", "warn");
+        restore();
         return;
       }
       this.writeTableCell({
@@ -2706,8 +2733,12 @@ document.addEventListener("keydown", function (e) {
   if (PD.closeColor) PD.closeColor();
   if (PD.closeTags) PD.closeTags();
 });
-document.addEventListener("scroll", function () {
+document.addEventListener("scroll", function (e) {
   if (!window.PD) return;
+  // ★ 面板**自己内部**的滚动（滚轮翻列表、拖滚动条）不算「玩家滚走了」。
+  //   否则滚动物品类型列表时面板会自己消失 —— 2026-11-01 用户实测报的就是这个。
+  var t = e.target;
+  if (t && t.closest && t.closest(".pd-tagpop, .pd-colorpop")) return;
   // 打开后 300ms 内的滚动不算「玩家滚走了」，很可能是点击前后的布局抖动
   if (Date.now() - (PD._colorOpenedAt || 0) >= 300 && PD.closeColor && PD._colorPop) {
     PD.closeColor();

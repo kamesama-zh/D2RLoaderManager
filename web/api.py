@@ -2553,14 +2553,18 @@ class TableRowDelReq(BaseModel):
 
 
 def _cfg_write_allowed(path):
-    """写配置的白名单：只允许**游戏目录或数据目录下**的 .toml。
+    """写配置的白名单：只允许**游戏目录或数据目录下**的 .toml / .json。
 
     写操作比读操作危险得多（一次写坏就是玩家的配置没了），所以这里
     不只看扩展名，还要求落在已知根目录内 —— 防止任何拼接出来的路径
     把文件写到别处去。
+
+    ★ 2026-11-01：加 `.json`。`categoryPages`（自动整理背包）这类 JSON
+      对象数组现在也有表格界面层，写入走 `jsonconf` 的区间替换（注释、
+      缩进、键序一律不动），与编辑器里的 JSON 写入是同一条链路。
     """
     p = os.path.abspath(path or "")
-    if not p.lower().endswith(".toml"):
+    if not p.lower().endswith((".toml", ".json")):
         return False
     roots = [DATA_DIR]
     try:
@@ -2589,7 +2593,7 @@ def player_options_table_add(req: TableRowAddReq):
     不用手工抠 toml。插入是纯文本级局部插入，不改任何已有行。
     """
     if not _cfg_write_allowed(req.path):
-        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml）")
+        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml / .json）")
     if not os.path.isfile(req.path):
         raise HTTPException(404, "配置文件不存在")
     if _game_on():
@@ -2636,7 +2640,7 @@ def player_options_table_del(req: TableRowDelReq):
     - 顺手把这条规则头顶的说明注释一起带走（否则留下孤儿注释）
     """
     if not _cfg_write_allowed(req.path):
-        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml）")
+        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml / .json）")
     if not os.path.isfile(req.path):
         raise HTTPException(404, "配置文件不存在")
     if _game_on():
@@ -2691,6 +2695,10 @@ def _table_cell_token(col, cur, want, game_root):
         mx = col.get("max", 999)
         if not (mn <= start <= mx and mn <= end <= mx):
             return None, "页号需在 %s – %s 之间" % (mn, mx)
+        # 起 > 止 直接拒，**不要**悄悄对调：玩家看到的是自己填的值，
+        # 后端偷偷换过就等于「界面显示的和文件里的不一样」
+        if start > end:
+            return None, "起始页不能大于结束页"
         return player_options.page_token(
             start, end, like_vtype=(cur or {}).get("vtype", "string"),
             like_raw=(cur or {}).get("token", "")), None
@@ -2743,18 +2751,63 @@ def _table_cell_token(col, cur, want, game_root):
     return s, None
 
 
+def _json_cell_write(text, req, col):
+    """JSON 配置里的表格格 → ``(new_text, error)``。
+
+    只认两种列：``page_range``（`fields: ["first","last"]` 两个整数字段，一次
+    改一对）与只读列（拒绝）。写入走 `jsonconf.set_scalar` 的区间替换，
+    写完由 `set_json_cell` 复验「仍是合法 JSON + 每个字段读回来等于写进去」。
+    """
+    import json as _json
+    from configview import jsonconf
+    ct = col.get("type") or "text"
+    if ct != "page_range":
+        return None, "这一列在 JSON 配置里还没适配成可编辑项"
+    fields = list(col.get("fields") or [])
+    if len(fields) != 2:
+        return None, "页号列缺少 fields 声明（应为 [\"first\",\"last\"] 这种）"
+    try:
+        data = _json.loads(text)
+    except Exception as e:                       # noqa: BLE001
+        return None, "JSON 解析失败：%s" % e
+    arr = data.get(req.table) if isinstance(data, dict) else None
+    if not isinstance(arr, list):
+        return None, "配置文件里没有「%s」这个列表" % req.table
+    if not (0 <= req.index < len(arr)) or not isinstance(arr[req.index], dict):
+        return None, "条号越界：只有 %d 条" % len(arr)
+    want = req.value or {}
+    try:
+        start = int(want.get("start"))
+        end = int(want.get("end", start))
+    except (TypeError, ValueError):
+        return None, "页号必须是数字"
+    mn = col.get("min", 0)
+    mx = col.get("max", 999)
+    if not (mn <= start <= mx and mn <= end <= mx):
+        return None, "页号需在 %s – %s 之间" % (mn, mx)
+    if start > end:
+        start, end = end, start
+    _vals, paths = player_options._flatten_json_paths(text)   # noqa: SLF001
+    base = tuple(paths.get(req.table) or ())
+    if not base:
+        return None, "定位不到「%s」在文件里的位置" % req.table
+    edits = [(base + (req.index, fields[0]), start),
+             (base + (req.index, fields[1]), end)]
+    return player_options.set_json_cell(text, edits)
+
+
 @app.post("/api/player/options/table-cell")
 def player_options_table_cell(req: TableCellReq):
     """改规则表的一格（页号 / 物品类型标签）—— 界面层的唯一写盘口。
 
     三道闸，一道都不能少：
-    1. 路径白名单（只许游戏/数据目录下的 .toml）+ 游戏运行守卫；
+    1. 路径白名单（只许游戏/数据目录下的 .toml / .json）+ 游戏运行守卫；
     2. **列必须是声明过的列**：没有声明 → 403，玩家改不了没适配的格子；
     3. 写前定位原格（判断原来是不是字符串/数字），写后 `set_table_cell`
        复验「仍能解析 + 条数不变 + 读回来等于写进去」。
     """
     if not _cfg_write_allowed(req.path):
-        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml）")
+        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml / .json）")
     if not os.path.isfile(req.path):
         raise HTTPException(404, "配置文件不存在")
     decl, _src, derr = player_options.load_decl(
@@ -2773,21 +2826,28 @@ def player_options_table_cell(req: TableCellReq):
             text = f.read()
     except OSError as e:
         raise HTTPException(500, "读取失败：%s" % e)
-    cur = player_options.cell_meta(text, req.table, req.index, req.column)
-    if cur is None:
-        raise HTTPException(400, "第 %d 条里没有「%s」这一项"
-                            % (req.index + 1, req.column))
-    try:
-        token, err = _table_cell_token(col, cur, req.value or {},
-                                       state.game_root())
-    except Exception as e:                       # noqa: BLE001
-        raise HTTPException(400, "构造新值失败：%s" % e)
-    if err:
-        raise HTTPException(400, err)
-    new_text, err = player_options.set_table_cell(
-        text, req.table, req.index, req.column, token)
-    if err:
-        raise HTTPException(400, err)
+    if req.path.lower().endswith(".json"):
+        # JSON 配置（对象数组）：走 jsonconf 区间替换，字段路径由声明决定
+        new_text, err = _json_cell_write(text, req, col)
+        if err:
+            raise HTTPException(400, err)
+        token = ""
+    else:
+        cur = player_options.cell_meta(text, req.table, req.index, req.column)
+        if cur is None:
+            raise HTTPException(400, "第 %d 条里没有「%s」这一项"
+                                % (req.index + 1, req.column))
+        try:
+            token, err = _table_cell_token(col, cur, req.value or {},
+                                           state.game_root())
+        except Exception as e:                       # noqa: BLE001
+            raise HTTPException(400, "构造新值失败：%s" % e)
+        if err:
+            raise HTTPException(400, err)
+        new_text, err = player_options.set_table_cell(
+            text, req.table, req.index, req.column, token)
+        if err:
+            raise HTTPException(400, err)
     tmp = req.path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:

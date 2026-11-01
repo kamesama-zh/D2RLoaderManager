@@ -409,6 +409,46 @@ def cell_meta(text, table, index, key):
     return None
 
 
+def set_json_cell(text, edits, expect=None):
+    """JSON 里定点改若干标量（对象数组的一格 / 一对字段）→ ``(new_text, error)``。
+
+    ``edits`` = ``[(键名路径元组, 新值), ...]``。逐条走 `jsonconf.set_scalar`
+    （区间替换：注释、缩进、键序不动），每写一条都重新解析一次 —— 上一处的
+    替换会让后面所有 span 位移，拿旧 span 继续写会写错位置。
+
+    写完必须复验：仍能解析，且每个路径的值 == 期望值；不符就放弃。
+    """
+    from configview import jsonconf
+    cur = text or ""
+    for path, value in edits or []:
+        try:
+            doc = jsonconf.parse(cur)
+        except Exception as e:                   # noqa: BLE001
+            return None, "JSON 解析失败：%s" % e
+        try:
+            cur = jsonconf.set_scalar(doc, tuple(path), value)
+        except KeyError as e:
+            return None, "找不到这一项：%s" % e
+        except Exception as e:                   # noqa: BLE001
+            return None, "写入失败：%s" % e
+    try:
+        import json as _json
+        data = _json.loads(cur)
+    except Exception as e:                       # noqa: BLE001
+        return None, "写入后不是合法 JSON，已放弃：%s" % e
+    for path, value in (expect or edits or []):
+        node = data
+        try:
+            for part in path:
+                node = node[part]
+        except (KeyError, IndexError, TypeError):
+            return None, "写回后找不到 %r，已放弃" % (tuple(path),)
+        if node != value:
+            return None, "写回校验不符（%r 应为 %r，实际 %r），已放弃" % (
+                tuple(path), value, node)
+    return cur, None
+
+
 def table_hints(decl, table):
     """从声明里取这张表的列口径 → ``(要清空的列, 要递增的页列)``。
 
@@ -884,9 +924,77 @@ def _col_defaults(decl_cols):
     """声明列的表头清单（宽度/类型给前端渲染用，不含任何文件内容）。"""
     return [{"key": c["key"], "label": c["label"], "type": c.get("type") or "text",
              "tag_set": c.get("tag_set") or "",
+             "fields": list(c.get("fields") or []),
+             "readonly": bool(c.get("readonly", False)),
              "min": c.get("min"), "max": c.get("max"),
              "desc": c.get("desc") or ""}
             for c in (decl_cols or []) if c.get("key")]
+
+
+def json_table_item(o, val, jpaths, game_root=None, data_dir=None):
+    """**JSON 对象数组** → 与 TOML 规则表**同一套**界面层（2026-11-01 用户要求）。
+
+    `d2rl-auto-organize.json` 的 `categoryPages` 是 39 条
+    ``{"key": "material:ore", "first": 10, "last": 19}``。以前只显示
+    「39 条 · 需要文件编辑器」，玩家想改一页仓库号得自己去啃 JSON。
+
+    现在按声明渲染成表格，风格与「分类存到指定的箱子」完全一致：
+
+    - 分类列：只读，显示 `value_labels` 里的中文（映射不到就显示原 key —
+      **不猜**，猜错等于给玩家一个错误的分类名）
+    - 箱子页列：``type: page_range`` + ``fields: ["first","last"]``，
+      一列两个数字框；写盘时拆成两个字段各自定点替换
+    """
+    decl_cols = o.get("columns") or []
+    labels = o.get("value_labels") or {}
+    base = tuple(jpaths.get(o.get("key")) or ())
+    rows = val if isinstance(val, list) else []
+    cells = []
+    for ri, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        rc = []
+        for col in decl_cols:
+            ct = col.get("type") or "text"
+            key = col["key"]
+            if ct == "page_range":
+                fs = list(col.get("fields") or [])
+                if len(fs) != 2:
+                    continue
+                a, b = row.get(fs[0]), row.get(fs[1])
+                ok = isinstance(a, int) and isinstance(b, int)
+                parts = {"start": a, "end": b} if ok else None
+                rc.append({"k": key, "ct": "page_range", "page": parts,
+                           "shown": page_shown(parts) if ok else "",
+                           "readable": ok, "i": ri, "fields": fs,
+                           "jpath": list(base) + [ri]})
+                continue
+            v = row.get(key)
+            shown = labels.get(str(v), str(v))
+            rc.append({"k": key, "ct": "text" if col.get("readonly") else ct,
+                       "raw": "" if v is None else str(v), "t": "string",
+                       "i": ri, "shown": shown, "readable": True,
+                       "readonly": bool(col.get("readonly", False)),
+                       "jpath": list(base) + [ri, key]})
+        cells.append(rc)
+
+    return _item_of(o, None, {
+        "present": True,
+        "type": "table",
+        "rows": rows,
+        "cells": cells,
+        "columns": _col_defaults(decl_cols),
+        "rowcount": len(rows),
+        # 表格有界面层，但不是「行内输入框」
+        "readonly": True,
+        "value": str(len(rows)),
+        # 能不能改格子 / 能不能加删行 —— 两个开关分开（JSON 数组由插件定义，
+        # 加行删行会让插件读到自己不认识的分类，所以只许改页号）
+        "editable": True,
+        "row_ops": "",
+        "tag_sets": {},
+        "tag_library": {"ok": True, "path": "", "error": ""},
+    })
 
 
 def _table_item(o, rows, cells, game_root=None, data_dir=None):
@@ -969,6 +1077,9 @@ def _table_item(o, rows, cells, game_root=None, data_dir=None):
         # 表格本身不是「行内输入框」，它有自己的界面层
         "readonly": True,
         "value": str(len(rows)),
+        # TOML 数组表可以加/删行（新增一条会写一段新的 [[表]]），JSON 不行
+        "editable": True,
+        "row_ops": "toml",
         # 前端标签面板要的标签清单（id/label/count），不含任何文件内容
         "tag_sets": {k: {"tags": [{"id": t["id"], "label": t["label"],
                                    "kind": t["kind"], "count": t["count"]}
@@ -1016,6 +1127,14 @@ def build_view(config_text, decl, game_root=None, data_dir=None):
                 val = jmap.get(o.get("key"))
                 shown = _json_shown(val)
                 typ = _json_vtype(val) if val is not None else (o.get("type") or "text")
+                # 声明成 table 的 JSON 对象数组 → 与 TOML 规则表**同一套**界面层
+                # （2026-11-01 用户要求：分类对应的页要和「分类存到指定的箱子」
+                #   一样的布局与交互，别再让玩家去啃 JSON 原文）
+                if o.get("type") == "table" and isinstance(val, list) and \
+                        (not val or all(isinstance(x, dict) for x in val)):
+                    opts_out.append(json_table_item(
+                        o, val, jpaths, game_root=game_root, data_dir=data_dir))
+                    continue
                 extra = {
                     "present": val is not None,
                     "value": shown,
