@@ -3044,9 +3044,18 @@ def player_options_table_cell(req: TableCellReq):
         token = ""
     else:
         cur = player_options.cell_meta(text, req.table, req.index, req.column)
+        insert = False
         if cur is None:
-            raise HTTPException(400, "第 %d 条里没有「%s」这一项"
-                                % (req.index + 1, req.column))
+            # ★ 2026-11-01（用户反馈）：这一条还没有任何物品类型时，文件里
+            #   没有 codes/patterns 这个键 —— 以前直接 400，等于「空行加不了
+            #   第一个标签」。标签列允许补一行，并且原值按「空数组」对待
+            #   （token 由标签 id 现算，不依赖旧值）。页号列不补：没有页号的
+            #   规则本来就不成立，那种情况该走「新增一条」。
+            if (col.get("type") or "") in ("item_tags", "pattern_tags"):
+                cur, insert = {"vtype": "array", "token": "", "py": []}, True
+            else:
+                raise HTTPException(400, "第 %d 条里没有「%s」这一项"
+                                    % (req.index + 1, req.column))
         try:
             token, err = _table_cell_token(col, cur, req.value or {},
                                            state.game_root())
@@ -3054,10 +3063,15 @@ def player_options_table_cell(req: TableCellReq):
             raise HTTPException(400, "构造新值失败：%s" % e)
         if err:
             raise HTTPException(400, err)
-        new_text, err = player_options.set_table_cell(
-            text, req.table, req.index, req.column, token)
-        if err:
-            raise HTTPException(400, err)
+        if insert and token.strip() in ("[]", ""):
+            # 空格子 + 一个标签都没选 = 本来就没内容。别为了「补一行」往文件里
+            # 塞一句 `codes = []`（玩家会看到「我什么都没选，文件却变了」）。
+            new_text = text
+        else:
+            new_text, err = player_options.set_table_cell(
+                text, req.table, req.index, req.column, token, insert=insert)
+            if err:
+                raise HTTPException(400, err)
     tmp = req.path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:

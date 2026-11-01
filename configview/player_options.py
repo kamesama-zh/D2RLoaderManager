@@ -291,12 +291,16 @@ def append_row(text, name, blank=(), bump=""):
     return None, err or err2
 
 
-def set_table_cell(text, table, index, key, token):
+def set_table_cell(text, table, index, key, token, insert=False):
     """改第 ``index`` 条 ``[[table]]`` 里的某一格 → ``(new_text, error)``。
 
     这是**界面层的写盘口**：界面只产生结构化值（页号区间 / 标签 id），
     token 由调用方用 :func:`page_token` / :func:`list_token` 构造好再进来，
     所以玩家永远不会把 `""5133-515""` 这种东西敲进文件。
+
+    ``insert=True``：这一格在文件里**还不存在**时补一行（`key = token`），
+    插在该段最后一个条目之后、缩进跟同段条目一致。用途是「这一条还没收
+    任何物品类型」时玩家点「＋」加第一个标签 —— 以前这种行根本没有入口。
 
     写入仍然走 `config_model` 的无损行模型（只改这一行的值，注释/缩进/
     其他行一字不动），写完**复验**：
@@ -332,10 +336,27 @@ def set_table_cell(text, table, index, key, token):
         if lines[i].kind == "entry" and lines[i].key == key:
             target = i
             break
+    old_vtype = "array"
     if target is None:
-        return None, "第 %d 条里没有 %s 这一项" % (idx + 1, key)
+        if not insert:
+            return None, "第 %d 条里没有 %s 这一项" % (idx + 1, key)
+        # 补一行：放在这一段**最后一个条目之后**（不是段末 —— 段末可能挂着
+        # 属于下一条的注释）。缩进抄同段第一个条目，视觉上才是一伙的。
+        last, indent = None, ""
+        for i in range(start + 1, end):
+            if lines[i].kind == "entry":
+                if last is None:
+                    indent = lines[i].indent or ""
+                last = i
+        pos = last if last is not None else start
+        nl, _m2 = _cm.parse("%s%s = %s" % (indent, key, token.strip()))
+        if not nl or nl[0].kind != "entry":
+            return None, "补这一项失败：%s = %s 解析不出来" % (key, token)
+        lines.insert(pos + 1, nl[0])
+        target = pos + 1
+    else:
+        old_vtype = lines[target].vtype
 
-    old_vtype = lines[target].vtype
     tok = token.strip()
     if tok.startswith("["):
         if not _cm.set_array(lines[target], tok):
@@ -1076,6 +1097,21 @@ def _table_item(o, rows, cells, game_root=None, data_dir=None):
                 c["shown"] = "" if val is None else str(val)
                 c["readable"] = True
             row_out.append(c)
+        # ★ 2026-11-01（用户反馈）：空列也要能加标签。
+        #   文件里「这一条没有 patterns / codes 键」时，原来这一格**根本不存在**，
+        #   前端拿到的是「—」占位，玩家想给这条加第一个物品类型时没有入口 ——
+        #   只能等它先有标签才有「＋」。这里给声明成标签类型的列补一格空的，
+        #   前端照常渲染 chips + 「＋」，点下去走同一个写盘口（后端负责补出这一行）。
+        have = {c["k"] for c in row_out}
+        for cd in cols:
+            if cd.get("type") not in ("item_tags", "pattern_tags"):
+                continue
+            if cd["key"] in have:
+                continue
+            row_out.append({"k": cd["key"], "raw": "", "t": "array",
+                            "ct": cd["type"], "col": cd.get("label") or cd["key"],
+                            "chips": [], "extras": [], "shown": "",
+                            "readable": True, "missing": True})
         out_cells.append(row_out)
 
     item = _item_of(o, None, {

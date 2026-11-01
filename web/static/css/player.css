@@ -695,6 +695,13 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
   font-family: var(--font); white-space: nowrap;
 }
 .pd-chip-add:hover { border-color: var(--accent-line); color: var(--accent); }
+/* 空格子里的「＋ 添加标签」：内容为空时它是这一格**唯一**的元素，
+   给一点强调色，别让整列看着像「这里什么都没有、也点不了」 */
+.pd-chip-add.empty {
+  color: var(--accent); border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.pd-chip-add.empty:hover { border-color: var(--accent); }
 
 .pd-tagpop { min-width: 232px; max-width: 300px; }
 .pd-taglist {

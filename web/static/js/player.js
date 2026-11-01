@@ -1155,17 +1155,27 @@
           (cd.type === "pattern_tags" ? "其它规则" : "其它物品") +
           '<i>' + extras.length + '</i></span>';
       }
-      html += '<button class="pd-chip-add" data-path="' + esc(path) +
+      // ★ 2026-11-01（用户反馈）：这一格**空着**的时候也要给出「添加标签」
+      //   按钮，而且和已有标签时是同一个按钮、同一个面板、同一条写盘路径。
+      //   以前空列在文件里没有对应的键，前端只画一个「—」，玩家想给这一条
+      //   加第一个物品类型时压根没入口（只能先有标签才有「＋」，倒过来了）。
+      var isEmpty = !html;
+      var btnTip = noLib ? ("物品库不可用：" + (lib.error || "插件自带的物品数据没找到"))
+        : (isEmpty ? (cd.type === "pattern_tags"
+            ? "这一条还没用名称规则，点这里选预设规则"
+            : "这一条还没收任何物品类型，点这里选")
+          : "再加一个");
+      html += '<button class="pd-chip-add' + (isEmpty ? " empty" : "") +
+        '" data-path="' + esc(path) +
         '" data-table="' + esc(o.key) + '" data-row="' + ri +
         '" data-column="' + esc(cd.key) +
         '" data-kind="' + (cd.type === "pattern_tags" ? "pattern" : "codes") +
         '" data-tagset="' + esc(cd.tag_set || "") +
         '" data-tags="' + esc(JSON.stringify(tags)) +
         '" data-extra="' + esc(JSON.stringify(extraCodes)) +
-        '" onclick="PD.openTags(this)"' +
-        (noLib ? ' disabled title="' +
-          esc("物品库不可用：" + (lib.error || "插件自带的物品数据没找到")) + '"' : '') +
-        '>' + (html ? '＋' : '＋ 选物品类型') + '</button>';
+        '" onclick="PD.openTags(this)" title="' + esc(btnTip) + '"' +
+        (noLib ? " disabled" : "") +
+        '>' + (isEmpty ? '＋ 添加标签' : '＋') + '</button>';
       return '<div class="pd-chips">' + html + '</div>';
     },
 
@@ -1249,7 +1259,10 @@
         path: src.dataset.path, table: src.dataset.table,
         row: Number(src.dataset.row), column: src.dataset.column
       };
+      // 原本是空格子、这回又什么都没勾 → 本来就没内容，别为「补一行」去写盘
+      var wasEmpty = src.classList.contains("empty");
       this.closeTags();
+      if (wasEmpty && !ids.length && !extra.length) return;
       this.writeTableCell(info, { tags: ids, extra: extra });
     },
 
