@@ -71,26 +71,46 @@ def last_error():
     return _LAST_ERROR["text"]
 
 
-def _find_game_process(exe_name=None):
-    """走一遍进程快照，返回命中的进程名（小写）；没命中或失败返回 ""。
+_PROCESSENTRY32_FIELDS = None
 
-    打桩点：测试用假 kernel32 替掉 `ctypes.windll.kernel32`，
-    走的是与真实运行完全相同的代码路径，见 tests/test_gameproc.py。
+
+def _k32():
+    """取 kernel32 并**显式声明签名**。
+
+    ★ 为什么必须设 restype（2026-11-01）：`CreateToolhelp32Snapshot` 返回 HANDLE，
+    64 位下是 8 字节；不设 restype 时 ctypes 默认按 `c_int`（4 字节）解释，
+    句柄被截断 —— 拿一个错位的句柄去 Process32First，轻则快照读不出来
+    （表现为「明明在跑却说没跑」），重则命中别的句柄。
+    同一个文件里 `terminate_game_processes` 早就为 OpenProcess 写了这条警告，
+    这里当年漏了。
+
+    不缓存 lib：单测用假 kernel32 替换 `ctypes.windll.kernel32`，
+    缓存会把第一份钉死，后面几条用例就测不到真实路径了。
     """
-    global _LAST_ERROR
-    _LAST_ERROR["text"] = ""
-    wanted = GAME_PROCESSES if exe_name is None else (exe_name,)
-    want = set((w or "").lower() for w in wanted if w)
-    if not want:
-        return ""
-    if not sys.platform.startswith("win"):
-        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    lib = ctypes.windll.kernel32
     try:
-        import ctypes
-        from ctypes import wintypes
+        lib.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        lib.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+        lib.Process32First.restype = wintypes.BOOL
+        lib.Process32First.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
+        lib.Process32Next.restype = wintypes.BOOL
+        lib.Process32Next.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
+        lib.CloseHandle.restype = wintypes.BOOL
+        lib.CloseHandle.argtypes = (wintypes.HANDLE,)
+    except Exception:                       # noqa: BLE001  假 kernel32 上设不上就算了
+        pass
+    return lib
 
-        TH32CS_SNAPPROCESS = 0x00000002
 
+def _entry_type():
+    """PROCESSENTRY32 结构（只算一次）。"""
+    global _PROCESSENTRY32_FIELDS
+    import ctypes
+    from ctypes import wintypes
+    if _PROCESSENTRY32_FIELDS is None:
         class PROCESSENTRY32(ctypes.Structure):
             _fields_ = [
                 ("dwSize", wintypes.DWORD),
@@ -104,29 +124,63 @@ def _find_game_process(exe_name=None):
                 ("dwFlags", wintypes.DWORD),
                 ("szExeFile", ctypes.c_char * 260),
             ]
+        _PROCESSENTRY32_FIELDS = PROCESSENTRY32
+    return _PROCESSENTRY32_FIELDS
 
-        k32 = ctypes.windll.kernel32
-        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-        if snap == -1 or snap == ctypes.c_void_p(-1).value:
-            _LAST_ERROR["text"] = "CreateToolhelp32Snapshot 返回无效句柄"
-            return ""
+
+def _snapshot_processes():
+    """走一遍进程快照 → ``[(pid, 名字), ...]``；失败返回 [] 并记 `last_error()`。
+
+    两个调用方（找第一个命中 / 列出全部命中）共用这一份，避免一个有 argtypes
+    一个没有这种「修了一半」的状态。
+    """
+    global _LAST_ERROR
+    _LAST_ERROR["text"] = ""
+    import ctypes
+
+    TH32CS_SNAPPROCESS = 0x00000002
+    k32 = _k32()
+    snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    invalid = (-1, ctypes.c_void_p(-1).value)
+    if snap in invalid or not snap:
+        _LAST_ERROR["text"] = "CreateToolhelp32Snapshot 返回无效句柄"
+        return []
+    out = []
+    try:
+        E = _entry_type()
+        entry = E()
+        entry.dwSize = ctypes.sizeof(E)
+        ok = k32.Process32First(snap, ctypes.byref(entry))
+        while ok:
+            name = entry.szExeFile.decode("mbcs", "replace")
+            out.append((int(entry.th32ProcessID), name))
+            ok = k32.Process32Next(snap, ctypes.byref(entry))
+    finally:
         try:
-            entry = PROCESSENTRY32()
-            entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
-            # 一次快照走完所有候选名，别每个名字重开一次快照。
-            hit = ""
-            ok = k32.Process32First(snap, ctypes.byref(entry))
-            while ok:
-                name = entry.szExeFile.decode("mbcs", "replace").lower()
-                if name in want:
-                    hit = name
-                    break
-                ok = k32.Process32Next(snap, ctypes.byref(entry))
-        finally:
             k32.CloseHandle(snap)
-        return hit
+        except Exception:                   # noqa: BLE001
+            pass
+    return out
+
+
+def _find_game_process(exe_name=None):
+    """走一遍进程快照，返回命中的进程名（小写）；没命中或失败返回 ""。
+
+    打桩点：测试用假 kernel32 替掉 `ctypes.windll.kernel32`，
+    走的是与真实运行完全相同的代码路径，见 tests/test_gameproc.py。
+    """
+    wanted = GAME_PROCESSES if exe_name is None else (exe_name,)
+    want = set((w or "").lower() for w in wanted if w)
+    if not want:
+        return ""
+    if not sys.platform.startswith("win"):
+        return ""
+    try:
+        for _pid, name in _snapshot_processes():
+            if (name or "").lower() in want:
+                return name.lower()
+        return ""
     except Exception as e:
-        # 静默失败会让「闸门没拦住」变成无头案，所以把原因记下来。
         _LAST_ERROR["text"] = "%s: %s" % (type(e).__name__, e)
         return ""
 
@@ -168,7 +222,8 @@ def list_game_processes(exe_name=None):
     """列出在跑的游戏相关进程：`[{"pid": int, "name": str}, ...]`。
 
     与 `which_game_process` 同源（同一套 toolhelp 快照），
-    但返回**全部命中**而不是第一个 —— 关闭时要一次关干净。
+    但返回**全部命中**而不是第一个 —— 关闭时要一次关干净，
+    界面显示「谁在跑 + PID」时也靠它。
     """
     if not sys.platform.startswith("win"):
         return []
@@ -176,47 +231,12 @@ def list_game_processes(exe_name=None):
     want = set((w or "").lower() for w in wanted if w)
     if not want:
         return []
-    global _LAST_ERROR
-    _LAST_ERROR["text"] = ""
     try:
-        import ctypes
-        from ctypes import wintypes
-
-        TH32CS_SNAPPROCESS = 0x00000002
-
-        class PROCESSENTRY32(ctypes.Structure):
-            _fields_ = [
-                ("dwSize", wintypes.DWORD),
-                ("cntUsage", wintypes.DWORD),
-                ("th32ProcessID", wintypes.DWORD),
-                ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
-                ("th32ModuleID", wintypes.DWORD),
-                ("cntThreads", wintypes.DWORD),
-                ("th32ParentProcessID", wintypes.DWORD),
-                ("pcPriClassBase", ctypes.c_long),
-                ("dwFlags", wintypes.DWORD),
-                ("szExeFile", ctypes.c_char * 260),
-            ]
-
-        k32 = ctypes.windll.kernel32
-        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-        if snap == -1 or snap == ctypes.c_void_p(-1).value:
-            _LAST_ERROR["text"] = "CreateToolhelp32Snapshot 返回无效句柄"
-            return []
-        out = []
-        try:
-            entry = PROCESSENTRY32()
-            entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
-            ok = k32.Process32First(snap, ctypes.byref(entry))
-            while ok:
-                name = entry.szExeFile.decode("mbcs", "replace")
-                if name.lower() in want:
-                    out.append({"pid": int(entry.th32ProcessID), "name": name})
-                ok = k32.Process32Next(snap, ctypes.byref(entry))
-        finally:
-            k32.CloseHandle(snap)
-        return out
+        return [{"pid": pid, "name": name}
+                for pid, name in _snapshot_processes()
+                if (name or "").lower() in want]
     except Exception as e:
+        global _LAST_ERROR
         _LAST_ERROR["text"] = "%s: %s" % (type(e).__name__, e)
         return []
 

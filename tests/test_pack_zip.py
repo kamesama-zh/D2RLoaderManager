@@ -41,6 +41,15 @@ sys.path.insert(0, ROOT)
 
 JS = os.path.join(ROOT, "web", "static", "js", "player.js")
 API = os.path.join(ROOT, "web", "api.py")
+
+# ★ 2026-11-01：这些用例要**真的写配置文件**，而写操作会被「游戏正在运行」的
+#   闸门拦成 409 —— 开发机上游戏开着时它们会集体假红（看起来像代码坏了）。
+#   这里只在本测试进程内旁路闸门；检测逻辑本身由 test_gameproc.py 负责。
+import configview.gameproc as _gp                      # noqa: E402
+_gp.is_game_running = lambda *a, **k: False
+_gp.list_game_processes = lambda *a, **k: []
+_gp.assert_not_running = lambda *a, **k: True
+_gp.which_game_process = lambda *a, **k: ""   # save_tab 用的是这个
 APP = os.path.join(ROOT, "web", "app.py")
 js_src = io.open(JS, encoding="utf-8").read()
 api_src = io.open(API, encoding="utf-8").read()
@@ -64,6 +73,7 @@ try:
     # 旧的错法是对不存在的 app_dir() 求值；注释里提到它没关系，只要没人调用
     check("不再调用不存在的 app_dir()", "app_dir()" not in api_src)
     check("有 _find_exe()", "def _find_exe()" in api_src)
+
 
     import web.api as api
     from fastapi.testclient import TestClient

@@ -1588,14 +1588,20 @@ async function undoCurrent() {
  */
 let _pollInFlight = false;
 
+let _pollFails = 0;
+
 async function pollGameRunning() {
   if (_pollInFlight) return;          // 上一跳还没回来 → 跳过（不是错误）
   _pollInFlight = true;
   try {
     const r = await API.gameRunning();
-    // ★ 2026-10-14：顶部启动条常驻所有页面 —— 运行状态一变就同步它的
-    //   状态芯片与「关闭游戏」按钮可用性（内部做了去重：没变化就零请求）。
-    if (window.Launch) { try { Launch.syncGlobalRunning(r.running); } catch (e) {} }
+    // ★ 2026-11-01（用户报「进程没了还显示正在运行」）：这里以前只传布尔，
+    //   而启动条要靠**再发两个请求**（/api/launch + /api/mods）才知道怎么画，
+    //   那两个请求只要有一次没成功，芯片就永远停在上一次的样子。
+    //   现在把「当次检测结果 + 进程明细」直接交给它，单请求、当场渲染。
+    if (window.Launch) {
+      try { Launch.syncGlobalRunning(r.running, r.processes); } catch (e) {}
+    }
     if (r.running !== App.gameRunning) {
       App.gameRunning = r.running;
       updateStatus();
@@ -1613,7 +1619,16 @@ async function pollGameRunning() {
       }
       if (r.running) toast("检测到游戏正在运行：为避免写坏文件，修改类操作已被阻止", "warn");
     }
-  } catch (e) { /* 静默 */ }
+    _pollFails = 0;
+  } catch (e) {
+    // ★ 2026-11-01：以前这里是**纯静默**。后端一时抽风（重启 / 卡住）时，
+    //   界面会一直停在旧状态且毫无提示 —— 用户以为「游戏还在跑」。
+    //   连续失败两次就把芯片标成「状态未知」，并告知原因，别让旧状态冒充事实。
+    _pollFails += 1;
+    if (_pollFails >= 2 && window.Launch && Launch.markUnknown) {
+      try { Launch.markUnknown(errText(e)); } catch (e2) {}
+    }
+  }
   finally { _pollInFlight = false; }
 }
 
@@ -1660,6 +1675,11 @@ async function init() {
   }
   pollGameRunning();
   setInterval(pollGameRunning, 8000);
+  // ★ 2026-11-01：标签页在后台时定时器被浏览器节流（可能几十秒才走一跳），
+  //   切回来的第一眼看到的就是旧状态。回到前台立刻补一次，别让用户等。
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) pollGameRunning();
+  });
   // ★ 2026-11-01：玩家模式里「这条只能改原文」的按钮跳过来时带 #open=<路径>，
   //   这里接住并直接打开那个文件（否则玩家切到开发者页还得自己找文件）。
   var _oh = String(location.hash || "");

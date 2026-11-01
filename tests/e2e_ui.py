@@ -1688,6 +1688,12 @@ def main():
             #   是「前端与后端一致」，两边都被短路后依然自洽。
             api.gameproc.is_game_running = lambda *a, **k: False
             api.gameproc.which_game_process = lambda *a, **k: None
+            # ★ 2026-11-01：`/api/game/running` 现在给的是**进程明细**
+            #   （`list_game_processes()`，为了让界面能显示 PID），不再走
+            #   `is_game_running()`。这个桩必须同步跟上，否则短路只对写入生效、
+            #   前端拿到的 running 还是真值 → `Snapshots.createFlow()` 依旧拒绝
+            #   弹窗，`snap_modal_scopes` 又变回 0（本轮实测复现）。
+            api.gameproc.list_game_processes = lambda *a, **k: []
             print(f">> [前置检查] 检测到 {hit} 在跑；已按 "
                   f"D2RL_E2E_STUB_RUNNING_GUARD=1 把「游戏在运行」整体短路"
                   f"（后端闸门 + 前端守卫来源；真实段只读，不受影响）。")
@@ -1951,8 +1957,21 @@ def main():
         # 作用域严格限定在沙盒段：run_e2e 结束后立刻还原。
         stub_guard = os.environ.get("D2RL_E2E_STUB_RUNNING_GUARD") == "1"
         real_guard = api._running_guard
+        # ★ 2026-11-01：只替换 `api._running_guard` 不够 —— 保存配置走的是
+        #   `save_tab()`，它自己还调 `gameproc.which_game_process()` 判「强制保存」，
+        #   快照/插件那几条路径也各自调 gameproc。**开发机上游戏开着**时
+        #   （这台机器实测 16:5x 就开着 D2RLoader.exe），这些路径照样 409，
+        #   于是 [player] 那几条会莫名其妙全红。沙盒段写的是临时目录，
+        #   与真实游戏目录不相干 → 把**整组进程检测**一起短路，语义不变。
+        real_gp = {}
         if stub_guard:
             api._running_guard = lambda action="此操作": None
+            for _n in ("is_game_running", "which_game_process", "assert_not_running"):
+                real_gp[_n] = getattr(gameproc, _n)
+            gameproc.is_game_running = lambda *a, **k: False
+            gameproc.which_game_process = lambda *a, **k: ""
+            gameproc.assert_not_running = lambda *a, **k: True
+            gameproc.list_game_processes = lambda *a, **k: []
         try:
             _t1 = time.time()
             dom2 = None
@@ -1972,6 +1991,8 @@ def main():
         finally:
             api.state.translator.translate_batch = real_tb
             api._running_guard = real_guard
+            for _n, _f in real_gp.items():
+                setattr(gameproc, _n, _f)
         res2 = parse_dom(dom2)
         if res2 is None:
             print("  ✗ 沙盒段没产出 RESULT —— 界面多半没跑起来")

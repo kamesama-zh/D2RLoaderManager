@@ -6790,8 +6790,25 @@ def library_detail(key: str = "", scope: Optional[str] = None):
 
 @app.get("/api/game/running")
 def game_running():
-    """E7：游戏是否在运行（在跑时所有写操作都会被阻止）。"""
-    return {"running": gameproc.is_game_running()}
+    """E7：游戏是否在运行（在跑时所有写操作都会被阻止）。
+
+    ★ 2026-11-01（用户报「进程没了但界面还显示正在运行」）：
+      这个响应以前只有 ``{"running": bool}`` —— 界面说不出「到底是谁在跑」，
+      用户拿任务管理器一对就发现对不上，也没法自助排查。现在多给两项：
+
+      - ``processes``：命中的进程明细 ``[{"pid","name"}]``（界面显示 PID，
+        用户能直接用任务管理器核对，不用猜）
+      - ``error``：本次快照失败的原因（成功时是空串）。**跑不跑得准要看它** ——
+        `gameproc.is_game_running`` 在快照失败时故意返回 False（放行），
+        光看 running=False 分不清「真没跑」还是「没测出来」。
+
+    每次调用都是**现开一次 toolhelp32 快照**，没有任何缓存 —— 这点很关键：
+    界面卡在「正在运行」时，先看这个接口的返回，就能分清是**后端认为还在跑**
+    还是**前端没刷新**。
+    """
+    procs = gameproc.list_game_processes()
+    return {"running": bool(procs), "processes": procs,
+            "error": gameproc.last_error() or ""}
 
 
 @app.post("/api/reveal")
@@ -6819,16 +6836,27 @@ async def reveal_path(req: RevealReq):
 
 
 def _launch_env():
-    """启动页环境：exe 路径、是否存在、loader/游戏是否已在运行、当前参数。"""
+    """启动页环境：exe 路径、是否存在、loader/游戏是否已在运行、当前参数。
+
+    ★ 2026-11-01：`loader_running` / `game_running` 现在来自**同一次**进程快照
+      （以前各查一次，中间那一瞬进程退出会出现「loader 没了但 game 还在」
+      这种自相矛盾的组合）。同时把命中进程的 pid/name 一起给出去 —— 界面要显示
+      「谁在跑、PID 多少」，用户才能拿任务管理器对得上。
+    """
     game = state.game_root()
     exe = os.path.join(game, "D2RLoader.exe") if game else ""
+    procs = gameproc.list_game_processes()
     return {
         "configured": bool(game),
         "game_dir": game or "",
         "exe_path": exe,
         "exe_exists": bool(exe) and os.path.isfile(exe),
-        "loader_running": gameproc.is_game_running("D2RLoader.exe"),
-        "game_running": gameproc.is_game_running("D2R.exe"),
+        "loader_running": any((p.get("name") or "").lower() == "d2rloader.exe"
+                              for p in procs),
+        "game_running": any((p.get("name") or "").lower() == "d2r.exe"
+                            for p in procs),
+        "processes": procs,
+        "detect_error": gameproc.last_error() or "",
         "launch_arguments": _read_launch_arguments(game),
     }
 

@@ -38,6 +38,16 @@ from configview import player_options as po           # noqa: E402
 
 JS = os.path.join(ROOT, "web", "static", "js", "player.js")
 API = os.path.join(ROOT, "web", "api.py")
+
+# ★ 2026-11-01：本文件要**真的写配置文件**，写操作会被「游戏正在运行」的闸门
+#   拦成 409 —— 游戏开着时整片假红。只在本测试进程内旁路；检测本身由
+#   test_gameproc.py / test_running_state_sync.py 负责。
+import configview.gameproc as _gp                      # noqa: E402
+_gp.is_game_running = lambda *a, **k: False
+_gp.list_game_processes = lambda *a, **k: []
+_gp.assert_not_running = lambda *a, **k: True
+_gp.which_game_process = lambda *a, **k: ""   # save_tab 用的是这个
+
 js_src = io.open(JS, encoding="utf-8").read()
 api_src = io.open(API, encoding="utf-8").read()
 

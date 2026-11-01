@@ -274,15 +274,33 @@ const Launch = {
     }
   },
 
+  /**
+   * 状态芯片 HTML。
+   *
+   * 数据取自 `this._running` / `this._procs`（**当次检测结果**），
+   * 不再从 `_env` 里翻旧布尔 —— 老实现两处都从 `_env` 读，`_env` 一过期
+   * 芯片就跟着过期，而轮询又因为 `_lastRunning` 去重不再刷新（见上）。
+   *
+   * 芯片带 PID：用户拿任务管理器一对就知道该不该关；点一下等于手动重测。
+   */
   _statusHtml(env) {
-    if (!env.exe_exists) {
-      return `<span class="chip warn">找不到 D2RLoader.exe</span>`;
+    env = env || {};
+    const btn = 'data-role="recheck" title="点一下立即重新检测"';
+    // ★ 顺序很讲究：**先判「在跑」，再判「找不到 exe」**。
+    //   `_env` 是异步拉的（/api/launch），首屏那一刻 exe_exists 还是 undefined，
+    //   老顺序会先命中「找不到 D2RLoader.exe」，把真实的「正在运行」盖掉 ——
+    //   玩家看到的是「明明开着游戏却说找不到 exe」。
+    if (this._running) {
+      const list = this._procs || [];
+      const p = list[0] || {};
+      const who = p.name ? (p.name + (p.pid ? ` · PID ${p.pid}` : "")) : "游戏进程";
+      const more = list.length > 1 ? `（等 ${list.length} 个）` : "";
+      return `<span class="chip warn" ${btn}>已在运行（${esc2(who)}${more}）</span>`;
     }
-    if (env.loader_running || env.game_running) {
-      const which = env.game_running ? "D2R.exe" : "D2RLoader.exe";
-      return `<span class="chip warn">已在运行（${esc2(which)}）</span>`;
+    if (env.exe_exists === false) {
+      return `<span class="chip warn" ${btn}>找不到 D2RLoader.exe</span>`;
     }
-    return `<span class="chip ok">就绪</span>`;
+    return `<span class="chip ok" ${btn}>就绪</span>`;
   },
 
   // ---------- I5：默认模组（default_mod，全局） ----------
@@ -772,6 +790,13 @@ const Launch = {
       ?.addEventListener("click", () => this.closeFlow());
     document.getElementById("btn-refresh-launch")
       ?.addEventListener("click", () => this.refresh());
+    // 状态芯片点一下 = 立刻重新检测（用户自助兜底，不必等 8s 轮询）
+    const chipEl = document.getElementById("launch-status");
+    if (chipEl && !chipEl.dataset.bound) {
+      chipEl.dataset.bound = "1";
+      chipEl.style.cursor = "pointer";
+      chipEl.addEventListener("click", () => this.forceCheck());
+    }
     const modSel = document.getElementById("launch-mod");
     if (modSel) {
       modSel.addEventListener("change", () => this.setMod(modSel.value));
@@ -810,19 +835,90 @@ const Launch = {
     catch (e) { this._env = { configured: false }; }
     try { this._mods = await API.mods(); }
     catch (e) { this._mods = { configured: false, mods: [], default_mod: null }; }
-    this._lastRunning = !!(this._env.loader_running || this._env.game_running);
+    const env = this._env || {};
+    // 状态只从**这一次**拿到的 env 推（同一次进程快照算出来的 loader/game），
+    // 渲染与去重键同时更新 —— 别让"键已变、界面没变"有发生的窗口。
+    this._running = !!(env.loader_running || env.game_running);
+    this._procs = Array.isArray(env.processes) ? env.processes : [];
+    this._lastRunning = this._running;
     this._renderGlobalBar();
   },
 
   /**
    * 轮询回调（每 8s，由 app.js 的 pollGameRunning 调用）。
-   * 只在**运行状态变化**时才做一次全量同步 —— 平时零请求，
-   * 别把每 8s 的轮询放大成每 8s 两次额外请求。
+   *
+   * ★★★ 2026-11-01（用户报「进程没了，启动条还显示已运行」）：
+   *
+   * 老实现是这样去重的：
+   * ```js
+   * syncGlobalRunning(running) {
+   *   if (running === this._lastRunning) return;   // 去重键
+   *   this._lastRunning = running;                 // ← 先写键
+   *   this.syncGlobalBar();                        // ← 再去发两个请求重新渲染
+   * }
+   * ```
+   * 问题在于**键在动作开始时就变了，而界面要等两个请求回来才变**。
+   * 只要有一次 `syncGlobalBar()` 没成功（后端正忙/请求超时/页面切后台被节流），
+   * 就会出现「`_lastRunning` 已经是 false，芯片还停在『已运行』」——
+   * 之后每一次轮询都判定「没变化」直接 return，**永远补不回来**，
+   * 只能靠用户点「刷新」或切页面。用户看到的正是这个。
+   *
+   * 现在：芯片/按钮由**当次轮询的结果**直接驱动（单请求、零额外开销），
+   * 渲染完才记 `_lastRunning`；失败就下一跳重试，不存在「键变界面没变」的窗口。
+   *
+   * @param {boolean} running  `/api/game/running` 的 running
+   * @param {Array}   procs    `/api/game/running` 的 processes（[{pid,name}]）
    */
-  syncGlobalRunning(running) {
-    if (running === this._lastRunning) return;
-    this._lastRunning = running;
-    this.syncGlobalBar();
+  syncGlobalRunning(running, procs) {
+    this.applyRunning(!!running, Array.isArray(procs) ? procs : []);
+  },
+
+  /**
+   * 用**一次检测结果**刷新状态芯片与按钮可用性（不发请求）。
+   * 这是「运行状态」的唯一渲染入口 —— 去重键和显示永远同源，不会再出现
+   * 「键说没跑、界面说在跑」这种自相矛盾。
+   */
+  applyRunning(running, procs) {
+    this._running = !!running;
+    this._procs = procs || [];
+    const env = this._env || {};
+    const chip = document.getElementById("launch-status");
+    if (chip) chip.innerHTML = this._statusHtml(env);
+
+    const b = document.getElementById("btn-launch");
+    if (b) {
+      b.disabled = !env.exe_exists;
+      b.title = !env.exe_exists ? "找不到 D2RLoader.exe，无法启动"
+        : (this._running ? "检测到已在运行，点击只会提示、不会重复启动"
+                         : "以游戏目录为工作目录启动 D2RLoader.exe");
+    }
+    const c = document.getElementById("btn-close-game");
+    if (c) {
+      c.disabled = !this._running;
+      c.title = this._running ? "强制结束游戏进程（未保存的进度会丢失）"
+                              : "游戏当前没有运行，无需关闭";
+    }
+    this._lastRunning = this._running;   // 渲染完再记，顺序不能反
+  },
+
+  /** 检测连续失败时把芯片标成「状态未知」，别让旧状态冒充事实。 */
+  markUnknown(reason) {
+    const chip = document.getElementById("launch-status");
+    if (chip) {
+      chip.innerHTML = '<span class="chip warn" title="' + esc2(reason || "") +
+        '（点一下重试）">状态未知（检测失败）</span>';
+    }
+    this._lastRunning = null;            // null ≠ true/false → 下次一定重新渲染
+  },
+
+  /** 芯片点一下：立刻重新检测一次（用户自助兜底，不用等 8s）。 */
+  async forceCheck() {
+    try {
+      const r = await API.gameRunning();
+      this.applyRunning(!!r.running, r.processes || []);
+    } catch (e) {
+      this.markUnknown(errText(e));
+    }
   },
 
   /** 顶部栏「刷新」：全量同步；若正在启动页，顺带把页面也重载。 */
@@ -837,7 +933,9 @@ const Launch = {
     const chip = document.getElementById("launch-status");
     if (chip) chip.innerHTML = this._statusHtml(env);
 
-    const running = !!(env.loader_running || env.game_running);
+    // 状态的唯一来源是 applyRunning/syncGlobalBar 写下的 this._running，
+    // 不再从可能过期的 _env 里重新推导（那就是"芯片过期而按钮新鲜"的来历）
+    const running = !!this._running;
     const b = document.getElementById("btn-launch");
     if (b) {
       b.disabled = !env.exe_exists;
