@@ -940,9 +940,14 @@
           (String(o.value) === "true" ? " checked" : "") + (miss ? " disabled" : "") +
           '><span class="track"></span><span class="thumb"></span></label>';
       } else if (o.type === "number") {
+        // 原来是 2.00 / 0.84 这种小数的，改完也写回同样位数的「小数」。
+        // 不然玩家把 2.00 改成 3，文件里就变成整数 3 —— 插件按浮点读这个键，
+        // 类型对不上就整项退回默认值（mapsense 里绝大多数数值都是小数）。
+        var dec = this.numDecimals(o.value);
         ctrl = '<input class="pd-input" style="max-width:110px" type="text" data-opt-num="' +
           esc(o.key) + '"' + dp + ' data-min="' + (o.min != null ? o.min : "") +
-          '" data-max="' + (o.max != null ? o.max : "") + '" value="' + esc(o.value) +
+          '" data-max="' + (o.max != null ? o.max : "") +
+          '" data-decimals="' + dec + '" value="' + esc(o.value) +
           '" oninput="PD.onOptInput(this)" onchange="PD.onOptNum(this)"' +
           (miss ? " disabled" : "") + '>';
       } else if (o.type === "select") {
@@ -958,7 +963,11 @@
         var info = this.colorInfo(o.value);
         ctrl = '<button class="pd-colorpick" data-opt-color-pick="' + esc(o.key) + '"' + dp +
           ' data-raw="' + esc(o.value) + '" onclick="PD.openColor(this)"' +
-          (miss ? " disabled" : "") + ' title="点一下换色">' +
+          (miss ? " disabled" : "") +
+          // 调色板里没有的颜色只能显示「自定义」——把色值放进 title，
+          // 鼠标一停就知道到底是哪个色
+          ' title="当前 ' + esc(info.hex + (info.alpha && info.alpha !== "FF"
+              ? " · 透明度 " + info.alpha : "")) + '，点一下换色">' +
           '<span class="chip" style="background:' + info.hex + '"></span>' +
           '<span class="cn">' + esc(info.name) + '</span>' +
           '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>';
@@ -1393,10 +1402,14 @@
                 Math.pow(cr[2] - rgb[2], 2);
         if (d < nd) { nd = d; near = c; }
       });
+      // alpha = 00 就是彻底看不见，别按 RGB 说它是「白色 / 近白色」
+      var alpha = /^#[0-9a-fA-F]{8}$/.test(raw) ? raw.slice(7).toUpperCase() : "FF";
+      if (alpha === "00") return { hex: hex, name: "透明（不显示）", alpha: alpha };
       if (hit) name = hit.n;
       else if (near && nd < 2400) name = "近" + near.n;   // 距离够近才算「相近」
       else name = "自定义";
-      return { hex: hex, name: name };
+      if (alpha !== "FF") name += " · 半透明";
+      return { hex: hex, name: name, alpha: alpha };
     },
 
     /** 打开色盘（定位到按钮下方；内容区可滚，用 fixed 防裁切）。 */
@@ -1428,7 +1441,7 @@
           var hex = cell.dataset.hex;
           // 按原格式写回：数组格式写数组，hex 格式写 hex
           var out = (String(btn.dataset.raw).trim().charAt(0) === "[")
-            ? self.hexToArray(hex) : self.hexToHash(hex);
+            ? self.hexToArray(hex) : self.hexToHash(hex, btn.dataset.raw);
           btn.dataset.raw = out;
           btn.querySelector(".chip").style.background = hex;
           btn.querySelector(".cn").textContent = cell.dataset.name;
@@ -1452,8 +1465,13 @@
       };
       return "[" + f(0) + ", " + f(2) + ", " + f(4) + ", 1.0]";
     },
-    hexToHash: function (hex) {
-      return hex.toUpperCase() + "FF";
+    hexToHash: function (hex, raw) {
+      // ★ 原值是 #RRGGBBAA 时，保留原来那两位透明度。
+      //   mapsense 这类配置大量用半透明：投射物 #FF00007F、箱子填充 B0、
+      //   「上锁标记」甚至是 00（全透明 = 不显示）。以前一律拼 "FF"，
+      //   玩家点一下颜色盘，半透明的标记全变不透明、本该隐形的也亮了。
+      var m = /^#[0-9a-fA-F]{8}$/.exec(String(raw == null ? "" : raw).trim());
+      return hex.toUpperCase() + (m ? m[0].slice(7).toUpperCase() : "FF");
     },
 
     // ---- inline 事件处理器（选项行）----
@@ -1495,7 +1513,22 @@
         this.setSave("dirty", "没有保存", "数值超出允许范围，因此没有写入文件");
         return;
       }
+      // 原来是小数（文件里写的是 2.00）就按同样位数输出，别把类型写成整数
+      var dec = el.dataset.decimals ? Number(el.dataset.decimals) : 0;
+      if (dec > 0) {
+        v = n.toFixed(dec);
+        el.value = v;      // 框里也跟上（写的和显示的一致，别一个 3 一个 3.00）
+      }
       this.writeOption(el.dataset.path, Number(el.dataset.idx), v, el);
+    },
+
+    /** 文件里那个数字的小数位数（"2.00" → 2，"60" → 0）。 */
+    numDecimals: function (raw) {
+      var t = String(raw == null ? "" : raw).trim();
+      var i = t.indexOf(".");
+      if (i < 0) return 0;
+      var d = t.slice(i + 1).replace(/\D+$/, "");
+      return d.length;
     },
     // ==================== 模组页（主 mod + 从 mod 就地叠加）====================
     /** 2026-11-01 改进项 3（用户拍板 Q1=B 全面替换）：
@@ -2545,7 +2578,22 @@
       var self = this;
       var mainG = [], advG = [];
       (view.groups || []).forEach(function (g) {
-        (g.advanced ? advG : mainG).push(g);
+        if (g.advanced) { advG.push(g); return; }
+        // ★ 2026-11-01：单个选项上的 advanced 以前**根本没被读**（只有整组
+        //   advanced 才算数），于是「诊断参考线」「游戏内面板配色」这类
+        //   高级项混在常用列表里，玩家看到一堆不该操心的键。
+        //   这里按项拆：非高级留常用，高级挪到下面「更多选项」。
+        var keep = [], moved = [];
+        (g.options || []).forEach(function (o) {
+          (o.advanced ? moved : keep).push(o);
+        });
+        if (keep.length) {
+          mainG.push({ id: g.id, name: g.name, advanced: false, options: keep });
+        }
+        if (moved.length) {
+          advG.push({ id: (g.id || "g") + "-adv", name: g.name + " · 高级",
+                      advanced: true, options: moved });
+        }
       });
       var html = "";
       if (mainG.length) {
@@ -2557,7 +2605,7 @@
           mainG.map(function (g) {
             var rows = g.options.map(function (o) { return self.optionRow(o, false, path); }).join("");
             // 只有一个分组时不再重复组名（标题里已经写了「常用选项」）
-            var multi = (view.groups || []).length > 1;
+            var multi = (mainG.length + advG.length) > 1;
             return (multi && g.name && g.id !== "main"
                     ? '<div class="pd-sub" style="margin:6px 0 2px">' + esc(g.name) + '</div>'
                     : "") + rows;

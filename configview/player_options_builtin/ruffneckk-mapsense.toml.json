@@ -3,47 +3,80 @@
  "target": "ruffneckk-mapsense.toml",
  "title": "地图标记与开图（MapSense）",
  "hide_keys": [
-  "schema_version"
+  "schema_version",
+  "navigation.custom_levels.targets",
+  "navigation.routing.overrides"
  ],
  "groups": [
   {
-   "id": "common",
-   "name": "常用",
-   "desc": "地图标记、导航与外观，全部选项都在这一页",
+   "id": "base",
+   "name": "基础与地图层",
    "options": [
     {
      "key": "general.enabled",
      "label": "启用地图增强",
      "type": "bool",
-     "desc": "MapSense 总开关；关掉后游戏回到原版小地图。"
+     "desc": "MapSense 总开关。关掉后游戏回到原版小地图，下面所有标记都不再显示。"
     },
     {
      "key": "general.reveal_map",
-     "label": "自动展开全图（开图）",
+     "label": "进入新区域自动展开全图",
      "type": "bool",
-     "desc": "进入新区域时自动把整张地图点亮，不用再跑图探路。"
+     "desc": "走进新区域时直接把整张地图点亮，不用再跑图探路。关掉只是不再继续揭开，已经点亮的部分不会收回。"
     },
+    {
+     "key": "overlay.diagnostic_preview",
+     "label": "旧版诊断场景开关",
+     "type": "bool",
+     "desc": "插件说明：为兼容 schema 2 保留的旧键，保持关闭。排查问题时才需要改它。",
+     "advanced": true
+    },
+    {
+     "key": "overlay.follow_native_automap",
+     "label": "地图层跟随原版小地图（兼容项）",
+     "type": "bool",
+     "desc": "插件说明里写着这是为兼容旧版本保留的键 —— MapSense 的标记本来就跟着游戏自带小地图走，改它一般没有效果，保持开启即可。",
+     "advanced": true
+    },
+    {
+     "key": "overlay.opacity",
+     "label": "地图层不透明度",
+     "type": "number",
+     "min": 0,
+     "max": 1,
+     "desc": "越低越透，越能看清底下的游戏画面。"
+    },
+    {
+     "key": "overlay.scale",
+     "label": "地图层缩放",
+     "type": "number",
+     "min": 0.25,
+     "max": 4
+    },
+    {
+     "key": "overlay.frame_rate",
+     "label": "地图层刷新帧率",
+     "type": "number",
+     "min": 15,
+     "max": 240,
+     "unit": "fps",
+     "desc": "地图层每秒重画几次。低配机器调低能省性能，和游戏帧率不必一致。"
+    }
+   ]
+  },
+  {
+   "id": "monsters",
+   "name": "怪物标记",
+   "options": [
     {
      "key": "monsters.enabled",
-     "label": "在小地图上显示怪物标记",
+     "label": "显示怪物标记",
      "type": "bool",
-     "desc": "把附近怪物的位置画在小地图上；下面可以按怪物类型分别调整样式。"
-    },
-    {
-     "key": "missiles.enabled",
-     "label": "标记飞行物（投射物）",
-     "type": "bool",
-     "desc": "把飞行的箭矢、法术等投射物按元素类型标在小地图上。"
-    },
-    {
-     "key": "objects.enabled",
-     "label": "标记场景物体",
-     "type": "bool",
-     "desc": "标出箱子、路障点、神龛、武器架等可交互物体。"
+     "desc": "把附近怪物画在小地图上；下面按怪物档次分别调形状、颜色、大小。"
     },
     {
      "key": "monsters.normal.shape",
-     "label": "普通怪物标记形状",
+     "label": "普通怪 · 标记形状",
      "type": "select",
      "choices": [
       {
@@ -62,35 +95,581 @@
     },
     {
      "key": "monsters.normal.color",
-     "label": "普通怪物标记颜色",
+     "label": "普通怪 · 标记颜色",
      "type": "color"
     },
     {
      "key": "monsters.normal.size",
-     "label": "普通怪物标记大小",
+     "label": "普通怪 · 标记大小",
      "type": "number",
-     "min": 2,
-     "max": 40
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "monsters.minion.shape",
+     "label": "喽啰 · 标记形状",
+     "type": "select",
+     "choices": [
+      {
+       "value": "dot",
+       "label": "圆点"
+      },
+      {
+       "value": "player_cross",
+       "label": "十字"
+      },
+      {
+       "value": "x",
+       "label": "叉号"
+      }
+     ],
+     "desc": "金色精英身边的随从小怪。"
+    },
+    {
+     "key": "monsters.minion.color",
+     "label": "喽啰 · 标记颜色",
+     "type": "color"
+    },
+    {
+     "key": "monsters.minion.size",
+     "label": "喽啰 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "monsters.minion.thickness",
+     "label": "喽啰 · 标记粗细",
+     "type": "number",
+     "min": 0.5,
+     "max": 20,
+     "desc": "标记线条的粗细；圆点形状用不到。"
+    },
+    {
+     "key": "monsters.champion.shape",
+     "label": "冠军怪 · 标记形状",
+     "type": "select",
+     "choices": [
+      {
+       "value": "dot",
+       "label": "圆点"
+      },
+      {
+       "value": "player_cross",
+       "label": "十字"
+      },
+      {
+       "value": "x",
+       "label": "叉号"
+      }
+     ],
+     "desc": "蓝色名字的成组精英（Champion）。"
+    },
+    {
+     "key": "monsters.champion.color",
+     "label": "冠军怪 · 标记颜色",
+     "type": "color"
+    },
+    {
+     "key": "monsters.champion.size",
+     "label": "冠军怪 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "monsters.champion.thickness",
+     "label": "冠军怪 · 标记粗细",
+     "type": "number",
+     "min": 0.5,
+     "max": 20,
+     "desc": "标记线条的粗细；圆点形状用不到。"
+    },
+    {
+     "key": "monsters.unique.shape",
+     "label": "金色精英 · 标记形状",
+     "type": "select",
+     "choices": [
+      {
+       "value": "dot",
+       "label": "圆点"
+      },
+      {
+       "value": "player_cross",
+       "label": "十字"
+      },
+      {
+       "value": "x",
+       "label": "叉号"
+      }
+     ],
+     "desc": "金色名字的独有怪（Unique）及其小队。"
+    },
+    {
+     "key": "monsters.unique.color",
+     "label": "金色精英 · 标记颜色",
+     "type": "color"
     },
     {
      "key": "monsters.unique.size",
-     "label": "精英怪物标记大小",
+     "label": "金色精英 · 标记大小",
      "type": "number",
-     "min": 2,
-     "max": 60,
-     "desc": "金色（_unique）怪物标记的大小；越大越醒目。"
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "monsters.unique.thickness",
+     "label": "金色精英 · 标记粗细",
+     "type": "number",
+     "min": 0.5,
+     "max": 20,
+     "desc": "标记线条的粗细；圆点形状用不到。"
+    },
+    {
+     "key": "monsters.super_unique_boss.shape",
+     "label": "固定首领 · 标记形状",
+     "type": "select",
+     "choices": [
+      {
+       "value": "dot",
+       "label": "圆点"
+      },
+      {
+       "value": "player_cross",
+       "label": "十字"
+      },
+      {
+       "value": "x",
+       "label": "叉号"
+      }
+     ],
+     "desc": "有固定名字的关卡首领（Super Unique / Boss）。"
+    },
+    {
+     "key": "monsters.super_unique_boss.color",
+     "label": "固定首领 · 标记颜色",
+     "type": "color"
+    },
+    {
+     "key": "monsters.super_unique_boss.size",
+     "label": "固定首领 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "monsters.super_unique_boss.thickness",
+     "label": "固定首领 · 标记粗细",
+     "type": "number",
+     "min": 0.5,
+     "max": 20,
+     "desc": "标记线条的粗细；圆点形状用不到。"
     },
     {
      "key": "monsters.super_unique_boss.show_names",
-     "label": "显示小头目名称",
+     "label": "显示固定首领名字",
      "type": "bool",
-     "desc": "在地图上直接写出小头目（super unique）的名字。"
+     "desc": "直接在地图上写出首领的全名。"
+    },
+    {
+     "key": "monsters.super_unique_boss.name_color",
+     "label": "首领名字颜色",
+     "type": "color"
+    },
+    {
+     "key": "monsters.super_unique_boss.name_size",
+     "label": "首领名字字号",
+     "type": "number",
+     "min": 6,
+     "max": 160
+    }
+   ]
+  },
+  {
+   "id": "immunities",
+   "name": "元素免疫",
+   "options": [
+    {
+     "key": "immunities.enabled",
+     "label": "标记元素免疫",
+     "type": "bool",
+     "desc": "免疫某种伤害的怪物，身上会带出对应元素颜色的记号。"
+    },
+    {
+     "key": "immunities.style",
+     "label": "免疫记号样式",
+     "type": "select",
+     "choices": [
+      {
+       "value": "split_halo",
+       "label": "分段光环"
+      },
+      {
+       "value": "colored_i",
+       "label": "元素字母"
+      }
+     ],
+     "desc": "分段光环：光环按不同元素的比例分段上色；元素字母：在标记上写出元素首字。"
+    },
+    {
+     "key": "immunities.indicator_size",
+     "label": "免疫记号大小",
+     "type": "number",
+     "min": 2,
+     "max": 60
+    },
+    {
+     "key": "immunities.halo_thickness",
+     "label": "免疫光环粗细",
+     "type": "number",
+     "min": 0.5,
+     "max": 12
+    },
+    {
+     "key": "immunities.physical",
+     "label": "物理免疫颜色",
+     "type": "color"
+    },
+    {
+     "key": "immunities.fire",
+     "label": "火焰免疫颜色",
+     "type": "color"
+    },
+    {
+     "key": "immunities.cold",
+     "label": "冰霜免疫颜色",
+     "type": "color"
+    },
+    {
+     "key": "immunities.lightning",
+     "label": "闪电免疫颜色",
+     "type": "color"
+    },
+    {
+     "key": "immunities.poison",
+     "label": "毒素免疫颜色",
+     "type": "color"
+    },
+    {
+     "key": "immunities.magic",
+     "label": "魔法免疫颜色",
+     "type": "color"
+    }
+   ]
+  },
+  {
+   "id": "missiles",
+   "name": "投射物",
+   "options": [
+    {
+     "key": "missiles.enabled",
+     "label": "显示投射物",
+     "type": "bool",
+     "desc": "把飞行的箭矢、法术按元素类型标出来。"
+    },
+    {
+     "key": "missiles.fire.color",
+     "label": "火焰投射物 · 颜色",
+     "type": "color"
+    },
+    {
+     "key": "missiles.fire.size",
+     "label": "火焰投射物 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "missiles.cold.color",
+     "label": "冰霜投射物 · 颜色",
+     "type": "color"
+    },
+    {
+     "key": "missiles.cold.size",
+     "label": "冰霜投射物 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "missiles.lightning.color",
+     "label": "闪电投射物 · 颜色",
+     "type": "color"
+    },
+    {
+     "key": "missiles.lightning.size",
+     "label": "闪电投射物 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "missiles.poison.color",
+     "label": "毒素投射物 · 颜色",
+     "type": "color"
+    },
+    {
+     "key": "missiles.poison.size",
+     "label": "毒素投射物 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "missiles.physical.color",
+     "label": "物理投射物 · 颜色",
+     "type": "color"
+    },
+    {
+     "key": "missiles.physical.size",
+     "label": "物理投射物 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "missiles.magic.color",
+     "label": "魔法投射物 · 颜色",
+     "type": "color"
+    },
+    {
+     "key": "missiles.magic.size",
+     "label": "魔法投射物 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    }
+   ]
+  },
+  {
+   "id": "objects",
+   "name": "场景物体",
+   "options": [
+    {
+     "key": "objects.enabled",
+     "label": "标记场景物体",
+     "type": "bool",
+     "desc": "标出出口、传送站、神龛、箱子、武器架等可交互东西。"
+    },
+    {
+     "key": "objects.exit_labels.enabled",
+     "label": "显示出口名称",
+     "type": "bool"
+    },
+    {
+     "key": "objects.exit_labels.color",
+     "label": "出口名称颜色",
+     "type": "color"
+    },
+    {
+     "key": "objects.exit_labels.size",
+     "label": "出口名称字号",
+     "type": "number",
+     "min": 6,
+     "max": 160
+    },
+    {
+     "key": "objects.waypoint_labels.enabled",
+     "label": "显示传送站名称",
+     "type": "bool",
+     "desc": "小地图上给传送站（Waypoint）写上名字。"
+    },
+    {
+     "key": "objects.waypoint_labels.color",
+     "label": "传送站名称颜色",
+     "type": "color"
+    },
+    {
+     "key": "objects.waypoint_labels.size",
+     "label": "传送站名称字号",
+     "type": "number",
+     "min": 6,
+     "max": 160
+    },
+    {
+     "key": "objects.shrine_labels.enabled",
+     "label": "显示神龛名称",
+     "type": "bool"
+    },
+    {
+     "key": "objects.shrine_labels.color",
+     "label": "神龛名称颜色",
+     "type": "color"
+    },
+    {
+     "key": "objects.shrine_labels.size",
+     "label": "神龛名称字号",
+     "type": "number",
+     "min": 6,
+     "max": 160
+    },
+    {
+     "key": "objects.chests.enabled",
+     "label": "标记箱子",
+     "type": "bool"
+    },
+    {
+     "key": "objects.chests.outline_color",
+     "label": "箱子 · 外框颜色",
+     "type": "color"
+    },
+    {
+     "key": "objects.chests.interior_color",
+     "label": "箱子 · 内填充颜色",
+     "type": "color"
+    },
+    {
+     "key": "objects.chests.locked_accent_color",
+     "label": "箱子 · 上锁标记颜色",
+     "type": "color",
+     "desc": "上锁箱子额外加的颜色；设成全透明就不显示。"
+    },
+    {
+     "key": "objects.chests.trapped_accent_color",
+     "label": "箱子 · 带陷阱标记颜色",
+     "type": "color"
+    },
+    {
+     "key": "objects.chests.size",
+     "label": "箱子 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "objects.super_chests.enabled",
+     "label": "标记特殊箱子",
+     "type": "bool",
+     "desc": "特殊掉落箱（如地狱熔炉、藏宝室一类）。"
+    },
+    {
+     "key": "objects.super_chests.stars_enabled",
+     "label": "给特殊箱子画星星",
+     "type": "bool"
+    },
+    {
+     "key": "objects.super_chests.stars_color",
+     "label": "特殊箱子的星星 · 颜色",
+     "type": "color"
+    },
+    {
+     "key": "objects.super_chests.stars_size",
+     "label": "特殊箱子的星星 · 大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "objects.armor_racks.enabled",
+     "label": "标记防具架",
+     "type": "bool"
+    },
+    {
+     "key": "objects.armor_racks.color",
+     "label": "防具架 · 颜色",
+     "type": "color",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "objects.armor_racks.size",
+     "label": "防具架 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "objects.weapon_racks.enabled",
+     "label": "标记武器架",
+     "type": "bool"
+    },
+    {
+     "key": "objects.weapon_racks.color",
+     "label": "武器架 · 颜色",
+     "type": "color",
+     "min": 1,
+     "max": 120
+    },
+    {
+     "key": "objects.weapon_racks.size",
+     "label": "武器架 · 标记大小",
+     "type": "number",
+     "min": 1,
+     "max": 120
+    }
+   ]
+  },
+  {
+   "id": "nav",
+   "name": "导航路线",
+   "options": [
+    {
+     "key": "navigation.line_thickness",
+     "label": "路线粗细",
+     "type": "number",
+     "min": 0.5,
+     "max": 12
+    },
+    {
+     "key": "navigation.waypoint.enabled",
+     "label": "显示去传送站的路线",
+     "type": "bool"
+    },
+    {
+     "key": "navigation.waypoint.line_mode",
+     "label": "去传送站路线 · 画法",
+     "type": "select",
+     "choices": [
+      {
+       "value": "direct",
+       "label": "直接连线"
+      },
+      {
+       "value": "gps_walk",
+       "label": "步行路线"
+      },
+      {
+       "value": "gps_teleport",
+       "label": "传送路线"
+      }
+     ],
+     "desc": "直接连线：穿墙画一条直线；步行路线：沿能走的路画；传送路线：允许把可用传送点算进去。"
+    },
+    {
+     "key": "navigation.waypoint.color",
+     "label": "去传送站路线 · 颜色",
+     "type": "color"
     },
     {
      "key": "navigation.progression.enabled",
      "label": "显示剧情推进路线",
      "type": "bool",
-     "desc": "沿剧情走向自动画出「下一步该去哪」的路线。"
+     "desc": "沿剧情走向画出「下一步该去哪」的连线。"
+    },
+    {
+     "key": "navigation.progression.line_mode",
+     "label": "剧情推进路线 · 画法",
+     "type": "select",
+     "choices": [
+      {
+       "value": "direct",
+       "label": "直接连线"
+      },
+      {
+       "value": "gps_walk",
+       "label": "步行路线"
+      },
+      {
+       "value": "gps_teleport",
+       "label": "传送路线"
+      }
+     ],
+     "desc": "直接连线：穿墙画一条直线；步行路线：沿能走的路画；传送路线：允许把可用传送点算进去。"
+    },
+    {
+     "key": "navigation.progression.color",
+     "label": "剧情推进路线 · 颜色",
+     "type": "color"
     },
     {
      "key": "navigation.quests.enabled",
@@ -98,168 +677,199 @@
      "type": "bool"
     },
     {
-     "key": "navigation.waypoint.enabled",
-     "label": "显示去路障点的路线",
-     "type": "bool",
-     "desc": "标出当前位置到各个出口 / 路障点（waypoint）的连线。"
-    },
-    {
-     "key": "navigation.line_thickness",
-     "label": "路线线条粗细",
-     "type": "number",
-     "min": 1,
-     "max": 8
-    },
-    {
-     "key": "overlay.opacity",
-     "label": "地图不透明度",
-     "type": "number",
-     "min": 0.1,
-     "max": 1.0,
-     "desc": "数值越低地图越透明，越能看见底下的游戏画面。"
-    },
-    {
-     "key": "overlay.scale",
-     "label": "地图缩放",
-     "type": "number",
-     "min": 0.5,
-     "max": 3.0
-    },
-    {
-     "key": "overlay.frame_rate",
-     "label": "地图刷新帧率",
-     "type": "number",
-     "min": 10,
-     "max": 144,
-     "unit": "fps",
-     "desc": "低配机器可以调低来省性能。"
-    },
-    {
-     "key": "menu.visible",
-     "label": "显示 MapSense 菜单",
-     "type": "bool",
-     "desc": "游戏内的设置菜单开关；关掉后仍可按快捷键唤出。"
-    },
-    {
-     "key": "monsters.minion.color",
-     "label": "随从怪物标记颜色",
-     "type": "color"
-    },
-    {
-     "key": "monsters.champion.color",
-     "label": "冠军怪物标记颜色",
-     "type": "color"
-    },
-    {
-     "key": "monsters.unique.color",
-     "label": "精英怪物标记颜色",
-     "type": "color"
-    },
-    {
-     "key": "monsters.super_unique_boss.color",
-     "label": "小头目标记颜色",
-     "type": "color"
-    },
-    {
-     "key": "monsters.super_unique_boss.name_color",
-     "label": "小头目名称颜色",
-     "type": "color"
-    },
-    {
-     "key": "immunities.enabled",
-     "label": "标记怪物抗性光环",
-     "type": "bool",
-     "desc": "在免疫某种伤害的怪物头上画一圈对应元素颜色的光环。"
-    },
-    {
-     "key": "immunities.indicator_size",
-     "label": "抗性光环大小",
-     "type": "number",
-     "min": 4,
-     "max": 40
-    },
-    {
-     "key": "objects.exit_labels.enabled",
-     "label": "显示出口名称标签",
-     "type": "bool"
-    },
-    {
-     "key": "objects.waypoint_labels.enabled",
-     "label": "显示路障点名称标签",
-     "type": "bool"
-    },
-    {
-     "key": "objects.shrine_labels.enabled",
-     "label": "显示神龛名称标签",
-     "type": "bool"
-    },
-    {
-     "key": "objects.chests.size",
-     "label": "宝箱标记大小",
-     "type": "number",
-     "min": 8,
-     "max": 80
-    },
-    {
-     "key": "overlay.follow_native_automap",
-     "label": "跟随原版小地图位置",
-     "type": "bool",
-     "desc": "开：覆盖层贴着游戏原生小地图走；关：可自由摆放。"
-    },
-    {
-     "key": "overlay.diagnostic_preview",
-     "label": "覆盖层诊断预览",
-     "type": "bool",
-     "desc": "排查地图错位时才开，会在屏幕上画辅助参考线。"
-    },
-    {
-     "key": "diagnostics.enabled",
-     "label": "诊断模式",
-     "type": "bool",
-     "desc": "输出 MapSense 运行诊断信息；向作者反馈问题时才需要开。"
-    },
-    {
-     "key": "menu.theme",
-     "label": "菜单主题",
+     "key": "navigation.quests.line_mode",
+     "label": "任务目标路线 · 画法",
      "type": "select",
-     "advanced": true,
      "choices": [
       {
-       "value": "high_contrast",
-       "label": "高对比"
+       "value": "direct",
+       "label": "直接连线"
       },
       {
-       "value": "dark",
-       "label": "深色"
+       "value": "gps_walk",
+       "label": "步行路线"
       },
       {
-       "value": "light",
-       "label": "浅色"
+       "value": "gps_teleport",
+       "label": "传送路线"
       }
-     ]
+     ],
+     "desc": "直接连线：穿墙画一条直线；步行路线：沿能走的路画；传送路线：允许把可用传送点算进去。"
     },
+    {
+     "key": "navigation.quests.color",
+     "label": "任务目标路线 · 颜色",
+     "type": "color"
+    }
+   ]
+  },
+  {
+   "id": "navplus",
+   "name": "自定义路线 / 捷径（高级）",
+   "options": [
     {
      "key": "navigation.custom_levels.enabled",
      "label": "自定义目标路线",
      "type": "bool",
-     "advanced": true,
-     "desc": "对指定区域常驻画导航线；目标列表需按文件内注释的格式编辑 targets 数组，改完重启游戏生效。"
+     "desc": "给指定区域常驻画导航线。目标列表（targets）是带结构的条目，本页只提供开关；要增删目标请用文本编辑器改配置文件，改完重启游戏。",
+     "advanced": true
+    },
+    {
+     "key": "navigation.custom_levels.line_mode",
+     "label": "自定义路线 · 画法",
+     "type": "select",
+     "choices": [
+      {
+       "value": "direct",
+       "label": "直接连线"
+      },
+      {
+       "value": "gps_walk",
+       "label": "步行路线"
+      },
+      {
+       "value": "gps_teleport",
+       "label": "传送路线"
+      }
+     ],
+     "desc": "直接连线：穿墙画一条直线；步行路线：沿能走的路画；传送路线：允许把可用传送点算进去。",
+     "advanced": true
+    },
+    {
+     "key": "navigation.custom_levels.color",
+     "label": "自定义路线 · 颜色",
+     "type": "color",
+     "advanced": true
     },
     {
      "key": "navigation.routing.adapt_to_mod_connections",
-     "label": "路线适配模组地图连接",
+     "label": "按模组地图连通性规划路线",
      "type": "bool",
+     "desc": "让路线计算认模组新增/改动的区域连接；关掉只按原版连接算。",
      "advanced": true
     },
     {
      "key": "navigation.routing.town_shortcuts",
-     "label": "启用城镇捷径",
+     "label": "使用城镇捷径",
      "type": "bool",
+     "desc": "允许走绿洲码头 → 崔凡克这类模组捷径。",
      "advanced": true
     }
-   ]
+   ],
+   "advanced": true
+  },
+  {
+   "id": "menu",
+   "name": "游戏内面板（高级）",
+   "options": [
+    {
+     "key": "menu.visible",
+     "label": "进入游戏时显示地图菜单",
+     "type": "bool",
+     "desc": "MapSense 自带设置面板的显隐；这个面板在游戏里也能用快捷键叫出来。"
+    },
+    {
+     "key": "menu.theme",
+     "label": "游戏内面板配色",
+     "type": "select",
+     "choices": [
+      {
+       "value": "sanctuary_gold",
+       "label": "圣域金"
+      },
+      {
+       "value": "hellfire",
+       "label": "地狱火"
+      },
+      {
+       "value": "horadric_sand",
+       "label": "赫拉迪姆砂"
+      },
+      {
+       "value": "arcane_sanctuary",
+       "label": "奥术圣所"
+      },
+      {
+       "value": "tristram_moon",
+       "label": "崔斯特瑞姆月夜"
+      },
+      {
+       "value": "kurast_jade",
+       "label": "库拉斯特翡翠"
+      },
+      {
+       "value": "necromancer_bone",
+       "label": "死灵骨白"
+      },
+      {
+       "value": "harrogath_frost",
+       "label": "哈洛加斯霜寒"
+      },
+      {
+       "value": "blood_moor",
+       "label": "鲜血荒原"
+      },
+      {
+       "value": "high_contrast",
+       "label": "高对比"
+      }
+     ]
+    },
+    {
+     "key": "menu.interface_scale",
+     "label": "游戏内面板缩放",
+     "type": "text",
+     "desc": "填 automatic 跟随游戏窗口自动缩放；也可以填倍数（如 1.25）。"
+    },
+    {
+     "key": "menu.show_launcher",
+     "label": "显示小启动按钮",
+     "type": "bool",
+     "desc": "面板收起来时，屏幕上留一个可拖动的小按钮，用来再叫出面板。"
+    },
+    {
+     "key": "menu.remember_position",
+     "label": "记住面板位置",
+     "type": "bool",
+     "desc": "拖动结束后把位置写回这个文件，下次进来还是原位。"
+    },
+    {
+     "key": "menu.position_x",
+     "label": "面板横向位置",
+     "type": "number",
+     "min": 0,
+     "max": 1
+    },
+    {
+     "key": "menu.position_y",
+     "label": "面板纵向位置",
+     "type": "number",
+     "min": 0,
+     "max": 1
+    }
+   ],
+   "advanced": true
+  },
+  {
+   "id": "diag",
+   "name": "诊断（高级）",
+   "options": [
+    {
+     "key": "diagnostics.enabled",
+     "label": "输出诊断日志",
+     "type": "bool",
+     "desc": "给作者反馈问题时才开：会在插件目录写运行日志，平时关着。",
+     "advanced": true
+    }
+   ],
+   "advanced": true
   }
  ],
  "auto_append": true,
- "auto_append_target": "common"
+ "auto_append_target": "base",
+ "label_map": {
+  "start_menu_open": "进游戏时自动打开面板",
+  "detection_radius": "怪物探测半径",
+  "features_enabled": "功能开关（旧键）"
+ }
 }

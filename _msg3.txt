@@ -1,0 +1,32 @@
+地图标记配置页：102 项全中文 + 显示修复
+
+用户反馈该页「显示和汉化都没做完」：满屏 shape（monsters.minion）、
+thickness、player_cross，高级项还混在常用里。查到三个根因：
+
+1) 声明只覆盖 36/107 个键，剩下 70 个走 auto_append 自动补行，
+   label 直接取键名 —— 所谓「没翻译」其实是声明没写全。
+2) 逐项 advanced 是死字段（optionRow 的 inAdvanced 参数函数体里没用过），
+   renderConfigView 只按整组 advanced 分类 → 高级项铺在常用里。
+3) 多行数组 targets 里的 { level_id = 12 } 被行解析器当成键，
+   界面冒出两行「{ level id」。
+
+顺手发现原声明的主题 dark/light 插件根本不认（只认 sanctuary_gold 等 10 套）。
+
+改法：
+- tools/gen_mapsense_decl.py 生成式声明（真实键 × 中文表，漏一个就报错退出），
+  102 项分 9 组，术语统一（喽啰/冠军怪/金色精英/固定首领；waypoint=传送站），
+  形状/样式/画法/主题全换成从插件 DLL 挖出来的真枚举值
+- _flatten_lines 跳过 { 开头的行内表键
+- renderConfigView 按项拆 advanced，合成「<组名> · 高级」
+- 小数按原位数写（2.00 -> 3.00，别写成整数 3，插件判类型会退默认）
+- 颜色写回保留 alpha（#FF00007F 不能变 FF；#00FFFFFF 是「不显示」）
+- 全透明颜色显示「透明（不显示）」，颜色按钮 title 带真实色值
+- 顶栏窄窗口：允许换行 + 按钮 nowrap/不收缩 + 模组标签不折行
+  （这两个必须一起加：只 nowrap 会裁掉关闭按钮，只换行会压成竖排）
+
+验收：tools/_verify_mapsense.py 在 17260 上真页面 + 真事件，
+24 项浏览器断言 + 6 项文件复核全绿；守卫 27/27；单测 85 文件零失败；
+UI E2E 933/0；打包态 186/186；版本 26.11.1.05。
+
+遗留：interface_scale 仍文本框（任意值）；targets/overrides 不给编辑；
+数值范围是界面护栏不是插件上限；配置下拉仍带文件名。

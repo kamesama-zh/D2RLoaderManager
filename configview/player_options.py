@@ -732,6 +732,17 @@ def _flatten_lines(lines):
             continue
         if ln.kind != "entry" or not getattr(ln, "key", None):
             continue
+        # ★ 2026-11-01：多行「带结构的数组」会把行内表当成键。
+        #   mapsense 的 targets 写成
+        #       targets = [
+        #         { level_id = 12 },
+        #         { level_name = "Ancient Tunnels" },
+        #       ]
+        #   行解析按「有 = 就是条目」处理，于是多出 `{ level_id` 这种假键，
+        #   界面上就冒出一行「「{ level id」= 119 },」——玩家完全看不懂。
+        #   行内表不是独立选项（它属于上面那个数组），这里直接跳过。
+        if ln.key.lstrip().startswith("{"):
+            continue
         # 顶层裸键（如 mapsense 的 schema_version）记在空 section 下
         out[(cur, ln.key)] = {"idx": idx, "value": ln.value,
                               "vtype": ln.vtype}
