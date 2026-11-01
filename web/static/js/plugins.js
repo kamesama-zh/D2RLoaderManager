@@ -292,6 +292,10 @@ const Plugins = {
   renderList(plugins) {
     const list = document.getElementById("plugin-list");
     if (!list) return;
+    // ★ 2026-11-01（用户反馈「改一格就跳回顶部」的同类问题）：拨一个插件开关
+    //   会整表重渲染，新节点的 scrollTop 天然是 0 —— 列表直接弹回第一条。
+    //   这个列表是独立滚动区，位置自己保管。
+    const keepTop = list.scrollTop;
     // H1：数据都在 this.plugins 里，内联事件只传 int 下标（路径绝不进 onclick）。
     // filtered 是过滤后的子集，但元素与 this.plugins 是同一批对象引用，
     // 用 indexOf 取**原始下标**写进 onclick。
@@ -304,6 +308,7 @@ const Plugins = {
       : plugins;
     if (filtered.length === 0) {
       list.innerHTML = `<div class="empty-state"><div class="title">没有匹配的插件</div></div>`;
+      list.scrollTop = 0;              // 空列表没有可滚的内容
       return;
     }
 
@@ -364,6 +369,7 @@ const Plugins = {
         </div>
       `;
     }).join("");
+    list.scrollTop = keepTop;          // 渲染完放回原来的位置
   },
 
   // 插件名中文摘要：走翻译引擎（命中缓存即时返回），失败静默不打断列表

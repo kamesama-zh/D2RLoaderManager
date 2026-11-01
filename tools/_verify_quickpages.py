@@ -114,21 +114,30 @@ window.onerror = function (m) { ERRS.push(String(m)); return false; };
        rows.length === 11 + 24, "rows=" + rows.length);
 
     // ---------- 二、颜色行是色盘 + 中文标签 ----------
+    // ⚠ 不能假设「按钮颜色都还是占位」—— 用户可能已经配过几个了（实测他配了 1、2）
     var picks = [].slice.call(D().querySelectorAll("[data-opt-color-pick]"));
-    ck("8 个按钮各有一个颜色控件", picks.length === 8, "picks=" + picks.length);
-    var lab = picks.length ? picks[0].closest(".pd-row").querySelector(".r-name").innerText : "";
-    ck("颜色行标签是中文（第 1 个按钮 · 文字颜色）",
-       lab.indexOf("第 1 个按钮") >= 0 && lab.indexOf("文字颜色") >= 0, lab);
-    var cn = picks.length ? picks[0].querySelector(".cn").textContent : "";
-    ck("占位 #RRGGBB 显示成「未设置」", cn.indexOf("未设置") >= 0, cn);
-    var chip = picks.length ? picks[0].querySelector(".chip") : null;
-    ck("未设置时色块是虚线空块（不是假灰块）",
-       !!chip && chip.classList.contains("empty"), chip ? chip.className : "none");
+    ck("每个按钮各有一个颜色控件（≥8）", picks.length >= 8, "picks=" + picks.length);
+    var target = picks.filter(function (p) { return p.dataset.raw === "#RRGGBB"; })[0] || picks[0];
+    var TKEY = target.dataset.optColorPick;
+    R.push("TARGET=" + TKEY);
+    var lab = target.closest(".pd-row").querySelector(".r-name").innerText;
+    ck("颜色行标签是中文（第 N 个按钮 · 文字颜色）",
+       lab.indexOf("个按钮") >= 0 && lab.indexOf("文字颜色") >= 0, lab);
     ck("没有出现英文键名当标签",
        !/^(color|page|label)\b/.test(lab), lab);
+    var cn = target.querySelector(".cn").textContent;
+    var chip = target.querySelector(".chip");
+    if (target.dataset.raw === "#RRGGBB") {
+      ck("占位 #RRGGBB 显示成「未设置」", cn.indexOf("未设置") >= 0, cn);
+      ck("未设置时色块是虚线空块（不是假灰块）",
+         !!chip && chip.classList.contains("empty"), chip ? chip.className : "none");
+    } else {
+      ck("已经有真颜色时显示颜色名（不再是未设置）",
+         cn.indexOf("未设置") < 0 && cn.trim().length > 0, cn);
+    }
 
     // ---------- 三、选颜色 → 写盘（6 位）----------
-    picks[0].dispatchEvent(new (W().MouseEvent)("click", {bubbles: true, cancelable: true}));
+    target.dispatchEvent(new (W().MouseEvent)("click", {bubbles: true, cancelable: true}));
     await sleep(300);
     var pop = D().querySelector(".pd-colorpop");
     ck("点颜色控件打开色盘", !!pop);
@@ -140,7 +149,7 @@ window.onerror = function (m) { ERRS.push(String(m)); return false; };
     if (cells.length) {
       cells[3].dispatchEvent(new (W().MouseEvent)("click", {bubbles: true, cancelable: true}));
       await sleep(2200);
-      var now = D().querySelector('[data-opt-color-pick="buttons.1.color"]');
+      var now = D().querySelector('[data-opt-color-pick="' + TKEY + '"]');
       ck("选完色盘关闭", !D().querySelector(".pd-colorpop"));
       ck("写入后显示选的颜色名（不再是未设置）",
          !!now && now.querySelector(".cn").textContent === pickName,
@@ -169,7 +178,7 @@ window.onerror = function (m) { ERRS.push(String(m)); return false; };
     ck("切到「配置」页并选中仓库快捷页", !!pick && idx >= 0,
        pick ? (idx + "/" + pick.options.length) : "no picker");
     var cbox = D().querySelector(".pd-content");
-    var colorRow = D().querySelector('[data-opt-color-pick="buttons.1.color"]');
+    var colorRow = D().querySelector('[data-opt-color-pick="' + TKEY + '"]');
     if (cbox && colorRow && colorRow.closest(".pd-row")) {
       colorRow.closest(".pd-row").scrollIntoView(true);
       await sleep(200);
@@ -253,18 +262,28 @@ def main():
         after = io.open(cfg, encoding="utf-8").read()
         picked = [x for x in lines if x.startswith("PICKED=")]
         hexv = picked[0].split("=", 1)[1].upper() if picked else ""
-        m1 = re.search(r'\[buttons\.1\]\s*\nlabel = "[^"]*"\s*\npage = \d+\s*\n'
-                       r'color = "(#[0-9A-Fa-f]{6})"', after)
-        ck("第 1 个按钮写成 6 位 #RRGGBB（不是 8 位）",
-           bool(m1), [l for l in after.splitlines() if l.startswith("color")][:3])
-        ck("写进去的颜色就是界面上选的那个（%s）" % hexv,
-           bool(m1) and m1.group(1).upper() == hexv,
-           m1.group(1) if m1 else "none")
-        # 占位 `#RRGGBB` 不是合法十六进制（R/G 不是 hex），按**形态**匹配
-        others = re.findall(r'\[buttons\.[2-8]\]\s*\nlabel = "[^"]*"\s*\npage = \d+\s*\n'
-                            r'color = "(#[0-9A-Za-z]{6})"', after)
-        ck("其它 7 个按钮还是原来的占位（没被顺手改）",
-           len(others) == 7 and all(x == "#RRGGBB" for x in others), others)
+        tgt = [x for x in lines if x.startswith("TARGET=")]
+        tkey = tgt[0].split("=", 1)[1] if tgt else ""      # 例：buttons.3.color
+
+        def colors_of(text):
+            """按钮号 → 颜色值（占位 #RRGGBB 也照原样取，不要求是合法 hex）。"""
+            m = {}
+            for mm in re.finditer(r'\[buttons\.(\d+)\]([^[]*)', text):
+                cm = re.search(r'color = "([^"]*)"', mm.group(2))
+                if cm:
+                    m[mm.group(1)] = cm.group(1).upper()
+            return m
+
+        before_c = colors_of(before)
+        after_c = colors_of(after)
+        bnum = tkey.split(".")[1] if tkey.count(".") >= 2 else ""
+        got = after_c.get(bnum, "")
+        ck("改的那一颗写成 6 位 #RRGGBB（不是 8 位）",
+           bool(re.match(r"^#[0-9A-F]{6}$", got)), got)
+        ck("写进去的颜色就是界面上选的那个（%s）" % hexv, got == hexv, got)
+        diff = [(k, before_c.get(k), after_c.get(k)) for k in before_c
+                if k != bnum and before_c.get(k) != after_c.get(k)]
+        ck("其它按钮一个都没被顺手改", not diff, diff[:3])
         import tomllib
         d = tomllib.loads(after)
         ck("文件仍是合法 TOML 且 8 个按钮都在",

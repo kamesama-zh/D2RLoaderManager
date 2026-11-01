@@ -1144,7 +1144,8 @@
         addBtn + '</div>' +
         (o.desc ? '<div class="pd-tabledesc">' + esc(o.desc) + '</div>' : "") +
         (rows.length
-          ? '<div class="pd-tablescroll' + (rows.length > 10 ? " tall" : "") + '">' +
+          ? '<div class="pd-tablescroll' + (rows.length > 10 ? " tall" : "") +
+            '" data-table="' + esc(o.key) + '">' +
             '<table class="pd-table" data-tagsets="' +
             esc(JSON.stringify(o.tag_sets || {})) + '"><thead>' + head +
             '</thead><tbody>' + body + '</tbody></table></div>'
@@ -2527,6 +2528,8 @@
       // 再读 scrollTop 只会得到 0（这就是「刷新后内容像丢了半页」的直接原因）
       var _c0 = document.querySelector(".pd-content");
       this._keepScroll = _c0 ? _c0.scrollTop : 0;
+      // 长表格的内部滚动位置：骨架屏一换，旧节点就没了，只能提前记
+      this._keepInner = this.innerScroll();
       var host = document.getElementById("pd-config-body");
       host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
       if (!this._scopes) {
@@ -2609,6 +2612,46 @@
       this._cfgIdx = startIdx;
       this.renderConfigView(startIdx);
     },
+    // ---------- 滚动位置保护（2026-11-01 用户反馈：改一格页号就跳回顶部）----------
+    /** 配置视图里「内部可滚容器」（长表格）的位置，按表名记。
+     *  这些容器是卡片里的独立滚动区，整块重渲染后新节点的 scrollTop 是 0。 */
+    innerScroll: function () {
+      var m = {};
+      document.querySelectorAll("#pd-cfg-view .pd-tablescroll[data-table]")
+        .forEach(function (el) { m[el.dataset.table] = el.scrollTop; });
+      return m;
+    },
+    restoreInnerScroll: function (m) {
+      if (!m) return;
+      Object.keys(m).forEach(function (k) {
+        var el = document.querySelector(
+          '#pd-cfg-view .pd-tablescroll[data-table="' + k.replace(/"/g, '\\"') + '"]');
+        if (el) el.scrollTop = m[k];
+      });
+    },
+    /** 包住一次「重建 DOM」：跑完把内容区 + 长表格的滚动位置一起放回去。
+     *
+     *  改页号 / 拨开关 / 加删一行这些操作，最后都会整块重渲染 —— 新节点的
+     *  scrollTop 天然是 0，玩家改一个格子，列表就跳回第一条。
+     *  用法：await PD.keepScroll(function () { ...重建... });
+     */
+    keepScroll: async function (fn) {
+      var box = document.querySelector(".pd-content");
+      var top = box ? box.scrollTop : 0;
+      var inner = this.innerScroll();
+      try {
+        await fn();
+      } finally {
+        // 等一帧：新内容的高度还没算出来时设 scrollTop 会被浏览器夹回 0
+        await new Promise(function (res) {
+          requestAnimationFrame(function () { res(); });
+        });
+        var b2 = document.querySelector(".pd-content");
+        if (b2) b2.scrollTop = top;
+        this.restoreInnerScroll(inner);
+      }
+    },
+
     renderConfigView: async function (i) {
       // 同一项重渲染（刷新 / 加行之后）要把「滚到哪儿」和「更多选项开没开」
       // 一起保住。否则每次刷新都弹回顶部，看着就像下半部分内容丢了。
@@ -2619,7 +2662,12 @@
       var keepScroll = same
         ? (this._keepScroll || (cbox ? cbox.scrollTop : 0))
         : 0;
+      // ★ 长表格有自己的滚动区：换配置（same=false）就别把它带过去，
+      //   同一项重渲染则要原样还回去（loadConfig 那条路会提前抓一份，
+      //   因为它的骨架屏已经把旧 DOM 换掉了）
+      var keepInner = same ? (this._keepInner || this.innerScroll()) : {};
       this._keepScroll = 0;
+      this._keepInner = null;
       this._cfgIdx = i;
       var host = document.getElementById("pd-cfg-view");
       var it = (this._cfgList || [])[i];
@@ -2720,10 +2768,12 @@
         var cm = document.getElementById("pd-cfg-more");
         if (cm) cm.classList.add("open");
       }
-      if (keepScroll) {
+      if (keepScroll || (keepInner && Object.keys(keepInner).length)) {
         // 等这一帧布局算完再设，否则 scrollTop 会被浏览器按旧高度夹回 0
+        var self2 = this;
         requestAnimationFrame(function () {
-          if (cbox) cbox.scrollTop = keepScroll;
+          if (cbox && keepScroll) cbox.scrollTop = keepScroll;
+          self2.restoreInnerScroll(keepInner);
         });
       }
     },
@@ -2829,6 +2879,14 @@
     // ==================== 导航 / 皮肤 / 初始化 ====================
     /** 切到某一页（供侧栏按钮调用，导航项高亮按页面归属决定）。 */
     goPage: function (page) {
+      // 切页 = 从头看。先滚回顶部，再让 loadX 的 keepScroll 抓到 0 ——
+      // 否则从「滚到一半的配置页」跳到插件页，会带着上一页的偏移，看着像丢内容。
+      var _box = document.querySelector(".pd-content");
+      if (_box) _box.scrollTop = 0;
+      // 长表格（卡片内的独立滚动区）也归零：只清内容区的话，切回来时
+      // loadConfig 会把这张表上次的滚动位置又还原回去，两处规则不一致
+      document.querySelectorAll("#pd-cfg-view .pd-tablescroll")
+        .forEach(function (el) { el.scrollTop = 0; });
       document.querySelectorAll(".pd-page").forEach(function (p) { p.classList.remove("on"); });
       var el = document.getElementById("pd-" + page);
       if (el) el.classList.add("on");
@@ -2932,6 +2990,19 @@
       this.checkPackFlash();
     },
   };
+
+  // ★ 2026-11-01（用户反馈「改一格就跳回顶部」）：这几个入口都会**整页重建**，
+  //   重建后新节点的 scrollTop 天然是 0 —— 玩家拨个开关、加删一行，列表就跳回
+  //   第一条。统一用 keepScroll 包一层，位置原样放回去。
+  //   （页面切换不在此列：goPage 会先把内容区滚回顶部，这里抓到的就是 0。）
+  ["loadHome", "loadMods", "loadPlugins", "loadFav", "loadSync"].forEach(function (name) {
+    var orig = PD[name];
+    if (typeof orig !== "function") return;
+    PD[name] = function () {
+      var self = this, args = arguments;
+      return this.keepScroll(function () { return orig.apply(self, args); });
+    };
+  });
 
   window.PD = PD;
   if (document.readyState === "loading") {
