@@ -2349,7 +2349,9 @@ def player_options_view(path: str):
             text = f.read()
     except OSError as e:
         raise HTTPException(500, f"读取配置失败: {e}")
-    view = player_options.build_view(text, decl)
+    view = player_options.build_view(text, decl,
+                                    game_root=state.game_root(),
+                                    data_dir=DATA_DIR)
     view["source"] = source
     return view
 
@@ -2598,7 +2600,16 @@ def player_options_table_add(req: TableRowAddReq):
     except OSError as e:
         raise HTTPException(500, "读取失败：%s" % e)
     # 先按数组表 [[name]] 试，再按编号子表 [name.N] 试（buttons.9 这种）
-    new_text, err = player_options.append_row(text, req.table)
+    # 列的「新增时清空/页号顺延」口径来自声明（玩家不会把上一页的物品也复制过来）
+    blank, bump = [], ""
+    try:
+        decl, _src, _err = player_options.load_decl(
+            os.path.basename(req.path), DATA_DIR)
+        blank, bump = player_options.table_hints(decl, req.table)
+    except Exception:                        # noqa: BLE001  声明坏了不该挡住新增
+        pass
+    new_text, err = player_options.append_row(text, req.table,
+                                              blank=blank, bump=bump)
     if err:
         raise HTTPException(400, err)
     tmp = req.path + ".tmp"
@@ -2650,6 +2661,146 @@ def player_options_table_del(req: TableRowDelReq):
             pass
         raise HTTPException(500, "写入失败：%s" % e)
     return {"ok": True, "table": req.table, "index": req.index}
+
+
+class TableCellReq(BaseModel):
+    """改规则表里的一格。**结构化输入**：页号区间 / 标签 id，不收裸 token。"""
+    path: str
+    table: str
+    index: int
+    column: str
+    value: dict          # page_range: {start,end}；item_tags: {tags:[],extra:[]}
+
+
+def _table_cell_token(col, cur, want, game_root):
+    """列类型 + 旧值 + 界面给的结构化值 → TOML token（唯一的构造入口）。
+
+    界面永远不产生 token，只产生「第几页」「选了哪些标签」。这样玩家
+    最坏也只能写出**合法**的 TOML —— 而不是 `page = ""5133-515""`。
+    返回 ``(token, error)``。
+    """
+    from configview import item_tags
+    ct = col.get("type") or "text"
+    if ct == "page_range":
+        try:
+            start = int(want.get("start"))
+            end = int(want.get("end", start))
+        except (TypeError, ValueError):
+            return None, "页号必须是数字"
+        mn = col.get("min", 0)
+        mx = col.get("max", 999)
+        if not (mn <= start <= mx and mn <= end <= mx):
+            return None, "页号需在 %s – %s 之间" % (mn, mx)
+        return player_options.page_token(
+            start, end, like_vtype=(cur or {}).get("vtype", "string"),
+            like_raw=(cur or {}).get("token", "")), None
+
+    if ct in ("item_tags", "pattern_tags"):
+        set_name = col.get("tag_set") or ""
+        table_ = item_tags.tag_table(set_name, DATA_DIR, game_root)
+        tags = table_.get("tags") or []
+        if not tags:
+            return None, "物品标签库不可用：%s" % (table_.get("error") or "没有这个标签集")
+        by_id = {t["id"]: t for t in tags}
+        ids = [str(x) for x in (want.get("tags") or [])]
+        bad = [x for x in ids if x not in by_id]
+        if bad:
+            return None, "不认识的物品类型：%s" % "、".join(bad)
+        codes, pats = item_tags.expand(ids, tags)
+        if ct == "item_tags":
+            # 零散项（从文件里读出来的、不属于任何标签的 code）原样保留，
+            # 但必须是物品库里真实存在的 —— 界面不允许玩家凭空敲代码
+            known = item_tags.load_items(game_root)[0]
+            for x in (want.get("extra") or []):
+                s = str(x)
+                if s not in known:
+                    return None, "物品库里没有 %r，不能写进配置" % s
+                if s not in codes:
+                    codes.append(s)
+            vals = codes
+        else:
+            allowed = set()
+            for t in tags:
+                allowed.update(t.get("patterns") or [])
+            for x in (want.get("extra") or []):
+                s = str(x)
+                if s not in allowed:
+                    return None, "不是预设规则，不能写进配置：%r" % s
+                if s not in pats:
+                    pats.append(s)
+            vals = pats
+        if ids and not vals:
+            return None, ("这些类型在物品库里一件都没匹配到，写进去等于空规则 ——"
+                          " 先确认插件自带的物品数据（sizes.json / names.json）在不在")
+        return player_options.list_token(vals), None
+
+    s = str(want.get("text") or "")
+    if not s.strip():
+        return None, "内容不能为空"
+    quote = ((cur or {}).get("token", "")[:1] or "")
+    if quote in ("\"", "'"):
+        return quote + s.replace(quote, "") + quote, None
+    return s, None
+
+
+@app.post("/api/player/options/table-cell")
+def player_options_table_cell(req: TableCellReq):
+    """改规则表的一格（页号 / 物品类型标签）—— 界面层的唯一写盘口。
+
+    三道闸，一道都不能少：
+    1. 路径白名单（只许游戏/数据目录下的 .toml）+ 游戏运行守卫；
+    2. **列必须是声明过的列**：没有声明 → 403，玩家改不了没适配的格子；
+    3. 写前定位原格（判断原来是不是字符串/数字），写后 `set_table_cell`
+       复验「仍能解析 + 条数不变 + 读回来等于写进去」。
+    """
+    if not _cfg_write_allowed(req.path):
+        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml）")
+    if not os.path.isfile(req.path):
+        raise HTTPException(404, "配置文件不存在")
+    decl, _src, derr = player_options.load_decl(
+        os.path.basename(req.path), DATA_DIR)
+    if derr:
+        raise HTTPException(400, derr)
+    if decl is None:
+        raise HTTPException(400, "这个配置文件还没有玩家界面声明，不能从界面改")
+    col = player_options.table_column(decl, req.table, req.column)
+    if col is None:
+        raise HTTPException(403, "这个格子没有声明成可编辑项，不能从界面改")
+    if _game_on():
+        raise HTTPException(409, "游戏正在运行，先关掉游戏再改配置")
+    try:
+        with open(req.path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise HTTPException(500, "读取失败：%s" % e)
+    cur = player_options.cell_meta(text, req.table, req.index, req.column)
+    if cur is None:
+        raise HTTPException(400, "第 %d 条里没有「%s」这一项"
+                            % (req.index + 1, req.column))
+    try:
+        token, err = _table_cell_token(col, cur, req.value or {},
+                                       state.game_root())
+    except Exception as e:                       # noqa: BLE001
+        raise HTTPException(400, "构造新值失败：%s" % e)
+    if err:
+        raise HTTPException(400, err)
+    new_text, err = player_options.set_table_cell(
+        text, req.table, req.index, req.column, token)
+    if err:
+        raise HTTPException(400, err)
+    tmp = req.path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+        os.replace(tmp, req.path)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise HTTPException(500, "写入失败：%s" % e)
+    return {"ok": True, "table": req.table, "index": req.index,
+            "column": req.column, "token": token}
 
 
 class PlayerDeclReq(BaseModel):

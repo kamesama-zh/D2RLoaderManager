@@ -55,6 +55,17 @@ USER_SUBDIR = "player-options"
 
 ALLOWED_TYPES = ("bool", "number", "text", "select", "color", "list", "table")
 
+# 表格列的**界面层类型**（2026-11-01 重构：格子不再直接显示文件里的原始 token）
+#
+#   page_range    箱子页：起 / 止两个数字框 → 写回 `page = "505-506"`
+#   item_tags     收哪些物品：中文标签 chips → 写回 `codes = ["jew", "mjw"]`
+#   pattern_tags  按名称规则：预设规则 chips → 写回 `patterns = ["##[a-k]"]`
+#   text/number   普通文本框（少数确实要给玩家填的列）
+#
+# 没声明的列一律按 ``raw`` 处理：**只显示中文摘要、不可编辑**。宁可少给一个
+# 能改的地方，也不能让玩家在格子里敲 TOML 然后把配置文件写坏。
+ALLOWED_COL_TYPES = ("page_range", "item_tags", "pattern_tags", "text", "number")
+
 # 运行期 vtype → 声明 type 的兜底映射（auto_append 用）
 _VTYPE_TO_TYPE = {"bool": "bool", "number": "number",
                   "string": "text", "array": "list"}
@@ -112,6 +123,20 @@ def validate_decl(decl):
             elif t == "select" and not isinstance(o.get("choices"), list) or \
                     (t == "select" and isinstance(o.get("choices"), list) and not o.get("choices")):
                 errs.append(w + " select 类型必须给非空 choices")
+            elif t == "table":
+                for ci, col in enumerate(o.get("columns") or []):
+                    cw = "%s.columns[%d]" % (w, ci)
+                    if not str(col.get("key") or "").strip():
+                        errs.append(cw + " 缺少 key")
+                    if not str(col.get("label") or "").strip():
+                        errs.append(cw + " 缺少 label（列中文名）")
+                    ct = col.get("type")
+                    if ct not in ALLOWED_COL_TYPES:
+                        errs.append("%s type 非法：%r（允许 %s）"
+                                    % (cw, ct, "|".join(ALLOWED_COL_TYPES)))
+                    elif ct in ("item_tags", "pattern_tags") and \
+                            not str(col.get("tag_set") or "").strip():
+                        errs.append(cw + " 选了物品标签列就必须给 tag_set")
     return errs
 
 
@@ -255,9 +280,9 @@ def append_subtable_row(text, prefix):
     return new_text, None
 
 
-def append_row(text, name):
+def append_row(text, name, blank=(), bump=""):
     """加一条：先按数组表 `[[name]]` 试，再按编号子表 `[name.N]` 试。"""
-    new_text, err = append_table_row(text, name)
+    new_text, err = append_table_row(text, name, blank=blank, bump=bump)
     if new_text:
         return new_text, None
     new2, err2 = append_subtable_row(text, name)
@@ -266,11 +291,165 @@ def append_row(text, name):
     return None, err or err2
 
 
-def append_table_row(text, table):
+def set_table_cell(text, table, index, key, token):
+    """改第 ``index`` 条 ``[[table]]`` 里的某一格 → ``(new_text, error)``。
+
+    这是**界面层的写盘口**：界面只产生结构化值（页号区间 / 标签 id），
+    token 由调用方用 :func:`page_token` / :func:`list_token` 构造好再进来，
+    所以玩家永远不会把 `""5133-515""` 这种东西敲进文件。
+
+    写入仍然走 `config_model` 的无损行模型（只改这一行的值，注释/缩进/
+    其他行一字不动），写完**复验**：
+    1. 全文仍是合法 TOML；
+    2. 该表条数不变（不能顺手多/少一条）；
+    3. 该格的新值 == 期望值（写完读回来不对，就放弃）。
+    """
+    import re as _re
+    table = (table or "").strip()
+    key = (key or "").strip()
+    if not _re.match(r"^[A-Za-z0-9_.-]+$", table) or not _re.match(r"^[A-Za-z0-9_.-]+$", key):
+        return None, "表名/列名不合法"
+    if not isinstance(token, str) or not token.strip():
+        return None, "新值为空"
+    try:
+        idx = int(index)
+    except (TypeError, ValueError):
+        return None, "条号不合法：%r" % (index,)
+
+    from configview import config_model as _cm
+    lines, meta = _cm.parse(text)
+    head = "[[%s]]" % table
+    blocks = [i for i, ln in enumerate(lines)
+              if ln.kind == "section" and (ln.raw or "").strip() == head]
+    if not blocks:
+        return None, "配置文件里没有 [[%s]] 这一段" % table
+    if idx < 0 or idx >= len(blocks):
+        return None, "条号越界：只有 %d 条" % len(blocks)
+    start = blocks[idx]
+    end = blocks[idx + 1] if idx + 1 < len(blocks) else len(lines)
+    target = None
+    for i in range(start + 1, end):
+        if lines[i].kind == "entry" and lines[i].key == key:
+            target = i
+            break
+    if target is None:
+        return None, "第 %d 条里没有 %s 这一项" % (idx + 1, key)
+
+    old_vtype = lines[target].vtype
+    tok = token.strip()
+    if tok.startswith("["):
+        if not _cm.set_array(lines[target], tok):
+            return None, "数组格式不合法：%s" % tok
+    else:
+        _cm._set_value(lines[target], tok)       # noqa: SLF001 同项目内部
+    new_text = _cm.serialize(lines, meta.get("newline", "\n"),
+                             meta.get("trailing_newline", True))
+
+    try:
+        import tomllib
+        before = tomllib.loads(text or "")
+        after = tomllib.loads(new_text)
+    except Exception as e:                       # noqa: BLE001
+        return None, "写入后无法解析，已放弃：%s" % e
+    b = before.get(table) or []
+    a = after.get(table) or []
+    if len(a) != len(b):
+        return None, "写入后条数变了（%d → %d），已放弃" % (len(b), len(a))
+    want = _parse_token_py(tok, old_vtype)
+    if not (idx < len(a) and isinstance(a[idx], dict) and a[idx].get(key) == want):
+        return None, "写回校验不符（写入 %r，读回 %r），已放弃" % (
+            want, (a[idx] if idx < len(a) else {}).get(key))
+    return new_text, None
+
+
+def _parse_token_py(token, vtype):
+    """把刚构造的 token 读成 Python 值（用于写后复验，判定口径与 config_model 一致）。"""
+    t = (token or "").strip()
+    if t.startswith("["):
+        return _split_list_token(t)
+    if len(t) >= 2 and t[0] in "\"'" and t[-1] == t[0]:
+        return t[1:-1]
+    if t.lower() in ("true", "false"):
+        return t.lower() == "true"
+    try:
+        return int(t)
+    except ValueError:
+        try:
+            return float(t)
+        except ValueError:
+            return t
+
+
+def cell_meta(text, table, index, key):
+    """定位某一格 → ``{"vtype","token","py"}``（找不到 → None）。
+
+    用途：写盘前先看这一格原来是**字符串还是数字**。`page = 505`（数字）和
+    `page = "505"`（字符串）在插件眼里的类型不同，改写时不能悄悄换掉。
+    """
+    from configview import config_model as _cm
+    try:
+        idx = int(index)
+    except (TypeError, ValueError):
+        return None
+    lines, _meta = _cm.parse(text or "")
+    head = "[[%s]]" % (table or "").strip()
+    blocks = [i for i, ln in enumerate(lines)
+              if ln.kind == "section" and (ln.raw or "").strip() == head]
+    if idx < 0 or idx >= len(blocks):
+        return None
+    end = blocks[idx + 1] if idx + 1 < len(blocks) else len(lines)
+    for i in range(blocks[idx] + 1, end):
+        if lines[i].kind == "entry" and lines[i].key == (key or "").strip():
+            try:
+                token = _cm._value_token(lines[i])       # noqa: SLF001
+            except Exception:                            # noqa: BLE001
+                token = str(lines[i].value)
+            cell = {"raw": token, "t": lines[i].vtype}
+            return {"vtype": lines[i].vtype, "token": token, "py": _cell_py(cell)}
+    return None
+
+
+def table_hints(decl, table):
+    """从声明里取这张表的列口径 → ``(要清空的列, 要递增的页列)``。
+
+    新增一条时**不能照抄上一条的物品清单**（会把上一页的东西也搬过来），
+    所以物品列清空、页号往后顺延一位。都是按声明算的，不写死列名。
+    """
+    blank, bump = [], ""
+    for g in (decl or {}).get("groups") or []:
+        for o in g.get("options") or []:
+            if o.get("key") != table or o.get("type") != "table":
+                continue
+            for col in o.get("columns") or []:
+                ct = col.get("type")
+                if ct in ("item_tags", "pattern_tags"):
+                    blank.append(col.get("key"))
+                elif ct == "page_range" and not bump:
+                    bump = col.get("key")
+    return blank, bump
+
+
+def table_column(decl, table, column):
+    """声明里这张表的某一列定义（找不到 → None；None 表示这一列不许改）。"""
+    for g in (decl or {}).get("groups") or []:
+        for o in g.get("options") or []:
+            if o.get("key") != table or o.get("type") != "table":
+                continue
+            for c in o.get("columns") or []:
+                if c.get("key") == column:
+                    return c
+    return None
+
+
+def append_table_row(text, table, blank=(), bump=""):
     """在最后一个 ``[[table]]`` 块之后插入一段同结构的新块。
 
     返回 ``(new_text, error)``；``error`` 非空时不改原文。
     只做**局部插入**，不动任何已有行 —— 前缀注释、缩进、引号风格都原样保留。
+
+    ``blank`` 里的列写空数组（物品清单），``bump`` 那一列页号 +1 ——
+    否则「新增一条」会把上一条的物品也复制过来，玩家一不小心就把两个分类
+    并到同一页。
     """
     import re as _re
     table = (table or "").strip()
@@ -294,6 +473,16 @@ def append_table_row(text, table):
     for i in range(last + 1, end):
         t = lines[i].strip()
         if t and not t.startswith("#") and "=" in t:
+            k, _, v = t.partition("=")
+            k = k.strip()
+            if k in (blank or ()):
+                t = "%s = []" % k
+            elif bump and k == bump:
+                parts = page_parts(v)
+                if parts:
+                    nv = "%d" % (parts["end"] + 1)
+                    q = v.strip()[:1]
+                    t = "%s = %s" % (k, (q + nv + q) if q in ("\"", "'") else nv)
             fields.append(t)
     if not fields:
         return None, "上一条规则没有可复制的字段"
@@ -591,7 +780,208 @@ def _auto_item(key, hit, label_map):
     }
 
 
-def build_view(config_text, decl):
+def _split_list_token(raw):
+    """`["a", "b c", 'd']` → ["a", "b c", "d"]（只拆引号外的逗号）。"""
+    t = (raw or "").strip()
+    if len(t) < 2 or not (t.startswith("[") and t.endswith("]")):
+        return []
+    inner, out, buf, quote = t[1:-1], [], "", ""
+    for ch in inner:
+        if quote:
+            if ch == quote:
+                quote = ""
+            else:
+                buf += ch
+            continue
+        if ch in "\"'":
+            quote = ch
+            continue
+        if ch == ",":
+            if buf.strip():
+                out.append(buf.strip())
+            buf = ""
+            continue
+        buf += ch
+    if buf.strip():
+        out.append(buf.strip())
+    return out
+
+
+def _cell_py(cell):
+    """单元格原始 token → Python 值（与 config_model 的判读口径一致）。"""
+    raw = "" if cell.get("raw") is None else str(cell["raw"])
+    vt = cell.get("t") or "string"
+    if vt == "array":
+        return _split_list_token(raw)
+    if vt == "bool":
+        return raw.strip().lower() in ("true", "yes", "on")
+    if vt == "number":
+        try:
+            return int(raw.strip())
+        except ValueError:
+            try:
+                return float(raw.strip())
+            except ValueError:
+                return raw.strip()
+    s = raw.strip()
+    if len(s) >= 2 and s[0] in "\"'" and s[-1] == s[0]:
+        return s[1:-1]
+    return s
+
+
+def page_parts(raw):
+    """``"505-506"`` / ``505`` → ``{"start":505,"end":506}``；认不出 → None。
+
+    只认「纯数字」或「数字-数字」两种写法（插件注释里推荐的就是这两个）。
+    认不出就返回 None，界面层据此把这一格标成只读 —— 不猜，也不改写。
+    """
+    import re as _re
+    t = str(raw or "").strip().strip("\"'").strip()
+    m = _re.match(r"^(\d{1,4})\s*[-–—~]\s*(\d{1,4})$", t)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        return {"start": min(a, b), "end": max(a, b)}
+    if _re.match(r"^\d{1,4}$", t):
+        return {"start": int(t), "end": int(t)}
+    return None
+
+
+def page_shown(parts):
+    if not parts:
+        return ""
+    if parts["start"] == parts["end"]:
+        return "第 %d 页" % parts["start"]
+    return "%d–%d 页" % (parts["start"], parts["end"])
+
+
+def page_token(start, end, like_vtype="string", like_raw=""):
+    """页号 → TOML token。单页沿用原类型，区间只能是字符串（插件要求）。"""
+    try:
+        a, b = int(start), int(end)
+    except (TypeError, ValueError):
+        raise ValueError("页号必须是数字")
+    if a > b:
+        a, b = b, a
+    if a == b:
+        if like_vtype == "number":
+            return str(a)
+        q = like_raw[:1] if like_raw[:1] in ("\"", "'") else '"'
+        return q + str(a) + q
+    q = like_raw[:1] if like_raw[:1] in ("\"", "'") else '"'
+    return q + ("%d-%d" % (a, b)) + q
+
+
+def list_token(values):
+    """字符串列表 → TOML 数组 token（转义引号与反斜杠）。"""
+    out = []
+    for v in values or []:
+        s = str(v).replace("\\", "\\\\").replace('"', '\\"')
+        out.append('"' + s + '"')
+    return "[" + ", ".join(out) + "]"
+
+
+def _col_defaults(decl_cols):
+    """声明列的表头清单（宽度/类型给前端渲染用，不含任何文件内容）。"""
+    return [{"key": c["key"], "label": c["label"], "type": c.get("type") or "text",
+             "tag_set": c.get("tag_set") or "",
+             "min": c.get("min"), "max": c.get("max"),
+             "desc": c.get("desc") or ""}
+            for c in (decl_cols or []) if c.get("key")]
+
+
+def _table_item(o, rows, cells, game_root=None, data_dir=None):
+    """表格项 → 带**界面层**的单元格（chips / 页号区间 / 中文摘要）。
+
+    关键点：前端拿到的每一格都有 ``ct``（列类型）与 ``shown``（中文摘要）；
+    原始 token 仍放在 ``raw`` 里，但只用于「这一格能不能读懂」，不再上屏。
+    """
+    from configview import item_tags
+    decl_cols = o.get("columns") or []
+    coldefs = {c["key"]: c for c in decl_cols if c.get("key")}
+    tag_cache = {}
+    items, _isrc, ierr = item_tags.load_items(game_root)
+
+    def _tags(name):
+        if not name:
+            return []
+        if name not in tag_cache:
+            try:
+                tag_cache[name] = item_tags.tag_table(name, data_dir, game_root)["tags"]
+            except Exception:                    # noqa: BLE001  物品库坏了不该炸整页
+                tag_cache[name] = []
+        return tag_cache[name]
+
+    # 列 = 声明列（顺序由声明定）+ 数据里出现但没声明的列（只读兜底）
+    cols = list(_col_defaults(decl_cols))
+    known = {c["key"] for c in cols}
+    for ri in range(len(cells or [])):
+        for cell in cells[ri] or []:
+            if cell["k"] not in known:
+                known.add(cell["k"])
+                cols.append({"key": cell["k"], "label": cell["k"], "type": "raw",
+                             "tag_set": "", "min": None, "max": None, "desc": ""})
+
+    out_cells = []
+    for ri, row in enumerate(cells or []):
+        row_out = []
+        for cell in row or []:
+            cd = coldefs.get(cell["k"]) or {}
+            ct = cd.get("type") or "raw"
+            val = _cell_py(cell)
+            c = dict(cell)
+            c["ct"] = ct
+            c["col"] = cd.get("label") or cell["k"]
+            if ct == "page_range":
+                parts = page_parts(val)
+                c["page"] = parts
+                c["shown"] = page_shown(parts) or (str(val) if val else "")
+                c["readable"] = bool(parts)
+            elif ct in ("item_tags", "pattern_tags"):
+                tags = _tags(cd.get("tag_set"))
+                codes = val if isinstance(val, list) else ([val] if val else [])
+                if ct == "item_tags":
+                    cls = item_tags.classify(codes, [], tags)
+                    extras = [{"code": x, "label": item_tags.item_label(items, x)}
+                              for x in cls["extra"]]
+                else:
+                    cls = item_tags.classify([], codes, tags)
+                    extras = [{"code": x, "label": x} for x in cls["extra_patterns"]]
+                c["chips"] = cls["chips"]
+                c["extras"] = extras
+                names = [ch["label"] + ("（部分）" if ch.get("partial") else "")
+                         for ch in cls["chips"]]
+                names += [e["label"] for e in extras]
+                c["shown"] = "、".join(names)
+                c["readable"] = True
+            else:
+                c["shown"] = "" if val is None else str(val)
+                c["readable"] = True
+            row_out.append(c)
+        out_cells.append(row_out)
+
+    item = _item_of(o, None, {
+        "present": True,
+        "type": "table",
+        "rows": rows,
+        "cells": out_cells,
+        "columns": cols,
+        "rowcount": len(rows),
+        # 表格本身不是「行内输入框」，它有自己的界面层
+        "readonly": True,
+        "value": str(len(rows)),
+        # 前端标签面板要的标签清单（id/label/count），不含任何文件内容
+        "tag_sets": {k: {"tags": [{"id": t["id"], "label": t["label"],
+                                   "kind": t["kind"], "count": t["count"]}
+                                  for t in v]}
+                     for k, v in tag_cache.items()},
+        # 物品库状态：缺了就把「添加」按钮标灰，别让玩家点了才报错
+        "tag_library": {"ok": bool(items), "path": _isrc or "",
+                        "error": ierr or ""},
+    })
+    return item
+
+
+def build_view(config_text, decl, game_root=None, data_dir=None):
     """声明 + 配置现值 → 玩家视图。返回前端可直接渲染的结构。
 
     - 每个选项附 ``value``/``vtype``/``idx``/``present``；
@@ -634,29 +1024,25 @@ def build_view(config_text, decl):
                     "jpath": list(jpaths.get(o.get("key")) or ()),
                 }
                 if typ in ("object", "objarray"):
-                    # 对象 / 对象数组没法用一个输入框改，保持只读（用高级编辑器）
+                    # 对象 / 对象数组没法用一个输入框改 → 只读，并给一个
+                    # **真实存在**的入口：开发者模式的文件编辑器。
+                    # ★ 2026-11-01：原来这里的提示指向一个**界面上并不存在**
+                    #   的「高级编辑器」——死链文案，已换成真实入口（文件编辑器）。
                     extra["readonly"] = True
+                    extra["editor_open"] = True
                     if typ == "objarray":
-                        extra["value"] = str(len(val)) + " 条（在高级编辑器里改）"
+                        extra["value"] = str(len(val)) + " 条 · 需要文件编辑器"
                     else:
                         extra["value"] = json.dumps(val, ensure_ascii=False)
                 opts_out.append(_item_of(o, None, extra))
                 continue
             if o.get("type") == "table":
                 rows = tables.get(o.get("key")) or []
-                item = _item_of(o, None, {
-                    "present": bool(rows),
-                    "type": "table",
-                    "rows": rows,
-                    # 与 rows 一一对应的单元格元信息（键名/原始值/行号）
-                    "cells": tcells.get(o.get("key")) or [],
-                    "rowcount": len(rows),
-                    # 表格走原文编辑（每段 `[[名]]` 一个块），不在行级控件里改
-                    "readonly": True,
-                    "value": str(len(rows)),
-                })
-                item["present"] = True
-                opts_out.append(item)
+                # 2026-11-01 重构：表格走**界面层**（页号区间 + 中文标签 chips），
+                # 不再把文件里的原始 token 摆到格子里让玩家照着敲
+                opts_out.append(_table_item(
+                    o, rows, tcells.get(o.get("key")) or [],
+                    game_root=game_root, data_dir=data_dir))
                 continue
             hit = _match(flat, o.get("key"))
             opts_out.append(_item_of(o, hit))
@@ -683,8 +1069,9 @@ def build_view(config_text, decl):
                          "jpath": list(jpaths.get(key) or ())})
             if typ in ("object", "objarray"):
                 item["readonly"] = True
+                item["editor_open"] = True
                 if typ == "objarray":
-                    item["value"] = str(len(val)) + " 条（在高级编辑器里改）"
+                    item["value"] = str(len(val)) + " 条 · 需要文件编辑器"
                 else:
                     item["value"] = json.dumps(val, ensure_ascii=False)
             extra.append(item)

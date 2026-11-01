@@ -57,6 +57,9 @@ extra_datas.append(("configview/rules", "configview/rules"))
 # 不显式收的话打包态声明为空，玩家模式「全部未适配」，源码态却一切正常。
 extra_datas.append(("configview/player_options_builtin",
                     "configview/player_options_builtin"))
+# 2026-11-01：物品类型标签定义（界面层的「中文标签 → 物品代码」映射）。
+# 同样是数据文件，漏收的后果是打包态标签面板空白、源码态正常。
+extra_datas.append(("configview/item_tags_builtin.json", "configview"))
 # 2026-10-11：应用版本号随包收录（/api/meta 的 app_version 从这里读）。
 # 递增规则见 tools/bump_version.py 文件头；改完版本号要重新打包才生效。
 extra_datas.append(("assets/VERSION", "assets"))

@@ -927,6 +927,13 @@
         if (o.type === "bool") shown = (String(o.value) === "true" ? "已开启" : "已关闭");
         else if (o.type === "list") shown = this.listSummary(o.value);
         ctrl = '<span class="pd-ro">' + esc(String(shown == null ? "" : shown)) + '</span>';
+        // 对象 / 对象数组改不了 → 给一个**真实存在**的入口（以前那行写的是
+        // 「在高级编辑器里改」，界面上根本没有这个地方，纯死链）
+        if (o.editor_open && path) {
+          ctrl += '<button class="pd-btn sm ghost" style="margin-left:8px" ' +
+            'data-path="' + esc(path) + '" onclick="PD.openInEditor(this)" ' +
+            'title="在开发者模式的文件编辑器里改原文">用文件编辑器打开</button>';
+        }
       } else if (o.type === "bool") {
         ctrl = '<label class="pd-switch"><input type="checkbox" data-opt-bool="' + esc(o.key) +
           '"' + dp + ' onchange="PD.onOptBool(this)"' +
@@ -1022,53 +1029,52 @@
       }
     },
 
-    /** 规则表：[[page_rules]] 这类数组表 → 表格。插件以后多写几段，
-     *  这里自动多几行，不需要改代码。 */
+    /** 编号子表（[buttons.9] 这种）加一条：复用同一个端点。 */
+    addSubtableRow: function (btn) { return this.addTableRow(btn); },
+
+    /** 规则表：[[page_rules]] 这类数组表 → 表格。插件以后多写几段，这里自动多几行。
+     *
+     *  ★ 2026-11-01 重构：格子里**不再显示文件里的原始 token**。
+     *  以前每格是一个文本框，里面就是文件原文 `"505-506"`、`["*jew","*mjw"]`，
+     *  玩家照着连引号敲进去，写出了 `page = ""5133-515""` —— TOML 直接解析失败。
+     *  现在每格上面盖一层界面层：
+     *    - 页号 → 起 / 止两个数字输入框（写回 `page = "505-506"`）
+     *    - 收哪些物品 → 中文标签 chips + 预设类型选择面板（写回 `codes = [...]`）
+     *  玩家只能操作界面允许的内容；token 一律由后端用「页号 / 标签 id」重新构造。 */
     tableRow: function (o, path) {
-      var rows = o.rows || [];
-      var cells = o.cells || [];
-      // 列取所有行出现过的字段（page_rules 里有的用 codes、有的用 patterns）
-      var cols = [];
-      rows.forEach(function (r, ri) {
-        (cells[ri] || []).forEach(function (c) {
-          if (cols.indexOf(c.k) < 0) cols.push(c.k);
-        });
-        if (!(cells[ri] || []).length) {
-          Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0) cols.push(k); });
-        }
-      });
-      var canAdd = /\.toml$/i.test(String(path || ""));
-      var addBtn = canAdd
+      var rows = o.rows || [], cells = o.cells || [], cols = o.columns || [];
+      var canEdit = /\.toml$/i.test(String(path || ""));
+      var self = this;
+      var addBtn = canEdit
         ? '<button class="pd-btn sm" style="margin-left:auto" ' +
           'data-table="' + esc(o.key) + '" data-path="' + esc(path) + '" ' +
           'onclick="PD.addTableRow(this)">＋ 新增一条</button>'
         : '<span class="pd-tag-ro" style="margin-left:auto">只读</span>';
-
       var head = '<tr>' + cols.map(function (c) {
-        return '<th>' + esc(this.colName(c)) + '</th>';
-      }, this).join("") + (canAdd ? '<th style="width:56px">操作</th>' : "") + '</tr>';
-
+        return '<th>' + esc(c.label || c.key) + '</th>';
+      }).join("") + (canEdit ? '<th style="width:64px">操作</th>' : "") + '</tr>';
       var body = rows.map(function (r, ri) {
         var byKey = {};
         (cells[ri] || []).forEach(function (c) { byKey[c.k] = c; });
-        return '<tr>' + cols.map(function (c) {
-          var cell = byKey[c];
+        var tds = cols.map(function (cd) {
+          var cell = byKey[cd.key];
           if (!cell) return '<td class="pd-cell-na">—</td>';
-          if (!canAdd || cell.i == null) {
-            return '<td class="pd-mono">' + esc(String(cell.raw == null ? "" : cell.raw)) + '</td>';
+          if (canEdit && cd.type === "page_range" && cell.readable) {
+            return '<td>' + self.pageCell(cell, cd, o, path, ri) + '</td>';
           }
-          // 直接编辑**文件里的原始值文本**（引号/方括号都在），
-          // 不做任何格式转换 —— 改什么写什么，最不容易写坏
-          return '<td><input class="pd-cell" data-path="' + esc(path) +
-            '" data-idx="' + cell.i + '" data-vt="' + esc(cell.t || "") +
-            '" value="' + esc(String(cell.raw == null ? "" : cell.raw)) +
-            '" onchange="PD.onCell(this)"></td>';
-        }).join("") +
-          (canAdd ? '<td><button class="pd-btn sm ghost pd-rowdel" title="删掉这一条"' +
+          if (canEdit && (cd.type === "item_tags" || cd.type === "pattern_tags") &&
+              cell.readable) {
+            return '<td>' + self.chipsCell(cell, cd, o, path, ri) + '</td>';
+          }
+          return '<td>' + self.plainCell(cell) + '</td>';
+        }).join("");
+        var del = canEdit
+          ? '<td><button class="pd-btn sm ghost pd-rowdel" title="删掉这一条"' +
             ' data-table="' + esc(o.key) + '" data-path="' + esc(path) +
             '" data-index="' + ri + '" data-count="' + rows.length +
-            '" onclick="PD.delTableRow(this)">删除</button></td>' : "") +
-          '</tr>';
+            '" onclick="PD.delTableRow(this)">删除</button></td>'
+          : "";
+        return '<tr>' + tds + del + '</tr>';
       }).join("");
 
       return '<div class="pd-tablewrap"><div class="pd-tablehead">' +
@@ -1076,34 +1082,202 @@
         '<span>' + (o.rowcount || rows.length) + ' 条</span>' +
         addBtn + '</div>' +
         (o.desc ? '<div class="pd-tabledesc">' + esc(o.desc) + '</div>' : "") +
-        (rows.length ? '<table class="pd-table">' + head + body + '</table>'
-                     : '<div class="pd-empty" style="padding:14px">还没有规则，点右上角新增</div>') +
+        (rows.length
+          ? '<table class="pd-table" data-tagsets="' +
+            esc(JSON.stringify(o.tag_sets || {})) + '">' + head + body + '</table>'
+          : '<div class="pd-empty" style="padding:14px">还没有规则，点右上角新增</div>') +
         '</div>';
     },
 
-    /** 改表格里的一个格子。传的是原始 token（带引号/方括号），
-     *  后端按原 vtype 重新解析，所以不需要前端做任何格式化。 */
-    onCell: function (el) {
-      var self = this;
-      var raw = el.value;
-      var vt = el.dataset.vt || "";
-      var bad = "";
-      if (vt === "string" && !/^["']/.test(raw.trim())) {
-        bad = '文字要用引号包起来，比如 "abc"';
-      } else if (vt === "array" && (raw.trim().charAt(0) !== "[" ||
-                                    raw.trim().slice(-1) !== "]")) {
-        bad = '列表要写成 [\"a\", \"b\"] 这样';
-      }
-      if (bad) {
-        this.toast(bad, "warn");
-        el.value = el.defaultValue;
-        return;
-      }
-      this.writeOption(el.dataset.path, Number(el.dataset.idx), raw, el);
+    /** 读不懂 / 没声明的格子：只给中文摘要，原始 token 藏在 title 里
+     *  （鼠标停一下才看得到，不会引诱玩家去照着敲）。 */
+    plainCell: function (cell) {
+      var s = cell.shown || "";
+      if (!s) return '<span class="pd-cell-na">—</span>';
+      return '<span class="pd-cell-ro" title="' + esc(cell.raw || "") + '">' +
+        esc(s) + '</span>';
     },
 
-    /** 编号子表（[buttons.9] 这种）加一条：复用同一个端点。 */
-    addSubtableRow: function (btn) { return this.addTableRow(btn); },
+    /** 页号格：起 / 止两个数字框。单页就把两个都填成同一个数。 */
+    pageCell: function (cell, cd, o, path, ri) {
+      var p = cell.page || { start: "", end: "" };
+      var mn = cd && cd.min != null ? cd.min : 1;
+      var mx = cd && cd.max != null ? cd.max : 999;
+      var common = ' type="number" min="' + mn + '" max="' + mx + '"' +
+        ' data-path="' + esc(path) + '" data-table="' + esc(o.key) + '"' +
+        ' data-column="' + esc(cd.key) + '" data-row="' + ri + '"' +
+        ' onchange="PD.onPageCell(this)"';
+      return '<div class="pd-pager">' +
+        '<input class="pd-pagein" value="' + esc(p.start == null ? "" : p.start) + '"' +
+        common + ' data-end="0">' +
+        '<span class="pd-dash">~</span>' +
+        '<input class="pd-pagein" value="' + esc(p.end == null ? "" : p.end) + '"' +
+        common + ' data-end="1">' +
+        '</div>';
+    },
+
+    /** 物品类型格：中文 chips + 「添加」。chips 只显示中文名，
+     *  「部分」= 这一页只收了该类型里的一部分物品（剩下的仍是具体物品，hover 可见）。 */
+    chipsCell: function (cell, cd, o, path, ri) {
+      var chips = cell.chips || [], extras = cell.extras || [];
+      var lib = o.tag_library || {};
+      var noLib = lib.ok === false;
+      var tags = chips.map(function (c) { return c.id; });
+      var extraCodes = extras.map(function (e) { return e.code; });
+      var html = chips.map(function (c) {
+        var tip = c.partial
+          ? (c.label + "：共 " + c.total + " 种，这一页只收了 " + c.covered + " 种")
+          : (c.label + "：共 " + c.total + " 种");
+        return '<span class="pd-chip' + (c.partial ? " partial" : "") +
+          '" title="' + esc(tip) + '">' + esc(c.label) +
+          (c.partial ? '<i>部分</i>' : '') + '</span>';
+      }).join("");
+      if (extras.length) {
+        html += '<span class="pd-chip dim" title="' + esc(extraCodes.join("、")) + '">' +
+          (cd.type === "pattern_tags" ? "其它规则" : "其它物品") +
+          '<i>' + extras.length + '</i></span>';
+      }
+      html += '<button class="pd-chip-add" data-path="' + esc(path) +
+        '" data-table="' + esc(o.key) + '" data-row="' + ri +
+        '" data-column="' + esc(cd.key) +
+        '" data-kind="' + (cd.type === "pattern_tags" ? "pattern" : "codes") +
+        '" data-tagset="' + esc(cd.tag_set || "") +
+        '" data-tags="' + esc(JSON.stringify(tags)) +
+        '" data-extra="' + esc(JSON.stringify(extraCodes)) +
+        '" onclick="PD.openTags(this)"' +
+        (noLib ? ' disabled title="' +
+          esc("物品库不可用：" + (lib.error || "插件自带的物品数据没找到")) + '"' : '') +
+        '>' + (html ? '＋' : '＋ 选物品类型') + '</button>';
+      return '<div class="pd-chips">' + html + '</div>';
+    },
+
+    /** 打开「物品类型」选择面板（浮层，样式与色盘同一套定位逻辑）。 */
+    openTags: function (btn) {
+      if (btn.disabled) return;
+      PD.closeTags();
+      var tbl = btn.closest ? btn.closest(".pd-table") : null;
+      var sets = {};
+      try { sets = JSON.parse((tbl && tbl.dataset.tagsets) || "{}"); } catch (e) { sets = {}; }
+      var node = sets[btn.dataset.tagset || ""] || {};
+      var kind = btn.dataset.kind || "codes";
+      var all = (node.tags || []).filter(function (t) {
+        return (t.kind || "codes") === kind;
+      });
+      if (!all.length) {
+        this.toast("物品类型库还没准备好（需要插件自带的物品数据）", "warn");
+        return;
+      }
+      var cur = [];
+      try { cur = JSON.parse(btn.dataset.tags || "[]"); } catch (e) { cur = []; }
+      var pop = document.createElement("div");
+      pop.className = "pd-colorpop pd-tagpop";
+      pop.innerHTML = '<div class="cp-h">' +
+        (kind === "pattern" ? "选预设的名称规则" : "选这一页收哪些物品类型") + '</div>' +
+        '<div class="pd-taglist">' + all.map(function (t) {
+          var on = cur.indexOf(t.id) >= 0 ? " on" : "";
+          return '<label class="pd-tagopt' + on + '" data-id="' + esc(t.id) + '">' +
+            '<span class="box"></span><span class="nm">' + esc(t.label) + '</span>' +
+            '<span class="cnt">' + (t.kind === "pattern" ? "按规则" : t.count + " 种") +
+            '</span></label>';
+        }).join("") + '</div>' +
+        '<div class="pd-tagfoot">' +
+        '<button class="pd-btn sm ghost" onclick="PD.closeTags()">取消</button>' +
+        '<button class="pd-btn sm primary" onclick="PD.applyTags(this)">确定</button>' +
+        '</div>';
+      document.body.appendChild(pop);
+      var r = btn.getBoundingClientRect();
+      var pw = pop.offsetWidth, ph = pop.offsetHeight;
+      var left = Math.max(10, Math.min(r.right - pw, window.innerWidth - pw - 10));
+      var top = r.bottom + 6;
+      if (top + ph > window.innerHeight - 10) top = Math.max(10, r.top - ph - 6);
+      pop.style.left = left + "px";
+      pop.style.top = top + "px";
+      pop.querySelectorAll(".pd-tagopt").forEach(function (el) {
+        el.addEventListener("click", function (e) {
+          e.preventDefault();
+          el.classList.toggle("on");
+        });
+      });
+      this._tagPop = pop;
+      this._tagBtn = btn;
+      this._tagOpenedAt = Date.now();
+    },
+    closeTags: function () {
+      if (this._tagPop) { this._tagPop.remove(); this._tagPop = null; }
+      this._tagBtn = null;
+    },
+    /** 面板「确定」：把勾选的标签 id 交回后端，由后端换成代码写盘。 */
+    applyTags: function () {
+      var src = this._tagBtn;
+      if (!src || !this._tagPop) return;
+      var ids = [];
+      this._tagPop.querySelectorAll(".pd-tagopt.on").forEach(function (el) {
+        ids.push(el.dataset.id);
+      });
+      var extra = [];
+      try { extra = JSON.parse(src.dataset.extra || "[]"); } catch (e) { extra = []; }
+      var info = {
+        path: src.dataset.path, table: src.dataset.table,
+        row: Number(src.dataset.row), column: src.dataset.column
+      };
+      this.closeTags();
+      this.writeTableCell(info, { tags: ids, extra: extra });
+    },
+
+    /** 页号框改完：起止都校验过才发出去（后端还会再校验一次）。 */
+    onPageCell: function (el) {
+      var box = el.closest(".pd-pager");
+      if (!box) return;
+      var a = box.querySelector('[data-end="0"]');
+      var b = box.querySelector('[data-end="1"]');
+      if (!a || !b) return;
+      var s = Number(String(a.value).trim());
+      var e = Number(String(b.value).trim());
+      var mn = Number(a.getAttribute("min") || 1);
+      var mx = Number(a.getAttribute("max") || 999);
+      if (!String(a.value).trim() || !String(b.value).trim() || isNaN(s) || isNaN(e)) {
+        this.toast("起止页都要填数字（只有一页就填成同一个数）", "warn");
+        return;
+      }
+      if (s < mn || e > mx) {
+        this.toast("页号需在 " + mn + " – " + mx + " 之间", "warn");
+        return;
+      }
+      if (s > e) {
+        this.toast("起始页不能大于结束页", "warn");
+        return;
+      }
+      this.writeTableCell({
+        path: el.dataset.path, table: el.dataset.table,
+        row: Number(el.dataset.row), column: el.dataset.column
+      }, { start: s, end: e });
+    },
+
+    /** 表格一格写盘（结构化值，不传 token）。成功后整页重渲染 ——
+     *  同一项重渲染会保住滚动位置（见 renderConfigView 的 keepScroll）。 */
+    writeTableCell: function (info, value) {
+      var self = this;
+      if (!this.guardWrite()) return Promise.resolve(false);
+      this.setSave("busy", "保存中…", "正在写入 " + (info.path || ""));
+      this._chain = this._chain.then(async function () {
+        try {
+          await Api.post("/api/player/options/table-cell", {
+            path: info.path, table: info.table, index: info.row,
+            column: info.column, value: value
+          });
+          self._tabs.delete(info.path);      // 文件已变，丢掉 tab 缓存重读
+          self.setSave("saved", "已保存", "改动立即生效");
+          self.toast("已保存", "ok");
+          self.renderConfigView(self._cfgIdx || 0);
+          return true;
+        } catch (e) {
+          self.setSaveFailed(e);
+          self.toast("保存失败：" + errText(e), "err");
+          throw e;
+        }
+      }).catch(function () { /* 已 toast */ });
+      return this._chain;
+    },
 
     colName: function (c) {
       var m = { page: "页（箱子）", codes: "收哪些物品", patterns: "匹配规则" };
@@ -2441,9 +2615,20 @@
         d.addEventListener("click", function () { self.applySkin(d.dataset.skin); });
       });
     },
-    switchToDev: async function () {
+    switchToDev: async function (path) {
       try { await Api.post("/api/mode", {mode: "dev"}); } catch (e) {}
-      window.location.href = "/index.html";
+      // 带一个文件过去：开发者页启动时按 #open=<路径> 直接打开这个文件
+      window.location.href = "/index.html" +
+        (path ? ("#open=" + encodeURIComponent(path)) : "");
+    },
+    /** 只读的对象/对象数组：切到开发者模式并打开该文件（唯一真实的原文入口）。 */
+    openInEditor: function (btn) {
+      var p = btn && btn.dataset ? btn.dataset.path : "";
+      if (!p) return;
+      if (!window.confirm("这条设置是一组结构化的值（不是一个输入框能改的）。\n\n" +
+                          "要改它，得在开发者模式的文件编辑器里改原文：\n" + p +
+                          "\n\n现在切过去并打开？")) return;
+      this.switchToDev(p);
     },
     init: function () {
       var self = this;
@@ -2507,17 +2692,27 @@
 //   关闭，按钮的 onclick 刚打开色盘，事件冒泡到这里立刻又关掉 ——
 //   表现为「点颜色没反应」（2026-11-01 实测踩到）。
 document.addEventListener("click", function (e) {
-  if (!window.PD || !PD.closeColor) return;
+  if (!window.PD) return;
   var t = e.target;
-  if (t && t.closest && (t.closest(".pd-colorpick") || t.closest(".pd-colorpop"))) return;
-  PD.closeColor();
+  var inside = t && t.closest &&
+    (t.closest(".pd-colorpick") || t.closest(".pd-colorpop") ||
+     t.closest(".pd-chip-add") || t.closest(".pd-tagpop"));
+  if (inside) return;
+  if (PD.closeColor) PD.closeColor();
+  if (PD.closeTags) PD.closeTags();
 });
 document.addEventListener("keydown", function (e) {
-  if (e.key === "Escape" && window.PD && PD.closeColor) PD.closeColor();
+  if (e.key !== "Escape" || !window.PD) return;
+  if (PD.closeColor) PD.closeColor();
+  if (PD.closeTags) PD.closeTags();
 });
 document.addEventListener("scroll", function () {
-  if (!window.PD || !PD.closeColor || !PD._colorPop) return;
+  if (!window.PD) return;
   // 打开后 300ms 内的滚动不算「玩家滚走了」，很可能是点击前后的布局抖动
-  if (Date.now() - (PD._colorOpenedAt || 0) < 300) return;
-  PD.closeColor();
+  if (Date.now() - (PD._colorOpenedAt || 0) >= 300 && PD.closeColor && PD._colorPop) {
+    PD.closeColor();
+  }
+  if (Date.now() - (PD._tagOpenedAt || 0) >= 300 && PD.closeTags && PD._tagPop) {
+    PD.closeTags();
+  }
 }, true);

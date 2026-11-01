@@ -138,7 +138,31 @@
      "key": "page_rules",
      "label": "分类存到指定的箱子",
      "type": "table",
-     "desc": "每条规则 = 一页（可写 505-506 这样的范围）+ 该页收哪些物品代码。以后新增分类或箱子，这里会自动多出一行，不用改程序。"
+     "desc": "每条规则 = 一页箱子收哪一类物品。页号填数字（想跨多页就填起止）；物品从预设类型里勾选，程序负责换成插件认的代码。",
+     "columns": [
+      {
+       "key": "page",
+       "label": "箱子页",
+       "type": "page_range",
+       "min": 1,
+       "max": 999,
+       "desc": "起止相同就是一页"
+      },
+      {
+       "key": "codes",
+       "label": "这一页收什么",
+       "type": "item_tags",
+       "tag_set": "currency",
+       "desc": "按物品类型选，不用记代码"
+      },
+      {
+       "key": "patterns",
+       "label": "按名称规则",
+       "type": "pattern_tags",
+       "tag_set": "currency",
+       "desc": "数量特别大的一类（如兑换券）用规则代替逐个列代码"
+      }
+     ]
     }
    ]
   }

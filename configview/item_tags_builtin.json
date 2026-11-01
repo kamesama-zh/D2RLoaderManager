@@ -1,0 +1,46 @@
+{
+ "version": 1,
+ "_note": "物品类型标签定义。match 规则从插件的 sizes.json / names.json 求值展开成 code，玩家只选中文标签。新增口径 = 加一条 tag，不用改程序。",
+ "type_names": {
+  "1": "卷轴",
+  "2": "钥匙",
+  "4": "药水",
+  "5": "符文",
+  "6": "宝石",
+  "7": "珠宝",
+  "8": "戒指",
+  "9": "护身符",
+  "10": "咒符",
+  "11": "古代兑换券",
+  "12": "精华",
+  "13": "头盔",
+  "14": "盔甲",
+  "15": "腰带",
+  "16": "靴子",
+  "17": "手套",
+  "18": "盾牌",
+  "19": "武器",
+  "21": "弓矢"
+ },
+ "sets": {
+  "currency": {
+   "title": "材料与护符",
+   "tags": [
+    {"id": "rune", "label": "符文", "match": {"typeId": 5}},
+    {"id": "gem", "label": "宝石", "match": {"typeId": 6}},
+    {"id": "jewel", "label": "珠宝", "match": {"typeId": 7}},
+    {"id": "charm_small", "label": "小型咒符", "match": {"typeId": 10, "nameLike": "小型"}},
+    {"id": "charm_large", "label": "大型咒符", "match": {"typeId": 10, "nameLike": "大型"}},
+    {"id": "charm_grand", "label": "特大咒符", "match": {"typeId": 10, "nameLike": "特大"}},
+    {"id": "charm_odd", "label": "奇异护符", "match": {"typeId": 10, "nameLike": "奇异"}},
+    {"id": "ring", "label": "戒指", "match": {"typeId": 8}},
+    {"id": "amulet", "label": "护身符", "match": {"typeId": 9}},
+    {"id": "potion", "label": "药水", "match": {"typeId": 4}},
+    {"id": "scroll", "label": "卷轴", "match": {"typeId": 1}},
+    {"id": "key", "label": "钥匙", "match": {"typeId": 2}},
+    {"id": "voucher", "label": "古代兑换券", "kind": "pattern",
+     "patterns": ["##[a-k]"], "match": {"typeId": 11}}
+   ]
+  }
+ }
+}

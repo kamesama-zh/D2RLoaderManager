@@ -1660,6 +1660,15 @@ async function init() {
   }
   pollGameRunning();
   setInterval(pollGameRunning, 8000);
+  // ★ 2026-11-01：玩家模式里「这条只能改原文」的按钮跳过来时带 #open=<路径>，
+  //   这里接住并直接打开那个文件（否则玩家切到开发者页还得自己找文件）。
+  var _oh = String(location.hash || "");
+  if (_oh.indexOf("#open=") === 0) {
+    var _op = "";
+    try { _op = decodeURIComponent(_oh.slice(6)); } catch (e) { _op = ""; }
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+    if (_op) { switchPage("editor"); openFile(_op); }
+  }
   // ★ P4c：设置里的「启动时检查更新」（默认关）。仍不 await —— 见 HubCheck 处注释。
   //   ★ P4c-2：闸门抽进 `HubCheck.maybeOnStart()`，好让这一条**可测**
   //   （内联在 init 里的 `if` 在 E2E 里跑不到那条分支，等于零覆盖）。
