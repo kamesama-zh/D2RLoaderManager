@@ -837,6 +837,14 @@ body.has-savebar .pd-content { padding-bottom: 6px; }
   border: 1px solid var(--ok-soft); background: var(--ok-soft);
   font-size: 12px; color: var(--ok); word-break: break-all;
 }
+/* 结果卡里的两段清单（包含内容 / 没放进去的）：一行挨一行太挤，
+   而且混在「已生成」里分不清哪行属于哪一类 —— 给个小标题 + 行距 */
+.pd-pkdone .pd-hint-line { line-height: 1.7; }
+.pd-pkh-sec {
+  margin: 8px 0 2px; font-size: 11.5px; font-weight: 600;
+  color: var(--text2); letter-spacing: .3px;
+}
+.pd-pkh-sec.warn { color: #E8C36B; }
 .pd-pkprev {
   padding: 8px 11px; border-radius: var(--radius-sm);
   background: var(--bg); border: 1px solid var(--line);

@@ -114,15 +114,24 @@ try:
           "拖到" in io.open(os.path.join(outdir, "说明.txt"), encoding="utf-8").read())
     check("notes 字段存在（没打进包的会说清楚）", "notes" in d, list(d.keys()))
 
-    # 没自定义声明时，decls 要给一句人话而不是默默跳过
+    # 2026-11-03 改：不带本体时「中文名与优化界面」要带**生效全集**（内置那 10 份），
+    # 否则对方用自己的旧程序就还是英文键名 —— 以前这里只带用户目录，
+    # 用户目录空着就一个文件都没有，界面上还喊「目录是空的」。
     r2 = client.post("/api/export-pack",
                      json={"include": ["config", "decls"],
                            "out_dir": os.path.join(tmp, "pack2")})
-    n2 = (r2.json() if r2.status_code == 200 else {}).get("notes") or []
-    check("勾了「中文名与优化界面」但没自定义声明 → notes 说清楚",
-          (not os.path.isdir(os.path.join(api.DATA_DIR, "player-options")))
-          and any("声明" in n for n in n2)
-          or os.path.isdir(os.path.join(api.DATA_DIR, "player-options")), n2)
+    d2 = r2.json() if r2.status_code == 200 else {}
+    n2 = d2.get("notes") or []
+    p2 = d2.get("parts") or []
+    names2 = zipfile.ZipFile(d2["zip"]).namelist() if d2.get("zip") else []
+    decls2 = [n for n in names2 if n.startswith("player-options/")]
+    check("不带本体 → zip 里有内置中文声明", len(decls2) >= 10, len(decls2))
+    check("不再喊「目录是空的」",
+          not any("目录是空的" in x for x in n2), n2)
+    check("parts 里写明「程序自带 X + 你自定义 Y」",
+          any("程序自带" in x for x in p2), p2)
+    check("备份文件没被带进包", not any(".bak" in n for n in decls2),
+          [n for n in decls2 if ".bak" in n])
 
     print("\n=== 3. 导入 zip：解包 → 覆盖 → 备份 ===")
     cfg = os.path.join(g, "config", "a.toml")

@@ -2440,6 +2440,70 @@ _PACK_PARTS = {
 }
 
 
+def _decl_plan(with_exe, data_dir=None):
+    """「中文名与优化界面」该带哪些声明 → ``(files, info)``。
+
+    中文声明分两层（见 ``configview/player_options.py`` 顶部的文档）：
+
+    * 内置 ``configview/player_options_builtin/*.json`` —— **随 exe 打包**；
+    * 用户 ``<数据目录>/player-options/*.json`` —— 同名整体覆盖内置。
+
+    玩家的中文名基本都是内置那 10 份，数据目录里那份往往是空的，所以：
+
+    * **带本体**：只带用户那层。内置的已经在本体里，再往对方数据目录塞一份
+      反而会把它钉在旧文案上（用户声明优先级更高，以后升级程序界面还是老的）。
+    * **不带本体**：带**生效全集**（内置 ∪ 用户）。否则对方用自己那份旧程序
+      就没有中文名 —— 勾了这一项等于白勾。
+
+    ``info``：user / builtin_total / builtin_added / backup / mode。
+    """
+    data_dir = data_dir or DATA_DIR
+    udir = player_options.user_dir(data_dir)
+    user, backup = [], 0
+    if os.path.isdir(udir):
+        for fn in sorted(os.listdir(udir)):
+            full = os.path.join(udir, fn)
+            if not os.path.isfile(full):
+                continue
+            if not fn.endswith(".json") or ".bak" in fn or fn.endswith(".tmp"):
+                backup += 1          # 备份/半截文件：不算「声明」，但要说一声
+                continue
+            user.append((fn, full))
+
+    builtin = []
+    bdir = player_options.builtin_dir()
+    if os.path.isdir(bdir):
+        for fn in sorted(os.listdir(bdir)):
+            full = os.path.join(bdir, fn)
+            if (os.path.isfile(full) and fn.endswith(".json")
+                    and ".bak" not in fn and not fn.endswith(".tmp")):
+                builtin.append((fn, full))
+
+    if with_exe:
+        return user, {"user": len(user), "builtin_total": len(builtin),
+                      "builtin_added": 0, "backup": backup, "mode": "user"}
+
+    merged = {fn: full for fn, full in builtin}
+    merged.update({fn: full for fn, full in user})     # 同名以用户为准
+    ukeys = {fn for fn, _ in user}
+    return sorted(merged.items()), {
+        "user": len(user), "builtin_total": len(builtin),
+        "builtin_added": sum(1 for fn in merged if fn not in ukeys),
+        "backup": backup, "mode": "full"}
+
+
+def _copy_decls(stage, rel, with_exe, data_dir=None):
+    """把声明按 :func:`_decl_plan` 拷进暂存区 → ``(个数, 字节, info)``。"""
+    files, info = _decl_plan(with_exe, data_dir)
+    n_bytes = 0
+    for fn, full in files:
+        out = os.path.join(stage, rel, fn)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        shutil.copy2(full, out)
+        n_bytes += os.path.getsize(out)
+    return len(files), n_bytes, info
+
+
 def _pack_src(part):
     """(源路径, 目标相对路径) —— 源按当前环境解析。"""
     rel, where = _PACK_PARTS[part]
@@ -2513,6 +2577,10 @@ def export_pack(req: ExportPackReq):
         raise HTTPException(400, "目标文件夹里已经有东西了，换一个空文件夹")
     os.makedirs(dst, exist_ok=True)
 
+    # exe 先算出来：中文声明「要不要连内置那层一起带」取决于包里有没有本体
+    # （源码态跑 run.py 时 _find_exe() 可能是空 → 也算「没带本体」）
+    exe = _find_exe() if include_exe else ""
+
     stage = os.path.join(dst, "_stage")
     os.makedirs(stage, exist_ok=True)
     n_files = 0
@@ -2522,14 +2590,37 @@ def export_pack(req: ExportPackReq):
     try:
         for part in want:
             src, rel = _pack_src(part)
-            if not src or not os.path.exists(src):
-                # 以前这里默默 `continue`，勾了「中文名与优化界面」却一个文件
-                # 都没有，界面上只看到「已生成」，没人知道少了什么。
-                if part == "decls":
-                    notes.append("中文名与优化界面：你还没自定义过声明"
-                                 "（内置声明随程序走，不用带）")
+
+            # ★ 2026-11-03（用户看到「player-options：目录是空的，跳过了」）：
+            #   decls 不能按「数据目录里那个文件夹有没有文件」来判 —— 中文名
+            #   主体在**程序自带**的 10 份声明里，用户目录空着是常态，以前会
+            #   掉进下面那条通用提示，看着像「你的中文名没打进去」。这里单独
+            #   走 _copy_decls：带本体就只带自定义那层并把内置算进「包含内容」，
+            #   不带本体就把生效全集（内置 ∪ 用户）一起带上。
+            if part == "decls":
+                n_part, nb, dinfo = _copy_decls(stage, rel, bool(exe))
+                n_bytes += nb
+                if dinfo["mode"] == "full":
+                    written.append(
+                        "中文名与优化界面（%d 份：程序自带 %d + 你自定义 %d）"
+                        % (n_part, dinfo["builtin_added"], dinfo["user"]))
                 else:
-                    notes.append("%s：%s 不存在，跳过了" % (part, rel))
+                    # 内置那层随 exe 一起进了包 → 这是「包含内容」，不是缺失
+                    line = "中文名与优化界面：随「程序本体」携带"
+                    if dinfo["builtin_total"]:
+                        line += "（程序自带 %d 份）" % dinfo["builtin_total"]
+                    if dinfo["user"]:
+                        line += "；另带你自定义的 %d 份" % dinfo["user"]
+                    written.append(line)
+                if dinfo["backup"]:
+                    notes.append("player-options：跳过了 %d 个备份文件"
+                                 "（.bak / .tmp，不是生效的声明）" % dinfo["backup"])
+                continue
+
+            if not src or not os.path.exists(src):
+                # 以前这里默默 `continue`，勾了某个部件却一个文件都没有，
+                # 界面上只看到「已生成」，没人知道少了什么。
+                notes.append("%s：%s 不存在，跳过了" % (part, rel))
                 continue
             n_part = 0
             for sub, full in _iter_files(src):
@@ -2545,7 +2636,8 @@ def export_pack(req: ExportPackReq):
             if n_part:
                 written.append("%s（%d 个文件）" % (rel, n_part))
             else:
-                notes.append("%s：目录是空的，跳过了" % rel)
+                notes.append("%s：目录里没有可打包的文件（只有备份/临时文件？），"
+                             "跳过了" % rel)
 
         zip_name = "配置包-%s.zip" % stamp
         zip_path = os.path.join(dst, zip_name)
@@ -2562,7 +2654,6 @@ def export_pack(req: ExportPackReq):
         shutil.rmtree(stage, ignore_errors=True)
 
     if include_exe:
-        exe = _find_exe()
         if exe:
             base = os.path.basename(exe)
             shutil.copy2(exe, os.path.join(dst, base))
@@ -2590,6 +2681,10 @@ def export_pack(req: ExportPackReq):
     ) % (zip_name, zip_name)
     for w in written:
         readme += "  - " + w + "\n"
+    if any(x.startswith("中文名与优化界面（") for x in written):
+        readme += ("\n关于中文名：这些声明会写进你的 player-options 目录，\n"
+                   "优先级高于程序自带的版本；以后升级启动器发现界面文案没更新，\n"
+                   "删掉该目录下对应文件即可回到程序自带版本。\n")
     if notes:
         readme += "\n没放进去的：\n"
         for w in notes:

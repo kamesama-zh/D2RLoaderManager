@@ -2629,7 +2629,10 @@
       if (!host) return;
       var parts = [
         {id: "config", t: "插件配置（全局）", p: "d2rloader/config", d: "你在各插件里调的所有参数", on: true},
-        {id: "decls", t: "中文名与优化界面", p: "player-options", d: "没有它对方看到的是英文键名", on: true},
+        // 中文名主体在程序自带的 10 份声明里：带本体就自带，只发 zip 才需要
+        // 连内置一起带（后端会按有没有带本体自动决定带多少）
+        {id: "decls", t: "中文名与优化界面", p: "player-options + 内置声明",
+         d: "对方用你发的本体就自带；只发 zip 时靠它", on: true},
         {id: "modwall", t: "叠加账本", p: "modwall.json", d: "哪个从 mod 覆盖了哪个文件、顺序如何", on: true},
         {id: "overrides", t: "插件中文名", p: "name_overrides.json", d: "可选：对方的插件列表也变中文", on: false},
         {id: "mods_src", t: "从 mod 原件", p: "mods-src", d: "体积可能很大（GB 级），要叠同一套才需要", on: false},
@@ -2682,12 +2685,20 @@
         var notes = (r.notes || []).map(function (n) {
           return '<div class="pd-hint-line" style="color:#E8C36B">· ' + esc(n) + '</div>';
         }).join("");
+        // ★ 2026-11-03：光有「没放进去的」列表不够 —— 用户看到一句「跳过了」
+        //   完全不知道中文名到底带没带。把后端算好的「包含内容」也列出来，
+        //   两边对照才看得懂。
+        var plist = (r.parts || []).map(function (p) {
+          return '<div class="pd-hint-line" style="color:var(--text2)">· ' +
+            esc(p) + '</div>';
+        }).join("");
         out.innerHTML = '<div class="pd-pkdone"><b>已生成</b>' +
           '<div class="pd-mono">' + esc(r.path) + '</div>' +
           '<div class="pd-hint-line">配置包：<b>' + esc(r.zip_name || "") + '</b>（' +
           (kb > 1024 ? (Math.round(kb / 1024) + " MB") : (kb + " KB")) +
           '）· 把它拖进启动器窗口就能导入</div>' +
-          notes +
+          (plist ? '<div class="pd-pkh-sec">包含内容</div>' + plist : "") +
+          (notes ? '<div class="pd-pkh-sec warn">没放进去的</div>' + notes : "") +
           '<button class="pd-btn sm" style="margin-top:8px" ' +
           'onclick="PD.revealPack(this)" data-path="' + esc(r.path) + '">打开文件夹</button></div>';
         this.toast("配置包已生成", "ok");
