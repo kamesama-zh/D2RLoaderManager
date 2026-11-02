@@ -866,3 +866,95 @@ body.pd-dragging::after {
   border: 2px dashed var(--accent-line);
   z-index: 9999; pointer-events: none;
 }
+
+/* ===== 有序键列表（排序依据）=====
+   以前是一个逗号分隔的文本框：长了就被截断（`type, footprint, sprite, nan…`），
+   看不到全部、没法换顺序、敲错键也没人拦。现在是一排编号芯片：
+   序号 = 优先级，拖动或 ‹ › 换位，✕ 删除，＋ 添加依据（只列还没用到的）。 */
+.pd-row-keylist { align-items: flex-start; flex-wrap: wrap; }
+.pd-row-keylist .r-main { flex: 0 1 auto; min-width: 180px; }
+.pd-keylist {
+  margin-left: auto; flex: 1 1 420px; max-width: 640px; min-width: 300px;
+  transition: opacity .15s ease;
+}
+.pd-keylist.pending { opacity: .55; }
+.pd-kl-chips {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  /* 给个框：让它和上面那些输入框一样，一眼看出「这是一块控件」 */
+  padding: 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: var(--bg2);
+  min-height: 48px;
+}
+.pd-kl-chips.dragover { border-color: var(--accent); background: var(--accent-soft); }
+.pd-kchip {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 8px 5px 6px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg);
+  font-size: 12.5px; color: var(--text); cursor: default;
+  transition: border-color .15s ease, background .15s ease;
+}
+.pd-kchip:hover { border-color: var(--accent-line); }
+.pd-kchip.dragging { opacity: .45; }
+.pd-kchip .kdrag {
+  cursor: grab; color: var(--text2); font-size: 12px; letter-spacing: -3px;
+  line-height: 1; user-select: none;
+}
+.pd-kchip .kdrag:active { cursor: grabbing; }
+.pd-kchip .kn {
+  width: 17px; height: 17px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 10.5px; font-style: normal; font-weight: 700; flex: none;
+}
+.pd-kchip b { font-weight: 600; max-width: 180px; overflow: hidden;
+               text-overflow: ellipsis; white-space: nowrap; }
+.pd-kchip b.mono { font-family: var(--mono); font-size: 11.5px; }
+.pd-kchip em {
+  font-style: normal; font-family: var(--mono); font-size: 10.5px;
+  color: var(--text2); max-width: 140px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.pd-kchip .kmv { display: inline-flex; gap: 1px; margin-left: 2px; }
+.pd-kchip.warn { border-color: var(--warn); background: var(--warn-soft); }
+.pd-kchip.warn .kn { background: var(--warn-soft); color: var(--warn); }
+.pd-kchip.ro { padding-right: 12px; }
+.pd-kmv, .pd-kdel {
+  border: 1px solid transparent; background: transparent; color: var(--text2);
+  border-radius: var(--radius-sm); cursor: pointer; font-family: var(--font);
+  line-height: 1; padding: 3px 5px; font-size: 12px;
+  transition: all .12s ease;
+}
+.pd-kmv:hover:not(:disabled) { color: var(--accent); border-color: var(--accent-line); }
+.pd-kmv:disabled { opacity: .3; cursor: default; }
+.pd-kdel { font-size: 10.5px; }
+.pd-kdel:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+.pd-kl-empty { color: var(--text2); font-size: 12.5px; padding: 4px 6px; }
+.pd-kl-foot { display: flex; align-items: center; gap: 10px; margin-top: 6px; position: relative; }
+.pd-kl-count { font-size: 11.5px; color: var(--text2); }
+.pd-kmenu {
+  display: none; position: absolute; left: 0; top: 100%; z-index: 40;
+  margin-top: 6px; width: 320px; max-height: 320px; overflow: auto;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow); padding: 6px;
+}
+.pd-kmenu.open { display: block; }
+.pd-kitem {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  background: transparent; border: none; border-radius: var(--radius-sm);
+  padding: 7px 9px; color: var(--text); font-family: var(--font);
+}
+.pd-kitem:hover { background: var(--accent-soft); }
+.pd-kitem b { font-size: 12.5px; font-weight: 600; }
+.pd-kitem em { font-style: normal; font-family: var(--mono); font-size: 10.5px;
+               color: var(--text2); margin-left: 7px; }
+.pd-kitem span { display: block; font-size: 11.5px; color: var(--text2); margin-top: 2px; }
+.pd-knone { font-size: 12px; color: var(--text2); padding: 6px 9px; }
+.pd-kcustom { display: flex; gap: 6px; padding: 6px; border-top: 1px solid var(--line); margin-top: 4px; }
+.pd-kcustom .pd-input { flex: 1 1 auto; min-width: 0; }
+.pd-kl-hint { font-size: 11.5px; margin-top: 6px; line-height: 1.5; }
+.pd-kl-hint.ok { color: var(--text2); }
+.pd-kl-hint.warn { color: var(--warn); }
+@media (max-width: 820px) {
+  .pd-keylist { margin-left: 0; flex-basis: 100%; max-width: none; }
+  .pd-kmenu { width: 100%; }
+}

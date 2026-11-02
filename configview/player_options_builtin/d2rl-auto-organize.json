@@ -97,8 +97,40 @@
     {
      "key": "sortKeys",
      "label": "排序依据（按顺序）",
-     "type": "list",
-     "desc": "从左到右的优先级，比如先按类型再按体积"
+     "type": "keylist",
+     "desc": "从左到右依次比较：越靠前越优先。拖动芯片或点 ‹ › 换位，✕ 删除，＋ 添加依据；改完立即保存",
+     "choices": [
+      {
+       "value": "type",
+       "label": "物品类型",
+       "desc": "先按大类分堆；大类之间的先后由「类型顺序」决定"
+      },
+      {
+       "value": "name",
+       "label": "名称",
+       "desc": "按物品名字排"
+      },
+      {
+       "value": "sprite",
+       "label": "图标",
+       "desc": "按图标资源名排，长得像的会挨在一起"
+      },
+      {
+       "value": "size",
+       "label": "尺寸",
+       "desc": "按插件尺寸表里的宽×高"
+      },
+      {
+       "value": "footprint",
+       "label": "占格",
+       "desc": "按物品占用的格子数（宽×高）"
+      },
+      {
+       "value": "code",
+       "label": "内部代码",
+       "desc": "按物品代码的字母序，同名的排在一起"
+      }
+     ]
     },
     {
      "key": "depositAfterOrganize",

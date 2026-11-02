@@ -53,7 +53,10 @@ from configview.paths import bundle_dir
 BUILTIN_SUBDIR = os.path.join("configview", "player_options_builtin")
 USER_SUBDIR = "player-options"
 
-ALLOWED_TYPES = ("bool", "number", "text", "select", "color", "list", "table")
+#: ``keylist`` = 有序键列表（排序依据 sortKeys 这种）：界面上是一排编号芯片，
+#: 可拖动/换位/增删；``choices`` 给「插件认得哪些键」以及中文名。
+ALLOWED_TYPES = ("bool", "number", "text", "select", "color", "list",
+                 "table", "keylist")
 
 # 表格列的**界面层类型**（2026-11-01 重构：格子不再直接显示文件里的原始 token）
 #
@@ -136,6 +139,17 @@ def validate_decl(decl):
             elif t == "select" and not isinstance(o.get("choices"), list) or \
                     (t == "select" and isinstance(o.get("choices"), list) and not o.get("choices")):
                 errs.append(w + " select 类型必须给非空 choices")
+            elif t == "keylist":
+                ch = o.get("choices")
+                if not isinstance(ch, list) or not ch:
+                    errs.append(w + " keylist 类型必须给非空 choices"
+                                     "（插件认得的键 + 中文名）")
+                else:
+                    for ci, c in enumerate(ch):
+                        if not isinstance(c, dict) or not c.get("value") \
+                                or not c.get("label"):
+                            errs.append("%s choices[%d] 需要 value 与 label"
+                                        % (w, ci))
             elif t == "table":
                 for ci, col in enumerate(o.get("columns") or []):
                     cw = "%s.columns[%d]" % (w, ci)
@@ -1199,6 +1213,11 @@ def build_view(config_text, decl, game_root=None, data_dir=None):
                     opts_out.append(json_table_item(
                         o, val, jpaths, game_root=game_root, data_dir=data_dir))
                     continue
+                # ★ 声明成 keylist 的 JSON 数组（排序依据 sortKeys）必须**保留
+                #   声明的控件类型** —— 下面这句原本按「值是什么」推类型，
+                #   会把 keylist 改成 list，芯片编辑器就退化回一个文本框了。
+                if o.get("type") == "keylist" and isinstance(val, list) and                         all(not isinstance(x, (dict, list)) for x in val):
+                    typ = "keylist"
                 extra = {
                     "present": val is not None,
                     "value": shown,

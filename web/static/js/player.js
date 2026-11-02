@@ -504,7 +504,9 @@
           self.toast("保存失败：" + errText(e), "err");
           throw e;
         }
-      }).catch(function () { /* 已 toast，链继续 */ });
+      }).catch(function () { /* 已 toast，链继续 */
+        return false;                       // 让调用方知道没成功（keylist 要回滚）
+      });
       return this._chain;
     },
 
@@ -951,6 +953,8 @@
     optionRow: function (o, inAdvanced, path) {
       // 规则表（如 [[page_rules]] = 分类 → 箱子）：整行占满，不走「左说明右控件」
       if (o.type === "table") return this.tableRow(o, path);
+      // 有序键列表（排序依据这种）：整行占满，芯片要横向铺开
+      if (o.type === "keylist") return this.keylistRow(o, path, !o.present);
       var miss = !o.present;
       var ro = !!o.readonly;
       var sub = o.desc ? '<div class="r-sub">' + esc(o.desc) + '</div>' : "";
@@ -1509,8 +1513,339 @@
     // ---------------------------------------------------------------- 色盘
     /** 把配置里的颜色值统一成 hex 显示。
      *  两种格式都要认：toml 数组 `[0.92, 0.92, 0.88, 1.0]` 与 `#C75CFFFF`。 */
-    /** TOML 数组 token → 「逗号分隔」文本（给玩家编辑用）。
-     *  `["runes", "gems"]` → `runes, gems`；`[4]` → `4`；空数组 → 空串。 */
+    // ------------------------------------------------------------------
+    // 有序键列表（排序依据 sortKeys 这类）：编号芯片 + 换位 + 增删 + 校验
+    // ------------------------------------------------------------------
+    /** `["type","footprint"]` → `["type","footprint"]`。
+     *  JSON 与 TOML 两种字面量都认（单引号、空格、换行都能吃）。 */
+    keyItems: function (raw) {
+      var t = String(raw == null ? "" : raw).trim();
+      if (t.charAt(0) === "[") {
+        try {
+          var arr = JSON.parse(t);
+          if (Array.isArray(arr)) {
+            return arr.map(function (x) { return String(x).trim(); })
+                      .filter(function (x) { return x; });
+          }
+        } catch (e) { /* 不是标准 JSON（TOML 用单引号），走下面的兜底 */ }
+        t = t.slice(1, t.lastIndexOf("]") >= 0 ? t.lastIndexOf("]") : t.length);
+      }
+      if (!t.trim()) return [];
+      return t.split(",").map(function (x) {
+        x = x.trim().replace(/^["']|["']$/g, "").trim();
+        return x;
+      }).filter(function (x) { return x; });
+    },
+
+    /** 数组 → 写盘 token。JSON 数组字面量在 JSON 和 TOML 里都合法，两边共用。 */
+    keyToken: function (list) {
+      return "[" + (list || []).map(function (x) {
+        return JSON.stringify(String(x));
+      }).join(", ") + "]";
+    },
+
+    /** 在声明的可选项里找一条（大小写不敏感）。 */
+    keyChoice: function (choices, v) {
+      var want = String(v == null ? "" : v).trim().toLowerCase();
+      var hit = null;
+      (choices || []).forEach(function (c) {
+        if (hit) return;
+        if (String(c.value).toLowerCase() === want) hit = c;
+      });
+      return hit;
+    },
+
+    /** 整行：标题 + 说明 + 芯片区（芯片区自己带 data-*，写盘与重画都只碰它）。 */
+    keylistRow: function (o, path, miss) {
+      var items = this.keyItems(o.value);
+      var choices = (o.choices || []).slice();
+      var dp = ' data-path="' + esc(path || "") + '" data-idx="' +
+        (o.idx != null ? o.idx : "") + '"';
+      if (o.jpath && o.jpath.length) {
+        dp += ' data-jpath="' + esc(JSON.stringify(o.jpath)) + '"';
+      }
+      var box = '<div class="pd-keylist" data-opt-keylist="' + esc(o.key) + '"' + dp +
+        ' data-items="' + esc(JSON.stringify(items)) + '"' +
+        ' data-choices="' + esc(JSON.stringify(choices)) + '"' +
+        (miss ? ' data-miss="1"' : "") + '>' +
+        this.keyBody(items, choices, miss) + '</div>';
+      return '<div class="pd-row pd-row-keylist' + (miss ? " miss" : "") + '">' +
+        '<div class="r-main"><div class="r-name">' + esc(o.label) + '</div>' +
+        (o.desc ? '<div class="r-sub">' + esc(o.desc) + '</div>' : "") +
+        (miss ? '<div class="r-sub">配置文件里没有这个键（插件可能未安装或是别的版本）</div>' : "") +
+        '</div>' + box + '</div>';
+    },
+
+    /** 芯片区的内部 HTML（改动后原地重画，不整页重建 —— 免得打断操作）。 */
+    keyBody: function (items, choices, miss) {
+      var self = this;
+      var ro = !!miss;
+      var chips = (items || []).map(function (v, i) {
+        var c = self.keyChoice(choices, v);
+        var known = !!c;
+        var tip = known
+          ? (c.label + " · " + v + (c.desc ? "\n" + c.desc : ""))
+          : (v + "\n不是插件自带的口径，排序时可能被忽略（仍会原样写进文件）");
+        // 用 SVG 箭头而不是 ‹ ›：小字号下单个尖括号看起来像脏点
+        var chev = function (dir) {
+          return '<svg width="11" height="11" viewBox="0 0 24 24" fill="none"' +
+            ' stroke="currentColor" stroke-width="2.6" stroke-linecap="round"' +
+            ' stroke-linejoin="round"><polyline points="' +
+            (dir < 0 ? "15 6 9 12 15 18" : "9 6 15 12 9 18") + '"/></svg>';
+        };
+        var mv = ro ? "" :
+          '<span class="kmv">' +
+          '<button class="pd-kmv" data-dir="-1" onclick="PD.keyMove(this,-1)"' +
+          ' title="往前挪一位（优先级更高）"' + (i === 0 ? " disabled" : "") + '>' +
+          chev(-1) + '</button>' +
+          '<button class="pd-kmv" data-dir="1" onclick="PD.keyMove(this,1)"' +
+          ' title="往后挪一位（优先级更低）"' +
+          (i === items.length - 1 ? " disabled" : "") + '>' +
+          chev(1) + '</button></span>';
+        var del = ro ? "" :
+          '<button class="pd-kdel" onclick="PD.keyDel(this)" title="删掉这一项">✕</button>';
+        // 不认识的键：中文名就是键名本身，别再重复显示一遍
+        var name = known ? c.label : v;
+        var keyTxt = (known ? v : "");
+        return '<span class="pd-kchip' + (known ? "" : " warn") +
+          (ro ? " ro" : "") + '" data-i="' + i + '" data-v="' + esc(v) + '"' +
+          // ★ draggable 必须显式写：只挂 ondragstart 不会让元素可拖
+          (ro ? "" : ' draggable="true" ondragstart="PD.keyDragStart(event,this)"' +
+                     ' ondragend="PD.keyDragEnd(event,this)"') + '>' +
+          (ro ? "" : '<span class="kdrag" title="按住可以拖动换位">⋮⋮</span>') +
+          '<i class="kn">' + (i + 1) + '</i>' +
+          '<b' + (keyTxt ? "" : ' class="mono"') + '>' + esc(name) + '</b>' +
+          (keyTxt ? '<em>' + esc(keyTxt) + '</em>' : "") +
+          mv + del + '</span>';
+      }).join("");
+      if (!chips) {
+        chips = '<span class="pd-kl-empty">还没有任何排序依据</span>';
+      }
+      var head = '<div class="pd-kl-chips"' +
+        (ro ? "" : ' ondragover="PD.keyDragOver(event)"' +
+              ' ondragleave="PD.keyDragLeave(event)"' +
+              ' ondrop="PD.keyDrop(event,this)"') + '>' + chips + '</div>';
+
+      var used = {};
+      (items || []).forEach(function (v) { used[String(v).toLowerCase()] = 1; });
+      var left = (choices || []).filter(function (c) {
+        return !used[String(c.value).toLowerCase()];
+      });
+      var foot = "";
+      if (!ro) {
+        foot = '<div class="pd-kl-foot">' +
+          '<button class="pd-btn sm ghost pd-kadd" onclick="PD.keyMenu(this)"' +
+          ' title="加一条排序依据">＋ 添加依据</button>' +
+          '<span class="pd-kl-count">共 ' + (items || []).length + ' 项 · ' +
+          '从左到右比较</span>' +
+          '<div class="pd-kmenu"></div></div>';
+      }
+      return head + foot + this.keyHintHtml(items, choices);
+    },
+
+    /** 行内校验/提示（不拦写入：插件对不认识的键是忽略，不是报错）。 */
+    keyHintHtml: function (items, choices) {
+      var self = this;
+      var out = [];
+      var seen = {};
+      (items || []).forEach(function (v) {
+        var k = String(v).toLowerCase();
+        if (seen[k]) out.push("「" + v + "」重复了，只有第一个生效");
+        seen[k] = 1;
+        if (!self.keyChoice(choices, v)) {
+          out.push("「" + v + "」不是插件自带的口径，排序时可能被忽略");
+        }
+      });
+      if (!(items || []).length) {
+        out.push("列表是空的：插件会按它自己的默认顺序排");
+      }
+      if (!out.length) {
+        return '<div class="pd-kl-hint ok">✓ ' + (items || []).length +
+          ' 项都会生效；顺序就是上面的先后</div>';
+      }
+      var uniq = out.filter(function (x, i) { return out.indexOf(x) === i; });
+      return '<div class="pd-kl-hint warn">⚠ ' + esc(uniq.join("；")) + '</div>';
+    },
+
+    /** 从容器上读当前状态。 */
+    keyState: function (box) {
+      var items = [];
+      try { items = JSON.parse(box.dataset.items || "[]"); } catch (e) { items = []; }
+      var choices = [];
+      try { choices = JSON.parse(box.dataset.choices || "[]"); } catch (e) { choices = []; }
+      return {items: items, choices: choices, miss: box.dataset.miss === "1"};
+    },
+
+    /** 原地重画（不整页重建）。 */
+    keyDraw: function (box) {
+      var st = this.keyState(box);
+      box.innerHTML = this.keyBody(st.items, st.choices, st.miss);
+    },
+
+    /** 写盘：成功才更新「已保存的底稿」，失败回滚到上一次成功的值。 */
+    keySet: function (box, items) {
+      var self = this;
+      var prev = box.dataset.items || "[]";
+      var tok = this.keyToken(items);
+      box.classList.add("pending");
+      var p = this.writeOption(box.dataset.path,
+                               Number(box.dataset.idx), tok, box);
+      Promise.resolve(p).then(function (ok) {
+        box.classList.remove("pending");
+        if (ok === false) {              // 写失败：回滚，别让界面骗人
+          box.dataset.items = prev;
+        } else {
+          box.dataset.items = tok;
+        }
+        self.keyDraw(box);
+      });
+    },
+
+    /** ‹ › 换位。 */
+    keyMove: function (btn, dir) {
+      var chip = btn.closest ? btn.closest(".pd-kchip") : null;
+      var box = chip && chip.closest ? chip.closest(".pd-keylist") : null;
+      if (!chip || !box) return;
+      var st = this.keyState(box);
+      var i = Number(chip.dataset.i), j = i + (dir < 0 ? -1 : 1);
+      if (j < 0 || j >= st.items.length) return;
+      var t = st.items[i];
+      st.items[i] = st.items[j];
+      st.items[j] = t;
+      this.keySet(box, st.items);
+    },
+
+    /** ✕ 删除。 */
+    keyDel: function (btn) {
+      var chip = btn.closest ? btn.closest(".pd-kchip") : null;
+      var box = chip && chip.closest ? chip.closest(".pd-keylist") : null;
+      if (!chip || !box) return;
+      var st = this.keyState(box);
+      st.items.splice(Number(chip.dataset.i), 1);
+      this.keySet(box, st.items);
+    },
+
+    /** ＋ 添加依据：弹出「还没用到的已知键」+ 自定义输入。 */
+    keyMenu: function (btn) {
+      var box = btn.closest ? btn.closest(".pd-keylist") : null;
+      if (!box) return;
+      var menu = box.querySelector(".pd-kmenu");
+      if (!menu) return;
+      if (menu.classList.contains("open")) { menu.classList.remove("open"); return; }
+      var st = this.keyState(box);
+      var used = {};
+      st.items.forEach(function (v) { used[String(v).toLowerCase()] = 1; });
+      var left = st.choices.filter(function (c) {
+        return !used[String(c.value).toLowerCase()];
+      });
+      var html = "";
+      if (left.length) {
+        html += left.map(function (c) {
+          return '<button class="pd-kitem" data-v="' + esc(c.value) +
+            '" onclick="PD.keyAdd(this)"><b>' + esc(c.label) + '</b>' +
+            '<em>' + esc(c.value) + '</em>' +
+            (c.desc ? '<span>' + esc(c.desc) + '</span>' : "") + '</button>';
+        }).join("");
+      } else {
+        html += '<div class="pd-knone">插件自带的依据都已用上</div>';
+      }
+      html += '<div class="pd-kcustom">' +
+        '<input class="pd-input" type="text" placeholder="自定义键名…"' +
+        ' onkeydown="PD.keyCustomKey(event,this)">' +
+        '<button class="pd-btn sm" onclick="PD.keyCustom(this)">加入</button></div>';
+      menu.innerHTML = html;
+      menu.classList.add("open");
+      var inp = menu.querySelector("input");
+      if (inp) setTimeout(function () { inp.focus(); }, 30);
+    },
+
+    /** 菜单里点了一条。 */
+    keyAdd: function (btn) {
+      var box = btn.closest ? btn.closest(".pd-keylist") : null;
+      if (!box) return;
+      var st = this.keyState(box);
+      st.items.push(String(btn.dataset.v));
+      this.keySet(box, st.items);
+    },
+
+    keyCustomKey: function (ev, inp) {
+      if (ev.key !== "Enter") return;
+      ev.preventDefault();
+      var btn = inp.parentNode.querySelector("button");
+      if (btn) this.keyCustom(btn);
+    },
+
+    /** 自定义键名（插件以后加了新口径也能用）。 */
+    keyCustom: function (btn) {
+      var wrap = btn.closest ? btn.closest(".pd-kcustom") : null;
+      var box = btn.closest ? btn.closest(".pd-keylist") : null;
+      if (!wrap || !box) return;
+      var inp = wrap.querySelector("input");
+      var v = (inp && inp.value || "").trim();
+      if (!v) { this.toast("先填一个键名，比如 size", "warn"); return; }
+      if (!/^[A-Za-z0-9_.-]+$/.test(v)) {
+        this.toast("键名只能包含字母、数字、下划线和点", "warn");
+        return;
+      }
+      var st = this.keyState(box);
+      if (st.items.some(function (x) { return String(x).toLowerCase() === v.toLowerCase(); })) {
+        this.toast("「" + v + "」已经在列表里了", "warn");
+        return;
+      }
+      st.items.push(v);
+      this.keySet(box, st.items);
+    },
+
+    // ---- 拖动换位 ----
+    keyDragStart: function (ev, chip) {
+      var box = chip.closest ? chip.closest(".pd-keylist") : null;
+      if (!box) return;
+      this._drag = {box: box, from: Number(chip.dataset.i)};
+      chip.classList.add("dragging");
+      try {
+        ev.dataTransfer.effectAllowed = "move";
+        ev.dataTransfer.setData("text/plain", chip.dataset.v || "");
+      } catch (e) { /* 老浏览器没有 dataTransfer，忽略 */ }
+    },
+    keyDragOver: function (ev) {
+      if (!this._drag) return;
+      ev.preventDefault();
+      try { ev.dataTransfer.dropEffect = "move"; } catch (e) {}
+      var chips = ev.currentTarget;
+      if (chips) chips.classList.add("dragover");
+    },
+    keyDragLeave: function (ev) {
+      if (ev.currentTarget) ev.currentTarget.classList.remove("dragover");
+    },
+    keyDrop: function (ev, chips) {
+      ev.preventDefault();
+      var drag = this._drag;
+      this._drag = null;
+      if (chips) chips.classList.remove("dragover");
+      if (!drag) return;
+      var box = drag.box;
+      if (!box || !box.isConnected) return;
+      var st = this.keyState(box);
+      var to = st.items.length - 1;
+      var tgt = ev.target && ev.target.closest ? ev.target.closest(".pd-kchip") : null;
+      if (tgt && tgt.parentNode === chips) to = Number(tgt.dataset.i);
+      var from = drag.from;
+      if (from === to || from < 0 || from >= st.items.length) return;
+      var moved = st.items.splice(from, 1)[0];
+      st.items.splice(to, 0, moved);
+      this.keySet(box, st.items);
+    },
+    keyDragEnd: function (ev, chip) {
+      this._drag = null;
+      if (chip && chip.classList) chip.classList.remove("dragging");
+      var box = chip && chip.closest ? chip.closest(".pd-keylist") : null;
+      if (box) {
+        var c = box.querySelector(".pd-kl-chips");
+        if (c) c.classList.remove("dragover");
+      }
+    },
+
+    /** 数组值（`["runes","gems"]`）→ 逗号分隔文本（给玩家编辑用）。 */
     listText: function (raw) {
       var t = String(raw == null ? "" : raw).trim();
       if (t.charAt(0) !== "[" || t.charAt(t.length - 1) !== "]") return t;
