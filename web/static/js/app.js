@@ -678,9 +678,12 @@ const App = {
     try { localStorage.setItem(this.SCOPE_GUIDE_KEY, "1"); } catch (e) {}
   },
   /** 切到玩家模式（2026-10-31，需求确认 Q1：同一程序双模式）。
-   *  模式记进 settings.ui_mode（下次启动直接落在玩家页），
-   *  然后跳到 /player.html；持久化失败也照样跳 —— 不能因为一个
-   *  设置写入失败就把用户挡在原地。 */
+   *
+   *  ★ 2026-11-04 更正：这里**只切本次运行**（后端记在内存里），
+   *    不会回写 settings.ui_mode —— 以前切一次就把「启动时默认进入」改掉了，
+   *    用户设好的默认界面被悄悄换掉。要改默认请到「设置 → 启动时默认进入」。
+   *  然后跳到 /player.html；请求失败也照样跳 —— 不能因为一次切换请求失败
+   *  就把用户挡在原地。 */
   async switchToPlayer() {
     try {
       await fetch("/api/mode", {

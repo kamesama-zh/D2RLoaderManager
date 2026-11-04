@@ -112,13 +112,14 @@
     _folders: null,              // /api/player/folders
 
     // ==================== 工具 ====================
-    toast: function (msg, level) {
+    toast: function (msg, level, ms) {
+      // 路径类提示比一句话长，默认 3.6 秒不够看完 —— 允许调用方指定时长
       var box = document.getElementById("pd-toasts");
       var d = document.createElement("div");
       d.className = "pd-toast " + (level || "");
       d.textContent = msg;
       box.appendChild(d);
-      setTimeout(function () { d.remove(); }, 3600);
+      setTimeout(function () { d.remove(); }, ms || 3600);
     },
     busy: function () {
       return !!(this.env && (this.env.loader_running || this.env.game_running));
@@ -299,7 +300,7 @@
       var key = this.PAGE_FOLDER[page] || "home";
       if (!this._folders) await this.loadFolders();
       var f = (this._folders && this._folders.folders && this._folders.folders[key]) || null;
-      if (!f) { this.toast("还没有可打开的目录：请先在开发者模式里配置游戏目录", "warn"); return; }
+      if (!f) { this.toast("还没有可打开的目录：先在启动页选一下游戏目录", "warn"); return; }
       if (!f.exists) { this.toast("目录还不存在：" + f.path, "warn"); return; }
       try {
         var r = await Api.post("/api/reveal", {path: f.path});
@@ -335,7 +336,8 @@
           await this.loadEnvInfo();
           this.loadHome(false);
         } else {
-          this.toast("没找到游戏目录：请切到开发者模式手动选择（或把本程序放进游戏文件夹）", "warn");
+          this.toast("没找到游戏目录：点「选择文件夹…」手动选一下（或把本程序放进游戏文件夹）",
+                     "warn");
         }
       } catch (e) {
         this.toast("自动探测失败：" + errText(e), "err");
@@ -383,7 +385,7 @@
       txt.textContent = running ? "游戏运行中" : (this.env && this.env.configured ? "游戏未运行" : "未配置游戏目录");
       bLaunch.disabled = !!running || !(this.env && this.env.exe_exists);
       bClose.disabled = !running;
-      if (this.env && !this.env.configured) bLaunch.title = "请先在开发者模式里配置游戏目录";
+      if (this.env && !this.env.configured) bLaunch.title = "请先选游戏目录（启动页最上面）";
 
       // 顶栏模组下拉（2026-10-31 用户反馈）：原管理器是可切换的，
       // 玩家模式必须是下拉而不是只读文字。数据 = Mods\ 下全部目录，
@@ -778,12 +780,13 @@
       if (!path) {
         // 改进项 2：全新环境不再让玩家自己去找设置，先自动探测一次；
         // 探不到才引导去开发者模式手选（并说明为什么探不到）。
-        host.innerHTML = '<div class="pd-empty"><b>还没有找到游戏目录</b>' +
-          '如果这个程序就放在游戏文件夹里，点下面按钮让程序自己找。<br>' +
-          '<button class="pd-btn sm" style="margin-top:12px" onclick="PD.autoDetect()">' +
-          '自动查找游戏目录</button>' +
-          '<div class="pd-hint-line" style="margin-top:10px">找不到就点左下「切换到开发者模式」手动选择</div>' +
-          '</div>';
+        // ★ 2026-11-04（用户要求：玩家模式也要能选游戏目录）
+        //   以前这里只有「自动查找」+ 一句"去开发者模式手动选择" —— 玩家
+        //   不该为了选个文件夹换一整套界面。现在三件套直接给（选择 / 自动查找
+        //   / 手动填写），选完就地刷新。
+        host.innerHTML = this.gameDirCard() +
+          '<div class="pd-empty"><b>还没有可调的配置</b>' +
+          '选好游戏目录后，这里会出现语言、启动参数等选项。</div>';
         return;
       }
       var view = null;
@@ -810,6 +813,7 @@
       } catch (e) { /* tab 打不开时参数区禁用 */ }
 
       var html = "";
+      html += this.gameDirCard();          // 换盘/重装后能就地重选
       html += this.viewLanguageCard(view, path);
       html += this.argsCards();
       html += this.moreOptions(view, path);
@@ -817,6 +821,111 @@
       this.refreshSeedFavs();
       this.renderTopbar();
     },
+    // ==================== 游戏目录（玩家侧唯一入口）====================
+    /** 启动页最上面那张卡：已配置 → 路径 + 更换；未配置 → 三个入口。
+     *  为什么放在启动页而不是设置里：玩家模式没有设置弹窗，而"游戏装在哪"
+     *  是这一页所有东西的前提，缺了它整页都是空的。 */
+    gameDirCard: function () {
+      var env = this.env || {};
+      var g = env.game_dir || "";
+      var ok = !!env.configured;
+      var manual =
+        '<div class="pd-inline" id="pd-gamedir-manual" hidden ' +
+        'style="margin-top:10px">' +
+        '<input class="pd-input" id="pd-gamedir-path" style="max-width:100%" ' +
+        'placeholder="粘贴完整路径，例如 H:\gamess\Diablo3.3">' +
+        '<button class="pd-btn sm" onclick="PD.applyGameDirInput()">确定</button></div>';
+      if (ok) {
+        var sub = env.exe_exists
+          ? "✓ 找到 D2RLoader.exe"
+          : "⚠ 这个文件夹里没有 D2RLoader.exe —— 可能选错了，或者 loader 还没装";
+        return '<div class="pd-card"><div class="pd-card-head">' +
+          '<div class="pd-card-title">游戏目录</div>' +
+          '<div class="pd-card-desc">配置、插件、模组都从这里找。换盘或重装后在这里重选一次。</div>' +
+          '</div><div class="pd-card-body">' +
+          '<div class="pd-row"><div class="r-main">' +
+          '<div class="r-name pd-mono" style="font-size:12.5px;word-break:break-all">' +
+          esc(g) + '</div>' +
+          '<div class="r-sub">' + esc(sub) + '</div></div>' +
+          '<div class="r-side">' +
+          '<button class="pd-btn sm" onclick="PD.pickGameDir()">更换…</button>' +
+          '</div></div>' +
+          '<div style="margin-top:10px">' +
+          '<button class="pd-btn sm ghost" onclick="PD.toggleGameDirManual()">手动填写路径</button>' +
+          '</div>' + manual + '</div></div>';
+      }
+      return '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">先选一下游戏目录</div>' +
+        '<div class="pd-card-desc">选 D2R 的安装文件夹（里面有 D2R.exe 和 d2rloader）。' +
+        '程序只读取，不会复制、也不会改动这个文件夹。</div>' +
+        '</div><div class="pd-card-body">' +
+        '<button class="pd-btn primary" onclick="PD.pickGameDir()">选择文件夹…</button> ' +
+        '<button class="pd-btn sm" onclick="PD.autoDetect()">自动查找</button> ' +
+        '<button class="pd-btn sm ghost" onclick="PD.toggleGameDirManual()">手动填写</button>' +
+        manual + '</div></div>';
+    },
+
+    toggleGameDirManual: function () {
+      var box = document.getElementById("pd-gamedir-manual");
+      if (!box) return;
+      box.hidden = !box.hidden;
+      if (!box.hidden) {
+        var i = document.getElementById("pd-gamedir-path");
+        if (i) i.focus();
+      }
+    },
+
+    pickGameDir: async function () {
+      var p = await this._pickFolder();
+      if (p) { await this.applyGameDir(p); return; }
+      // 浏览器模式没有原生对话框：把手动输入摊开，别让按钮看着像坏的
+      var box = document.getElementById("pd-gamedir-manual");
+      if (box && box.hidden) box.hidden = false;
+    },
+
+    applyGameDirInput: async function () {
+      var el = document.getElementById("pd-gamedir-path");
+      var v = ((el && el.value) || "").trim().replace(/^"|"$/g, "");
+      if (!v) { this.toast("先填一个路径", "warn"); return; }
+      await this.applyGameDir(v);
+    },
+
+    /** 校验 → 保存 → 就地刷新。
+     *  先 `/api/scopes/discover` 探一遍再存：选错文件夹（比如选了桌面）时
+     *  给出「没找到 d2rloader」的具体理由，而不是把错路径写进设置再让玩家猜。 */
+    applyGameDir: async function (path) {
+      var p = String(path || "").trim().replace(/^"|"$/g, "");
+      if (!p) return;
+      var chk = null;
+      try {
+        chk = await Api.post("/api/scopes/discover", {game_dir: p});
+      } catch (e) { this.toast("校验目录失败：" + errText(e), "err"); return; }
+      if (!chk || !chk.ok) {
+        this.toast("这个文件夹不对：" + ((chk && chk.msg) || "目录不存在") +
+                   "。请选 D2R 的安装目录（里面有 D2R.exe）", "warn", 6000);
+        return;
+      }
+      var game = chk.game_dir || p;
+      var n = (chk.scopes || []).length;
+      try {
+        await Api.post("/api/settings", {settings: {game_dir: game}});
+      } catch (e) { this.toast("保存失败：" + errText(e), "err"); return; }
+      this.toast(n
+        ? ("游戏目录已设为：" + game + "（发现 " + n + " 个作用范围）")
+        : ("游戏目录已设为：" + game +
+           "（没找到 d2rloader 目录 —— 游戏里还没装 loader 的话，先装一下）"),
+        n ? "ok" : "warn", 6000);
+      // 换目录 = 所有缓存作废：环境、tab、目录清单、侧栏都要重读
+      this._envInfo = null;
+      this._tabs.clear();
+      this._folders = null;
+      await this.loadFolders();
+      await this.loadEnvInfo();
+      await this.loadQuick();
+      await this.loadHome(false);
+      this.renderTopbar();
+    },
+
     viewLanguageCard: function (view, path) {
       var grp = null;
       ((view && view.groups) || []).forEach(function (g) {
@@ -2304,7 +2413,8 @@
           return (typeof r === "string" && r) ? r : "";
         }
       } catch (e) { /* 落到提示 */ }
-      this.toast("当前环境选不了文件夹：把路径粘贴到输入框，或把文件夹拖进来", "warn");
+      // 别在这里承诺「拖进来」：模组页有拖放区，游戏目录卡只有输入框
+      this.toast("当前环境选不了文件夹：把完整路径粘贴到输入框即可", "warn");
       return "";
     },
 
@@ -2633,6 +2743,8 @@
         // 连内置一起带（后端会按有没有带本体自动决定带多少）
         {id: "decls", t: "中文名与优化界面", p: "player-options + 内置声明",
          d: "对方用你发的本体就自带；只发 zip 时靠它", on: true},
+        {id: "favorites", t: "常用配置与收藏", p: "favorites.json",
+         d: "侧栏「常用配置」的书签 + 收藏的固定种子", on: true},
         {id: "modwall", t: "叠加账本", p: "modwall.json", d: "哪个从 mod 覆盖了哪个文件、顺序如何", on: true},
         {id: "overrides", t: "插件中文名", p: "name_overrides.json", d: "可选：对方的插件列表也变中文", on: false},
         {id: "mods_src", t: "从 mod 原件", p: "mods-src", d: "体积可能很大（GB 级），要叠同一套才需要", on: false},
@@ -2718,12 +2830,19 @@
         var tag = a.action === "overwrite"
           ? '<span class="pd-src warn">覆盖</span>'
           : (a.action === "create" ? '<span class="pd-src ok">新增</span>'
-                                   : '<span class="pd-src">跳过</span>');
-        return '<tr><td class="pd-mono">' + esc(a.rel) + '</td><td>' + tag + '</td></tr>';
+            : (a.action === "merge"
+               ? '<span class="pd-src ok">合并</span>'
+               : '<span class="pd-src">跳过</span>'));
+        // 合并项没有「文件」概念，把说明写出来，别只显示一个文件名
+        var name = a.summary
+          ? (esc(a.summary) + ' <span class="pd-hint-line">' + esc(a.rel) + '</span>')
+          : esc(a.rel);
+        return '<tr><td class="pd-mono">' + name + '</td><td>' + tag + '</td></tr>';
       }).join("");
       var title = r.zip_name ? ('配置包「' + esc(r.zip_name) + '」') : "";
+      var mergeTxt = c.merge ? (' · 合并 ' + c.merge) : "";
       res.innerHTML = '<div class="pd-pkprev"><b>' + title + ' 将覆盖 ' + (c.overwrite || 0) +
-        ' · 新增 ' + (c.create || 0) + ' · 跳过 ' + (c.skip || 0) +
+        ' · 新增 ' + (c.create || 0) + ' · 跳过 ' + (c.skip || 0) + mergeTxt +
         '</b>（共 ' + (r.total || 0) + ' 个）</div>' +
         '<div class="pd-pklist-scroll"><table class="pd-table">' + items + '</table></div>' +
         '<div class="pd-hint-line">覆盖前会把原文件备份到 backups\import-时间戳\，导错了能退回去。</div>' +
@@ -3396,6 +3515,8 @@
         d.addEventListener("click", function () { self.applySkin(d.dataset.skin); });
       });
     },
+    /** 切到开发者页：只改**本次运行**的界面（后端 session mode），
+     *  不动「启动时默认进入」那个设置 —— 见 2026-11-04 的模式拆分。 */
     switchToDev: async function (path) {
       try { await Api.post("/api/mode", {mode: "dev"}); } catch (e) {}
       // 带一个文件过去：开发者页启动时按 #open=<路径> 直接打开这个文件

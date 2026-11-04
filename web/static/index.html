@@ -63,7 +63,8 @@
           <div class="menu-sep"></div>
           <button onclick="menuAction('quit')">退出</button>
           <!-- ★ 2026-10-31：玩家模式入口（同一程序双模式，见需求确认 Q1）。
-               切过去会把 ui_mode 记进设置，下次启动直接落在玩家页。 -->
+               ★ 2026-11-04 更正：切过去**只影响本次运行**（内存 session mode），
+               不再回写 settings.ui_mode —— 要改「下次启动进哪个界面」请去设置页。 -->
           <div class="menu-sep"></div>
           <button onclick="App.switchToPlayer()">切换到玩家模式（简洁界面）</button>
           <!-- 2026-10-11：应用版本号（年.月.周.序号，规则见 tools/bump_version.py）。

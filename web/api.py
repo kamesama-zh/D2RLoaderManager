@@ -583,9 +583,30 @@ class AppState:
         self.tabs = {}
         self._lock = threading.Lock()
         self._pm_cache = {}
+        # ★ 2026-11-04（用户反馈）：**本次运行**切到哪个界面，和**启动默认界面**
+        #   是两件事。这里只存内存，绝不落盘 —— 以前 `POST /api/mode` 直接写
+        #   `settings.ui_mode`，导致「点一下切换到开发者模式」把用户设好的
+        #   「启动时默认进入 = 玩家模式」也改掉了，下次启动就落在开发者页。
+        self._session_mode = None
         # 最近一次 find_scope 遇到的同名 key 歧义（B2 诊断；正常恒为 None）
         self.last_scope_ambiguity = None
         _cleanup_tmp()
+
+    # ---------- 界面模式 ----------
+
+    def default_mode(self):
+        """**启动时**默认进哪个界面（`settings.ui_mode`，只有设置页能改）。"""
+        return "player" if (self.settings or {}).get("ui_mode") == "player" \
+            else "dev"
+
+    def current_mode(self):
+        """**本次运行**当前在哪个界面：这次切过就用切换值，否则跟默认走。"""
+        return self._session_mode or self.default_mode()
+
+    def set_session_mode(self, mode):
+        """只切本次运行，不写 settings —— 「切过去」不等于「改默认」。"""
+        self._session_mode = mode if mode in ("player", "dev") else None
+        return self.current_mode()
 
     # ---------- 作用范围 ----------
 
@@ -2431,12 +2452,21 @@ class ImportPackReq(BaseModel):
 
 # 包里各段 → 真实落点。注册在这里，导出和导入共用同一张表，
 # 避免两边各写一套路径规则然后对不上。
+#: 配置包里的「常用配置与收藏」文件名（数据目录根下，与 modwall.json 同级）。
+#: 它没有对应的磁盘源文件 —— 内容是从 settings.json 现算的，导出/导入各走专门分支。
+FAV_PACK_NAME = "favorites.json"
+
 _PACK_PARTS = {
     "config":   ("d2rloader/config",   "game"),   # 全局插件配置
     "decls":    ("player-options",     "data"),   # 中文名与优化界面声明
     "modwall":  ("modwall.json",       "data"),   # 叠加账本
     "overrides": ("name_overrides.json", "data"),  # 插件中文名
     "mods_src": ("mods-src",           "data"),   # 从 mod 原件（暂存区）
+    # ★ 2026-11-04（用户反馈）：侧栏「常用配置」书签 + 收藏的种子。
+    #   它们存在 settings.json 里，而包里**故意不带** settings.json（本机绝对路径），
+    #   于是配置全过去了、常用配置却是空的。这里导出一份可移植的
+    #   favorites.json（书签路径转成相对路径），导入时按本机目录还原。
+    "favorites": (FAV_PACK_NAME, "data"),
 }
 
 
@@ -2516,6 +2546,126 @@ def _pack_src(part):
     return os.path.join(root, rel), rel
 
 
+def _pack_rel(path, game):
+    """绝对路径 → ``(相对路径, 根名)``；两个根都不在下面时返回 ``("", "")``。
+
+    根名 ``game`` / ``data`` 会被写进包里，导入方按**自己的**对应目录还原 ——
+    这样对方的游戏装在 D 盘也能对上，而不是照抄你的 H 盘路径。
+    """
+    if not path:
+        return "", ""
+    try:
+        p = os.path.abspath(path)
+    except (OSError, ValueError):
+        return "", ""
+    for root, name in ((game, "game"), (DATA_DIR, "data")):
+        if not root:
+            continue
+        try:
+            r = os.path.abspath(root)
+            if os.path.commonpath([os.path.normcase(r), os.path.normcase(p)]) \
+                    == os.path.normcase(r):
+                return os.path.relpath(p, r).replace(os.sep, "/"), name
+        except (OSError, ValueError):
+            continue                     # 跨盘符等：commonpath 会抛，视为不在
+    return "", ""
+
+
+def _favorites_payload():
+    """本机的「常用配置 + 收藏种子」→ 可跨机器携带的结构。"""
+    game = state.game_root()
+    qc, dropped = [], []
+    for it in (state.settings.get("player_quick_configs") or []):
+        if not isinstance(it, dict):
+            continue
+        p = (it.get("path") or "").strip()
+        if not p:
+            continue
+        rel, root = _pack_rel(p, game)
+        if not rel:
+            dropped.append({"path": p,
+                            "why": "不在游戏目录/启动器数据目录下，换台机器定位不到"})
+            continue
+        qc.append({"rel": rel, "root": root,
+                   "label": it.get("label") or os.path.basename(p)})
+    seeds = []
+    for it in (state.settings.get("seed_favorites") or []):
+        if not isinstance(it, dict) or not it.get("value"):
+            continue
+        seeds.append({"value": str(it.get("value")), "at": it.get("at") or ""})
+    return {"version": 1, "quick_configs": qc, "seed_favorites": seeds,
+            "dropped": dropped}
+
+
+def _merge_favorites(pack_file):
+    """把包里的 ``favorites.json`` 合并进本机设置。返回计数。
+
+    规则（宁可少加，也不要加一条点开是空的）：
+    * 路径按**本机**的游戏目录/数据目录重拼，绝不照抄对方的绝对路径；
+    * 已经在列表里的书签跳过（按归一化路径去重），已有顺序不动，新的追加在后；
+    * 目标文件不存在、扩展名不是 .toml/.json、路径不在白名单内的，一律跳过并计数；
+    * 种子收藏按值去重，新的追加在后，最后截到 20 条（与界面上的上限一致）。
+    """
+    try:
+        with open(pack_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": "favorites.json 解析失败：%s" % e,
+                "added": 0, "skipped": 0, "seeds_added": 0}
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "favorites.json 结构不对",
+                "added": 0, "skipped": 0, "seeds_added": 0}
+
+    roots = {"game": state.game_root(), "data": DATA_DIR}
+    allow = _reveal_roots()
+    cur = [x for x in (state.settings.get("player_quick_configs") or [])
+           if isinstance(x, dict)]
+    have = {os.path.normcase(os.path.abspath(x.get("path") or ""))
+            for x in cur if x.get("path")}
+    added = skipped = 0
+    for it in (data.get("quick_configs") or []):
+        if not isinstance(it, dict):
+            continue
+        rel = (it.get("rel") or "").replace("/", os.sep)
+        root = roots.get(it.get("root") or "game") or ""
+        if not rel or not root:
+            skipped += 1
+            continue
+        p = os.path.normpath(os.path.join(root, rel))
+        k = os.path.normcase(os.path.abspath(p))
+        if k in have:
+            continue                      # 已经有了，不动它的位置
+        if os.path.splitext(p)[1].lower() not in (".toml", ".json") \
+                or not os.path.isfile(p) or not _in_whitelist(os.path.dirname(p), allow):
+            skipped += 1
+            continue
+        have.add(k)
+        cur.append({"path": p,
+                    "label": (it.get("label") or os.path.basename(p))[:60]})
+        added += 1
+    state.settings["player_quick_configs"] = cur
+
+    seeds = [x for x in (state.settings.get("seed_favorites") or [])
+             if isinstance(x, dict) and x.get("value")]
+    seen = {str(x["value"]) for x in seeds}
+    s_added = 0
+    for it in (data.get("seed_favorites") or []):
+        if not isinstance(it, dict):
+            continue
+        v = str(it.get("value") or "").strip()
+        if not v or v in seen:
+            continue
+        seen.add(v)
+        seeds.append({"value": v, "at": it.get("at") or ""})
+        s_added += 1
+    state.settings["seed_favorites"] = seeds[:20]
+
+    if added or s_added:
+        state.save()
+    return {"ok": True, "added": added, "skipped": skipped,
+            "seeds_added": s_added}
+
+
 def _iter_files(base):
     """遍历目录下所有文件（相对路径用 / 统一），单文件直接返回自己。"""
     if os.path.isfile(base):
@@ -2589,6 +2739,30 @@ def export_pack(req: ExportPackReq):
     notes = []                              # 没打进去的东西要说清楚，不能静默跳过
     try:
         for part in want:
+            # ★ 2026-11-04：常用配置与收藏没有磁盘源文件（存在 settings.json 里），
+            #   单独生成一份可移植的 favorites.json。
+            if part == "favorites":
+                fav = _favorites_payload()
+                if not fav["quick_configs"] and not fav["seed_favorites"]:
+                    notes.append("常用配置与收藏：你还没把插件配置放进常用、"
+                                 "也没收藏过种子，没什么可带")
+                    continue
+                fav_path = os.path.join(stage, FAV_PACK_NAME)
+                os.makedirs(stage, exist_ok=True)
+                with open(fav_path, "w", encoding="utf-8") as f:
+                    json.dump(fav, f, ensure_ascii=False, indent=1)
+                n_bytes += os.path.getsize(fav_path)
+                bits = []
+                if fav["quick_configs"]:
+                    bits.append("%d 条常用配置" % len(fav["quick_configs"]))
+                if fav["seed_favorites"]:
+                    bits.append("%d 个收藏种子" % len(fav["seed_favorites"]))
+                written.append("常用配置与收藏（%s）" % " + ".join(bits))
+                if fav["dropped"]:
+                    notes.append("常用配置与收藏：%d 条不在游戏目录/数据目录下，"
+                                 "换台机器定位不到，没带上" % len(fav["dropped"]))
+                continue
+
             src, rel = _pack_src(part)
 
             # ★ 2026-11-03（用户看到「player-options：目录是空的，跳过了」）：
@@ -2676,9 +2850,11 @@ def export_pack(req: ExportPackReq):
         "1. 先运行本文件夹里的「D2RLoader管理器.exe」（没有的话让对方自己下载）；\n"
         "2. 再把「%s」拖进启动器窗口。\n\n"
         "这个包里**没有** settings.json（那里面是本机的绝对路径），\n"
-        "所以你的游戏目录不会被改掉，第一次启动会自动认。\n\n"
+        "所以你的游戏目录不会被改掉，第一次启动会自动认。\n"
+        "（侧栏「常用配置」和收藏的种子单独放在 %s 里，导入时会按你本机的\n"
+        " 目录重新定位，不会写进你的其他设置。）\n\n"
         "包含内容：\n"
-    ) % (zip_name, zip_name)
+    ) % (zip_name, zip_name, FAV_PACK_NAME)
     for w in written:
         readme += "  - " + w + "\n"
     if any(x.startswith("中文名与优化界面（") for x in written):
@@ -2705,6 +2881,13 @@ def _pack_scan(src):
     for sub, full in _iter_files(src):
         if not sub:
             continue                     # 顶层的「说明.txt」不用导
+        if sub == FAV_PACK_NAME:
+            # 不是「覆盖某个文件」，而是并进本机设置（见 _merge_favorites）。
+            # dst 指 settings.json：合并前会把它整份备份，导错了能退回去。
+            actions.append({"rel": sub, "dst": SETTINGS_PATH, "action": "merge",
+                            "kind": "favorites",
+                            "summary": "合并常用配置与收藏"})
+            continue
         head = sub.split("/")[0]
         if head == "d2rloader":
             g = state.game_root()
@@ -2733,10 +2916,25 @@ def _pack_apply(src, actions):
         raise HTTPException(409, "游戏正在运行，先关掉游戏再导入")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     bak = os.path.join(DATA_DIR, "backups", "import-" + stamp)
-    done = {"overwrite": 0, "create": 0, "skip": 0}
+    done = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0}
     for a in actions:
         if a["action"] == "skip":
             done["skip"] += 1
+            continue
+        if a["action"] == "merge":
+            # 合并「常用配置与收藏」：改的是 settings.json，先整份备份
+            if os.path.isfile(SETTINGS_PATH):
+                out = os.path.join(bak, "settings.json")
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                shutil.copy2(SETTINGS_PATH, out)
+            r = _merge_favorites(os.path.join(src, a["rel"].replace("/", os.sep)))
+            done["merge"] += 1
+            if r.get("ok"):
+                done["fav_quick"] = done.get("fav_quick", 0) + r["added"]
+                done["fav_seeds"] = done.get("fav_seeds", 0) + r["seeds_added"]
+                done["fav_skipped"] = done.get("fav_skipped", 0) + r["skipped"]
+            else:
+                done.setdefault("errors", []).append(r.get("error") or "合并失败")
             continue
         if a["action"] == "overwrite":
             rel_bak = a["rel"].replace("/", os.sep)
@@ -2747,7 +2945,7 @@ def _pack_apply(src, actions):
         shutil.copy2(os.path.join(src, a["rel"].replace("/", os.sep)), a["dst"])
         done[a["action"]] += 1
     return {"ok": True, "dry_run": False, "counts": done,
-            "backup_dir": bak if done["overwrite"] else ""}
+            "backup_dir": bak if (done["overwrite"] or done["merge"]) else ""}
 
 
 @app.post("/api/import-pack")
@@ -2760,9 +2958,9 @@ def import_pack(req: ImportPackReq):
         raise HTTPException(400, "这个文件夹是空的")
     actions = _pack_scan(src)
     if req.dry_run:
-        counts = {"overwrite": 0, "create": 0, "skip": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0}
         for a in actions:
-            counts[a["action"]] += 1
+            counts[a["action"]] = counts.get(a["action"], 0) + 1
         return {"ok": True, "dry_run": True, "counts": counts,
                 "items": actions[:200], "total": len(actions),
                 "backup_hint": os.path.join(DATA_DIR, "backups")}
@@ -2858,9 +3056,9 @@ async def import_pack_upload(file: UploadFile = File(...)):
             raise HTTPException(400, err)
         _remember_pack_tmp(keep)
         actions = _pack_scan(root)
-        counts = {"overwrite": 0, "create": 0, "skip": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0}
         for a in actions:
-            counts[a["action"]] += 1
+            counts[a["action"]] = counts.get(a["action"], 0) + 1
         return {"ok": True, "dry_run": True, "counts": counts,
                 "items": actions[:200], "total": len(actions),
                 "extract_dir": root, "zip_name": file.filename,
@@ -2883,9 +3081,9 @@ def import_pack_from_zip(zip_path, dry_run=False):
         return {"ok": False, "error": err}
     try:
         actions = _pack_scan(root)
-        counts = {"overwrite": 0, "create": 0, "skip": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0}
         for a in actions:
-            counts[a["action"]] += 1
+            counts[a["action"]] = counts.get(a["action"], 0) + 1
         if dry_run:
             return {"ok": True, "dry_run": True, "counts": counts,
                     "total": len(actions)}
@@ -7441,24 +7639,37 @@ class ModeReq(BaseModel):
 
 @app.get("/api/mode")
 def get_mode():
-    m = (state.settings or {}).get("ui_mode")
-    return {"mode": "player" if m == "player" else "dev"}
+    """当前界面 + 启动默认界面，分开报。
+
+    `mode` 仍是「现在在哪个界面」（前端既有代码只看它）；
+    新增 `default` / `session` 让界面能说清「这是切换的临时状态，还是你的默认」。
+    """
+    return {"mode": state.current_mode(),
+            "default": state.default_mode(),
+            "session": state._session_mode is not None}
 
 
 @app.post("/api/mode")
 async def set_mode(req: ModeReq):
+    """切换界面：**只影响本次运行**。
+
+    ★ 2026-11-04：以前这里写 `state.settings["ui_mode"]` 再 `save()`，
+      等于「切一次 = 改默认」。用户设好「启动时默认进入 = 玩家模式」，
+      点一下「切换到开发者模式」就被永久改成开发者模式 —— 下次启动也进错页。
+      现在只记在内存里；要改默认请走设置页（写 ui_mode）。
+    """
     if req.mode not in ("dev", "player"):
         raise HTTPException(400, "mode 只能是 dev / player")
-    state.settings["ui_mode"] = req.mode
-    state.save()
-    return {"ok": True, "mode": req.mode}
+    cur = state.set_session_mode(req.mode)
+    return {"ok": True, "mode": cur, "default": state.default_mode(),
+            "session": True}
 
 
 @app.get("/", include_in_schema=False)
 def root_page():
     """根路径：按 ui_mode 返回玩家页或开发者页（FileResponse，无重定向）。"""
-    name = "player.html" if (state.settings or {}).get("ui_mode") == "player" \
-        else "index.html"
+    # 当前模式 = 本次切过的优先，否则用启动默认（切换不再改写默认设置）
+    name = "player.html" if state.current_mode() == "player" else "index.html"
     p = os.path.join(STATIC_DIR, name)
     if not os.path.isfile(p):
         raise HTTPException(404, f"前端页缺失: {name}")

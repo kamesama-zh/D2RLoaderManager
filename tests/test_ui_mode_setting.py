@@ -43,12 +43,18 @@ try:
     check("打开时回填当前值", 'document.getElementById("set-uimode").value' in pj)
     check("保存时带上 ui_mode", "ui_mode: document.getElementById(\"set-uimode\")" in pj)
     check("脏检查也算上它", 'ui_mode: g("set-uimode")' in pj)
-    check("文案说明三处是同一个设置", "三处是同一个设置" in pj)
+    # ★ 2026-11-04：切换模式改成「只影响本次运行」后，文案必须说清这件事
+    #   （原来写的是「三处是同一个设置」，那正是被修掉的错误行为）
+    check("文案说清「切换只影响本次运行、不改这里」",
+          "只切<b>本次运行</b>" in pj and "不会改这里" in pj)
 
     print("\n=== 2. 后端校验 ===")
     check("save_settings 只收 player/dev",
           'if new["ui_mode"] not in ("player", "dev")' in api_src)
-    check("根路由按 ui_mode 选页", 'player.html" if (state.settings or {}).get("ui_mode")' in api_src)
+    check("根路由按「当前模式」选页（会话优先、其次默认）",
+          'name = "player.html" if state.current_mode() == "player"' in api_src)
+    check("切换模式的端点不再回写 settings.ui_mode",
+          'state.settings["ui_mode"] = req.mode' not in api_src)
 
     print("\n=== 3. 端到端：改设置 → 根路由真的换页 ===")
     import web.api as api

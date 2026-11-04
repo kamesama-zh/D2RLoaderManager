@@ -834,8 +834,8 @@ const Settings = {
           <div class="modal-hint">下次启动生效</div>
         </div>
         <!-- ★ 2026-11-01 用户要求：开发者界面里给一个「默认打开哪个界面」的选项。
-             它和「文件 → 切换到玩家模式」写的是同一个 settings.ui_mode，
-             区别只是这里能**事先**定好，不用每次启动再点一次。 -->
+             ★ 2026-11-04 更正：它**只管下次启动**。菜单/玩家页里的「切换到…」
+             只改本次运行（内存里的 session mode），不再回写这一项。 -->
         <div class="modal-field">
           <label>启动时默认进入</label>
           <select id="set-uimode" style="width:100%">
@@ -844,7 +844,7 @@ const Settings = {
           </select>
           <div class="modal-hint">
             下次启动生效。菜单里的「切换到玩家模式」、玩家页的「切换到开发者模式」
-            也会改这一项 —— 三处是同一个设置。
+            只切<b>本次运行</b>，不会改这里 —— 想让下次也进同一个界面，就在这里选。
           </div>
         </div>
         <div class="modal-field">

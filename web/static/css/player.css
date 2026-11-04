@@ -281,6 +281,11 @@ html[data-skin="glass"] .pd-top { background: rgba(13,17,30,.22); }
 .pd-select:focus, .pd-input:focus {
   outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
 }
+/* ★ 2026-11-04：`hidden` 属性必须真的把元素藏起来。
+   浏览器自带 `[hidden]{display:none}`，但作者样式里 `.pd-inline{display:flex}`
+   优先级更高，会把它盖掉 —— 实测「手动填写路径」的输入框一直露在卡片里。
+   统一在文件顶部兜一条 !important，别让每个组件各自处理。 */
+[hidden] { display: none !important; }
 .pd-inline { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
 .pd-inline .pd-input { max-width: 200px; }
 
