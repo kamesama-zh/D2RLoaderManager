@@ -23,6 +23,9 @@
       "target": "d2rloader.toml",
       "title": "启动器设置",
       "hide_keys": ["default_mod"],
+      "auto_append": true,
+      "auto_append_target": "lang",
+      "label_map": {"start_menu_open": "进游戏时自动打开面板"},
       "groups": [
         {"id": "lang", "name": "语言与显示", "advanced": false,
          "options": [
@@ -34,16 +37,36 @@
       ]
     }
 
-选项字段：``key``/``label``/``type`` 必填（type ∈ bool|number|text|select|color）；
-``desc`` 可选；``advanced`` 默认 false（true = 折叠进「更多选项」）；
-``choices`` 为 select 必填；``min``/``max`` 为 number 可选。
-``hide_keys``：玩家模式不显示的键（例如 default_mod 在启动页有专属的
-模组下拉，不进通用表单）。
+**顶层字段**：``target``（目标配置文件名）/ ``title``（玩家看到的插件名）/ ``groups``
+三项必填；``hide_keys``（不显示，支持全名与裸名）/ ``auto_append``（把配置里有、
+声明里没写的键自动补行，**默认关**）/ ``auto_append_target``（补到哪个组）/
+``label_map``（补行的中文名，支持 ``*`` 通配与 ``{*}`` 占位）/
+``subtable_add``（声明可增的编号子表，如 ``buttons``）可选。
+
+**选项字段**：``key`` / ``label`` / ``type`` 必填；``desc`` / ``advanced``（默认 false，
+true = 折叠进「更多选项」）/ ``min`` / ``max`` / ``unit`` / ``step`` / ``choices`` /
+``columns``（table 用）/ ``value_labels``（table 的只读列枚举中文）可选。
+
+**八种 ``type``**（见 ``ALLOWED_TYPES``）：
+
+- ``bool`` / ``number`` / ``text``：单值；
+- ``select``：**必须**给非空 ``choices``（``[{value,label}]``）；
+- ``color``：值形如 ``#RRGGBB`` / ``#RRGGBBAA``（也认 RGBA 浮点数组），
+  写回时按原值位数保持；
+- ``list``：无序短数组，界面上是逗号串；
+- ``table``：``[[表名]]``、``[表名.N]`` 或 JSON 对象数组，必须给 ``columns``
+  （列类型见 ``ALLOWED_COL_TYPES``：``page_range`` / ``item_tags`` /
+  ``pattern_tags`` / ``text`` / ``number``；后两种标签列必须给 ``tag_set``）；
+- ``keylist``：有序字符串数组，界面上是一排可拖动的编号芯片，
+  **必须**给非空 ``choices``。
 
 **硬约束**（与 plugin_rules 的 evidence 同一哲学：没依据的声明不让进来）：
-label 缺失、type 非法、select 缺 choices —— 任一命中就**整份拒绝**，
-并把出错位置报出来。声明直接决定玩家看到什么，错一个键就是给玩家
-看一个错误的开关，宁可整份不生效。
+label 缺失、type 非法、select/keylist 缺 choices、table 列不合法 ——
+任一命中就**整份拒绝**，并把出错位置报出来。声明直接决定玩家看到什么，
+错一个键就是给玩家看一个错误的开关，宁可整份不生效。
+
+> 完整字段说明、写法建议与示例见 ``docs/手册-插件配置对接-2026-11-06.md``。
+> 改这里的类型/字段时**必须同步那份手册**（它是插件作者的唯一入口）。
 """
 import json
 import os
