@@ -263,16 +263,24 @@ def describe(res):
 # ---------------------------------------------------------------------------
 MB_OK, MB_OKCANCEL, MB_YESNO = 0x0, 0x1, 0x4
 MB_ICONERROR, MB_ICONWARNING, MB_ICONQUESTION = 0x10, 0x30, 0x20
+#: ★ 无属主的 MessageBox 可能被别的窗口压住（实测：弹框被启动器窗口盖掉一半），
+#: 这条"必须让用户看到"的提示一律置顶。
+MB_TOPMOST = 0x00040000
 IDOK, IDCANCEL, IDYES, IDNO = 1, 2, 6, 7
 
 
-def message_box(text, title="D2RLoader管理器", flags=MB_OK | MB_ICONWARNING):
-    """弹一个系统原生框，返回按钮 ID；非 Windows / 调用失败返回 IDCANCEL。"""
+def message_box(text, title="D2RLoader管理器",
+                flags=MB_OK | MB_ICONWARNING | MB_TOPMOST):
+    """弹一个系统原生框，返回按钮 ID；非 Windows / 调用失败返回 IDCANCEL。
+
+    默认带 `MB_TOPMOST`：这类提示是"不看到就没法继续"，被窗口压住等于没提示。
+    """
     if platform.system() != "Windows":
         print("[%s] %s" % (title, text))
         return IDCANCEL
     try:
-        return int(ctypes.windll.user32.MessageBoxW(None, str(text), str(title), int(flags)))
+        return int(ctypes.windll.user32.MessageBoxW(None, str(text), str(title),
+                                                    int(flags) | MB_TOPMOST))
     except Exception:                      # noqa: BLE001
         print("[%s] %s" % (title, text))
         return IDCANCEL

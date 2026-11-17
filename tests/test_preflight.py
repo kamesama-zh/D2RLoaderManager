@@ -211,6 +211,14 @@ check("窗口起不来时兜底到浏览器模式",
 check("保留了原生 js_api（浏览器模式下前端靠它判能力）",
       "js_api=native" in app_src)
 
+# ---------------------------------------------------------------------------
+# 7. 弹框要置顶（实测：无属主的 MessageBox 会被启动器窗口压住一半）
+# ---------------------------------------------------------------------------
+import inspect  # noqa: E402
+_flags = inspect.signature(pf.message_box).parameters["flags"].default
+check("★ 弹框默认带 MB_TOPMOST（不会被别的窗口压住）",
+      bool(int(_flags) & pf.MB_TOPMOST), str(_flags))
+
 os.environ.pop("D2RL_PREFLIGHT_FORCE", None)
 bad_items = [r for r in _results if not r[1]]
 for name, okv, detail in _results:
