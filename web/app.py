@@ -170,10 +170,33 @@ def _start_server(port):
     for _ in range(80):
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=0.5)
-            return server
+            return server, True
         except Exception:
             time.sleep(0.1)
-    return server
+    # ★ 2026-11-18：以前这里超时后仍然继续开窗口 → 指向一个死端口 =
+    #   用户看到一片空白且什么提示都没有。现在把"没起来"如实交回调用方。
+    return server, False
+
+
+def _argv_flags():
+    """命令行开关（拖 zip 启动时 sys.argv 里还有路径，所以只认精确匹配）。"""
+    low = [a.lower() for a in sys.argv[1:] if isinstance(a, str)]
+    return {
+        "browser": any(a in ("--browser", "-browser", "/browser") for a in low),
+        "disable_gpu": any(a in ("--disable-gpu", "-disable-gpu") for a in low),
+    }
+
+
+def _apply_disable_gpu():
+    """老显卡驱动会让 WebView2 渲染进程崩溃（窗口在、内容全白）→ 用 --disable-gpu 兜底。
+
+    WebView2 会读 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 这个环境变量，
+    所以必须在 `webview.start()` 之前设好（这里是启动最早期，安全）。
+    """
+    cur = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+    if "--disable-gpu" in cur:
+        return
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (cur + " --disable-gpu").strip()
 
 
 def main():
@@ -194,9 +217,50 @@ def main():
         pass
 
     settings = load_settings()
+    flags = _argv_flags()
+    if flags["disable_gpu"]:
+        _apply_disable_gpu()
+
+    # ★ 2026-11-18（用户报「有的人打开是一片空白」）：开窗口前先自检。
+    #   pywebview 在缺 .NET 4.6.2 / WebView2 时会**静默退回 IE11**，而本项目前端
+    #   是 ES6+（async/await、?.、模板字符串），IE11 解析阶段就整体报错 →
+    #   窗口里一片空白且没有任何提示。这里把"缺什么"用原生弹框说清，并给两条出路：
+    #   自动装一次运行时，或改用浏览器模式（--browser）。
+    from web import preflight
+    data_dir = app_paths.data_dir()
+    browser_mode = flags["browser"] or bool(settings.get("use_browser"))
+    pre = preflight.check()
+    preflight.write_log(data_dir, "启动自检", pre,
+                        {"入口": "浏览器模式" if browser_mode else "桌面窗口"})
+    if not pre["ok"] and not browser_mode:
+        action = preflight.handle_missing(pre, APP_TITLE)
+        preflight.write_log(data_dir, "缺组件处理结果", None, {"结果": action})
+        if action == "installed":
+            pre = preflight.check()
+            preflight.write_log(data_dir, "装完复检", pre)
+            if not pre["ok"]:
+                browser_mode = True          # 装了还是不行 → 浏览器模式兜底
+        elif action == "browser":
+            browser_mode = True
+        else:
+            return
+
     port = find_free_port()
     url = f"http://127.0.0.1:{port}"
-    server = _start_server(port)
+    server, ready = _start_server(port)
+    preflight.write_log(data_dir, "后端服务", None,
+                        {"端口": port, "就绪": ready,
+                         "WebView2 额外参数": os.environ.get(
+                             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")})
+    if not ready:
+        preflight.message_box(
+            "后端服务没能启动（端口 %d 一直没有应答）。\n\n"
+            "常见原因：杀毒软件拦截了本机回环端口，或上一次的实例还没退干净"
+            "（可先在任务管理器里结束「%s.exe」再重开）。\n\n"
+            "排查日志：%s" % (port, APP_TITLE, preflight.log_path(data_dir)),
+            APP_TITLE, preflight.MB_OK | preflight.MB_ICONERROR)
+        server.should_exit = True
+        return
 
     # ★ 2026-11-01：把配置包 zip **拖到 exe 图标上**启动时，Windows 会把它当
     #   命令行参数传进来。这里在服务起来之后直接导入（用户是主动拖的，不再多问
@@ -213,45 +277,10 @@ def main():
             api_state._pack_flash = {"name": os.path.basename(packs[0]),
                                      "ok": False, "error": str(e)}
 
-    if settings.get("use_browser", False):
-        webbrowser.open(url)
+    if browser_mode:
         print(f"{APP_TITLE} 已在浏览器打开: {url}")
-        # ★ 2026-11-01：网页模式没有窗口，只有浏览器标签页 —— 标签页一关，
-        #   进程就变成一个「任务管理器里看不见名字的孤儿」。所以常驻一个托盘
-        #   图标：双击/菜单打开页面，菜单里能正常退出。
-        quit_evt = threading.Event()
-        tray_ok = False
-        try:
-            from web import tray
-            tray_ok = tray.start(url, title=APP_TITLE,
-                                 on_quit=lambda: quit_evt.set())
-        except Exception:                   # noqa: BLE001  托盘不可用不该挡住启动
-            tray_ok = False
-        if tray_ok:
-            print("已驻留托盘图标：双击打开页面，右键可退出启动器")
-            try:
-                while not quit_evt.is_set():
-                    quit_evt.wait(0.5)
-            except KeyboardInterrupt:
-                pass
-            finally:
-                try:
-                    tray.stop()
-                except Exception:           # noqa: BLE001
-                    pass
-            server.should_exit = True
-            time.sleep(0.2)
-            return
-        # 托盘不可用（精简系统 / 非 Windows）：退回原来的行为，
-        # 至少别让「关不掉」变成关闭按钮之外的一个新问题
-        print("托盘不可用：关掉进程请用任务管理器结束 " + APP_TITLE + ".exe")
-        try:
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            pass
-        server.should_exit = True
-        return
+        preflight.write_log(data_dir, "已用浏览器模式打开", None, {"URL": url})
+        return _hold_with_browser(url, server)
 
     import webview
     native = NativeApi()
@@ -289,7 +318,59 @@ def main():
     except Exception:
         pass
 
-    webview.start()
+    try:
+        webview.start()
+    except Exception as e:                   # noqa: BLE001  内核起不来别静默退出
+        # 典型：pythonnet/.NET 缺失导致 winforms 后端 import 失败。以前这里是
+        # 直接抛到 __main__ → 写 crash.log 后进程消失，用户只看到"点了没反应"。
+        import traceback
+        preflight.write_log(data_dir, "桌面窗口没能创建：" + repr(e), pre,
+                            {"traceback": traceback.format_exc()[-1500:]})
+        preflight.message_box(
+            "桌面窗口没能创建（内核不可用）：\n%s\n\n已改为用浏览器打开，"
+            "功能一样。\n日志：%s" % (e, preflight.log_path(data_dir)),
+            APP_TITLE, preflight.MB_OK | preflight.MB_ICONERROR)
+        server.should_exit = True
+        return _hold_with_browser(url, server)
+    server.should_exit = True
+
+
+def _hold_with_browser(url, server):
+    """浏览器模式常驻：打开页面 + 托盘（关掉标签页后进程不会变孤儿）。"""
+    webbrowser.open(url)
+    # ★ 2026-11-01：网页模式没有窗口，只有浏览器标签页 —— 标签页一关，
+    #   进程就变成一个「任务管理器里看不见名字的孤儿」。所以常驻一个托盘
+    #   图标：双击/菜单打开页面，菜单里能正常退出。
+    quit_evt = threading.Event()
+    try:
+        from web import tray
+        tray_ok = tray.start(url, title=APP_TITLE,
+                             on_quit=lambda: quit_evt.set())
+    except Exception:                       # noqa: BLE001  托盘不可用不该挡住启动
+        tray_ok = False
+    if tray_ok:
+        print("已驻留托盘图标：双击打开页面，右键可退出启动器")
+        try:
+            while not quit_evt.is_set():
+                quit_evt.wait(0.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            try:
+                tray.stop()
+            except Exception:               # noqa: BLE001
+                pass
+        server.should_exit = True
+        time.sleep(0.2)
+        return
+    # 托盘不可用（精简系统 / 非 Windows）：退回原来的行为，
+    # 至少别让「关不掉」变成关闭按钮之外的一个新问题
+    print("托盘不可用：关掉进程请用任务管理器结束 " + APP_TITLE + ".exe")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
     server.should_exit = True
 
 
