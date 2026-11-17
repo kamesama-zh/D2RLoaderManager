@@ -29,10 +29,18 @@
 {
   "main": "Eastern_Sun_Resurrected",
   "from": [{"name": "汉化", "path": "...", "enabled": true, "order": 1}, ...],
-  "files": {
-    "data/local/lng/strings/bnet.json": {"chain": ["汉化"], "base": "20261101-0110"},
-    "data/hd/.../head_lod0.model":      {"chain": ["法师变2B"], "base": null}
-  }
+  // ★ 2026-11-08：账本**按主 mod 分开存**。换主 mod 不再共用一份记录，
+  //   否则换过去之后永远显示"已经是最新状态"（详见「状态（账本）」一节）。
+  "mains": {
+    "Eastern_Sun_Resurrected": {
+      "last_deploy": "20261101-0110",
+      "files": {
+        "data/local/lng/strings/bnet.json": {"chain": ["汉化"], "base": "20261101-0110"},
+        "data/hd/.../head_lod0.model":      {"chain": ["法师变2B"], "base": null}
+      }
+    }
+  },
+  "files": { ... }        // = mains[main].files 的镜像（只为兼容旧的读写方）
 }
 ```
 
@@ -66,6 +74,15 @@ BACKUP_DIRNAME = "_launcher_backups"
 BACKUP_FILES = "files"
 MANIFEST_NAME = "manifest.json"
 NOTE_NAME = "说明.txt"
+
+#: ★ 2026-11-08：账本按主 mod 分开存（`mains.<名字>`）。
+#: 见下面「状态（账本）」一节的长注释：全局一份账本换主 mod 后会永久卡在
+#: 「已经是最新状态」，玩家再怎么点部署都不会真的写文件。
+MAINS_KEY = "mains"
+
+#: mtime 比较容差（纳秒）。FAT/exFAT 的时间戳粒度是 2 秒，
+#: 严格相等会让「部署→再部署」永远判成不一致（每次白拷一遍几 GB）。
+MTIME_TOLERANCE_NS = 2_000_000_000
 
 #: 从 mod 里要叠加的子树（只做 data；d2rloader 的 config/plugins 覆盖风险太大，见模块头）
 DATA_DIRNAME = "data"
@@ -147,8 +164,80 @@ def iter_tree(root):
 # ---------------------------------------------------------------------------
 # 状态（账本）
 # ---------------------------------------------------------------------------
+# ★ 2026-11-08 用户报「部署从 mod 后更换新的主 mod，部署状态不更新，依旧停在
+#   『已部署』，于是点部署什么也不做，文件再也没真的部署进去」。
+#
+# 旧实现是**全局一份** `files`，它只对「当时那个主 mod」成立。于是有两种触发：
+#   1. 换主 mod（换目录 / 装了新版本的同名 mod / 被别的入口改掉 main）：
+#      账本还是旧的，`plan()` 拿账本一比 → 0 个动作 → 界面「已经是最新状态」，
+#      部署按钮直接变灰，**永远**不会再写文件；
+#   2. 主 mod 被同名新版本整体替换：账本里的文件在磁盘上早没了，症状一模一样。
+#
+# 两条一起修：
+#   1. 账本按主 mod 分开存（`mains.<名字>.files`），换主 mod 各用各的账本；
+#      顶层 `files`/`last_deploy` 保留为「当前主 mod 的镜像」（旧的读写方不用改）。
+#   2. `plan()` 不再只信账本，**逐个文件跟磁盘对账**（尺寸 + mtime）：
+#      磁盘上的文件不在、或不是上次部署的那一份 → 重新部署，而不是报"没事可做"。
+# ---------------------------------------------------------------------------
 def state_path(data_dir):
     return os.path.join(data_dir, STATE_NAME)
+
+
+def _mains(st):
+    m = st.get(MAINS_KEY)
+    if not isinstance(m, dict):
+        m = {}
+        st[MAINS_KEY] = m
+    return m
+
+
+def _clean_entry(ent):
+    if not isinstance(ent, dict):
+        ent = {}
+    if not isinstance(ent.get("files"), dict):
+        ent["files"] = {}
+    if not isinstance(ent.get("last_deploy"), str):
+        ent["last_deploy"] = ""
+    return ent
+
+
+def peek_ledger(st, main=None):
+    """只读取某个主 mod 的账本条目（不存在时给一份空条目，**不改 state**）。"""
+    name = (st.get("main") or "") if main is None else (main or "")
+    ent = _mains(st).get(name)
+    return _clean_entry(dict(ent)) if isinstance(ent, dict) else \
+        {"files": {}, "last_deploy": ""}
+
+
+def ledger_of(st, main=None):
+    """取（必要时**在内存里**建）某个主 mod 的账本条目。
+
+    读路径（`/api/modwall`）也会调它 —— 只有 `save_state()` 会落盘，
+    所以读一次不会把状态文件写脏。
+    """
+    name = (st.get("main") or "") if main is None else (main or "")
+    ent = _clean_entry(_mains(st).get(name))
+    _mains(st)[name] = ent
+    return ent
+
+
+def ledger_files(st, main=None):
+    return ledger_of(st, main)["files"]
+
+
+def _sync_top(st):
+    """顶层 `files`/`last_deploy` = 当前主 mod 的账本（兼容旧读法/旧数据）。"""
+    ent = peek_ledger(st)
+    st["files"] = ent["files"]
+    st["last_deploy"] = ent["last_deploy"]
+    return st
+
+
+def set_main(st, name):
+    """换主 mod。**只改状态**：各主 mod 的账本与备份目录本来就按名字分开。"""
+    st["main"] = (name or "").strip()
+    _sync_top(st)
+    return st["main"]
 
 
 def load_state(data_dir):
@@ -171,12 +260,38 @@ def load_state(data_dir):
         st["from"] = []
     if not isinstance(st["files"], dict):
         st["files"] = {}
+    if not isinstance(st["main"], str):
+        st["main"] = ""
+    # 老版本账本（只有全局 files）迁移：那份记录只属于当时那个主 mod
+    mains = _mains(st)
+    if st["files"] and not mains:
+        mains[st["main"]] = {"files": dict(st["files"]),
+                             "last_deploy": st.get("last_deploy") or ""}
+    _sync_top(st)
     return st
+
+
+def ledger_status(state, game_dir=None, main=None):
+    """账本 ↔ 磁盘对账（给界面用）：`{tracked, missing}`。
+
+    「已叠加 N 个文件」不能只数账本 —— 主 mod 被同名新版本替换后账本还在，
+    界面就会一直显示「已叠加 N」，而磁盘上其实一个都不剩（2026-11-08 报的坑）。
+    """
+    name = (state.get("main") or "") if main is None else (main or "")
+    files = peek_ledger(state, name)["files"]
+    mroot = data_root_of(main_mod_dir(game_dir, name))[0] if (game_dir and name) else ""
+    missing = 0
+    if mroot:
+        for rel in files:
+            if not os.path.isfile(os.path.join(mroot, rel.replace("/", os.sep))):
+                missing += 1
+    return {"tracked": len(files), "missing": missing}
 
 
 def save_state(data_dir, st):
     p = state_path(data_dir)
     os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+    _sync_top(st)
     tmp = p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(st, f, ensure_ascii=False, indent=1)
@@ -292,19 +407,59 @@ def conflicts(state):
             "items": items}
 
 
+def _src_dirs(state):
+    """{从 mod 名: data 根}，只算一次。
+
+    ⚠ 别在按文件循环里调 `enrich()` —— 它会 `count_files()` 把整棵树 walk 一遍，
+    1500 个文件就是 1500 次全树遍历（用户主 mod 4GB，会卡到以为死机）。
+    """
+    out = {}
+    for rec in ordered_from(state):
+        if not rec.get("enabled"):
+            continue
+        info = enrich(rec)
+        out[info.get("name")] = info["data_root"] if info["ok"] else ""
+    return out
+
+
+def _same_file(src, dest):
+    """`dest` 现在是不是就是 `src` 的那一份（尺寸相同 + mtime 在容差内）。
+
+    `deploy()` 用 `shutil.copy2`（保留 mtime），所以「部署过」= 两者一致；
+    主 mod 被同名新版本整体替换、或玩家手动改过 → 不一致 → 重新部署。
+    """
+    if not (src and dest):
+        return False
+    try:
+        a = os.stat(src)
+        b = os.stat(dest)
+    except OSError:
+        return False
+    if not os.path.isfile(dest) or a.st_size != b.st_size:
+        return False
+    return abs(a.st_mtime_ns - b.st_mtime_ns) <= MTIME_TOLERANCE_NS
+
+
 def plan(state, game_dir=None, main_name=None):
     """算出这次部署要做什么。返回 dict（供 `/api/modwall/plan` 与部署共用）。
 
     `actions` 的 `type`：
-      - `create`  主 mod 原本没有这个文件，直接从无到有
-      - `replace` 主 mod 有同名文件，先搬进备份再写
-      - `switch`  已经被别的从 mod 覆盖过，换成另一个来源（无需再备份）
+      - `create`  主 mod 里没有这个文件，直接从无到有
+      - `replace` 主 mod 有同名文件（且这路径从没被叠加过），先搬进备份再写
+      - `switch`  这条路径本来就是我们放的（原文件已在备份里 / 是我们新增的）
+                  → 直接换内容，不再备份一次
       - `restore` 取消覆盖：把备份搬回原位
       - `delete`  取消覆盖且主 mod 原本没有 → 删掉
+      - `clean`   账本里有记录、磁盘上早没了且没有备份 → 只清记录，不动文件
+
+    ★ 关键：`covered`（账本说这个文件已由 `want` 覆盖）**必须再跟磁盘核对**。
+      只信账本 = 主 mod 被换掉之后永远判成「已经是最新状态」，见本文件前面那段长注释。
     """
     main = main_name or state.get("main") or ""
-    ledger = state.get("files") or {}
+    ledger = peek_ledger(state, main)["files"]
     target = target_map(state)
+    mroot = data_root_of(main_mod_dir(game_dir, main))[0] if (game_dir and main) else ""
+    src_dirs = _src_dirs(state)
     actions = []
     warnings = []
 
@@ -320,26 +475,63 @@ def plan(state, game_dir=None, main_name=None):
             warnings.append({"mod": rec.get("name"),
                              "why": "该 mod 的目录当前不可用，已部署的文件先保持原样"})
 
+    def _dest(rel):
+        return os.path.join(mroot, rel.replace("/", os.sep)) if mroot else ""
+
+    drifted_base = 0
     for rel in sorted(target):
         want_chain = target[rel]
         want = want_chain[-1]
-        cur = ledger.get(rel)
-        if cur is None:
-            actions.append({"rel": rel, "type": "replace" if _dest_exists(
-                game_dir, main, rel) else "create", "mod": want,
-                "chain": want_chain})
-        elif (cur.get("chain") or [])[-1:] != [want]:
-            actions.append({"rel": rel, "type": "switch", "mod": want,
-                            "chain": want_chain,
-                            "from_mod": (cur.get("chain") or [None])[-1]})
+        cur = ledger.get(rel) or {}
+        cur_chain = cur.get("chain") or []
+        droot = src_dirs.get(want) or ""
+        src = os.path.join(droot, rel.replace("/", os.sep)) if droot else ""
+        dest = _dest(rel)
+        exists = bool(dest) and os.path.isfile(dest)
+        covered = cur_chain[-1:] == [want]
+        same = exists and covered and _same_file(src, dest)
+        if same:
+            continue                      # 真的已经是最新 → 不做任何动作（幂等）
+        # 账本说「这个文件已由 want 叠过」，磁盘上却不是那份 → 主 mod 被整体换过
+        # 版本（或被别的工具写过）。这时 dest 是**新版本自己的文件**，要重新立基线。
+        drifted = bool(exists and covered and cur.get("base"))
+        if not exists:
+            actions.append({"rel": rel, "type": "create", "backup": False,
+                            "mod": want, "chain": want_chain,
+                            "why": "主 mod 里没有这个文件"})
+        elif cur.get("base") or (cur and cur_chain):
+            if drifted:
+                drifted_base += 1
+            actions.append({"rel": rel, "type": "switch",
+                            "backup": bool(drifted),
+                            "mod": want, "chain": want_chain,
+                            "from_mod": cur_chain[-1] if cur_chain else None,
+                            "why": ("主 mod 里的文件已不是上次部署的那份，重新写入"
+                                    + ("（当前那份记为新的还原基线）" if drifted else "")
+                                    if covered else "换成这个来源")})
+        else:
+            actions.append({"rel": rel, "type": "replace", "backup": True,
+                            "mod": want, "chain": want_chain,
+                            "why": "主 mod 有同名文件，先备份再覆盖"})
+    if drifted_base:
+        warnings.append({"mod": "",
+                         "why": ("有 %d 个文件已不是上次叠加的那份（多半换过主 mod 或"
+                                 "解压了新版本）。点部署会重新写进去，并把主 mod 现在的那份"
+                                 "记为新的还原基线" % drifted_base)})
 
     for rel, cur in sorted(ledger.items()):
+        cur = cur or {}
         if rel in target:
             continue
         # 提供这个文件的 mod 现在不可用 → 保留现状（见上面 missing_names 的说明）
-        if missing_names & set((cur or {}).get("chain") or []):
+        if missing_names & set(cur.get("chain") or []):
             continue
-        if cur.get("base"):
+        dest = _dest(rel)
+        gone = bool(mroot) and not os.path.isfile(dest)
+        if gone and not cur.get("base"):
+            actions.append({"rel": rel, "type": "clean",
+                            "why": "文件已不在主 mod 里，清掉这条过期记录"})
+        elif cur.get("base"):
             actions.append({"rel": rel, "type": "restore", "base": cur["base"]})
         else:
             actions.append({"rel": rel, "type": "delete"})
@@ -430,6 +622,15 @@ def _write_note(path, report):
     for a in report.get("actions") or []:
         if a.get("type") in ("restore", "delete"):
             L.append("  [%s] %s" % (a["type"], a["rel"]))
+    if report.get("cleaned"):
+        L.append("")
+        L.append("== 顺带清掉的过期记录 %d 条（磁盘上本来就没有这些文件）=="
+                 % report["cleaned"])
+    if report.get("failed"):
+        L.append("")
+        L.append("== 失败 %d 条 ==" % len(report["failed"]))
+        for f in report["failed"]:
+            L.append("  [fail] %s  —— %s" % (f.get("rel", ""), f.get("why", "")))
     try:
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(L) + "\n")
@@ -458,10 +659,13 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
     report["main_dir"] = mdir
 
     p = plan(st, game_dir, main)
-    report["actions"] = p["actions"]
-    report["counts"] = p["counts"]
     report["warnings"] = p["warnings"]
     report["enabled_mods"] = p["enabled_mods"]
+    report["actions"] = [a for a in p["actions"] if a["type"] != "clean"]
+    report["counts"] = {}
+    for a in report["actions"]:
+        report["counts"][a["type"]] = report["counts"].get(a["type"], 0) + 1
+    cleans = [a for a in p["actions"] if a["type"] == "clean"]
     if not p["actions"]:
         report["ok"] = True
         report["note"] = "没有需要变更的文件（已经是最新状态）"
@@ -471,27 +675,38 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
         return report
 
     ts = _ts()
-    bdir = _unique_dir(backup_root(game_dir, main))
-    bfiles = os.path.join(bdir, BACKUP_FILES)
-    os.makedirs(bfiles, exist_ok=True)
-    by_name = {r.get("name"): r for r in ordered_from(st)}
+    # 只有真的要动/备份文件时才建时间戳目录（纯清账本不该留下空备份目录）
+    need_backup = bool(report["actions"])
+    bdir = _unique_dir(backup_root(game_dir, main)) if need_backup else ""
+    bfiles = os.path.join(bdir, BACKUP_FILES) if bdir else ""
+    if bfiles:
+        os.makedirs(bfiles, exist_ok=True)
+    src_dirs = _src_dirs(st)
     done = []
-    ledger = dict(st.get("files") or {})
     failed = []
+    ent = ledger_of(st, main)
+    ledger = dict(ent["files"])
 
     for a in p["actions"]:
         rel = a["rel"]
+        if a["type"] == "clean":
+            ledger.pop(rel, None)
+            continue
         dest = os.path.join(mroot, rel.replace("/", os.sep))
+        base = (ledger.get(rel) or {}).get("base")
         try:
             if a["type"] in ("replace", "create", "switch"):
-                rec = by_name.get(a["mod"]) or {}
-                src = _src_path(rec, rel)
-                if not src:
+                droot = src_dirs.get(a.get("mod")) or ""
+                src = os.path.join(droot, rel.replace("/", os.sep)) if droot else ""
+                if not (src and os.path.isfile(src)):
                     failed.append({"rel": rel, "why": "源文件缺失（%s）" % a.get("mod")})
                     continue
-                cur = ledger.get(rel) or {}
-                base = cur.get("base")
-                if a["type"] in ("replace", "create") and os.path.isfile(dest):
+                cur = ledger.get(rel)
+                take_bak = bool(a.get("backup"))
+                # 计划之后这里才冒出来的原文件 → 也要备份，不能直接覆盖掉
+                if not take_bak and cur is None and os.path.isfile(dest):
+                    take_bak = True
+                if take_bak and os.path.isfile(dest):
                     # 主 mod 原文件 → 备份（同盘 rename，零拷贝）
                     bak = os.path.join(bfiles, rel.replace("/", os.sep))
                     os.makedirs(os.path.dirname(bak), exist_ok=True)
@@ -506,8 +721,6 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
                 ledger[rel] = {"chain": a.get("chain") or [a["mod"]], "base": base}
                 done.append(a)
             elif a["type"] in ("restore", "delete"):
-                cur = ledger.get(rel) or {}
-                base = cur.get("base")
                 if base:
                     bak = os.path.join(backup_root(game_dir, main), base,
                                        BACKUP_FILES, rel.replace("/", os.sep))
@@ -527,6 +740,13 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
                     done.append(a)
                 ledger.pop(rel, None)
         except OSError as e:
+            # 原文件已经被搬进备份了就必须记进账本 —— 否则这条备份再也没人认领，
+            # 「全部还原」也找不回来（玩家数据等于永久丢失）。
+            if base and os.path.isfile(os.path.join(
+                    backup_root(game_dir, main), base,
+                    BACKUP_FILES, rel.replace("/", os.sep))):
+                prev = ledger.get(rel) or {}
+                ledger[rel] = {"chain": prev.get("chain") or [], "base": base}
             failed.append({"rel": rel, "why": str(e)})
 
     report["actions"] = done
@@ -535,26 +755,37 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
     report["counts"] = {}
     for a in done:
         report["counts"][a["type"]] = report["counts"].get(a["type"], 0) + 1
+    report["cleaned"] = len(cleans)
     report["backup_dir"] = bdir
+    if not done and not failed:
+        report["note"] = ("只清理了 %d 条过期记录（磁盘上本来就没有这些文件）"
+                          % len(cleans))
 
-    manifest = {"time": report["time"], "main": main, "main_dir": mdir,
-                "backup_dir": bdir, "enabled_mods": report["enabled_mods"],
-                "actions": done, "failed": failed, "counts": report["counts"]}
-    try:
-        with open(os.path.join(bdir, MANIFEST_NAME), "w", encoding="utf-8") as f:
-            json.dump(manifest, f, ensure_ascii=False, indent=1)
-        _write_note(os.path.join(bdir, NOTE_NAME), report)
-    except OSError:
-        pass
+    if bdir:
+        manifest = {"time": report["time"], "main": main, "main_dir": mdir,
+                    "backup_dir": bdir, "enabled_mods": report["enabled_mods"],
+                    "actions": done, "failed": failed, "counts": report["counts"],
+                    "cleaned": report["cleaned"]}
+        try:
+            with open(os.path.join(bdir, MANIFEST_NAME), "w", encoding="utf-8") as f:
+                json.dump(manifest, f, ensure_ascii=False, indent=1)
+            _write_note(os.path.join(bdir, NOTE_NAME), report)
+        except OSError:
+            pass
 
-    st["files"] = ledger
-    st["last_deploy"] = ts
+    ent["files"] = ledger
+    if need_backup:
+        ent["last_deploy"] = ts
+    _mains(st)[main] = ent
     save_state(data_dir, st)
     return report
 
 
 def restore_all(data_dir, game_dir, main_name=None):
-    """全部还原到基线：所有被覆盖的原文件搬回、所有新增的删掉，账本清空。"""
+    """全部还原到基线：所有被覆盖的原文件搬回、所有新增的删掉，账本清空。
+
+    只还原**当前主 mod** —— 其它主 mod 的账本和备份各归各的（见「状态（账本）」）。
+    """
     st = load_state(data_dir)
     main = main_name or st.get("main") or ""
     out = {"ok": False, "main": main, "restored": 0, "deleted": 0, "failed": []}
@@ -566,7 +797,8 @@ def restore_all(data_dir, game_dir, main_name=None):
     if not mroot:
         out["error"] = "主 mod 目录不可用：%s" % mdir
         return out
-    for rel, cur in list((st.get("files") or {}).items()):
+    ent = ledger_of(st, main)
+    for rel, cur in list(ent["files"].items()):
         dest = os.path.join(mroot, rel.replace("/", os.sep))
         base = (cur or {}).get("base")
         try:
@@ -587,8 +819,9 @@ def restore_all(data_dir, game_dir, main_name=None):
                     out["deleted"] += 1
         except OSError as e:
             out["failed"].append({"rel": rel, "why": str(e)})
-    st["files"] = {}
-    st["last_deploy"] = ""
+    ent["files"] = {}
+    ent["last_deploy"] = ""
+    _mains(st)[main] = ent
     # 从 mod 的勾选也复位（"取消加载"的语义），但登记保留（玩家还能再勾）
     for rec in st.get("from") or []:
         rec["enabled"] = False
@@ -617,15 +850,17 @@ def list_mods_in(game_dir):
 
 
 def auto_main(state, game_dir, default_mod=None):
-    """把 `default_mod` 认成主 mod（没有就取第一个有 data 根的 Mods 目录）。"""
+    """把 `default_mod` 认成主 mod（没有就取第一个有 data 根的 Mods 目录）。
+
+    认主 mod **不会**清账本：每个主 mod 各有一份账本（见「状态（账本）」），
+    换过去之后 `plan()` 用的是那一份，不会再把旧主 mod 的"已部署"当成本次的。
+    """
     mods = list_mods_in(game_dir)
     if default_mod:
         for m in mods:
             if m["name"] == default_mod and m["has_data"]:
-                state["main"] = default_mod
-                return state["main"]
+                return set_main(state, default_mod)
     for m in mods:
         if m["has_data"]:
-            state["main"] = m["name"]
-            return state["main"]
+            return set_main(state, m["name"])
     return ""

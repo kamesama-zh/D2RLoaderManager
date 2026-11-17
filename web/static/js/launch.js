@@ -343,6 +343,18 @@ const Launch = {
       this._mods = this._mods || { mods: [] };
       this._mods.default_mod = r.new || "";
       toast(mod ? `默认模组已设为「${mod}」` : "已取消默认模组（default_mod 已清空）", "ok");
+      // ★ 2026-11-08：默认模组 = D2RLoader 真正加载的 mod，模组页的「主 mod」
+      //   会跟着切（后端同步）。切了就提示一句，并把模组页刷成新的那份账本，
+      //   否则玩家会看到「已部署」的旧状态、点部署什么都不发生。
+      const mw = r && r.modwall;
+      if (mw && mw.main) {
+        if (mw.switched_from && mw.from_files) {
+          toast(`叠加目标已跟着切到「${mw.main}」（旧主 mod「${mw.switched_from}」`
+                + `还留着 ${mw.from_files} 个叠加文件）`, "warn");
+        }
+        if (window.Mods && App.currentPage === "mods") Mods.load();
+        if (window.PD && document.getElementById("pd-mods-body")) PD.loadMods();
+      }
       const m = mod ? (this._mods.mods || []).find(x => x.name === mod) : null;
       if (m && m.has_scope && m.scope_key && m.scope_key !== (window.App && App.currentScope)) {
         await window.switchScope(m.scope_key);   // ★ 联动：切到该模组的作用范围

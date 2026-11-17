@@ -3687,6 +3687,14 @@ def _modwall_view():
         main_info = {"name": main, "path": mdir, "data_root": dr, "shape": shape,
                      "exists": os.path.isdir(mdir), "ok": bool(dr),
                      "version": env_probe.mod_version(game, main)}
+    # ★ 2026-11-08：账本按主 mod 分开存（`mains`），这里只呈现**当前主 mod** 的那份。
+    #   `files_missing` = 账本说有、磁盘上已经没有的文件数 —— 换过主 mod 新版本时
+    #   界面必须显示出来，不能再让玩家看到「已叠加 N 个文件」然后点部署什么都不发生。
+    led = modwall.ledger_status(st, game, main)
+    others = [{"name": k, "files": len(v.get("files") or {}),
+               "last_deploy": (v or {}).get("last_deploy") or ""}
+              for k, v in (st.get(modwall.MAINS_KEY) or {}).items()
+              if k and k != main and (v.get("files") or {})]
     return {
         "ok": True, "game_dir": game,
         "mods_dir": modwall.mods_root(game),
@@ -3694,9 +3702,12 @@ def _modwall_view():
         "main": main, "main_info": main_info,
         "from": [modwall.enrich(x) for x in modwall.ordered_from(st)],
         "available": [m for m in mods if m["name"] != main],
-        "files_tracked": len(st.get("files") or {}),
+        "files_tracked": led["tracked"],
+        "files_missing": led["missing"],
         "last_deploy": st.get("last_deploy") or "",
         "default_mod": _modwall_default_mod(game),
+        # 其它主 mod 上还留着的叠加（换过去之后它们仍然是叠加状态）
+        "other_mains": others,
         # 从 mod 之间的重名文件（勾选前就能看到会撞什么）
         "conflicts": modwall.conflicts(st),
     }
@@ -3714,6 +3725,10 @@ async def modwall_set_main(req: ModwallPathReq):
 
     为什么强制在 Mods 下：D2RLoader 启动时只认 `Mods\\<名字>`，
     主 mod 放在别处的路径**永远加载不到**，允许设置只会给玩家一个假选项。
+
+    ★ 2026-11-08：不再拦「旧主 mod 还有已部署内容」——账本与备份本来就按主 mod
+      分目录（`mains.<名字>` / `_launcher_backups\\<名字>`），换过去各用各的，
+      拦着反而让玩家只能看到一句报错。但会返回一条 `notice` 说明旧主 mod 的现状。
     """
     game = _modwall_game()
     p = os.path.abspath((req.path or "").strip())
@@ -3725,13 +3740,20 @@ async def modwall_set_main(req: ModwallPathReq):
     dr, _shape = modwall.data_root_of(p)
     if not dr:
         raise HTTPException(400, "这个目录里没有 data\\（也不是 <名字>.mpq\\data\\ 形态）")
-    # 换了主 mod，旧账本就没有意义了（备份也属于旧主 mod），先要求还原干净
     st = modwall.load_state(DATA_DIR)
-    if (st.get("files") or {}) and st.get("main") and st.get("main") != os.path.basename(p):
-        raise HTTPException(400, "当前主 mod 还有已部署的从 mod，请先「全部还原」再更换主 mod")
-    st["main"] = os.path.basename(p)
+    name = os.path.basename(p)
+    old = st.get("main") or ""
+    notice = ""
+    if old and old != name:
+        old_n = len(modwall.peek_ledger(st, old)["files"])
+        if old_n:
+            notice = ("旧主 mod「%s」还留着 %d 个叠加文件，它仍然是叠加状态；"
+                      "要把它清干净就切回它点「全部还原」" % (old, old_n))
+    modwall.set_main(st, name)
     modwall.save_state(DATA_DIR, st)
-    return _modwall_view()
+    view = _modwall_view()
+    view["notice"] = notice
+    return view
 
 
 @app.post("/api/modwall/auto")
@@ -3771,9 +3793,11 @@ async def modwall_remove_from(req: ModwallNameReq):
         raise HTTPException(404, "没有这个从 mod：%s" % req.name)
     if rec.get("enabled"):
         raise HTTPException(400, "它还在启用中：请先取消勾选并「部署修改」，再移除")
-    if (st.get("files") or {}) and any(
-            req.name in (v.get("chain") or []) for v in (st.get("files") or {}).values()):
-        raise HTTPException(400, "它还有已部署的文件：请先「全部还原」再移除")
+    # 账本按主 mod 分开存，所以要查**所有**主 mod 的账本（别的主 mod 上也可能是它）
+    for ent in (st.get(modwall.MAINS_KEY) or {}).values():
+        for v in ((ent or {}).get("files") or {}).values():
+            if req.name in ((v or {}).get("chain") or []):
+                raise HTTPException(400, "它还有已部署的文件：请先「全部还原」再移除")
     modwall.remove_from(st, req.name)
     modwall.save_state(DATA_DIR, st)
     return _modwall_view()
@@ -3788,7 +3812,7 @@ async def modwall_save_state(req: ModwallStateReq):
         p = os.path.join(modwall.mods_root(game), req.main.strip())
         if not os.path.isdir(p):
             raise HTTPException(400, "Mods\\ 下没有这个目录：%s" % req.main)
-        st["main"] = req.main.strip()
+        modwall.set_main(st, req.main.strip())
     if isinstance(req.enabled, dict):
         for rec in st.get("from") or []:
             if rec.get("name") in req.enabled:
@@ -3904,7 +3928,7 @@ async def modwall_import(request: Request, name: Optional[str] = None,
         raise HTTPException(500, "落地失败：%s" % e)
     st = modwall.load_state(DATA_DIR)
     if (role or "from") == "main":
-        st["main"] = os.path.basename(target)
+        modwall.set_main(st, os.path.basename(target))
         modwall.save_state(DATA_DIR, st)
     else:
         ok, info = modwall.add_from(st, target, os.path.basename(target))
@@ -5023,7 +5047,25 @@ async def set_mod_default(req: ModReq):
         raise HTTPException(400, str(e))
     except OSError as e:
         raise HTTPException(500, f"写入失败：{e}")
-    return {"ok": True, **r}
+    # ★ 2026-11-08：`default_mod` 才是 D2RLoader **真正加载**的 mod，模组页的
+    #   「主 mod」（`modwall.main`）必须是同一个。以前两者各改各的：玩家在顶部栏
+    #   换了主 mod，模组页还在往旧主 mod 里叠加 —— 状态显示「已部署」、点部署什么
+    #   也不写、游戏里当然也看不到变化（用户 2026-11-08 报的坑）。
+    #   这里跟着切；新 mod 没有 data 根（纯 LootFilter 之类）就不同步，免得选不上。
+    mw = None
+    if mod:
+        try:
+            st = modwall.load_state(DATA_DIR)
+            old = st.get("main") or ""
+            if old != mod and modwall.data_root_of(
+                    modwall.main_mod_dir(game, mod))[0]:
+                old_n = len(modwall.peek_ledger(st, old)["files"]) if old else 0
+                modwall.set_main(st, mod)
+                modwall.save_state(DATA_DIR, st)
+                mw = {"main": mod, "switched_from": old, "from_files": old_n}
+        except OSError:
+            mw = None
+    return {"ok": True, "modwall": mw, **r}
 
 
 # ==================== 单范围快照（E 节） ====================

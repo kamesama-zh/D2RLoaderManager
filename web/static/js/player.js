@@ -2220,10 +2220,35 @@
       var mi = d.main_info || {};
       var ver = (mi.version || {});
       var deployed = d.files_tracked || 0;
+      var missing = d.files_missing || 0;
       var bits = [];
       if (ver.found) bits.push("v" + esc(ver.version));
       else if (ver.path) bits.push("版本未标注");
       bits.push((mi.shape || "data") + " 形态");
+
+      // 账本说有、磁盘上已没有（换过主 mod 版本）→ 必须显示，否则玩家会以为已经部署好了
+      var missLine = missing
+        ? '<div class="pd-hint-line" style="color:var(--warn)">有 ' + missing +
+          ' 个叠加文件已经不在这个主 mod 里了（多半是换过主 mod 版本）。' +
+          '点「部署修改」会把它们重新写进去。</div>'
+        : "";
+      var others = (d.other_mains || []);
+      var otherLine = others.length
+        ? '<div class="pd-hint-line">另外这些主 mod 上也还留着叠加：' +
+          others.map(function (o) { return esc(o.name) + "（" + o.files + " 个文件）"; })
+                .join("、") +
+          ' —— 要清干净就切回它点「全部还原」</div>'
+        : "";
+      // 启动时加载的 mod（default_mod）跟叠加目标不是同一个 → 叠加等于白做
+      var dmod = d.default_mod || "";
+      var dmodPath = String(d.mods_dir || "").replace(/[\\/]+$/, "") + "\\" + dmod;
+      var misLine = (dmod && d.main && dmod !== d.main)
+        ? '<div class="pd-hint-line" style="color:var(--warn)">启动时加载的是 <b>' +
+          esc(dmod) + '</b>，但叠加目标还是 <b>' + esc(d.main) +
+          '</b> —— 游戏里看不到叠加内容。' +
+          '<button class="pd-btn sm" data-main="' + esc(dmodPath) + '"' +
+          ' onclick="PD.pickMain(this.dataset.main)">把叠加目标切过去</button></div>'
+        : "";
 
       var head = '<div class="pd-card"><div class="pd-card-head">' +
         '<div class="pd-card-title">主 mod：' + esc(d.main) +
@@ -2238,7 +2263,7 @@
                   : "还没有叠加任何从 mod") +
         '</div></div><div class="r-side">' +
         '<button class="pd-btn sm ghost" onclick="PD.browseMain()">更换</button>' +
-        '</div></div></div></div>';
+        '</div></div>' + missLine + misLine + otherLine + '</div></div>';
 
       var self = this;
       var rows = (d["from"] || []).map(function (f) {
@@ -2361,8 +2386,9 @@
       if (c.switch) parts.push("换来源 " + c.switch);
       if (c.restore) parts.push("还原 " + c.restore);
       if (c.delete) parts.push("删除 " + c.delete);
+      if (c.clean) parts.push("清账 " + c.clean);
       var warn = (p.warnings || []).map(function (w) {
-        return esc(w.mod) + "：" + esc(w.why);
+        return (w.mod ? esc(w.mod) + "：" : "") + esc(w.why);
       }).join("；");
       host.innerHTML = '<div class="pd-actionbar"><span class="note-txt">' +
         (n ? ("本次将：" + parts.join("、") + "（共 " + n + " 个文件）")
@@ -2387,8 +2413,11 @@
     // ---- 主 mod ----
     pickMain: async function (path) {
       try {
-        await Api.post("/api/modwall/main", {path: path});
-        this.toast("主 mod 已设为：" + (String(path).split(/[\\/]/).pop() || path), "ok");
+        var d = await Api.post("/api/modwall/main", {path: path});
+        var nm = String(path).split(/[\\/]/).pop() || path;
+        // 换主 mod 不再被拦，但旧主 mod 上还留着叠加 → 如实说一句
+        this.toast("主 mod 已设为：" + nm + (d && d.notice ? "；" + d.notice : ""),
+                   d && d.notice ? "warn" : "ok");
         this.loadMods();
       } catch (e) { this.toast("设置主 mod 失败：" + errText(e), "err"); }
     },

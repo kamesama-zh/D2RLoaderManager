@@ -227,6 +227,79 @@ try:
     st2 = modwall.load_state(data)
     got = modwall.auto_main(st2, game, default_mod=main)
     check("auto_main 认出 default_mod", got == main, got)
+
+    # ---------- 9. 换主 mod 之后必须真的能部署（2026-11-08 用户报的坑）----------
+    # 旧实现是**全局一份账本**：换主 mod 后账本还记着「这些文件已经叠过了」，
+    # 于是 plan 返回 0 个动作 → 界面「已经是最新状态」→ 部署按钮变灰 →
+    # 玩家再怎么点都不会真的写文件。这里把它钉死。
+    main2 = "MainMod2"
+    m2root = os.path.join(game, "Mods", main2, "data")
+    _w(os.path.join(m2root, "keep.txt"), "KEEP")
+    st = modwall.load_state(data)      # 上一节把状态文件写坏了 → 这里是空的
+    modwall.set_main(st, main)
+    modwall.add_from(st, a_dir, "A")
+    modwall.add_from(st, b_dir, "B")
+    for rec in st["from"]:
+        rec["enabled"] = (rec["name"] == "A")
+    modwall.save_state(data, st)
+    r = modwall.deploy(data, game)
+    a_txt = os.path.join(mroot, "from", "a.txt")
+    check("前置：MainMod 上部署好 A 的 a.txt",
+          r.get("ok") is True and os.path.isfile(a_txt), str(r.get("counts")))
+
+    st = modwall.load_state(data)
+    modwall.set_main(st, main2)
+    modwall.save_state(data, st)
+    p9 = modwall.plan(modwall.load_state(data), game)
+    check("★ 换主 mod 后 plan 不再报「已经是最新状态」", p9["total"] > 0,
+          "counts=%s" % p9["counts"])
+    r9 = modwall.deploy(data, game)
+    check("★ 换主 mod 后部署真的写进新主 mod",
+          os.path.isfile(os.path.join(m2root, "from", "a.txt")) and r9.get("ok") is True,
+          str(r9.get("counts")))
+    st9 = modwall.load_state(data)
+    n_files = len(modwall.peek_ledger(st9, main2)["files"])
+    check("两个主 mod 的账本互不覆盖",
+          len(modwall.peek_ledger(st9, main)["files"]) == 2 and n_files == 2,
+          "%s / %s" % (list(modwall.peek_ledger(st9, main)["files"]),
+                       list(modwall.peek_ledger(st9, main2)["files"])))
+    check("对账：当前主 mod 没有缺失文件",
+          modwall.ledger_status(st9, game) == {"tracked": n_files, "missing": 0},
+          str(modwall.ledger_status(st9, game)))
+
+    # ---------- 10. 主 mod 被同名新版本整体替换 ----------
+    # 玩家最常见的操作：删掉旧目录、解压新版本。名字没变，账本却全过期了。
+    shutil.rmtree(m2root)
+    _w(os.path.join(m2root, "keep.txt"), "KEEP-V2")
+    st10 = modwall.load_state(data)
+    p10 = modwall.plan(st10, game)
+    check("★ 主 mod 换新版本后账本不再骗人（plan 要求重新部署）",
+          any(a["rel"].endswith("a.txt") for a in p10["actions"]),
+          str(p10["actions"])[:200])
+    led10 = modwall.ledger_status(st10, game)
+    check("对账能看出旧叠加已不在（missing = 全部）",
+          led10["missing"] == led10["tracked"] and led10["tracked"] > 0, str(led10))
+    r10 = modwall.deploy(data, game)
+    check("重新部署后文件真的回来了",
+          os.path.isfile(os.path.join(m2root, "from", "a.txt")) and r10.get("ok") is True,
+          str(r10.get("counts")))
+    p10b = modwall.plan(modwall.load_state(data), game)
+    check("再部署一次 = 0 个动作（幂等没被破坏）", p10b["total"] == 0,
+          str(p10b["counts"]))
+
+    # ---------- 11. 老账本（只有全局 files）自动迁移 ----------
+    legacy = {"main": main, "from": [],
+              "files": {"x/y.txt": {"chain": ["A"], "base": None}},
+              "last_deploy": "20260101-0000"}
+    with open(modwall.state_path(data), "w", encoding="utf-8") as f:
+        json.dump(legacy, f)
+    st11 = modwall.load_state(data)
+    check("老账本迁移进 mains[当前主 mod]",
+          len(modwall.peek_ledger(st11, main)["files"]) == 1
+          and st11.get("files") == {"x/y.txt": {"chain": ["A"], "base": None}},
+          str(st11.get("mains")))
+    check("迁移后 last_deploy 一起带过去",
+          st11.get("last_deploy") == "20260101-0000", str(st11.get("last_deploy")))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

@@ -5,7 +5,7 @@
 这里只验**HTTP 适配层**有没有把话说清：
 
 - 主 mod 必须在 `<Mods>\\` 下（否则 D2RLoader 加载不到 —— 允许设置就是假选项）；
-- 换主 mod 前若还有已部署内容 → 拒绝（账本会失去意义）；
+- 换主 mod 不再拒绝：账本与备份按主 mod 分开存，换过去各用各的（2026-11-08）；
 - 移除从 mod：启用中 / 还有已部署文件 → 拒绝（不留"没人认领的来源"）；
 - plan 不写盘；deploy 真的落盘；restore 让主 mod 回到快照；
 - 游戏在运行时部署 → 409（复用 `_running_guard`）。
@@ -141,6 +141,56 @@ try:
     r = client.get("/api/modwall")
     check("首屏反映已部署文件数", r.json().get("files_tracked") == 2,
           str(r.json().get("files_tracked")))
+
+    # ---------- 5b. 换主 mod 之后必须真的能部署（2026-11-08 用户报的坑）----------
+    # 旧实现：换主 mod 被 400 拦住；就算绕过，全局账本还记着"这些文件已叠过了"，
+    # plan 返回 0 个动作 → 界面「已经是最新状态」→ 部署永远不写文件。
+    main2 = "MainMod2"
+    m2root = os.path.join(game, "Mods", main2, "data")
+    _w(os.path.join(m2root, "keep.txt"), "KEEP")
+    r = client.post("/api/modwall/main", json={"path": os.path.join(game, "Mods", main2)})
+    d2 = r.json()
+    check("换主 mod 不再被 400 拦住（账本按主 mod 分开存）", r.status_code == 200,
+          r.text[:160])
+    check("换主 mod 会说明旧主 mod 还留着叠加", bool(d2.get("notice")),
+          str(d2.get("notice"))[:120])
+    check("换到新主 mod 后已叠加数归零（各用各的账本）",
+          d2.get("files_tracked") == 0 and d2.get("files_missing") == 0,
+          "%s/%s" % (d2.get("files_tracked"), d2.get("files_missing")))
+    check("other_mains 里能看到旧主 mod 的叠加",
+          any(o["name"] == main and o["files"] == 2 for o in (d2.get("other_mains") or [])),
+          str(d2.get("other_mains")))
+    p2 = client.post("/api/modwall/plan").json()
+    check("★ 换主 mod 后 plan 不再报 0 个动作", (p2.get("total") or 0) > 0,
+          str(p2.get("counts")))
+    r = client.post("/api/modwall/deploy")
+    rep2 = r.json() if r.status_code == 200 else {}
+    check("★ 换主 mod 后部署真的写进新主 mod",
+          r.status_code == 200
+          and os.path.isfile(os.path.join(m2root, "skills.txt"))
+          and os.path.isfile(os.path.join(m2root, "a.txt")),
+          str(rep2.get("counts") or r.text[:120]))
+    r = client.post("/api/modwall/main", json={"path": os.path.join(game, "Mods", main)})
+    check("切回原主 mod 正常，且拿到的是它自己的账本",
+          r.status_code == 200 and r.json().get("files_tracked") == 2,
+          str(r.json().get("files_tracked")) if r.status_code == 200 else r.text[:120])
+
+    # ---------- 5c. 顶部栏换默认模组 → 叠加目标必须跟着切（2026-11-08）----------
+    # 玩家点顶部栏「模组: X」下拉换的是 default_mod（D2RLoader 真正加载的 mod），
+    # 以前它跟 modwall.main（叠加目标）各改各的：换了之后状态还停在旧主 mod 的
+    # 「已部署」，点部署什么也不写，游戏里当然看不到内容。
+    toml = os.path.join(game, "d2rloader", "config", "d2rloader.toml")
+    _w(toml, '[d2rloader]\ndefault_mod = "%s"\n' % main)
+    r = client.post("/api/mods/default", json={"mod": main2})
+    j = r.json() if r.status_code == 200 else {}
+    check("改 default_mod 会同步叠加目标（主 mod 跟着切）",
+          r.status_code == 200 and (j.get("modwall") or {}).get("main") == main2,
+          str(j)[:220])
+    check("同步时如实说明旧主 mod 还留着多少叠加",
+          (j.get("modwall") or {}).get("from_files") == 2, str(j.get("modwall")))
+    d3 = client.get("/api/modwall").json()
+    check("首屏主 mod 已经是新那个", d3.get("main") == main2, str(d3.get("main")))
+    client.post("/api/modwall/main", json={"path": os.path.join(game, "Mods", main)})
 
     # ---------- 6. 移除/换主 mod 的守卫 ----------
     r = client.post("/api/modwall/from/remove", json={"name": "A"})

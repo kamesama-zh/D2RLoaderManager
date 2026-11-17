@@ -15,6 +15,9 @@ window.Mods = {
   from: [],
   available: [],
   filesTracked: 0,
+  filesMissing: 0,
+  otherMains: [],
+  defaultMod: "",
   modsDir: "",
   lastDeploy: "",
   plan: null,
@@ -46,6 +49,9 @@ window.Mods = {
     this.from = d.from || [];
     this.available = d.available || [];
     this.filesTracked = d.files_tracked || 0;
+    this.filesMissing = d.files_missing || 0;
+    this.otherMains = d.other_mains || [];
+    this.defaultMod = d.default_mod || "";
     this.modsDir = d.mods_dir || "";
     this.lastDeploy = d.last_deploy || "";
   },
@@ -97,6 +103,12 @@ window.Mods = {
     else if (ver.path) miBits.push("版本未标注");
     if (mi.shape) miBits.push(mi.shape + " 形态");
     miBits.push(this.filesTracked ? `已叠加 ${this.filesTracked} 个文件` : "还没叠加任何从 mod");
+    // 账本里有、磁盘上已经没有（换了主 mod 新版本 / 文件被删）→ 必须让玩家看见，
+    // 否则界面显示「已叠加」而部署时什么都不做，最难排查（2026-11-08 报的坑）。
+    const missWarn = this.filesMissing
+      ? `<div class="mods-hint" style="color:var(--yellow)">有 ${this.filesMissing} 个叠加文件
+         已经不在这个主 mod 里了（多半是换过主 mod 版本）。点「部署修改」会把它们重新写进去。</div>`
+      : "";
 
     // 主 mod 候选按钮：在模板外拼好（模板里再套反引号会被静态守卫误判）
     let quickMain = "";
@@ -107,6 +119,23 @@ window.Mods = {
         ' 当主 mod</button> ';
     });
 
+    // 启动时加载的 mod（default_mod）跟叠加目标不是同一个 → 叠加等于白做，必须提醒
+    const dm = this.defaultMod || "";
+    const misLine = (dm && this.main && dm !== this.main)
+      ? `<div class="mods-hint" style="color:var(--yellow)">启动时加载的是
+          <b>${esc2(dm)}</b>，但叠加目标还是 <b>${esc2(this.main)}</b> ——
+          游戏里看不到叠加内容。
+          <button class="btn" style="margin-left:8px"
+                  onclick="Mods.followDefault()">把叠加目标切到「${esc2(dm)}」</button></div>`
+      : "";
+
+    // 其它主 mod 上还留着叠加（换主 mod 之后它们仍然是叠加状态，别让玩家以为是干净的）
+    const otherLine = (this.otherMains || []).length
+      ? `<div class="mods-hint">另外这些主 mod 上也还留着叠加：
+          ${this.otherMains.map(o => `${esc2(o.name)}（${o.files} 个文件）`).join("、")}
+          —— 要清干净就切回它点「全部还原」</div>`
+      : "";
+
     const mainCard = this.main ? `
       <div class="mod-main-card">
         <div class="mm-title">主 mod：<b>${esc2(this.main)}</b>
@@ -114,6 +143,7 @@ window.Mods = {
         <div class="mm-path" title="${esc2(mi.path || "")}"
              data-ctx-path="${esc2(mi.path || "")}" data-ctx-kind="dir">${esc2(mi.path || "")}</div>
         <div class="mm-meta">${esc2(miBits.join(" · "))}</div>
+        ${missWarn}${misLine}${otherLine}
       </div>` : `
       <div class="mod-main-card empty">
         <div class="mm-title">还没有选择主 mod</div>
@@ -165,7 +195,9 @@ window.Mods = {
     if (c.switch) parts.push(`换来源 ${c.switch}`);
     if (c.restore) parts.push(`还原 ${c.restore}`);
     if (c.delete) parts.push(`删除 ${c.delete}`);
-    const warns = (plan.warnings || []).map(w => `${esc2(w.mod)}：${esc2(w.why)}`).join("；");
+    if (c.clean) parts.push(`清账 ${c.clean}`);
+    const warns = (plan.warnings || [])
+      .map(w => (w.mod ? `${esc2(w.mod)}：` : "") + esc2(w.why)).join("；");
 
     page.innerHTML = `
       <div class="toolbar">
@@ -226,9 +258,16 @@ window.Mods = {
     if (c.switch) parts.push(`换来源 ${c.switch}`);
     if (c.restore) parts.push(`还原 ${c.restore}`);
     if (c.delete) parts.push(`删除 ${c.delete}`);
-    bar.textContent = p.total
+    if (c.clean) parts.push(`清账 ${c.clean}`);
+    const head = p.total
       ? `本次将：${parts.join("、")}（共 ${p.total} 个文件）`
       : "已经是最新状态，没有需要变更的文件";
+    // 警告（源 mod 目录不可用 / 主 mod 换过版本导致文件对不上）必须跟着刷新出来，
+    // 老代码只用 textContent 写主文案，plan 里的 warnings 永远显示不出来。
+    const warns = (p.warnings || [])
+      .map(w => (w.mod ? `${esc2(w.mod)}：` : "") + esc2(w.why || "")).join("；");
+    bar.innerHTML = esc2(head) + (warns
+      ? `<br><span style="color:var(--yellow)">注意：${warns}</span>` : "");
     if (deployBtn) deployBtn.disabled = !p.total;
   },
 
@@ -245,8 +284,18 @@ window.Mods = {
       const d = await API.post("/api/modwall/main", { path: p });
       this._apply(d);
       this.render();
-      toast("主 mod 已设为：" + this.main, "ok");
+      // 换主 mod 不再被拦，但旧主 mod 上还留着叠加 → 如实说一句
+      toast("主 mod 已设为：" + this.main + (d.notice ? "；" + d.notice : ""),
+            d.notice ? "warn" : "ok");
     } catch (e) { toast("设置主 mod 失败：" + errText(e), "error"); }
+  },
+
+  /** 把叠加目标跟默认模组（default_mod = 真正加载的 mod）对齐。 */
+  followDefault() {
+    const dm = this.defaultMod || "";
+    if (!dm) return;
+    // Windows 路径：去掉尾部斜杠后用反斜杠拼（Mods\ 下的一级目录）
+    this.setMain(String(this.modsDir || "").replace(/[\\/]+$/, "") + "\\" + dm);
   },
 
   async addFrom() {
