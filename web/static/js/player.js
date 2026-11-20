@@ -3301,6 +3301,23 @@
         return;
       }
       this._stash = d;
+      // 规则总表要的是**两份声明视图**（和配置页同一份数据）：直接复用，
+      // 这样页段/标签沿用同一套编辑器与同一条写盘路径，不需要新端点。
+      var self = this;
+      this._stashViews = {};
+      this._stashPaths = {};
+      var jobs = [];
+      ["auto", "bulk"].forEach(function (k) {
+        var f = (d.files || {})[k] || {};
+        if (!f.exists || !f.path) return;
+        jobs.push(Api.get("/api/player/options?path=" + encodeURIComponent(f.path))
+          .then(function (v) { self._stashViews[k] = v; self._stashPaths[k] = f.path; })
+          .catch(function () { /* 单个读不到就少一张表，不挡整页 */ }));
+      });
+      if (jobs.length) {
+        try { await Promise.all(jobs); } catch (e) {}
+        if (!host.isConnected) return;
+      }
       host.innerHTML = this.stashPageHtml(d);
     },
 
@@ -3422,7 +3439,116 @@
         '<div class="pd-card-desc">同一个「别存」的意图散在四处、合并生效 —— 删一处不一定真删掉</div>' +
         '</div><div class="pd-card-body">' + brows + '</div></div>';
 
-      return health + plugins + blacklist;
+      var rules = this.stashRulesHtml(this._stashRules());
+      return rules + health + plugins + blacklist;
+    },
+
+    // ---------- 规则总表：把 auto 的 33 条与 bulk 的 5 条并成一张（2026-11-21）----------
+    /** 从两个插件的**声明视图**里取出规则行并合并。
+
+    为什么不新做一个聚合端点：这两个视图正是配置页在用的那一份（含 `cells`、
+    `columns`、`tag_sets`、`tag_library`），直接复用就能让页段/标签沿用**同一套**
+    编辑器与**同一条**写盘路径（`/api/player/options/table-cell`），一行代码都不用新写。
+    */
+    _stashRules: function () {
+      var views = this._stashViews || {};
+      var paths = this._stashPaths || {};
+      var out = [];
+      var self = this;
+      ["auto", "bulk"].forEach(function (plugin) {
+        var v = views[plugin];
+        if (!v || !v.groups) return;
+        var tableKey = plugin === "auto" ? "categoryPages" : "page_rules";
+        var o = null;
+        v.groups.forEach(function (g) {
+          (g.options || []).forEach(function (op) {
+            if (op.key === tableKey) o = op;
+          });
+        });
+        if (!o) return;
+        var cols = {};
+        (o.columns || []).forEach(function (c) { cols[c.key] = c; });
+        (o.cells || []).forEach(function (cells, ri) {
+          var byType = {};
+          (cells || []).forEach(function (c) { byType[c.ct] = c; });
+          var page = byType.page_range;
+          if (!page || !page.readable || !page.page) return;
+          out.push({
+            plugin: plugin, path: paths[plugin] || "", table: tableKey,
+            index: ri, o: o, pageCell: page, pageCd: cols.page,
+            tagsCell: byType.item_tags || null, tagsCd: cols.codes,
+            patCell: byType.pattern_tags || null, patCd: cols.patterns,
+            keyCell: byType.text || null,
+            start: page.page.start, end: page.page.end
+          });
+        });
+      });
+      out.sort(function (a, b) {
+        if (a.start !== b.start) return a.start - b.start;
+        return a.plugin === b.plugin ? a.index - b.index : (a.plugin === "auto" ? -1 : 1);
+      });
+      // 区间重叠：合并后**跨插件**才看得出来（两个插件各自的自检都只报自己内部）
+      out.forEach(function (a, i) {
+        out.forEach(function (b, j) {
+          if (j <= i) return;
+          if (Math.max(a.start, b.start) > Math.min(a.end, b.end)) return;
+          var note = "第 " + Math.max(a.start, b.start) + "–" +
+            Math.min(a.end, b.end) + " 页与「" +
+            (b.plugin === "auto" ? "自动整理" : "一键存入") + "」共用";
+          a.conflict = a.conflict ? (a.conflict + "；" + note) : note;
+          var note2 = "第 " + Math.max(a.start, b.start) + "–" +
+            Math.min(a.end, b.end) + " 页与「" +
+            (a.plugin === "auto" ? "自动整理" : "一键存入") + "」共用";
+          b.conflict = b.conflict ? (b.conflict + "；" + note2) : note2;
+        });
+      });
+      return out;
+    },
+
+    stashRulesHtml: function (rows) {
+      if (!rows.length) return "";
+      var bulkView = this._stashViews && this._stashViews.bulk;
+      var tagSets = "{}";
+      if (bulkView) {
+        (bulkView.groups || []).forEach(function (g) {
+          (g.options || []).forEach(function (op) {
+            if (op.key === "page_rules") tagSets = JSON.stringify(op.tag_sets || {});
+          });
+        });
+      }
+      var head = '<tr><th style="width:160px">页段</th><th>收什么</th>' +
+        '<th style="width:170px">名称规则</th><th style="width:96px">来自</th></tr>';
+      var body = rows.map(function (r) {
+        var pd = PD.pageCell(r.pageCell, r.pageCd, {key: r.table}, r.path, r.index);
+        var what;
+        if (r.plugin === "bulk") {
+          what = PD.chipsCell(r.tagsCell || {chips: [], extras: []},
+                              r.tagsCd || {key: "codes", type: "item_tags"},
+                              r.o, r.path, r.index);
+        } else {
+          what = '<span class="pd-cell-ro" title="自动整理一条规则只能收一类">' +
+            esc((r.keyCell && r.keyCell.shown) || "") + '</span>';
+        }
+        var pat = r.plugin === "bulk"
+          ? PD.chipsCell(r.patCell || {chips: [], extras: []},
+                         r.patCd || {key: "patterns", type: "pattern_tags"},
+                         r.o, r.path, r.index)
+          : '<span class="pd-cell-na">—</span>';
+        var badge = '<span class="pd-src">' +
+          (r.plugin === "auto" ? "自动整理" : "一键存入") + '</span>';
+        var flag = r.conflict
+          ? ' <span class="pd-src warn" title="' + esc(r.conflict) + '">重叠</span>' : "";
+        return '<tr><td>' + pd + '</td><td>' + what + '</td><td>' + pat +
+          '</td><td>' + badge + flag + '</td></tr>';
+      }).join("");
+      return '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">规则总表</div>' +
+        '<div class="pd-card-desc">按页号排序，共 ' + rows.length +
+        ' 条 · 改页段/标签即时保存 · 「收什么」为只读的是自动整理（它一条规则只能收一类，要改去配置页）' +
+        '</div></div><div class="pd-card-body">' +
+        '<div class="pd-tablescroll tall" data-table="stash-rules">' +
+        '<table class="pd-table" data-tagsets="' + esc(tagSets) + '"><thead>' + head +
+        '</thead><tbody>' + body + '</tbody></table></div></div></div>';
     },
 
     toggleHealth: function (btn) {

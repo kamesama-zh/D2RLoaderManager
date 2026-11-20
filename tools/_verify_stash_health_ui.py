@@ -94,6 +94,28 @@ async function waitFor(fn, ms) {
       ck("★ 点「打开配置」跳到配置页并选中文件", jumped);
     }
 
+    // ⑨ 规则总表：bulk 那行的「收什么」能打开标签面板（只打开、随后取消，不写盘）
+    var addBtn = null;
+    for (var i = 0; i < (body ? body.querySelectorAll('table.pd-table tbody tr').length : 0); i++) {
+      var row = body.querySelectorAll('table.pd-table tbody tr')[i];
+      var ab = row.querySelector('.pd-chip-add');
+      if (ab && !ab.disabled) { addBtn = ab; break; }
+    }
+    ck("规则总表里有可点的「＋」标签入口", !!addBtn);
+    if (addBtn) {
+      addBtn.click();
+      var opened = await waitFor(function () { return D().querySelector(".pd-tagpop"); }, 8000);
+      var pop = D().querySelector(".pd-tagpop");   // waitFor 只返回布尔，元素要再取一次
+      ck("★ 点「＋」打开标签面板", opened && !!pop);
+      ck("面板里是中文标签（珠宝/符文/宝石…）",
+         !!pop && /珠宝|符文|宝石/.test(pop.textContent || ""),
+         pop ? (pop.textContent || "").slice(0, 60) : "");
+      var cancel = pop ? pop.querySelector(".pd-tagfoot .pd-btn.ghost") : null;
+      if (cancel) cancel.click();
+      await sleep(300);
+      ck("取消后面板关闭（没写盘）", !D().querySelector(".pd-tagpop"));
+    }
+
     // ④ 配置页只留一行入口，且能点回这一页
     var cfgNav = D().querySelector('.pd-nav[data-page="config"]');
     if (cfgNav) cfgNav.click();

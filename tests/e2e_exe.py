@@ -1054,6 +1054,29 @@ def main():
     return 0
 
 
+def sweep_leftovers():
+    """按**可执行文件路径**清扫本目录 dist 下的 exe 进程（2026-11-21 新增）。
+
+    为什么需要：`taskkill /T` 有时抓不住 onefile 引导进程 + 托盘那条链，
+    残留进程会**锁住** `dist\\<name>.exe`，下一次 PyInstaller 打��直接失败
+    （实测 `[safe-delete] ... trash operation ... aborted`）。
+
+    ⚠ 只杀 `dist` 目录下这一份，绝不按进程名批量杀 —— 用户可能正开着
+    安装位置的那一份（有未保存的配置）。
+    """
+    exe = os.path.join(ROOT, "dist", APP_NAME + ".exe")
+    if not os.path.isfile(exe):
+        return
+    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '%s' } "
+          "| ForEach-Object { Stop-Process -Id $_.ProcessId -Force }") % \
+        exe.replace("'", "''")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)
+    except Exception:                      # noqa: BLE001  清扫失败不该让验收变红
+        pass
+
+
 if __name__ == "__main__":
     try:
         sys.exit(main())
@@ -1065,3 +1088,4 @@ if __name__ == "__main__":
         for _p in _SPAWNED:
             if _p.poll() is None:
                 stop(_p)
+        sweep_leftovers()

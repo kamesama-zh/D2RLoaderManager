@@ -442,9 +442,15 @@ def overview(config_dir, d2rloader_toml=None, plugin_files=None):
     if gold["deposit_on"]:
         chains.append("金宠（捡完自动存）")
     if len(chains) >= 2:
-        _err("deposit_chain_dual", LEVEL_WARN, "%d 条存货链路同时开着" % len(chains),
-             "同时开着：%s。同一批物品可能被先后搬两次，历史上真的打架过"
-             "（200ms 重试死循环）。建议只留一条。" % "、".join(chains),
+        # ★ 2026-11-21 更正：原来这里写「历史上真的打架过（200ms 重试死循环）」，那是把
+        #   gold-pet × bulk 的那次事故错记到了 auto × bulk 头上。实证是：
+        #   两家**都从背包取、都把游戏原生材料仓库当第一落点**（auto 吸额 /
+        #   bulk `page_candidates=[4]` → 分类页 → 兜底页），互不知情时才可能重复尝试。
+        #   所以这里只陈述事实，不劝玩家"只留一条"——互斥该由插件侧加。
+        _err("deposit_chain_dual", LEVEL_WARN, "%d 条链路都会搬背包材料" % len(chains),
+             "同时开着：%s。两家都是「背包 → 游戏原生材料仓库」：自动整理是整理后吸额，"
+             "一键存入是原生优先、满了才落分类页。互不知情时同一批物品可能被先后尝试；"
+             "这是插件侧的互斥问题，不是配置错误。" % "、".join(chains),
              chains=chains)
 
     # ---- ⑤ 快捷按钮页号与 auto 分类页脱节 ----
