@@ -971,3 +971,21 @@ body.pd-dragging::after {
   .pd-keylist { margin-left: 0; flex-basis: 100%; max-width: none; }
   .pd-kmenu { width: 100%; }
 }
+
+/* ===== 仓库与存货·规则矩阵（2026-11-21） ===== */
+/* 矩阵表头的小字说明：插件列各自的分工（一格一类 / 一格多选） */
+.pd-th-sub { display:block; font-weight:400; opacity:.55; font-size:10.5px; margin-top:2px; }
+/* chip 里的删除按钮：跟 chip 同色系，hover 才变红 —— 别让它抢了 chip 本身的注意力 */
+.pd-chip-x {
+  margin-left:6px; padding:0 2px; border:none; background:transparent;
+  color:inherit; opacity:.55; cursor:pointer; font-size:11px; line-height:1;
+}
+.pd-chip-x:hover { opacity:1; color:#ff7b72; }
+/* 矩阵里页段格的两侧内边距比配置页紧一点（38 行要一屏能扫） */
+.pd-pageadd { margin-left:6px; }
+/* 页级黑名单那一行的小标题与内联说明 */
+.pd-subsep {
+  display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;
+  margin-top:14px; padding-top:12px; border-top:1px solid var(--line);
+}
+.pd-hint-inline { font-size:11.5px; opacity:.6; }

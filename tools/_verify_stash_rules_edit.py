@@ -53,52 +53,129 @@ async function waitFor(fn, ms) {
   while (Date.now() - t0 < ms) { try { if (fn()) return true; } catch (e) {} await sleep(150); }
   return false;
 }
+function autoChips() { return D().querySelectorAll('#pd-stash-body .pd-chip .pd-chip-x[data-i]').length; }
+function rowByPages(a, b) {
+  var rows = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
+  for (var i = 0; i < rows.length; i++) {
+    var ins = rows[i].querySelectorAll(".pd-pagein");
+    if (ins.length === 2 && ins[0].value === String(a) && ins[1].value === String(b)) return rows[i];
+  }
+  return null;
+}
 (async function () {
   try {
     var ok = await waitFor(function () { return W() && W().PD && D(); }, 25000);
     ck("玩家页初始化", ok);
     if (!ok) { document.getElementById("out").textContent = "RESULT||" + R.join("||"); return; }
+    W().confirm = function () { return true; };     // 删除要确认，headless 下直接放行
+    // 沙箱里游戏可能真在跑（用户在玩），前端 guardWrite() 会拦住所有写入 ——
+    // 那是**正确行为**；验收写盘时把忙碌状态放行，只影响这一个验收进程。
+    W().PD.busy = function () { return false; };
+    W().PD.env = {game_running: false, loader_running: false};
     var nav = D().querySelector('.pd-nav[data-page="stash"]');
     if (nav) nav.click();
     var got = await waitFor(function () {
-      var b = D().getElementById("pd-stash-body");
-      return b && b.querySelector('table.pd-table tbody tr');
+      return D().querySelector('#pd-stash-body table.pd-table tbody tr');
     }, 25000);
-    ck("★ 规则总表渲染出来", got);
+    ck("★ 规则矩阵渲染出来", got);
     var tbl = D().querySelector('#pd-stash-body table.pd-table');
     var rows = tbl ? tbl.querySelectorAll("tbody tr") : [];
-    ck("★ 行数 = auto + bulk 合并（38 条）", rows.length === 38, String(rows.length));
-    ck("表格容器带 data-tagsets（标签面板要用）",
+    ck("★ 页段行数（auto 33 + bulk 5 去重后 38）", rows.length === 38, String(rows.length));
+    ck("表头是三列（页段 / 自动整理 / 一键存入）",
+       !!tbl && /自动整理/.test(tbl.querySelector("thead").textContent) &&
+       /一键存入/.test(tbl.querySelector("thead").textContent));
+    ck("表格容器带 data-tagsets（bulk 标签面板要用）",
        !!tbl && (tbl.dataset.tagsets || "").length > 10);
 
-    // 找 bulk 的第一行（页段 505~506）：它的「收什么」是有 ＋ 的可编辑格子
-    var target = null;
-    for (var i = 0; i < rows.length; i++) {
-      var inputs = rows[i].querySelectorAll(".pd-pagein");
-      if (inputs.length === 2 && inputs[0].value === "505" && inputs[1].value === "506") {
-        target = rows[i]; break;
+    // ① bulk 那行的 ＋ ：沙箱没有物品库 → 按预期禁用；auto 的 ＋ 是可用的
+    var r505 = rowByPages(505, 506);
+    ck("找到 bulk 的 505~506 那一行", !!r505);
+    if (r505) {
+      var bulkAdd = r505.querySelector('.pd-chip-add[data-tagset]');
+      var autoAdd = r505.querySelector('.pd-chip-add[onclick*="openCatPick"]');
+      ck("★ 同一行里两列各有自己的 ＋", !!bulkAdd && !!autoAdd);
+      ck("沙箱无物品库 → bulk 的 ＋ 按预期禁用", !!bulkAdd && bulkAdd.disabled === true,
+         bulkAdd ? String(bulkAdd.disabled) : "");
+      ck("auto 的 ＋ 可用（不需要物品库，只要分类词典）",
+         !!autoAdd && autoAdd.disabled !== true);
+    }
+
+    // ② auto 加一个分类 → 删掉。
+    //    必须挑一个**当前没有 auto 规则**的页段（505~506 只有 bulk），
+    //    否则会撞上"这个分类已经在这一页了"的重复拒绝 —— 那是正确行为，不是 bug。
+    var n0 = autoChips();
+    ck("初始 auto 分类 chip = 33", n0 === 33, String(n0));
+    var segRow = rowByPages(505, 506);
+    ck("找到只有一个插件的页段（505~506 只有一键存入）", !!segRow);
+    var addAuto = segRow ? segRow.querySelector('.pd-chip-add[onclick*="openCatPick"]') : null;
+    ck("该行的自动整理列有「＋ 添加分类」", !!addAuto);
+    if (addAuto) {
+      addAuto.click();
+      var opened = await waitFor(function () { return D().getElementById("pd-catpop"); }, 8000);
+      var pop = D().getElementById("pd-catpop");
+      ck("★ 点开分类词典", opened && !!pop);
+      var opts = pop ? pop.querySelectorAll(".pd-tagopt") : [];
+      ck("词典是全量分类（>50 条）", opts.length > 50, String(opts.length));
+      if (opts.length) {
+        var pick = opts[0];
+        var label = (pick.querySelector(".nm") || {}).textContent || "";
+        ck("PD.pickCat 函数存在", typeof W().PD.pickCat === "function");
+        var errLog = [];
+        try { await W().PD.pickCat(pick); } catch (e2) { errLog.push(String(e2)); }
+        ck("pickCat 没有抛异常", errLog.length === 0, errLog.join(" | "));
+        var grew = await waitFor(function () { return autoChips() === n0 + 1; }, 15000);
+        ck("★ 加一个分类后 chip 33 → 34", grew, String(autoChips()));
+        // 在**同一个页段**里找到刚加的那个 chip 再删
+        var row2 = rowByPages(505, 506);
+        var victim = null;
+        if (row2) {
+          var xs = row2.querySelectorAll('.pd-chip-x[data-i]');
+          for (var m = 0; m < xs.length; m++) {
+            if ((xs[m].parentNode.textContent || "").indexOf(label) >= 0) victim = xs[m];
+          }
+        }
+        ck("在 505~506 行里找到刚加的 chip", !!victim);
+        if (victim) {
+          victim.click();
+          var shrank = await waitFor(function () { return autoChips() === n0; }, 15000);
+          ck("★ 删掉后回到 33", shrank, String(autoChips()));
+        }
       }
     }
-    ck("★ 找到 bulk 的 505~506 那一行", !!target);
 
-    // ① 标签面板能打开（同一个 chips 编辑器）
-    if (target) {
-      var add = target.querySelector(".pd-chip-add");
-      ck("该行「收什么」有 ＋ 按钮", !!add);
-      // 沙箱里没有插件的物品库（sizes.json/names.json），所以 ＋ 按钮按预期禁用。
-      // 「点开面板能不能选到中文标签」放到只读验收工具里验（真实目录、只开不写）。
-      ck("沙箱无物品库 → ＋ 按钮按预期禁用（不会误导玩家）",
-         !!add && add.disabled === true,
-         add ? String(add.disabled) + " / " + (add.title || "") : "");
+    // ③ 页级黑名单：加 50 → 删掉（同样每步重新取元素）
+    var exOk = await waitFor(function () { return D().getElementById("pd-excl-in"); }, 8000);
+    ck("页级黑名单输入框存在", exOk);
+    if (exOk) {
+      var inp1 = D().getElementById("pd-excl-in");
+      inp1.value = "50";
+      var btn1 = inp1.parentNode.querySelector(".pd-btn");
+      ck("黑名单有「添加」按钮", !!btn1);
+      // 直接调函数（点按钮在 headless 下偶尔受浮层/滚动影响），走的是同一条代码路径
+      await W().PD.addExcluded();
+
+      var added = await waitFor(function () {
+        return D().querySelector('.pd-chip-x[data-p="50"]');
+      }, 15000);
+      ck("★ 加第 50 页进黑名单", added);
+      if (added) {
+        D().querySelector('.pd-chip-x[data-p="50"]').click();
+        var removed = await waitFor(function () {
+          return !D().querySelector('.pd-chip-x[data-p="50"]');
+        }, 15000);
+        ck("★ 移除后 chip 消失", removed);
+      }
     }
 
-    // ② 改页段：505~506 → 505~507（仍是区间，保持字符串形态）
-    if (target) {
-      var ins = target.querySelectorAll(".pd-pagein");
-      var end = ins[1];
-      end.value = "507";
-      end.dispatchEvent(new (W().Event)("change", {bubbles: true}));
-      await sleep(1200);
+    // ④ 改页段：505~506 → 505~507（仍是区间，保持字符串形态）
+    var okRow = await waitFor(function () { return rowByPages(505, 506); }, 8000);
+    ck("改页段前那一行还在", okRow);
+    if (okRow) {
+      var rr = rowByPages(505, 506);
+      var ins = rr.querySelectorAll(".pd-pagein");
+      ins[1].value = "507";
+      ins[1].dispatchEvent(new (W().Event)("change", {bubbles: true}));
+      await sleep(1500);
       var saveTxt = (D().getElementById("pd-save-txt") || {}).textContent || "";
       ck("保存状态不再是失败（" + saveTxt + "）", saveTxt.indexOf("失败") < 0, saveTxt);
     }
@@ -109,6 +186,7 @@ async function waitFor(fn, ms) {
 })();
 </script></body></html>
 """
+
 
 
 def md5(p):
@@ -125,6 +203,9 @@ def main():
             return 2
 
     import web.api as api
+    # 验收要验"写盘"，而真实游戏可能正开着（守卫会 409，这是正确行为）。
+    # 这里只对本次验收进程放行守卫 —— 不改变产品行为，也不碰用户正在跑的那份配置。
+    api._game_on = lambda: False
     real = os.path.join(api.state.game_root() or "", "d2rloader", "config")
     if not os.path.isdir(real):
         print("找不到真实配置目录：", real)
@@ -204,6 +285,16 @@ def main():
               % ("PASS" if ok_other else "FAIL", "" if ok_other else str(diff)))
         if not ok_other:
             fails.append("其它行")
+        import json as _json
+        auto_doc = _json.loads(io.open(auto, encoding="utf-8").read())
+        ok_cnt = len(auto_doc.get("categoryPages") or []) == 33
+        print("  %s ★ auto 分类回到 33 条（加一条再删一条）" % ("PASS" if ok_cnt else "FAIL"))
+        if not ok_cnt:
+            fails.append("分类数")
+        ok_excl = "excludedPages" not in auto_doc
+        print("  %s ★ 页级黑名单删干净（键不残留）" % ("PASS" if ok_excl else "FAIL"))
+        if not ok_excl:
+            fails.append("excluded")
         ok_auto = md5(auto) == auto_md5
         print("  %s ★ auto 的 JSON 一个字节没动" % ("PASS" if ok_auto else "FAIL"))
         if not ok_auto:

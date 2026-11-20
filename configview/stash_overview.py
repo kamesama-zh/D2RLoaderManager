@@ -249,8 +249,11 @@ def _auto_view(cfg):
         pages.append({"i": i, "key": str(c.get("key") or ""),
                       "start": min(a, b), "end": max(a, b)})
     sources = cfg.get("blacklistSources")
+    # 页级黑名单（auto 1.91.0 新增）：整页退出整理。缺省=空=旧行为。
+    excluded = [x for x in (cfg.get("excludedPages") or []) if isinstance(x, int)]
     return {
         "enabled": bool(cfg.get("enabled")),
+        "excluded_pages": excluded,
         "strategy": cfg.get("strategy") or "",
         "page_offset": cfg.get("uiPageOffset"),
         "pages": pages,

@@ -73,6 +73,7 @@ from configview import plugin_observe as observe  # noqa: E402
 from configview import player_options  # noqa: E402
 from configview import plugin_rules  # noqa: E402
 from configview import scopes as scope_mod  # noqa: E402
+from configview import stash_edit  # noqa: E402
 from configview import stash_overview  # noqa: E402
 from configview import statepack  # noqa: E402
 from configview import versioning  # noqa: E402
@@ -2447,6 +2448,74 @@ def player_options_view(path: str):
     return view
 
 
+def _scope_config_dir(scope):
+    """作用范围 key → 该范围的 `config/` 目录（找不到就退回全局）。
+
+    `Scope` 是 `__slots__` 的轻量对象（`config_dir` 只在 to_dict 里算），
+    所以这里按 `path` 自己拼，别去读 `.config_dir`（会 AttributeError）。
+    """
+    game = state.game_root()
+    if not game:
+        raise HTTPException(400, "尚未配置游戏目录")
+    sc = None
+    try:
+        sc = scope_mod.find_scope(game, scope or scope_mod.GLOBAL_KEY)
+    except Exception:                    # noqa: BLE001  范围发现失败不该挡读取
+        sc = None
+    return os.path.join(sc.path, "config") if sc else os.path.join(
+        game, scope_mod.SCOPE_DIRNAME, "config")
+
+
+def _stash_write(path, new_text):
+    """集中编辑的落盘口：白名单 → 游戏守卫 → **先备份** → 临时文件原子替换。
+
+    备份目录按秒命名但**带唯一化后缀**（同一秒连点两次不共用），
+    与模组部署那次踩到的坑同一个处理方式。
+    """
+    if not _cfg_write_allowed(path):
+        raise HTTPException(403, "不允许写这个文件（只支持游戏/数据目录下的 .toml / .json）")
+    if not os.path.isfile(path):
+        raise HTTPException(404, "配置文件不存在：%s" % os.path.basename(path))
+    if _game_on():
+        raise HTTPException(409, "游戏正在运行，先关掉游戏再改配置")
+    base = os.path.join(DATA_DIR, "backups", "stash-" + time.strftime("%Y%m%d-%H%M%S"))
+    bdir, n = base, 2
+    while os.path.exists(bdir):
+        bdir = "%s-%d" % (base, n)
+        n += 1
+    try:
+        os.makedirs(bdir, exist_ok=True)
+        shutil.copy2(path, os.path.join(bdir, os.path.basename(path)))
+    except OSError as e:
+        raise HTTPException(500, "备份失败（为安全起见没有写入）：%s" % e)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+        os.replace(tmp, path)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise HTTPException(500, "写入失败：%s" % e)
+    return bdir
+
+
+class StashCategoryReq(BaseModel):
+    scope: str = "global"
+    op: str = "add"            # add | del
+    key: str = ""              # add 用：分类 key（auto 的 key 语法，如 material:ore）
+    start: int = 0
+    end: int = 0
+    index: int = -1            # del 用：条目下标
+
+
+class StashExcludedReq(BaseModel):
+    scope: str = "global"
+    pages: list = []           # 1 基显示页；空 = 删掉这个键
+
+
 @app.get("/api/player/stash-overview")
 def player_stash_overview(scope: str = "global"):
     """玩家模式：四插件「仓库分页与存货」**只读体检**（2026-11-21）。
@@ -2460,23 +2529,82 @@ def player_stash_overview(scope: str = "global"):
 
     `scope`：作用范围 key（默认 `global`）；找不到就退回 `<游戏目录>\\d2rloader\\config`。
     """
-    game = state.game_root()
-    if not game:
-        raise HTTPException(400, "尚未配置游戏目录")
-    sc = None
+    cfg_dir = _scope_config_dir(scope)
     try:
-        sc = scope_mod.find_scope(game, scope or scope_mod.GLOBAL_KEY)
-    except Exception:                    # noqa: BLE001  范围发现失败不该挡体检
-        sc = None
-    # `Scope` 是 `__slots__` 的轻量对象（config_dir 只在 to_dict 里算），
-    # 所以这里按 `path` 自己拼配置目录，别去读 `.config_dir`（会 AttributeError）。
-    cfg_dir = os.path.join(sc.path, "config") if sc else os.path.join(
-        game, scope_mod.SCOPE_DIRNAME, "config")
-    try:
-        return stash_overview.overview(
+        res = stash_overview.overview(
             cfg_dir, os.path.join(cfg_dir, "d2rloader.toml"))
     except OSError as e:
         raise HTTPException(500, "读取配置失败：%s" % e)
+    # 规则矩阵里"加分类"要一份**全量分类词典**（auto 声明里的 109 条中文映射），
+    # 不能只从当前 33 条里凑 —— 玩家要能加一个现在还没用到的分类。
+    try:
+        decl, _src, _err = player_options.load_decl(
+            stash_overview.PLUGIN_FILES["auto"], DATA_DIR)
+        labels = {}
+        for g in (decl or {}).get("groups") or []:
+            for o in g.get("options") or []:
+                if o.get("key") == "categoryPages":
+                    labels = o.get("value_labels") or {}
+        res["auto_categories"] = [{"key": k, "label": v}
+                                  for k, v in sorted(labels.items(),
+                                                     key=lambda kv: kv[1])]
+    except Exception:                    # noqa: BLE001  词典拿不到就少个下拉，不挡体检
+        res["auto_categories"] = []
+    return res
+
+
+@app.post("/api/player/stash/category")
+def player_stash_category(req: StashCategoryReq):
+    """规则矩阵里给 auto 的某个页段**加/删一个分类**（2026-11-21）。
+
+    auto 的 `categoryPages` 是 JSON 对象数组，而现有 `table-add/table-del` 只认 TOML —— 
+    所以这里用 `stash_edit` 的**整数组保真替换**（实测原样回写逐字节一致）。
+    同页段挂多条是插件原生支持的用法（先命中者生效），因此"一页收多类"不需要改插件。
+    """
+    cfg_dir = _scope_config_dir(req.scope)
+    path = os.path.join(cfg_dir, stash_overview.PLUGIN_FILES["auto"])
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise HTTPException(500, "读取失败：%s" % e)
+    if req.op == "add":
+        new_text, err = stash_edit.add_category(text, req.key, req.start, req.end)
+    elif req.op == "del":
+        new_text, err = stash_edit.del_category(text, req.index, req.start, req.end)
+    else:
+        raise HTTPException(400, "op 只能是 add 或 del")
+    if err:
+        raise HTTPException(400, err)
+    if new_text == text:
+        return {"ok": True, "changed": False}
+    bdir = _stash_write(path, new_text)
+    return {"ok": True, "changed": True, "backup": bdir}
+
+
+@app.post("/api/player/stash/excluded-pages")
+def player_stash_excluded(req: StashExcludedReq):
+    """整组替换 auto 的**页级黑名单** `excludedPages`（1 基显示页，2026-11-21）。
+
+    语义（插件 1.91.0 起）：这些页整页退出整理 —— 物品不动，页不被认领/驱逐/
+    当目标/页内紧凑，吸额也不会往里搬。传空列表 = 删掉这个键（缺省即空）。
+    """
+    cfg_dir = _scope_config_dir(req.scope)
+    path = os.path.join(cfg_dir, stash_overview.PLUGIN_FILES["auto"])
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise HTTPException(500, "读取失败：%s" % e)
+    total, _src = stash_overview.shared_page_total(
+        os.path.join(cfg_dir, "d2rloader.toml"))
+    new_text, err = stash_edit.set_excluded_pages(text, req.pages, total=total)
+    if err:
+        raise HTTPException(400, err)
+    if new_text == text:
+        return {"ok": True, "changed": False}
+    bdir = _stash_write(path, new_text)
+    return {"ok": True, "changed": True, "backup": bdir}
 
 
 class ExportPackReq(BaseModel):
