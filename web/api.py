@@ -2432,9 +2432,17 @@ def player_options_view(path: str):
             text = f.read()
     except OSError as e:
         raise HTTPException(500, f"读取配置失败: {e}")
+    # ★ 2026-11-21：箱子页列的上限要用**本机真实页数**（d2rloader.toml 的
+    #   5+add_shared_tabs），不能写死 999 —— 共享仓库实际 1000 页，第 1000 页会被误拒。
+    #   读不到总数时传 None，由声明/前端兜底（不假报越界）。
+    try:
+        _total, _src = stash_overview.shared_page_total(
+            os.path.join(os.path.dirname(path), "d2rloader.toml"))
+    except Exception:                      # noqa: BLE001  读不到就当未知
+        _total = None
     view = player_options.build_view(text, decl,
                                     game_root=state.game_root(),
-                                    data_dir=DATA_DIR)
+                                    data_dir=DATA_DIR, page_total=_total)
     view["source"] = source
     return view
 

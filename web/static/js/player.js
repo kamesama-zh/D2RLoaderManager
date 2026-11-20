@@ -1103,6 +1103,10 @@
         ctrl = '<input class="pd-input" style="max-width:110px" type="text" data-opt-num="' +
           esc(o.key) + '"' + dp + ' data-min="' + (o.min != null ? o.min : "") +
           '" data-max="' + (o.max != null ? o.max : "") +
+          // ★ 2026-11-21：allow = 合法的"例外值"（金宠 deposit_page 的 499 =
+          //   交给模组决定，不在 0..255 里）；range_hint = 给人看的区间说明。
+          '" data-allow="' + esc((o.allow || []).join(",")) +
+          '" data-hint="' + esc(o.range_hint || "") +
           '" data-decimals="' + dec + '" value="' + esc(o.value) +
           '" oninput="PD.onOptInput(this)" onchange="PD.onOptNum(this)"' +
           (miss ? " disabled" : "") + '>';
@@ -2142,9 +2146,16 @@
         this.setSave("dirty", "没有保存", "这个框里不是数字，因此没有写入文件");
         return;
       }
-      if ((mn !== null && n < mn) || (mx !== null && n > mx)) {
-        this.toast("数值需在 " + (mn !== null ? mn : "…") + " – " +
-                   (mx !== null ? mx : "…") + " 之间", "warn");
+      var allow = String(el.dataset.allow || "").split(",")
+        .filter(function (x) { return String(x).trim() !== ""; })
+        .map(Number);
+      var outOfRange = (mn !== null && n < mn) || (mx !== null && n > mx);
+      if (outOfRange && allow.indexOf(n) < 0) {
+        var hint = el.dataset.hint || "";
+        var txt = hint || ((mn !== null ? mn : "…") + " – " +
+                           (mx !== null ? mx : "…"));
+        if (!hint && allow.length) txt += "（或 " + allow.join(" / ") + "）";
+        this.toast("数值需在 " + txt + " 之间", "warn");
         this.setSave("dirty", "没有保存", "数值超出允许范围，因此没有写入文件");
         return;
       }

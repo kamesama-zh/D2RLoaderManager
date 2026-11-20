@@ -67,7 +67,7 @@
      "key": "stash-quick-pages.page_count",
      "label": "显示几个按钮",
      "type": "number",
-     "desc": "0 = 按下面的按钮数量自动",
+     "desc": "0 = 自动读共享仓库总页数（本机 1000 页，来自 d2rloader.toml 的 5 + add_shared_tabs）；它只用于钳制跳页，不决定显示几个按钮。",
      "min": 0,
      "max": 99,
      "step": 1

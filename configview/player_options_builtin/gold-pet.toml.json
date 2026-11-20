@@ -364,10 +364,14 @@
      "key": "deposit_page",
      "label": "存到第几页",
      "type": "number",
-     "desc": "499 = 交给模组自己决定",
+     "desc": "原生页号，0 起算（2 = 材料页）；不是界面上的页号。填 499 = 交给模组自己决定。",
      "min": 0,
-     "max": 999,
-     "step": 1
+     "max": 255,
+     "step": 1,
+     "allow": [
+      499
+     ],
+     "range_hint": "0 – 255 或 499"
     },
     {
      "key": "deposit_step_delay_ms",

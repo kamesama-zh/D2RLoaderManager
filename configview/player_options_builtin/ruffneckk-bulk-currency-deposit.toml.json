@@ -23,19 +23,10 @@
      "desc": "有的模组自带按钮，就把这个关掉"
     },
     {
-     "key": "deposit.target_page",
-     "label": "存到第几页",
-     "type": "number",
-     "desc": "共享仓库的目标页号",
-     "min": 0,
-     "max": 999,
-     "step": 1
-    },
-    {
      "key": "deposit.page_candidates",
      "label": "候选页（依次尝试）",
      "type": "list",
-     "desc": "目标页存满时按这里的顺序换页"
+     "desc": "原生页号 0 – 255（4 = 材料页），按这里的顺序依次尝试。和上面的「共享仓库页」不是一套坐标。"
     },
     {
      "key": "deposit.whitelist_mode",
@@ -57,7 +48,8 @@
     {
      "key": "deposit.blacklist_codes",
      "label": "永远不存的物品",
-     "type": "list"
+     "type": "list",
+     "desc": "永远不存的物品代码；与插件自带的旧名单合并生效（删这里不会取消旧名单里的项）。"
     },
     {
      "key": "deposit.exclude_quest_items",
@@ -90,8 +82,10 @@
      "label": "备用方式的页号",
      "type": "number",
      "min": 0,
-     "max": 999,
-     "step": 1
+     "max": 1000,
+     "step": 1,
+     "range_hint": "1 – 1000（共享仓库页）",
+     "desc": "共享仓库页号（1 起，本机共 1000 页）。分类规则都没命中时，从这里往后顺序找空页。"
     },
     {
      "key": "deposit.sdk_page_span",

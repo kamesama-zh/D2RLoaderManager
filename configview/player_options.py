@@ -173,6 +173,15 @@ def validate_decl(decl):
                                 or not c.get("label"):
                             errs.append("%s choices[%d] 需要 value 与 label"
                                         % (w, ci))
+            elif t == "number":
+                # `allow` 只能是非空整数列表；写错会让界面给出错误的放行范围
+                if "allow" in o:
+                    al = o.get("allow")
+                    if not isinstance(al, list) or not al or not all(
+                            isinstance(x, int) and not isinstance(x, bool) for x in al):
+                        errs.append(w + " allow 必须是非空的整数列表（例外允许值）")
+                if "range_hint" in o and not str(o.get("range_hint") or "").strip():
+                    errs.append(w + " range_hint 不能是空串（要么别写）")
             elif t == "table":
                 for ci, col in enumerate(o.get("columns") or []):
                     cw = "%s.columns[%d]" % (w, ci)
@@ -846,7 +855,11 @@ def _match(flat, key):
 
 
 _PASSTHROUGH = ("key", "label", "type", "desc", "advanced", "choices",
-                "min", "max", "unit", "step")
+                "min", "max", "unit", "step",
+                # ★ 2026-11-21：`allow` = 允许的例外值（如金宠 `deposit_page`
+                #   的 499 = 交给模组决定，它不在 0..255 里但合法）；
+                #   `range_hint` = 给玩家看的区间说明（min–max 表达不了"或 499"这种）。
+                "allow", "range_hint")
 
 
 def _item_of(decl_opt, hit, extra=None):
@@ -1006,18 +1019,36 @@ def list_token(values):
     return "[" + ", ".join(out) + "]"
 
 
-def _col_defaults(decl_cols):
-    """声明列的表头清单（宽度/类型给前端渲染用，不含任何文件内容）。"""
-    return [{"key": c["key"], "label": c["label"], "type": c.get("type") or "text",
-             "tag_set": c.get("tag_set") or "",
-             "fields": list(c.get("fields") or []),
-             "readonly": bool(c.get("readonly", False)),
-             "min": c.get("min"), "max": c.get("max"),
-             "desc": c.get("desc") or ""}
-            for c in (decl_cols or []) if c.get("key")]
+def _col_defaults(decl_cols, page_total=None):
+    """声明列的表头清单（宽度/类型给前端渲染用，不含任何文件内容）。
+
+    ★ 2026-11-21：箱子页列（`page_range`）如果声明里没写 `max`，就用**本机真实的
+      共享仓库总页数**（`page_total`，来自 `d2rloader.toml` 的 5+add_shared_tabs）。
+      原来前端兜底写死 999 —— 而共享仓库实际是 1000 页，第 1000 页会被误拒。
+      读不到总数时（`page_total=None`）仍然退回声明值/前端兜底，不假报。
+    """
+    out = []
+    for c in (decl_cols or []):
+        if not c.get("key"):
+            continue
+        ct = c.get("type") or "text"
+        mx = c.get("max")
+        if ct == "page_range":
+            # 箱子页的**真实上限只有运行期才知道**（5+add_shared_tabs，本机 1000），
+            # 所以声明里的 max 只当"读不到总数时的兜底"；拿到了就以真实总数为准。
+            # 否则声明里写死的 999 会把第 1000 页误判成越界。
+            mx = page_total if isinstance(page_total, int) else mx
+        out.append({"key": c["key"], "label": c["label"], "type": ct,
+                    "tag_set": c.get("tag_set") or "",
+                    "fields": list(c.get("fields") or []),
+                    "readonly": bool(c.get("readonly", False)),
+                    "min": c.get("min"), "max": mx,
+                    "desc": c.get("desc") or ""})
+    return out
 
 
-def json_table_item(o, val, jpaths, game_root=None, data_dir=None):
+def json_table_item(o, val, jpaths, game_root=None, data_dir=None,
+                    page_total=None):
     """**JSON 对象数组** → 与 TOML 规则表**同一套**界面层（2026-11-01 用户要求）。
 
     `d2rl-auto-organize.json` 的 `categoryPages` 是 39 条
@@ -1069,7 +1100,7 @@ def json_table_item(o, val, jpaths, game_root=None, data_dir=None):
         "type": "table",
         "rows": rows,
         "cells": cells,
-        "columns": _col_defaults(decl_cols),
+        "columns": _col_defaults(decl_cols, page_total),
         "rowcount": len(rows),
         # 表格有界面层，但不是「行内输入框」
         "readonly": True,
@@ -1083,7 +1114,8 @@ def json_table_item(o, val, jpaths, game_root=None, data_dir=None):
     })
 
 
-def _table_item(o, rows, cells, game_root=None, data_dir=None):
+def _table_item(o, rows, cells, game_root=None, data_dir=None,
+                page_total=None):
     """表格项 → 带**界面层**的单元格（chips / 页号区间 / 中文摘要）。
 
     关键点：前端拿到的每一格都有 ``ct``（列类型）与 ``shown``（中文摘要）；
@@ -1106,7 +1138,7 @@ def _table_item(o, rows, cells, game_root=None, data_dir=None):
         return tag_cache[name]
 
     # 列 = 声明列（顺序由声明定）+ 数据里出现但没声明的列（只读兜底）
-    cols = list(_col_defaults(decl_cols))
+    cols = list(_col_defaults(decl_cols, page_total))
     known = {c["key"] for c in cols}
     for ri in range(len(cells or [])):
         for cell in cells[ri] or []:
@@ -1193,7 +1225,8 @@ def _table_item(o, rows, cells, game_root=None, data_dir=None):
     return item
 
 
-def build_view(config_text, decl, game_root=None, data_dir=None):
+def build_view(config_text, decl, game_root=None, data_dir=None,
+               page_total=None):
     """声明 + 配置现值 → 玩家视图。返回前端可直接渲染的结构。
 
     - 每个选项附 ``value``/``vtype``/``idx``/``present``；
@@ -1234,7 +1267,8 @@ def build_view(config_text, decl, game_root=None, data_dir=None):
                 if o.get("type") == "table" and isinstance(val, list) and \
                         (not val or all(isinstance(x, dict) for x in val)):
                     opts_out.append(json_table_item(
-                        o, val, jpaths, game_root=game_root, data_dir=data_dir))
+                        o, val, jpaths, game_root=game_root, data_dir=data_dir,
+                        page_total=page_total))
                     continue
                 # ★ 声明成 keylist 的 JSON 数组（排序依据 sortKeys）必须**保留
                 #   声明的控件类型** —— 下面这句原本按「值是什么」推类型，
@@ -1267,7 +1301,8 @@ def build_view(config_text, decl, game_root=None, data_dir=None):
                 # 不再把文件里的原始 token 摆到格子里让玩家照着敲
                 opts_out.append(_table_item(
                     o, rows, tcells.get(o.get("key")) or [],
-                    game_root=game_root, data_dir=data_dir))
+                    game_root=game_root, data_dir=data_dir,
+                    page_total=page_total))
                 continue
             hit = _match(flat, o.get("key"))
             opts_out.append(_item_of(o, hit))
