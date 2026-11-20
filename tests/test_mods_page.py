@@ -151,13 +151,47 @@ check("[清理] ★清单外的文件（用户手放）没被动", os.path.isfil
 check("[清理] 报告里有 removed 计数", r.get("removed", 0) >= 1, str(r.get("removed")))
 
 # ============ 7. 还原 ============
+# ★ 2026-11-21（本用例曾"偶发失败 2 项"，查明的根因）：原来的断言是
+#   「还原后 misc 变回 B-misc」。但最后一次部署（第 6 步只禁用 B）**没有动 misc**，
+#   `restore_last` 只还原"上次部署备份过的文件" —— 所以那条断言只有在
+#   **第 5、6 步的部署落在同一秒、共用同一个备份目录**时才成立（碰巧拿到更早那份
+#   备份）。跨秒就红，于是表现为偶发失败。
+#   现在按真实语义分开钉：删掉的文件要搬回来、没碰过的保持不动。
 before = io.open(mpq_misc, encoding="utf-8").read()
+p1_path = os.path.join(OUT, "d2rloader", "patches", "p1.json")
+b_dll = os.path.join(OUT, "d2rloader", "plugins", "b.dll")
 r2 = mp.restore_last(DATA, GAME)
 check("[还原] ok 且有恢复计数", r2.get("ok") is True and r2.get("restored", 0) >= 1, str(r2)[:160])
-check("[还原] ★内容回到上一次覆盖前的样子（A-misc → B-misc）",
-      io.open(mpq_misc, encoding="utf-8").read() == "B-misc",
+check("[还原] ★上次部署**删掉**的文件被搬回来（B 的 p1.json）",
+      os.path.isfile(p1_path), "p1 没回来：%s" % p1_path)
+check("[还原] ★上次部署**删掉**的插件也搬回来（B 的 b.dll）",
+      os.path.isfile(b_dll), "b.dll 没回来：%s" % b_dll)
+check("[还原] 上次部署没碰过的文件保持不变（misc 仍是 A-misc）",
+      io.open(mpq_misc, encoding="utf-8").read() == "A-misc" == before,
       "before=%r after=%r" % (before, io.open(mpq_misc, encoding="utf-8").read()))
 check("[还原] 清单作废（不能重复还原）", mp.read_manifest(DATA) == {})
+
+# 备份目录按秒命名曾经会重名：同一秒内两次部署必须落到**不同**目录，
+# 否则两份报告指向同一处、还原还可能拿到更早那次的备份。
+_saved = mp.time.strftime
+try:
+    mp.time.strftime = lambda fmt, *a: "19990101-000000"     # 钉死"同一秒"
+    st["enabled"] = {"A": True, "B": True}
+    # 第一次：B 后写 → 覆盖 misc（备份 A-misc），确保这次**真的会产生备份**
+    st["order"] = ["A", "B"]
+    mp.save_state(DATA, st)
+    d1 = mp.deploy(DATA, GAME).get("backup") or ""
+    # 第二次：换回 A 后写 → 再覆盖一次（备份 B-misc）；同一秒但目录必须不同
+    st["order"] = ["B", "A"]
+    mp.save_state(DATA, st)
+    d2 = mp.deploy(DATA, GAME).get("backup") or ""
+finally:
+    mp.time.strftime = _saved
+check("[备份] ★同一秒内两次部署不共用备份目录",
+      d1 and d2 and d1 != d2, "d1=%s d2=%s" % (d1, d2))
+check("[备份] 第二份留在带序号后缀的目录里",
+      os.path.basename(d2).endswith("-2"), os.path.basename(d2))
+mp.restore_last(DATA, GAME)        # 收尾：把这轮部署撤掉，后面的用例从干净状态开始
 
 # ============ 8. 没有可部署内容时如实报错 ============
 st["enabled"] = {}

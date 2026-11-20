@@ -356,11 +356,12 @@ def deploy(data_dir, game_dir, dry_run=False):
                 "order": plan["order"]}
 
     ts = time.strftime("%Y%m%d-%H%M%S")
-    bdir = os.path.join(data_dir, BACKUP_SUBDIR, ts)
+    bdir = _unique_backup_dir(data_dir, ts)
     written = 0
     backed = 0
     removed = 0
     errors = []
+    removed_items = []
 
     def _backup(dest, root, rel):
         nonlocal backed
@@ -392,6 +393,8 @@ def deploy(data_dir, game_dir, dry_run=False):
                 _backup(dest, root, rel)
                 os.remove(dest)
                 removed += 1
+                # 记下来：还原时要把它搬回来（原来只备份不记，备份等于白留）
+                removed_items.append({"root": root, "rel": rel})
             except OSError as ex:
                 errors.append("清理 %s：%s" % (rel, ex))
     except OSError as ex:
@@ -405,6 +408,8 @@ def deploy(data_dir, game_dir, dry_run=False):
         "mods": [m for m in plan["order"] if (st.get("enabled") or {}).get(m)],
         "files": [{"root": f["root"], "rel": f["rel"], "mod": f["mod"]}
                   for f in plan["files"]],
+        # 本次清理掉（已备份）的文件 —— 还原时也要搬回来
+        "removed": removed_items,
         # 本次新建的文件（还原时要删掉它们）
         "created": [x["rel"] for x in (plan["files"]) if x["root"] == ROOT_MPQ
                     and (ROOT_MPQ, x["rel"]) not in prev_files],
@@ -432,8 +437,29 @@ def deploy(data_dir, game_dir, dry_run=False):
             "at": manifest["at"], "backup": manifest["backup"]}
 
 
+def _unique_backup_dir(data_dir, ts):
+    """`backups/mods-deploy/<时间戳>`，**同一秒内多次部署也不共用**。
+
+    原来直接用秒级时间戳当目录名：同一秒内连点两次部署（或"部署→改一下→再部署"
+    很快）会落到同一个目录，两份报告指向同一处，还原时还会把**更早那次**的备份
+    当成这次的搬回去。实测在单测里表现为"还原偶发拿到旧内容"。
+    """
+    base = os.path.join(data_dir, BACKUP_SUBDIR)
+    d = os.path.join(base, ts)
+    n = 2
+    while os.path.exists(d):
+        d = os.path.join(base, "%s-%d" % (ts, n))
+        n += 1
+    return d
+
+
 def restore_last(data_dir, game_dir):
-    """撤掉上一次部署：把备份的文件搬回去，删掉那次新建的文件。"""
+    """撤掉上一次部署：把备份的文件搬回去，删掉那次新建的文件。
+
+    ★ 2026-11-21（单测抓到）：原来只遍历 `files`（这次**写**过的），
+      备份里"这次**删掉**的文件"永远没人搬回来 —— 备份白留，玩家点「还原」
+      会得到残缺结果。现在 `files ∪ removed` 一起还原。
+    """
     man = read_manifest(data_dir)
     if not man:
         return {"ok": False, "error": "没有可还原的部署记录"}
@@ -442,7 +468,17 @@ def restore_last(data_dir, game_dir):
     restored = 0
     deleted = 0
     errors = []
-    for f in man.get("files") or []:
+    items = [x for x in (man.get("files") or []) if isinstance(x, dict)]
+    seen = {(x.get("root"), x.get("rel")) for x in items}
+    for x in (man.get("removed") or []):
+        if not isinstance(x, dict):
+            continue
+        k = (x.get("root"), x.get("rel"))
+        if k in seen:
+            continue
+        seen.add(k)
+        items.append(x)
+    for f in items:
         root, rel = f.get("root"), f.get("rel")
         if not root or not rel:
             continue
