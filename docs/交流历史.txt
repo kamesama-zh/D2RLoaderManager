@@ -1,0 +1,125 @@
+Clipboard_Screenshot.png
+﻿​​ 请分析 d2rl-auto-organize、d2rl-gold-pet.dll、d2rl-ruffneckk-bulk-currency-deposi、d2rl-stash-quick-pages 这几个插件中与共享箱子页数、物品分类相关的配置逻辑。重点梳理各自的分类规则、配置项含义、默认值、读写方式、相互重叠或冲突之处，并评估在启动器中增加一个专门前端页面，集中快速编辑这些相似配置的可行性和影响范围。方案需优先考虑我更偏好的“自动存货”逻辑，同时评估标签式配置是否能综合这几个插件的优点进行优化。必要时参考知识库 https://www.workbuddy.cn/space/d/JkN03f0upu4d7Qzs1d14NI 中仅与插件配置/制作相关的部分，避免查阅无关内容。本轮先只做分析，不要直接修改代码；请输出：可行性结论、需要统一的字段或行为、推荐的前端集中编辑范围、主要风险与限制、是否需要先对插件做统一化修改。若需要，请另给出一段可直接复制到其他对话使用的提示词，用于让其他对话完成这些插件的统一化修改，并明确修改目标、范围、约束和验收点。
+
+昨天 00:33
+
+
+
+全栈开发专家
+全栈开发专家
+F:\AI\wkbud\mod包管理\MOD更新\东日3.3mod体验版3.3.04V8.2\d2rloader\plugins  这个才是插件目录
+
+
+H:\gamess\Diablo3.3\d2rloader\plugins  刚刚那个是我用来分发的 这个是我本地运行的
+
+
+分析完成 —— 报告已写到 仓库分页与存货-四插件配置分析-2026-11-20.md（345 行，含可复制提示词）。以下是结论。
+
+可行性结论：可以做，但难点不在前端
+管理器已经有全套底层件：player_options 的声明式渲染（page_range / item_tags / pattern_tags / objarray / subtable_add）、item_tags.py 的中文标签→code 展开（currency 集 13 个标签）、jsonconf 的 JSON 区间无损写回、TOML 行级无损写回。玩家模式也已有 5 个页（home/mods/plugins/config/fav）。
+
+缺的只有两件：跨文件聚合读（现在 /api/player/options 是单文件）和冲突检测。所以建议做成玩家模式第 6 页「仓库与存货」，写回仍走各自原文件的现有端点 —— 绝不新建写层。
+
+四个插件实际在管什么（读的是运行中 1.24.0 / 1.9.0 / 1.0.6 版）
+插件	分类规则	页号坐标	本机实时值
+auto-organize	categoryPages: {key, first, last}，key 形如 helm:unique / *:set / material:ore；数组顺序=优先级	1 基共享页（配 uiPageOffset=-1 换算原生）	33 条，最大页 228；strategy=category、groupByQuality=true、fullScanCategory=true、depositAfterOrganize=true
+bulk-currency-deposit	[[page_rules]]: page(4 种写法) + codes/patterns	共享页 32 位；另有 page_candidates 走原生 uint8	sdk_page=500、sdk_page_span=20、5 条规则覆盖 505-514
+gold-pet	无分类页；只有拾取白/黑名单	deposit_page 是 0 基原生页，499=哨兵	deposit_to_stash=false（已让位给 bulk）
+quick-pages	不分类，纯导航	1 基共享页	11 个按钮，页号是人工抄 auto 的 first
+三个最要命的冲突（都有证据）
+sdk_page_span=20 与 page_rules 505-514 重叠：兜底页 500..519 横跨全部 5 条规则页，原生额度满后，没命中规则的宝石/符文会挤进珠宝/护身符页。知识库 1.21.0 明确记录过这事并把 span 改成 5，当前配置是老值 20。
+auto 自己 33 条区间里有 10 对重叠：material:ascroll 208-225 盖住了 body 216-223/material 218-219/adv 220/quest 221/other 222/decal 224。插件只 WARN、先命中者生效，用户看不出来。
+黑名单散在 4 处、3 种形态，只有 2 份真生效：auto 76 项数组 / bulk 90 项数组 / gold-pet 存货 6 项逗号串 / gold-pet 拾取 13 项。而 use_goldpet_filter=false 意味着 bulk 根本不读 gold-pet 那份。
+另外：三条存货链路可以同时开启（auto 吸额 + bulk SHIFT+D + gold-pet），历史上真打过架（gold-pet 200ms 重试死循环）。
+
+需要统一的字段（6 条）
+页号基准（UI 只显示"共享仓库第 N 页"，原生页只在"高级材料仓库"子项出现并标 0 起点）· 规则键（统一"一页区间 + 标签"，落盘各自展开）· 区间形态（编辑器统一起/止两数字框，写 bulk 优先 page+page_end）· 黑名单（一份主视图，按生效性分别写）· 存货负责人改成单选（选一个自动关闭另两个）· 溢出策略（auto 顺延 +200 vs bulk 回落 sdk_page，必须分列说明，不能合成一个下拉）。
+
+推荐前端范围
+做：① 冲突体检（只读，列出重叠/跨界/双开/quick 未同步，每条给"去改"直达）② 一张按页号排序的规则总表（同一页段只允许一个插件声明，冲突即时拦截）③ 存货开关单选 + 选中方参数展开。
+不做：不做统一配置文件、不新建写路径、不做隐式同步（可给"一键同步 quick ← auto"但必须显式 + diff 预览）、不把 gold-pet 拾取逻辑搬进来。
+
+主要风险
+R1 最重要：只在读时归一化，写时必须还原成该文件原生形态 —— bulk 的 page 是字符串区间，一旦被当数字写出去就是非法 TOML，插件读不出整个配置（知识库记载过）。另外冲突分级要分阻塞/警告/提示，因为 auto 的区间重叠是合法用法。
+
+是否先改插件：是，但只改 4 项
+P1 页号基准自报（启动日志 + 越界 WARN）· P2 bulk 区间收敛到 page+page_end（字符串写法留兼容 + deprecation）· P3 黑名单统一为 deposit_blacklist_codes 数组（gold-pet 逗号串保留并合并）· P4 冲突自检（CONFLICT: 日志 + 只读 deposit-check 命令）。不改核心搬运/排序/SDK 逻辑。
+
+可直接复制的提示词
+text
+
+【任务】把 4 个 D2RLoader 插件的「共享仓库页号 / 存货规则」配置口径统一到最小公共集，
+      让启动器能在一个页面上集中编辑，且不破坏任何现有配置。
+
+【代码位置】
+- 插件源码：F:\AI\wkbud\mod包管理\插件\  —— auto-organize / bulk-currency-deposit /
+           gold-pet-merged-v1.9.0（当前在跑的那版）/ d2rl-stash-quick-pages 各自子目录
+- 分发产物：F:\AI\wkbud\mod包管理\MOD更新\东日3.3mod体验版3.3.04V8.2\d2rloader\plugins
+- 本地运行：H:\gamess\Diablo3.3\d2rloader\{plugins,config}
+- 构建注意：路径含中文会让 MSVC 的 rc.exe / cmcldeps 把命令行截断，
+           先 mklink /J C:\d2r_build "<含中文的源码目录>"，全程走 ASCII 路径构建。
+
+【背景（已验证的事实，不要重新假设）】
+1. 四套页号坐标并存，这是核心问题：
+   - auto-organize categoryPages[].first/last：1 基共享页（含端点），配 uiPageOffset=-1 换算原生页
+   - stash-quick-pages buttons.N.page：1 基共享页
+   - bulk page_rules[].page / sdk_page / sdk_page_span：共享页 32 位
+   - bulk page_candidates：原生 uint8 0..255（4=材料页）
+   - gold-pet deposit_page：0 基原生页（2=材料页），499 是"交给模组决定"的哨兵
+2. bulk 的 sdk_page=500 + sdk_page_span=20 会覆盖 page_rules 的 505-514，
+   导致未命中规则的宝石/符文挤进珠宝/护身符页（历史版本曾把 span 调成 5 来规避）。
+3. auto-organize 现有 33 条区间内有 10 对重叠（material:ascroll 208-225 覆盖
+   body 216-223 / material 218-219 / adv 220 / quest 221 / other 222 / decal 224），
+   插件只 WARN、先命中者生效。
+4. 黑名单散在四处且口径不同：auto blacklist(数组76) / bulk blacklist_codes(数组90) /
+   gold-pet deposit_blacklist(逗号串6) / gold-pet blacklist(逗号串13)；
+   bulk 的 use_goldpet_filter=false 时根本不读 gold-pet 那份。
+5. 三条存货链路可同时开启：auto depositAfterOrganize / bulk SHIFT+D / gold-pet deposit_to_stash。
+
+【要做的改动（只这 4 项，按优先级）】
+P1 页号基准自报：
+   - 启动日志第一行打印 page-space: shared-1based (N pages) 或 native-0based (0..255)；
+   - 配置校验：页号越界（> 共享页总数 / 原生 > 255）→ WARN 并指出具体键与行号；
+   - 共享页总数统一从 config/d2rloader.toml 的 5 + [d2rcore.stash] add_shared_tabs 读。
+P2 bulk 区间写法收敛：
+   - page + page_end 两数字键成为推荐写法；字符串区间（"505-509"/505~509/505..509/逗号列表）
+     继续兼容但打 deprecated-page-spec WARN；两者并存时 page/page_end 优先。
+P3 黑名单口径统一：
+   - 三个插件都接受可选 deposit_blacklist_codes = [...]（数组）；
+   - gold-pet 原有逗号字符串 deposit_blacklist 保留并合并（不是覆盖）；
+   - 启动日志打印 blacklist: own=N legacy=M effective=K。
+P4 冲突自检：
+   - 启动时检测并打印 CONFLICT: 行：① 自身区间重叠（列出两两键与共用页段）
+     ② sdk_page..sdk_page+span 是否覆盖 page_rules 页段 ③ 同目录其他存货插件是否也开启；
+   - 提供一个只读命令（deposit-check 或等价）输出体检文本，可被启动器调用。
+
+【约束（硬性）】
+- 不重写搬运/排序/SDK 调用等核心逻辑，不改按钮位置与默认值，不新增必填键。
+- 所有新键必须"缺省=沿用旧行为"，旧配置文件不改也照样跑。
+- 绝不把 bulk 的 page（字符串区间）写成数字——那会让 TOML 非法、插件读不出整个配置。
+- gold-pet 没有品质维度，不要为它引入 *:unique 之类的键。
+- 改完的配置文件必须能被 python -c "import tomllib;tomllib.load(open(p,'rb'))" 解析通过。
+- 保持现有中文注释风格；新增注释说明"这个键的页号属于哪套坐标"。
+
+【验收（逐条给证据）】
+A. 每个插件启动日志出现 page-space 行；把 page_rules 的 page 改成 9999 → 出现越界 WARN。
+B. bulk 用 page=505 + page_end=506 与 page="505-506" 两种写法，分组行为一致；日志对字符串写法有 deprecation WARN。
+C. 在 gold-pet 的 deposit_blacklist 与 bulk 的 deposit_blacklist_codes 各写一个 code，
+   两个插件都排除该 code；bulk 的 use_goldpet_filter=true/false 差异在日志可见。
+D. deposit-check 输出包含：auto 的 10 对重叠、bulk 的 span 跨界、三家存货开关状态。
+E. 回归：不改任何配置文件，四个插件在新 DLL 下的行为与旧 DLL 一致（同一份存档动作前后对比）。
+F. 把四个 DLL 放回 H:\gamess\Diablo3.3\d2rloader\plugins 后重启 D2RLoader，
+   日志无 unknown setting / 无新增 ERROR；d2rloader/config 下配置文件未被重写（mtime 不变）。
+
+【交付】
+- 每个插件一份改动清单（文件:行 + 改前改后）；
+- 一份 统一口径说明.md（页号坐标、键名、默认值、兼容矩阵）；
+- DLL 版本号 +1，md5 与 FileVersion 写进说明；
+- 明确列出"未做/做不到"的部分。
+一个提醒：本机 sdk_page_span = 20 这个重叠是当前就存在的（不是假设）。要不要现在改成 5，我可以下一轮单独处理——但它会改变"材料往哪落"，属于行为变更，建议你先在游戏里验一次再定。
+
+报告已生成：仓库分页与存货-四插件配置分析-2026-11-20.md
+
+里面比聊天里更细的部分是：§0.1 版本与证据来源（哪个 DLL / 哪份实时配置）、§2 逐插件的完整默认值对照、§3.3 auto 那 10 对重叠的逐条清单、§5 可复用件清单（说明为什么工期能压下来）、§7 的 7 条风险。提示词在第 9 节，跟上面贴的一字不差。
+
+本轮只读：没改任何代码、没动 d2rloader/config 下任何文件（只读取和统计）。
