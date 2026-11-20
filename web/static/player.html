@@ -55,6 +55,12 @@
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.5"/><circle cx="8" cy="16" r="2.5"/></svg>
       配置
     </button>
+    <!-- 仓库与存货：四个插件共用「东西放第几页 / 哪些不要动」的口径，
+         单独一页做体检与对照；真正的修改仍回到「配置」页各自的插件里 -->
+    <button class="pd-nav" data-page="stash" title="仓库分页与存货的体检：四套页号坐标、冲突、黑名单生效情况">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4"/><path d="M12 11v10"/><path d="M7.5 5l9 4"/></svg>
+      仓库与存货
+    </button>
     <!-- 常用配置：与「配置」同级、同样式；点进去是二级页（列表 → 具体配置） -->
     <button class="pd-nav" data-page="fav">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.6l2.6 5.3 5.85.85-4.23 4.12 1 5.83L12 16.97l-5.22 2.73 1-5.83L3.55 9.75l5.85-.85z"/></svg>
@@ -142,6 +148,12 @@
         <div id="pd-config-body"><div class="pd-skel"><i></i><i></i><i></i></div></div>
       </section>
       <!-- 常用配置：二级页（列表 → 点进去就是那一份配置的完整界面） -->
+      <section class="pd-page" id="pd-stash">
+        <div class="pd-title">仓库与存货</div>
+        <div class="pd-sub">四个插件各自记着「东西放第几页」和「哪些不要动」，但页号有四套坐标、黑名单散在四处只有部分生效。这一页只做体检与对照：看出问题后点「去改」回到各自的配置页修改。</div>
+        <div id="pd-stash-body"><div class="pd-skel"><i></i><i></i><i></i></div></div>
+      </section>
+
       <section class="pd-page" id="pd-fav">
         <div class="pd-title">常用配置</div>
         <div class="pd-sub">你钉住的配置文件，点一下直接打开。这一页只有中文名，看不到文件名。</div>

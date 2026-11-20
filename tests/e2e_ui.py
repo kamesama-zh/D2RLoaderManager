@@ -2269,8 +2269,9 @@ def main():
             _pc("页面异常", "EXCEPTION" not in res3, res3.get("EXCEPTION", ""))
             _pc("PD 已就绪", res3.get("pd_ready") == "1")
             # 2026-11-01：新增「常用配置」与「导出/导入配置」两个页面 → 6 个
-            _pc("六页容器（启动/模组/插件/配置/常用配置/导出导入）",
-                res3.get("pages_n") == "6", res3.get("pages_n", ""))
+            # 2026-11-21：再增「仓库与存货」（四插件分页/存货的只读体检页）→ 7 个
+            _pc("七页容器（启动/模组/插件/配置/仓库与存货/常用配置/导出导入）",
+                res3.get("pages_n") == "7", res3.get("pages_n", ""))
             _pc("顶栏模组下拉存在", res3.get("modpick_exists") == "1")
             _pc("顶栏模组下拉选项数=2（Alpha/Beta）",
                 res3.get("modpick_opts") == "2", res3.get("modpick_opts", ""))

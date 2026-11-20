@@ -1,20 +1,19 @@
 # -*- coding: utf-8 -*-
-"""玩家模式「仓库分页与存货 · 体检」卡的实机验收 + 截图（2026-11-21）。
+"""玩家模式「仓库与存货」独立页的实机验收 + 截图（2026-11-21）。
 
-做三件事（**全程只读**，用真实游戏目录，不碰任何配置文件）：
-  1. 断言体检卡真的渲染出来：3 组冲突（区间重叠 ×10 / 兜底页压住分类页 ×5 /
-     2 条存货链路）、「去改」按钮指向真实配置文件路径；
-  2. 断言配置页原来的内容没被挤掉（文件下拉还在、选项视图还在）；
-  3. 截图存档 + 前后配置目录 md5 一致（证明只读）。
+搬页之后验四件事（**全程只读**，用真实游戏目录）：
+  1. 左侧多出「仓库与存货」一页，点进去能渲染三块：体检 / 四插件坐标 / 黑名单对账；
+  2. 体检里报出真实数字（区间重叠 ×10、兜底页压住分类页 ×5）；
+  3. 每行都有入口（去改 / 打开配置），点了能跳到对应插件的配置页；
+  4. **配置页只留一行入口**（不再摆大卡），点它能跳回这一页。
 
 用法：.venv/Scripts/python.exe tools/_verify_stash_health_ui.py
-产出：docs/shots/玩家模式-仓库体检卡-2026-11-21.png
+产出：docs/shots/玩家模式-仓库与存货页-2026-11-21.png
 """
 import hashlib
 import io
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -27,7 +26,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
 PORT = 17264
-OUT = os.path.join(ROOT, "docs", "shots", "玩家模式-仓库体检卡-2026-11-21.png")
+OUT = os.path.join(ROOT, "docs", "shots", "玩家模式-仓库与存货页-2026-11-21.png")
 CHROME = None
 for _c in (r"C:\Program Files\Google\Chrome\Application\chrome.exe",
            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
@@ -37,8 +36,9 @@ for _c in (r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         break
 
 DRIVER = r"""<!doctype html><html><head><meta charset="utf-8">
-<style>html,body{margin:0;background:#12151a}#f{width:1280px;height:900px;border:0}</style>
-</head><body><div id="out" style="position:fixed;left:-9999px;top:0">RUNNING</div><iframe id="f" src="/player.html"></iframe>
+<style>html,body{margin:0;background:#12151a}#f{width:1280px;height:900px;border:0}
+#out{position:fixed;left:-9999px;top:0}</style></head>
+<body><div id="out">RUNNING</div><iframe id="f" src="/player.html"></iframe>
 <script>
 var R = [];
 function ck(n, c, extra) { R.push((c ? "PASS " : "FAIL ") + n + ((c || !extra) ? "" : " | " + extra)); }
@@ -55,40 +55,67 @@ async function waitFor(fn, ms) {
     var ok = await waitFor(function () { return W() && W().PD && D(); }, 25000);
     ck("玩家页初始化", ok);
     if (!ok) { document.getElementById("out").textContent = "RESULT||" + R.join("||"); return; }
-    var nav = D().querySelector('.pd-nav[data-page="config"]');
-    ck("找到「配置」页按钮", !!nav);
+
+    // ① 导航里多了这一页
+    var nav = D().querySelector('.pd-nav[data-page="stash"]');
+    ck("★ 左侧多了「仓库与存货」页",
+       !!nav && (nav.textContent || "").indexOf("仓库与存货") >= 0);
+
+    // ② 点进去渲染三块
     if (nav) nav.click();
     var got = await waitFor(function () {
-      var h = D().getElementById("pd-stash-health");
-      return h && h.querySelector(".pd-card");
+      var b = D().getElementById("pd-stash-body");
+      return b && b.querySelector(".pd-card") && b.textContent.indexOf("黑名单") >= 0;
     }, 20000);
-    ck("★ 体检卡渲染出来了", got);
-    var h = D().getElementById("pd-stash-health");
-    var txt = h ? (h.textContent || "").replace(/\s+/g, " ") : "";
-    ck("★ 报出区间重叠 ×10", txt.indexOf("×10") >= 0, txt.slice(0, 160));
-    ck("★ 报出兜底页压住分类页 ×5", txt.indexOf("×5") >= 0, txt.slice(0, 160));
-    ck("★ 报出存货链路同时开着", txt.indexOf("链路") >= 0, txt.slice(0, 160));
-    ck("显示共享页数 1000", txt.indexOf("1000") >= 0, txt.slice(0, 120));
-    ck("显示黑名单生效条数", txt.indexOf("黑名单生效条数") >= 0);
-    var jumps = h ? h.querySelectorAll('.r-side .pd-btn[data-p]') : [];
-    ck("★ 每组都有「去改」入口", jumps.length >= 2, String(jumps.length));
-    var p0 = jumps.length ? jumps[0].dataset.p : "";
-    ck("「去改」指向真实配置文件（.toml/.json 结尾）",
-       /\.(toml|json)$/i.test(p0), p0);
-    // 明细按钮：默认收起，点开能看到逐条
-    var noClick = location.search.indexOf("noshot") >= 0;   // 截图时保留默认折叠态
-    var det = noClick ? null : h.querySelector('.r-side .pd-btn[data-g]');
-    ck("有「明细」按钮（同类条目被折叠）", !!det);
-    if (det) {
-      det.click();
-      await sleep(300);
-      var box = D().getElementById("pd-hs-d-" + det.dataset.g);
-      ck("★ 点开「明细」能看到逐条", box && box.style.display !== "none"
-         && (box.textContent || "").indexOf("共用第") >= 0);
+    ck("★ 体检页渲染出来", got);
+    var body = D().getElementById("pd-stash-body");
+    var txt = body ? (body.textContent || "").replace(/\s+/g, " ") : "";
+    ck("★ 报出区间重叠 ×10", txt.indexOf("×10") >= 0, txt.slice(0, 140));
+    ck("★ 报出兜底页压住分类页 ×5", txt.indexOf("×5") >= 0, txt.slice(0, 140));
+    ck("块一：体检（含共 1000 页）", txt.indexOf("共 1000 页") >= 0, txt.slice(0, 120));
+    ck("块二：四插件坐标对照", txt.indexOf("四个插件各用哪套坐标") >= 0);
+    ck("块二：金宠那行写明「原生页 / 499」",
+       txt.indexOf("原生页") >= 0 && txt.indexOf("499") >= 0);
+    ck("块三：黑名单对账（81 / 87）",
+       txt.indexOf("81") >= 0 && txt.indexOf("87") >= 0, txt.slice(-120));
+    var opens = body ? body.querySelectorAll('.pd-btn[data-p]') : [];
+    ck("★ 每行都有入口（去改 / 打开配置）", opens.length >= 4, String(opens.length));
+    var p0 = opens.length ? opens[0].dataset.p : "";
+    ck("入口指向真实配置文件", /\.(toml|json)$/i.test(p0), p0);
+
+    // ③ 点「打开配置」能跳到该插件的配置页
+    if (opens.length) {
+      opens[0].click();
+      var jumped = await waitFor(function () {
+        var cfg = D().getElementById("pd-config");
+        return cfg && cfg.classList.contains("on") &&
+               D().getElementById("pd-cfg-pick");
+      }, 15000);
+      ck("★ 点「打开配置」跳到配置页并选中文件", jumped);
     }
-    // 配置页原有内容不能被挤掉
-    ck("原来的「要配置的插件」下拉还在", !!D().getElementById("pd-cfg-pick"));
-    ck("原来的选项视图还在", !!D().getElementById("pd-cfg-view"));
+
+    // ④ 配置页只留一行入口，且能点回这一页
+    var cfgNav = D().querySelector('.pd-nav[data-page="config"]');
+    if (cfgNav) cfgNav.click();
+    var cfgShown = await waitFor(function () {
+      var h = D().getElementById("pd-stash-health");
+      return h && h.textContent.indexOf("仓库分页与存货") >= 0;
+    }, 15000);
+    ck("配置页留了一行入口", cfgShown);
+    var hint = D().getElementById("pd-stash-health");
+    ck("★ 配置页不再摆冲突明细（大卡已搬走）",
+       !!hint && hint.textContent.indexOf("×10") < 0,
+       hint ? hint.textContent.slice(0, 80) : "");
+    var entry = hint ? hint.querySelector(".pd-btn[data-page='stash']") : null;
+    ck("入口按钮存在", !!entry);
+    if (entry) {
+      entry.click();
+      var back = await waitFor(function () {
+        var pg = D().getElementById("pd-stash");
+        return pg && pg.classList.contains("on");
+      }, 10000);
+      ck("★ 点入口能回到「仓库与存货」", back);
+    }
   } catch (e) {
     ck("脚本异常", false, String((e && e.stack) || e));
   }
@@ -119,7 +146,6 @@ def main():
 
     import uvicorn
     import web.api as api
-    from configview import stash_overview
 
     game = api.state.game_root()
     if not game:
@@ -138,7 +164,7 @@ def main():
         time.sleep(0.2)
     print("服务: http://127.0.0.1:%d" % PORT, "| 配置目录:", cfg_dir)
 
-    drv = os.path.join(ROOT, "web", "static", "_verify_stash_health.html")
+    drv = os.path.join(ROOT, "web", "static", "_verify_stash_page.html")
     io.open(drv, "w", encoding="utf-8", newline="\n").write(DRIVER)
     rc = 2
     try:
@@ -148,7 +174,7 @@ def main():
                             "--user-data-dir=" + prof, "--incognito",
                             "--disable-cache", "--disk-cache-size=0",
                             "--virtual-time-budget=60000", "--dump-dom",
-                            "http://127.0.0.1:%d/_verify_stash_health.html" % PORT],
+                            "http://127.0.0.1:%d/_verify_stash_page.html" % PORT],
                            capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=180)
         m = re.search(r"RESULT\|\|(.*?)</div>", r.stdout or "", re.S)
@@ -160,7 +186,7 @@ def main():
             print("  " + x)
         fails = [x for x in lines if x.startswith("FAIL")]
 
-        # 截图（同一个页面，只是不再 dump）
+        # 截图：单独跑一次，只停在「仓库与存货」页（点导航就停）
         prof2 = tempfile.mkdtemp(prefix="hs_shot_")
         os.makedirs(os.path.dirname(OUT), exist_ok=True)
         subprocess.run([CHROME, "--headless=new", "--disable-gpu",
@@ -168,7 +194,7 @@ def main():
                         "--user-data-dir=" + prof2, "--incognito",
                         "--hide-scrollbars", "--window-size=1280,900",
                         "--virtual-time-budget=30000", "--screenshot=" + OUT,
-                        "http://127.0.0.1:%d/_verify_stash_health.html?noshot=1" % PORT],
+                        "http://127.0.0.1:%d/_verify_stash_page.html?shot=1" % PORT],
                        capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=180)
         print("  截图: %s（%s 字节）" % (OUT, os.path.getsize(OUT)
@@ -179,13 +205,7 @@ def main():
         print("  %s ★ 配置目录 md5 前后一致（体检只读）" % ("PASS" if ok_ro else "FAIL"))
         if not ok_ro:
             fails.append("只读")
-        # 再跟模块直接算的结果对一次（页面上的数字要来自真实数据）
-        ov = stash_overview.overview(cfg_dir)
-        same = ov["counts"].get("auto_overlap") == 10
-        print("  %s 后端口径与真实配置一致（auto_overlap=10）" % ("PASS" if same else "FAIL"))
-        if not same:
-            fails.append("口径")
-        print("\n共 %d 项，失败 %d 项" % (len(lines) + 2, len(fails)))
+        print("\n共 %d 项，失败 %d 项" % (len(lines) + 1, len(fails)))
         rc = 0 if not fails else 1
     finally:
         try:

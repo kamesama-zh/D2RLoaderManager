@@ -264,7 +264,8 @@
     // ==================== 打开当前文件夹（全局唯一入口）====================
     /** 玩家模式四个页面对应四个目录，路径一律由后端 `/api/player/folders`
      *  推导（白名单也是后端算的，两边同源），前端只负责「当前页 → 哪个键」。 */
-    PAGE_FOLDER: {home: "home", mods: "mods", plugins: "plugins", config: "config"},
+    PAGE_FOLDER: {home: "home", mods: "mods", plugins: "plugins", config: "config",
+                  stash: "config"},   // 仓库与存货的配置就在 config/ 下
     currentPage: function () {
       var cur = document.querySelector(".pd-nav.on");
       return cur ? cur.dataset.page : "home";
@@ -283,7 +284,8 @@
       var key = this.PAGE_FOLDER[page] || "home";
       var f = (this._folders && this._folders.folders && this._folders.folders[key]) || null;
       var lbl = document.getElementById("pd-open-folder-lbl");
-      var names = {home: "配置", mods: "模组", plugins: "插件", config: "配置"};
+      var names = {home: "配置", mods: "模组", plugins: "插件", config: "配置",
+                   stash: "配置"};
       if (lbl) lbl.textContent = "打开" + (names[key] || "当前") + "文件夹";
       if (!f) {
         btn.classList.add("disabled");
@@ -3266,31 +3268,46 @@
       return map[code] || "";
     },
 
+    /** 配置页里只留**一行入口**（2026-11-21 搬到独立页后）：
+     *  冲突详情、四插件对照、黑名单对账都在「仓库与存货」页，配置页别抢版面。 */
     stashHealthHtml: function (d) {
       var ps = d.page_space || {};
-      var total = ps.total_known ? ("共 " + ps.total + " 页") : "页数未知（未做越界校验）";
-      var cs = d.conflicts || [];
-      var bl = d.blacklist || {};
-      var blNames = {auto: "自动整理", bulk: "一键存入", gold: "金宠"};
-      var blLine = ["auto", "bulk", "gold"].map(function (k) {
-        var v = bl[k] || {};
-        return blNames[k] + " " + (v.effective || 0);
-      }).join(" · ");
-      var head = '<div class="pd-card-head"><div class="pd-card-title">' +
-        '仓库分页与存货 · 体检</div><div class="pd-card-desc">' +
-        esc(total) + ' · 只读，不会改任何文件；点「去改」跳到对应插件的配置' +
+      var total = ps.total_known ? ("共 " + ps.total + " 页") : "页数未知";
+      var n = (d.conflicts || []).length;
+      // 不要把 stash 写成内联 JS 字符串字面量（引号会被 HTML 属性吃掉），走 data 属性
+      var go = '<button class="pd-btn sm ghost" data-page="stash" ' +
+        'onclick="PD.goPage(this.dataset.page)">打开「仓库与存货」</button>';
+      return '<div class="pd-card"><div class="pd-card-body">' +
+        '<div class="pd-hint-line"' + (n ? ' style="color:var(--warn)"' : '') + '>' +
+        '仓库分页与存货：' +
+        (n ? ('<b>' + n + '</b> 项需要注意') : '没发现冲突') +
+        '（' + esc(total) + '）</div>' +
+        '<div class="pd-inline" style="margin-top:8px">' + go + '</div>' +
         '</div></div>';
-      var refresh = '<div class="pd-inline" style="margin-top:10px">' +
-        '<button class="pd-btn sm ghost" onclick="PD.loadStashHealth()">重新体检</button>' +
-        '</div>';
-      if (!cs.length) {
-        return '<div class="pd-card">' + head + '<div class="pd-card-body">' +
-          '<div class="pd-hint-line">没发现冲突。黑名单生效条数：' +
-          esc(blLine) + '</div>' + refresh + '</div></div>';
+    },
+
+    // ==================== 仓库与存货（独立页，2026-11-21） ====================
+    /** 体检页：四套页号坐标 + 冲突 + 黑名单对账。**只读**，改还是回配置页。 */
+    loadStash: async function () {
+      var host = document.getElementById("pd-stash-body");
+      if (!host) return;
+      host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
+      var d = null;
+      try { d = await Api.get("/api/player/stash-overview"); } catch (e) { d = null; }
+      if (!host.isConnected) return;             // 期间切页了，别写进旧节点
+      if (!d || !d.ok) {
+        host.innerHTML = '<div class="pd-empty"><b>读不到这四份配置</b>' +
+          '先在设置里确认游戏目录，并确认四个插件都已安装。</div>';
+        return;
       }
-      // 按 code 分组：本机有 10 条同类的区间重叠，逐条铺开会把整页刷满
+      this._stash = d;
+      host.innerHTML = this.stashPageHtml(d);
+    },
+
+    /** 冲突按代码分组：本机 10 条同类区间重叠，逐条铺开会把整页刷满。 */
+    _healthGroups: function (d) {
       var groups = [], byCode = {};
-      cs.forEach(function (c) {
+      (d.conflicts || []).forEach(function (c) {
         var g = byCode[c.code];
         if (!g) {
           g = byCode[c.code] = {code: c.code, level: c.level,
@@ -3299,8 +3316,11 @@
         }
         g.items.push(c);
       });
-      var files = d.files || {};
-      var rows = groups.map(function (g, gi) {
+      return groups;
+    },
+
+    _healthRows: function (groups, files) {
+      return groups.map(function (g, gi) {
         var role = PD._healthRole(g.code, g.items[0]);
         var f = files[role] || {};
         var jump = (f.exists && f.path)
@@ -3327,9 +3347,82 @@
               '" onclick="PD.toggleHealth(this)">明细</button>' : "") +
           jump + '</div></div>';
       }).join("");
-      return '<div class="pd-card">' + head + '<div class="pd-card-body">' + rows +
-        '<div class="pd-hint-line" style="margin-top:10px">黑名单生效条数：' +
-        esc(blLine) + '（完整对账见报告）</div>' + refresh + '</div></div>';
+    },
+
+    /** 整页内容：体检 → 四插件对照 → 黑名单对账。 */
+    stashPageHtml: function (d) {
+      var ps = d.page_space || {};
+      var files = d.files || {};
+      var groups = this._healthGroups(d);
+      var total = ps.total_known ? ("共 " + ps.total + " 页") : "页数未知（未做越界校验）";
+
+      var health = '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">体检</div>' +
+        '<div class="pd-card-desc">' + esc(total) +
+        (ps.source ? '（' + esc(ps.source) + '）' : '') +
+        ' · 只读，不会改任何文件 · 共 ' + (d.conflicts || []).length + ' 项</div></div>' +
+        '<div class="pd-card-body">' +
+        (groups.length ? this._healthRows(groups, files)
+                       : '<div class="pd-hint-line">没发现冲突。</div>') +
+        '<div class="pd-inline" style="margin-top:10px">' +
+        '<button class="pd-btn sm ghost" onclick="PD.loadStash()">重新体检</button>' +
+        '</div></div></div>';
+
+      var pl = d.plugins || {};
+      var meta = [
+        {role: "auto", name: "自动整理", coord: "共享仓库页（1 起）",
+         info: function (v) {
+           return (v.pages || []).length + " 条分类 · 整理后吸额 " +
+             (v.deposit_on ? "开" : "关");
+         }},
+        {role: "bulk", name: "一键存入", coord: "共享页 + 原生页（两套）",
+         info: function (v) {
+           return (v.rules || []).length + " 条规则 · 兜底页第 " + v.sdk_page +
+             " 页起 " + v.sdk_span + " 页";
+         }},
+        {role: "gold", name: "金宠", coord: "原生页（0 起，499 = 交给模组）",
+         info: function (v) {
+           return "捡完存库 " + (v.deposit_on ? "开" : "关") + " · 存库页 " + v.deposit_page;
+         }},
+        {role: "quick", name: "仓库快捷页", coord: "共享仓库页（1 起）",
+         info: function (v) {
+           return (v.buttons || []).length + " 个按钮 · page_count=" + v.page_count;
+         }}
+      ];
+      var prow = meta.map(function (m) {
+        var v = pl[m.role] || {};
+        var f = files[m.role] || {};
+        var open = (f.exists && f.path)
+          ? '<button class="pd-btn sm" data-p="' + esc(f.path) + '" data-n="' + esc(m.name) +
+            '" onclick="PD.openFav(this.dataset.p, this.dataset.n)">打开配置</button>'
+          : '<span class="pd-src">未安装</span>';
+        return '<div class="pd-row"><div class="r-main">' +
+          '<div class="r-name">' + esc(m.name) + '</div>' +
+          '<div class="r-sub">' + esc(m.coord) + ' · ' + esc(m.info(v)) + '</div>' +
+          '</div><div class="r-side">' + open + '</div></div>';
+      }).join("");
+      var plugins = '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">四个插件各用哪套坐标</div>' +
+        '<div class="pd-card-desc">同一个「505」在四家含义不同 —— 改之前先看这一行</div>' +
+        '</div><div class="pd-card-body">' + prow + '</div></div>';
+
+      var bl = d.blacklist || {};
+      var bnames = {auto: "自动整理", bulk: "一键存入", gold: "金宠"};
+      var brows = ["auto", "bulk", "gold"].map(function (k) {
+        var v = bl[k] || {};
+        var parts = ["自己 " + (v.own || 0), "旧名单 " + (v.legacy || 0)];
+        if (v.local) parts.push("永不整理 " + v.local);
+        return '<div class="pd-row"><div class="r-main">' +
+          '<div class="r-name">' + esc(bnames[k]) + '</div>' +
+          '<div class="r-sub">' + esc(parts.join(" + ")) + ' → 生效 <b>' +
+          (v.effective || 0) + '</b> 条</div></div></div>';
+      }).join("");
+      var blacklist = '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">黑名单生效条数</div>' +
+        '<div class="pd-card-desc">同一个「别存」的意图散在四处、合并生效 —— 删一处不一定真删掉</div>' +
+        '</div><div class="pd-card-body">' + brows + '</div></div>';
+
+      return health + plugins + blacklist;
     },
 
     toggleHealth: function (btn) {
@@ -3639,6 +3732,7 @@
       if (page === "mods") this.loadMods();
       if (page === "plugins") this.loadPlugins();
       if (page === "config") this.loadConfig();
+      if (page === "stash") this.loadStash();
       if (page === "fav") this.loadFav();
       if (page === "sync") this.loadSync();
     },
