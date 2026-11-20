@@ -73,6 +73,7 @@ from configview import plugin_observe as observe  # noqa: E402
 from configview import player_options  # noqa: E402
 from configview import plugin_rules  # noqa: E402
 from configview import scopes as scope_mod  # noqa: E402
+from configview import stash_overview  # noqa: E402
 from configview import statepack  # noqa: E402
 from configview import versioning  # noqa: E402
 from configview.plugin_manager import (  # noqa: E402
@@ -2436,6 +2437,38 @@ def player_options_view(path: str):
                                     data_dir=DATA_DIR)
     view["source"] = source
     return view
+
+
+@app.get("/api/player/stash-overview")
+def player_stash_overview(scope: str = "global"):
+    """玩家模式：四插件「仓库分页与存货」**只读体检**（2026-11-21）。
+
+    为什么由启动器自己算（而不是读插件的 `deposit-check`）：
+      - `deposit-check` 是**游戏内控制台命令**，启动器没有通道去调；
+      - 插件的 `page-space` 只写日志，而且实测在本机打出 `pages=unknown`。
+
+    这里把四份配置归一化到「共享仓库第 N 页」再比，**绝不写任何文件**：
+    前端拿到的是"看到什么 + 冲突在哪 + 点哪去改"，写回仍走原文件的既有端点。
+
+    `scope`：作用范围 key（默认 `global`）；找不到就退回 `<游戏目录>\\d2rloader\\config`。
+    """
+    game = state.game_root()
+    if not game:
+        raise HTTPException(400, "尚未配置游戏目录")
+    sc = None
+    try:
+        sc = scope_mod.find_scope(game, scope or scope_mod.GLOBAL_KEY)
+    except Exception:                    # noqa: BLE001  范围发现失败不该挡体检
+        sc = None
+    # `Scope` 是 `__slots__` 的轻量对象（config_dir 只在 to_dict 里算），
+    # 所以这里按 `path` 自己拼配置目录，别去读 `.config_dir`（会 AttributeError）。
+    cfg_dir = os.path.join(sc.path, "config") if sc else os.path.join(
+        game, scope_mod.SCOPE_DIRNAME, "config")
+    try:
+        return stash_overview.overview(
+            cfg_dir, os.path.join(cfg_dir, "d2rloader.toml"))
+    except OSError as e:
+        raise HTTPException(500, "读取配置失败：%s" % e)
 
 
 class ExportPackReq(BaseModel):

@@ -3185,7 +3185,8 @@
       var prev = (this._cfgList || [])[this._cfgIdx || 0];
       if (prev && prev.plugin) keepPath = prev.plugin.config_path || "";
       this._cfgList = list;
-      host.innerHTML = '<div class="pd-card"><div class="pd-card-body">' +
+      host.innerHTML = '<div id="pd-stash-health"></div>' +
+        '<div class="pd-card"><div class="pd-card-body">' +
         '<div class="pd-field" style="border:none;padding-top:6px">' +
         '<label>要配置的插件</label>' +
         '<select class="pd-select" id="pd-cfg-pick" style="max-width:520px">' + opts +
@@ -3218,6 +3219,114 @@
       // 按路径恢复时索引已变，强制当作「同一项」以保住滚动位置
       this._cfgIdx = startIdx;
       this.renderConfigView(startIdx);
+      // 体检卡（只读）：放在配置页最上面 —— 冲突要出现在"你正要改的地方"旁边。
+      // 不 await：它慢一点也不该挡住配置内容。
+      this.loadStashHealth();
+    },
+
+    // ---------- 仓库分页与存货：只读体检（2026-11-21）----------
+    /** 四个插件各自记「东西放第几页 / 哪些不要动」，但页号有四套坐标、黑名单有四处
+     *  只有两份生效，而且**没有任何插件会报"跨插件抢同一页"**。这里把后端算好的
+     *  体检结果画出来：只读、每条给"去改"跳转，写回仍走各插件自己的配置。
+     *
+     *  为什么读不到就整块不显示：这是辅助信息，不是主功能。后端报错时宁可少一块，
+     *  也不要在配置页顶上挂一条红字吓人。 */
+    loadStashHealth: async function () {
+      var host = document.getElementById("pd-stash-health");
+      if (!host) return;
+      var d = null;
+      try { d = await Api.get("/api/player/stash-overview"); } catch (e) { d = null; }
+      if (!host.isConnected) return;             // 期间切页了，别写进旧节点
+      if (!d || !d.ok) { host.innerHTML = ""; return; }
+      this._health = d;
+      host.innerHTML = this.stashHealthHtml(d);
+    },
+
+    /** 冲突代码 → 该去哪个插件改（后端有时会在条目上直接给 plugin）。 */
+    _healthRole: function (code, item) {
+      if (item && item.plugin) return item.plugin;
+      var map = {
+        auto_overlap: "auto", bulk_span_over_rules: "bulk",
+        bulk_rules_overlap: "bulk", ambiguous_page_spec: "bulk",
+        quick_drift: "quick", native_out_of_range: "gold",
+        page_out_of_range: "auto", page_overlap_cross: "auto",
+        deposit_chain_dual: "bulk",
+      };
+      return map[code] || "";
+    },
+
+    stashHealthHtml: function (d) {
+      var ps = d.page_space || {};
+      var total = ps.total_known ? ("共 " + ps.total + " 页") : "页数未知（未做越界校验）";
+      var cs = d.conflicts || [];
+      var bl = d.blacklist || {};
+      var blNames = {auto: "自动整理", bulk: "一键存入", gold: "金宠"};
+      var blLine = ["auto", "bulk", "gold"].map(function (k) {
+        var v = bl[k] || {};
+        return blNames[k] + " " + (v.effective || 0);
+      }).join(" · ");
+      var head = '<div class="pd-card-head"><div class="pd-card-title">' +
+        '仓库分页与存货 · 体检</div><div class="pd-card-desc">' +
+        esc(total) + ' · 只读，不会改任何文件；点「去改」跳到对应插件的配置' +
+        '</div></div>';
+      var refresh = '<div class="pd-inline" style="margin-top:10px">' +
+        '<button class="pd-btn sm ghost" onclick="PD.loadStashHealth()">重新体检</button>' +
+        '</div>';
+      if (!cs.length) {
+        return '<div class="pd-card">' + head + '<div class="pd-card-body">' +
+          '<div class="pd-hint-line">没发现冲突。黑名单生效条数：' +
+          esc(blLine) + '</div>' + refresh + '</div></div>';
+      }
+      // 按 code 分组：本机有 10 条同类的区间重叠，逐条铺开会把整页刷满
+      var groups = [], byCode = {};
+      cs.forEach(function (c) {
+        var g = byCode[c.code];
+        if (!g) {
+          g = byCode[c.code] = {code: c.code, level: c.level,
+                                title: c.title, items: []};
+          groups.push(g);
+        }
+        g.items.push(c);
+      });
+      var files = d.files || {};
+      var rows = groups.map(function (g, gi) {
+        var role = PD._healthRole(g.code, g.items[0]);
+        var f = files[role] || {};
+        var jump = (f.exists && f.path)
+          ? '<button class="pd-btn sm" data-p="' + esc(f.path) + '" data-n="' +
+            esc(role) + '" onclick="PD.openFav(this.dataset.p, this.dataset.n)">去改</button>'
+          : "";
+        var detail = g.items.map(function (c) {
+          return '<div class="pd-hint-line" style="margin:6px 0 0 0">' +
+            esc(c.detail) + '</div>';
+        }).join("");
+        return '<div class="pd-row" style="align-items:flex-start">' +
+          '<div class="r-main"><div class="r-name">' +
+          '<span class="pd-src' + (g.level === "error" ? " warn" : "") + '">' +
+          (g.level === "error" ? "要修" : "注意") + '</span> ' +
+          esc(g.title) + (g.items.length > 1 ? ' ×' + g.items.length : "") +
+          '</div>' +
+          (g.items.length > 1
+            ? '<div class="r-sub" id="pd-hs-d-' + gi + '" style="display:none">' +
+              detail + '</div>'
+            : '<div class="r-sub">' + detail + '</div>') +
+          '</div><div class="r-side" style="gap:6px">' +
+          (g.items.length > 1
+            ? '<button class="pd-btn sm ghost" data-g="' + gi +
+              '" onclick="PD.toggleHealth(this)">明细</button>' : "") +
+          jump + '</div></div>';
+      }).join("");
+      return '<div class="pd-card">' + head + '<div class="pd-card-body">' + rows +
+        '<div class="pd-hint-line" style="margin-top:10px">黑名单生效条数：' +
+        esc(blLine) + '（完整对账见报告）</div>' + refresh + '</div></div>';
+    },
+
+    toggleHealth: function (btn) {
+      var box = document.getElementById("pd-hs-d-" + btn.dataset.g);
+      if (!box) return;
+      var open = box.style.display !== "none";
+      box.style.display = open ? "none" : "";
+      btn.textContent = open ? "明细" : "收起";
     },
     // ---------- 滚动位置保护（2026-11-01 用户反馈：改一格页号就跳回顶部）----------
     /** 配置视图里「内部可滚容器」（长表格）的位置，按表名记。
