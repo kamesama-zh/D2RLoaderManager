@@ -25,21 +25,31 @@ PASS_RE = re.compile(r'通过\s*(\d+)')
 PASS2_RE = re.compile(r'(\d+)\s*passed')
 OK_RE = re.compile(r'^OK$', re.M)
 FAIL_RE = re.compile(r'(?:FAIL|失败)\D{0,20}(\d+)')
+# 「通过 15，失败 0」这种成对写法最可靠（几乎每个脚本都这么收尾）
+PAIR_RE = re.compile(r'通过\s*(\d+)\s*[，,、]\s*失败\s*(\d+)')
+# 兜底：行尾的「失败 0」/「失败：0」。
+# ★ 2026-11-21：以前用的是「失败」后 6 个非数字内抓数字，结果 close_game 输出里
+#   那句**报错文案**（`TerminateProcess 失败，错误码 5`）被读成"失败 5 条"——
+#   全量每周都挂着 5 个假失败。改成要求"失败"后面紧跟数字且到行尾。
+FAIL_TAIL_RE = re.compile(r'失败\s*[:：]?\s*(\d+)\s*$', re.M)
 
 
 def count_from(out):
     """从输出里尽量提取 (通过, 失败)。取不到就返回 None，由退出码兜底。"""
     p = f = None
+    m = PAIR_RE.search(out)
+    if m:
+        return int(m.group(1)), int(m.group(2))
     m = PASS_RE.search(out)
     if m:
         p = int(m.group(1))
     m2 = PASS2_RE.search(out)
     if m2:
         p = int(m2.group(1))
-    # 失败数：优先找 "失败 N"
-    for m in re.finditer(r'失败\D{0,6}?(\d+)', out):
-        f = int(m.group(1))
-        break
+    # 失败数：只认"行尾的 失败 N"，不认报错文案里的"失败，错误码 5"
+    mt = FAIL_TAIL_RE.search(out)
+    if mt:
+        f = int(mt.group(1))
     return p, f
 
 
