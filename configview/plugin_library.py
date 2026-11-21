@@ -1056,6 +1056,19 @@ class PluginLibrary:
                     if os.path.isdir(p):
                         shutil.rmtree(p)
                     else:
+                        # ★ 2026-11-22：停用态副本若是**热修版**（比库里新），
+                        #   先备份到 backup/ 再清理 —— 不能无声丢弃用户的修复。
+                        if fn.lower().endswith(PLUGIN_EXT):
+                            _vd = _dll_file_version(p)
+                            _vs = _dll_file_version(src)
+                            if _vd and _vs and _ver_key_gt(_vd, _vs):
+                                _safe = self._backup_file(p, backup_dir)
+                                actions.append({
+                                    "file": fn,
+                                    "action": "disabled/ 里的版本 %s 比库里的 %s 新，"
+                                              "已备份到 backup/%s（没有丢弃）"
+                                              % (_vd, _vs, _safe or "?")})
+                                continue
                         os.remove(p)
                     actions.append({"file": fn,
                                     "action": "已从 disabled/ 移除旧副本"})
@@ -1123,9 +1136,32 @@ class PluginLibrary:
                     _same = sha256_of(dst) == sha256_of(src)
                 except OSError:
                     _same = False
+            # ★★ 2026-11-22（V8.2 用户反馈"插件被启动器回滚"）：启用是
+            #   库 → 使用目录的 copy2（保留源 mtime），**盲目覆盖**会把
+            #   用户/作者手动装到使用目录的热修版洗回库里的旧版 —— 实测
+            #   bulk 1.25.2（修了空 page_rules 容错）被库里的 1.25.1 覆盖，
+            #   修好 → 被还原 → 再坏。**版本感知**：使用目录的 FileVersion
+            #   比库里新 → 保留不覆盖，并在 actions 里如实记录。
+            if os.path.isfile(dst) and not _same:
+                _v_dst = _dll_file_version(dst)
+                _v_src = _dll_file_version(src)
+                if _v_dst and _v_src and _ver_key_gt(_v_dst, _v_src):
+                    actions.append({
+                        "file": entry["lib_name"],
+                        "action": "使用目录里的版本 %s 比库里的 %s 新，"
+                                  "已保留不覆盖（防止把热修版回滚）"
+                                  % (_v_dst, _v_src)})
+                    # 跳过本体复制，但附属物/清单照常往下走
+                    _skip_body = True
+                else:
+                    _skip_body = False
+            else:
+                _skip_body = False
             if _same:
                 actions.append({"file": entry["lib_name"],
                                 "action": "内容一致，已就位"})
+            elif _skip_body:
+                pass
             else:
                 _bak = self._backup_file(dst, backup_dir) \
                     if os.path.isfile(dst) else None
@@ -2076,3 +2112,38 @@ class PluginLibrary:
         dropped = self._manifest_drop_all(entry["lib_name"])
         return {"ok": True, "removed": entry["lib_name"], "backup": backed,
                 "pkg_removed": removed_pkg, "manifest_scopes": dropped}
+
+
+def _dll_file_version(path):
+    """读 DLL 的 FileVersion → `"1.25.1"`；读不到返回 None（纯标准库 ctypes）。"""
+    try:
+        import ctypes
+        ver = ctypes.windll.version
+        size = ver.GetFileVersionInfoSizeW(path, None)
+        if not size:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        if not ver.GetFileVersionInfoW(path, 0, size, buf):
+            return None
+        val = ctypes.c_void_p()
+        ln = ctypes.c_uint()
+        if not ver.VerQueryValueW(buf, "\\", ctypes.byref(val), ctypes.byref(ln)):
+            return None
+        dw = ctypes.cast(val, ctypes.POINTER(ctypes.c_uint32 * 13)).contents
+        ms, ls = int(dw[2]), int(dw[3])
+        return "%d.%d.%d" % (ms >> 16, ms & 0xFFFF, ls >> 16)
+    except Exception:                    # noqa: BLE001
+        return None
+
+
+def _ver_key(v):
+    """"1.25.1" → (1, 25, 1)；解析失败 → None。"""
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except (ValueError, TypeError):
+        return None
+
+
+def _ver_key_gt(a, b):
+    ka, kb = _ver_key(a), _ver_key(b)
+    return bool(ka and kb and ka > kb)
