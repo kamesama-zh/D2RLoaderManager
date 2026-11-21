@@ -71,9 +71,17 @@ def add_category(text, key, start, end):
     if a > b:
         a, b = b, a
     for it in arr:
-        if isinstance(it, dict) and it.get("key") == key \
-                and it.get("first") == a and it.get("last") == b:
+        if not isinstance(it, dict) or it.get("key") != key:
+            continue
+        if it.get("first") == a and it.get("last") == b:
             return text, "这个分类已经在这一页了"
+        # ★ 2026-11-21（用户要求）：一个分类**只该占一个页段**。
+        #   插件按数组顺序"先命中者生效"，同一个 key 分到两个页段时第二条永远
+        #   轮不到 —— 加进去就是一条死规则，界面上却照样显示，等于骗玩家。
+        #   要挪位置：先在原页段删掉（界面上的分类池会把它放回来）。
+        return text, ("「%s」已经分配给第 %s–%s 页了：一个分类只能占一个页段，"
+                      "先在原页段删掉再挪"
+                      % (key, it.get("first"), it.get("last")))
     new_arr = list(arr) + [{"key": key, "first": a, "last": b}]
     try:
         out = jsonconf.set_value(doc, (TAB,), new_arr)

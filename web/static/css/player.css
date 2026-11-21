@@ -1011,3 +1011,11 @@ body.pd-dragging::after {
 .pd-ns-opt input { margin: 0; }
 /* 分类列表里选中项 */
 #pd-ns-catlist .pd-tagopt.on { background: rgba(120, 170, 255, .18); }
+
+/* 分类池面板：标题右边的小计数、底部说明与按钮对齐 */
+.cp-sub { margin-left: 8px; font-weight: 400; font-size: 11px; opacity: .6; }
+.pd-poolfoot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap;
+}
+.pd-poolfoot .pd-hint-inline { flex: 1 1 180px; }

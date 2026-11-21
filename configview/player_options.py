@@ -608,7 +608,10 @@ def append_table_row(text, table, blank=(), bump=""):
             fields.append(t)
     if not fields:
         return None, "上一条规则没有可复制的字段"
-    block = [head + "\n"] + [f + "\n" for f in fields] + ["\n"]
+    # ★ 2026-11-21：块尾**不**再补空行。补了的话"加一条再删掉"会把文件末尾
+    #   原有的空行一并吃掉（实测真实配置末尾本就有空行，删一次少 2 行）。
+    #   现在新块只带前面的 1 个分隔空行，原有尾部空行原样留在后面。
+    block = [head + "\n"] + [f + "\n" for f in fields]
     # 插在块尾；若前面已经是空行，就不再补一个，避免连出两个空行
     insert_at = end
     while insert_at > last + 1 and not lines[insert_at - 1].strip():
@@ -670,13 +673,12 @@ def delete_table_row(text, table, index):
             break
     while end > start and not lines[end - 1].strip():
         end -= 1
-    # 删的是**末尾那一块**（它后面只剩空行）→ 连它前面那个分隔空行、后面那些空行
-    # 一起收掉。`append_table_row` 追加时会在新块前后各留一个空行，不收掉的话
-    # 反复"加一条再删掉"会让文件末尾每轮多 2 个空行（逐字节永远对不上）。
+    # 删的是**末尾那一块**（它后面只剩空行）→ 把它自己那个前导分隔空行也收掉。
+    # ⚠ 只收**一个**：`append_table_row` 只加了一个；文件末尾原有的空行是玩家的
+    #   历史内容，不能被"删一条规则"顺手抹掉（实测会少 2 行）。
     if not any(x.strip() for x in lines[end:]):
-        while start > 0 and not lines[start - 1].strip():
+        if start > 0 and not lines[start - 1].strip():
             start -= 1
-        end = len(lines)
     del lines[start:end]
     # 删掉的是中间那条时，前后块会贴在一起 → 补一个空行保持可读
     if 0 < start < len(lines) and lines[start].strip().startswith("["):

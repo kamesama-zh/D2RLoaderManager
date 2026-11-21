@@ -115,7 +115,14 @@ function rowByPages(a, b) {
       var pop = D().getElementById("pd-catpop");
       ck("★ 点开分类词典", opened && !!pop);
       var opts = pop ? pop.querySelectorAll(".pd-tagopt") : [];
-      ck("词典是全量分类（>50 条）", opts.length > 50, String(opts.length));
+      var popTxt = pop ? (pop.textContent || "") : "";
+      // ★ 分类池：33 个已经分配给页段的分类要从 109 条里拿走 → 只剩 76
+      ck("★ 分类池只给没分配的（109 - 33 = 76）", opts.length === 76, String(opts.length));
+      ck("★ 已分配的分类不在池子里（material:ore）",
+         popTxt.indexOf("material:ore") < 0, popTxt.slice(0, 60));
+      ck("标题写明池里还剩多少", /池里还有 76 \/ 109/.test(popTxt), popTxt.slice(0, 46));
+      ck("底部说明「已用的不在池子里」",
+         popTxt.indexOf("不在池子里") >= 0, popTxt.slice(-60));
       if (opts.length) {
         var pick = opts[0];
         var label = (pick.querySelector(".nm") || {}).textContent || "";
@@ -188,37 +195,46 @@ function rowByPages(a, b) {
       }
     }
 
-    // ⑤ 一键存入空格：以前只画「—」，玩家想给这一页建第一条规则时没有入口
-    var r11 = rowByPages(1, 1);
-    ck("找到只有自动整理的 1~1 行", !!r11);
-    var emptyAdd = r11 ? r11.querySelector('.pd-chip-add.empty[onclick*="newBulkRule"]') : null;
+    // ⑤ 一键存入空格：以前只画「—」，玩家想给这一页建第一条规则时没有入口。
+    //    ★ 基线**动态取**：玩家会自己在真机上往真实配置里加规则（实测就这样，
+    //      真实配置多出了 page="1" / page="2"），写死"5 条"会天天误报。
+    var bulkN = function () {
+      var st = W().PD._stash || {};
+      return (((st.plugins || {}).bulk || {}).rules || []).length;
+    };
+    var findEmptyBulkRow = function () {
+      var rows = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].querySelector('.pd-chip-add.empty[onclick*="newBulkRule"]')) return rows[i];
+      }
+      return null;
+    };
+    var n0 = bulkN();
+    var emptyRow = findEmptyBulkRow();
+    ck("找到「一键存入还空着」的页段行", !!emptyRow,
+       "共 " + bulkN() + " 条一键存入规则");
+    var emptyAdd = emptyRow
+      ? emptyRow.querySelector('.pd-chip-add.empty[onclick*="newBulkRule"]') : null;
     ck("★ 一键存入空格给出「＋ 添加标签」", !!emptyAdd,
-       r11 ? (r11.children[2] || {}).textContent : "");
+       emptyRow ? (emptyRow.children[2] || {}).textContent : "");
     if (emptyAdd) {
+      var segS = emptyAdd.dataset.s, segE = emptyAdd.dataset.e;
       emptyAdd.click();
-      var added1 = await waitFor(function () {
-        var st = W().PD._stash || {};
-        var r = ((st.plugins || {}).bulk || {}).rules || [];
-        return r.length === 6;
-      }, 20000);
-      ck("★ 点它给这一页建出一条一键存入规则（5 → 6 条）", added1);
+      var added1 = await waitFor(function () { return bulkN() === n0 + 1; }, 20000);
+      ck("★ 点它给这一页建出一条一键存入规则（" + n0 + " → " + (n0 + 1) + " 条）",
+         added1, "现在 " + bulkN());
       ck("这一行出现「删」按钮",
-         !!D().querySelector('#pd-stash-body .pd-rowdel[data-s="1"][data-e="1"]'));
-      // 撤掉这条新建的规则用接口（不走"删整行"）：删整行会把 1~1 原有的
+         !!D().querySelector('#pd-stash-body .pd-rowdel[data-s="' + segS + '"]'));
+      // 撤掉这条新建的规则用接口（不走"删整行"）：删整行会把这一页原有的
       // 自动整理分类也带走（那是"删这一行"的预期行为），这里只想清掉刚建的那条。
       // "删整行"由 ⑥ 的新建行来验，那里删掉不影响任何原有规则。
       await W().fetch("/api/player/stash/rule", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({op: "del", plugin: "bulk", index: 5})});
+        body: JSON.stringify({op: "del", plugin: "bulk", index: n0})});
       await W().PD.loadStash();
-      var back1 = await waitFor(function () {
-        var st = W().PD._stash || {};
-        var r = ((st.plugins || {}).bulk || {}).rules || [];
-        return r.length === 5;
-      }, 20000);
-      ck("★ 撤掉后回到 5 条", back1);
-      ck("★ 1~1 的自动整理分类没被牵连（仍 33 条）", autoChips() === 33,
-         String(autoChips()));
+      var back1 = await waitFor(function () { return bulkN() === n0; }, 20000);
+      ck("★ 撤掉后回到 " + n0 + " 条", back1, "现在 " + bulkN());
+      ck("★ 33 个自动整理分类没被牵连", autoChips() === 33, String(autoChips()));
     }
 
     // ⑥ 「＋ 新增页段」：选一键存入 → 建空规则；再删掉
@@ -236,23 +252,17 @@ function rowByPages(a, b) {
         D().getElementById("pd-ns-end").value = "902";
         // 默认单选就是「一键存入」，不用切
         W().PD.submitNewSeg();
-        var added2 = await waitFor(function () {
-          var st = W().PD._stash || {};
-          var r = ((st.plugins || {}).bulk || {}).rules || [];
-          return r.length === 6;
-        }, 20000);
-        ck("★ 新增 900~902（一键存入）落盘", added2);
+        var n1 = bulkN();
+        var added2 = await waitFor(function () { return bulkN() === n1 + 1; }, 20000);
+        ck("★ 新增 900~902（一键存入）落盘（" + n1 + " → " + (n1 + 1) + " 条）",
+           added2, "现在 " + bulkN());
         ck("矩阵里出现 900~902 那一行", !!rowByPages(900, 902));
         var delNew = D().querySelector('#pd-stash-body .pd-rowdel[data-s="900"]');
         ck("新行也有「删」按钮", !!delNew);
         if (delNew) {
           delNew.click();
-          var back2 = await waitFor(function () {
-            var st = W().PD._stash || {};
-            var r = ((st.plugins || {}).bulk || {}).rules || [];
-            return r.length === 5;
-          }, 20000);
-          ck("★ 删掉新行后回到 5 条", back2);
+          var back2 = await waitFor(function () { return bulkN() === n1; }, 20000);
+          ck("★ 删掉新行后回到 " + n1 + " 条", back2, "现在 " + bulkN());
         }
       }
     }
@@ -375,7 +385,10 @@ def main():
         if not ok_val:
             fails.append("值")
         ok_lines = after_text.count("\n") == before_lines
-        print("  %s ★ 行数不变（没写坏结构）" % ("PASS" if ok_lines else "FAIL"))
+        print("  %s ★ 行数不变（没写坏结构）%s"
+              % ("PASS" if ok_lines else "FAIL",
+                 "" if ok_lines else " %d → %d，末尾=%r"
+                 % (before_lines, after_text.count("\n"), after_text[-40:])))
         if not ok_lines:
             fails.append("行数")
         others = [x for x in before_text.split("\n") if x.startswith("page = ")]

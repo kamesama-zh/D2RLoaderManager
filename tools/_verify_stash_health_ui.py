@@ -116,6 +116,37 @@ async function waitFor(fn, ms) {
       ck("取消后面板关闭（没写盘）", !D().querySelector(".pd-tagpop"));
     }
 
+    // ⑩ 分类池（真实数据）：点自动整理列的「＋」，已分配的 33 个分类不该在池子里
+    var catBtn = null;
+    var mrows = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
+    for (var mi = 0; mi < mrows.length; mi++) {
+      var cb = mrows[mi].querySelector('.pd-chip-add[onclick*="openCatPick"]');
+      if (cb && !cb.disabled) { catBtn = cb; break; }
+    }
+    ck("自动整理列有「＋ 添加分类」", !!catBtn);
+    if (catBtn) {
+      catBtn.click();
+      var poolOpen = await waitFor(function () { return D().getElementById("pd-catpop"); }, 8000);
+      var cpop = D().getElementById("pd-catpop");
+      var nOpt = cpop ? cpop.querySelectorAll(".pd-tagopt").length : 0;
+      var pool = W().PD._catPool();
+      ck("★ 分类池：可用数 = 全部 - 已分配",
+         poolOpen && nOpt === pool.free.length && pool.free.length < pool.total,
+         "面板 " + nOpt + " / 可用 " + pool.free.length + " / 共 " + pool.total);
+      var firstUsed = ((((W().PD._stash || {}).plugins || {}).auto || {}).pages || [])[0];
+      var fk = (firstUsed || {}).key || "";
+      ck("★ 已分配的分类不在池子里（" + fk + "）",
+         !!cpop && !!fk && (cpop.textContent || "").indexOf(fk) < 0,
+         (cpop ? (cpop.textContent || "") : "").slice(0, 70));
+      ck("面板标题写明池里还剩多少",
+         !!cpop && /池里还有 \d+ \/ \d+/.test(cpop.textContent || ""),
+         (cpop ? cpop.textContent : "").slice(0, 40));
+      var cancel2 = cpop ? cpop.querySelector(".pd-tagfoot .pd-btn.ghost") : null;
+      if (cancel2) cancel2.click();
+      await sleep(300);
+      ck("取消后分类面板关闭", !D().getElementById("pd-catpop"));
+    }
+
     // ④ 配置页只留一行入口，且能点回这一页
     var cfgNav = D().querySelector('.pd-nav[data-page="config"]');
     if (cfgNav) cfgNav.click();

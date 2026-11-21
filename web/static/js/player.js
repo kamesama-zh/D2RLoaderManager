@@ -3814,7 +3814,10 @@
     /** 「＋ 新增页段」：起止页 + 加到哪个插件（auto 要顺带选分类）。 */
     openNewSeg: function () {
       PD.closeNewSeg();
-      var cats = (this._stash && this._stash.auto_categories) || [];
+      // 这里也用**分类池**（已分配的拿走后不再出现），否则玩家会选到一个
+      // 注定不生效的分类，后端还会回一句"已经在这一页了"，像是界面在跟他吵架。
+      var pool = this._catPool();
+      var cats = pool.free;
       this._nsCat = "";
       var pop = document.createElement("div");
       pop.className = "pd-colorpop pd-tagpop";
@@ -3836,6 +3839,9 @@
         ' onchange="PD.onNewSegPlugin()"> 自动整理' +
         ' <i>一条只收一类，要选分类</i></label></div>' +
         '<div id="pd-ns-cats" style="display:none;padding:0 10px 8px">' +
+        '<div class="pd-hint-line">可用分类 ' + pool.free.length + ' / ' +
+        pool.total + (pool.taken ? ('（已用的 ' + pool.taken + ' 个不在池子里）') : '') +
+        '</div>' +
         '<input class="pd-input" id="pd-ns-filter" placeholder="输入中文或代码过滤…"' +
         ' style="width:100%;margin-bottom:4px" oninput="PD.filterNewSegCats(this.value)">' +
         '<div class="pd-taglist" id="pd-ns-catlist" style="max-height:220px;overflow:auto">' +
@@ -3933,29 +3939,63 @@
     },
 
     /** 给某个页段加一个 auto 分类：弹出全量分类词典（109 条，可过滤）。 */
+    /** 自动整理的**分类池**：已经分配给某个页段的分类，从池子里拿走。
+     *
+     * 为什么必须拿走：插件按 `categoryPages` 的数组顺序**先命中者生效**，
+     * 同一个分类分到两个页段时，第二条永远轮不到 —— 界面上却照样画着，
+     * 玩家会以为配好了（一个会撒谎的界面）。
+     *
+     * 想"挪页"：先在原页段把它删掉（池子自动恢复），再到新页段加。
+     *
+     * 数据来源是 overview 里的 `plugins.auto.pages[].key`（已解析成裸值），
+     * 不用声明视图里的 `keyCell.raw`（那个带引号）。
+     */
+    _catPool: function () {
+      var all = (this._stash && this._stash.auto_categories) || [];
+      var used = {};
+      var auto = ((this._stash || {}).plugins || {}).auto || {};
+      (auto.pages || []).forEach(function (p) {
+        if (p && p.key) used[p.key] = true;
+      });
+      var free = all.filter(function (c) { return !used[c.key]; });
+      return {all: all, free: free, taken: all.length - free.length,
+              total: all.length};
+    },
+
     openCatPick: function (btn) {
       if (window.PD && PD.closeCatPick) PD.closeCatPick();
-      var cats = (this._stash && this._stash.auto_categories) || [];
-      if (!cats.length) {
+      var pool = this._catPool();
+      if (!pool.total) {
         this.toast("分类词典没读到（插件声明缺失），暂时不能加分类", "warn");
+        return;
+      }
+      if (!pool.free.length) {
+        this.toast("分类池空了：这 " + pool.total + " 个分类都已经分配过页段" +
+                   "（想挪位置，先去原页段把它删掉）", "warn");
         return;
       }
       var pop = document.createElement("div");
       pop.className = "pd-colorpop pd-tagpop";
       pop.id = "pd-catpop";
       pop.innerHTML = '<div class="cp-h">给第 ' + btn.dataset.s + '–' + btn.dataset.e +
-        ' 页加一个分类</div>' +
+        ' 页加一个分类<span class="cp-sub">池里还有 ' + pool.free.length +
+        ' / ' + pool.total + ' 个</span></div>' +
         '<div style="padding:6px 10px"><input class="pd-input" id="pd-cat-filter"' +
         ' placeholder="输入中文或代码过滤…" style="width:100%"' +
         ' oninput="PD.filterCats(this.value)"></div>' +
-        '<div class="pd-taglist" id="pd-catlist">' + cats.map(function (c) {
+        '<div class="pd-taglist" id="pd-catlist">' + pool.free.map(function (c) {
           return '<div class="pd-tagopt" data-key="' + esc(c.key) + '"' +
             ' data-s="' + esc(btn.dataset.s) + '" data-e="' + esc(btn.dataset.e) + '"' +
             ' onclick="PD.pickCat(this)">' +
             '<span class="nm">' + esc(c.label) + '</span>' +
             '<span class="cnt">' + esc(c.key) + '</span></div>';
         }).join("") + '</div>' +
-        '<div class="pd-tagfoot"><button class="pd-btn sm ghost"' +
+        '<div class="pd-tagfoot pd-poolfoot">' +
+        (pool.taken
+          ? '<span class="pd-hint-inline">已用的 ' + pool.taken +
+            ' 个分类不在池子里（一个分类只能占一个页段）</span>'
+          : '<span class="pd-hint-inline">一个分类只能占一个页段，用过的会自动移出池子</span>') +
+        '<button class="pd-btn sm ghost"' +
         ' onclick="PD.closeCatPick()">取消</button></div>';
       document.body.appendChild(pop);
       var r = btn.getBoundingClientRect();
