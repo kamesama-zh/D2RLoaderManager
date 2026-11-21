@@ -122,7 +122,17 @@ function rowByPages(a, b) {
     ck("★ 规则矩阵渲染出来", got);
     var tbl = D().querySelector('#pd-stash-body table.pd-table');
     var rows = tbl ? tbl.querySelectorAll("tbody tr") : [];
-    ck("★ 页段行数（auto 33 + bulk 5 去重后 38）", rows.length === 38, String(rows.length));
+    // 动态基线：行数 = auto 与 bulk 的**去重页段数**（用户真机一直在自己加/删）
+    var segSet = {};
+    (((W().PD._stash || {}).plugins || {}).auto || {}).pages.forEach(function (p) {
+      segSet[p.start + "-" + p.end] = 1;
+    });
+    (((W().PD._stash || {}).plugins || {}).bulk || {}).rules.forEach(function (r) {
+      segSet[r.span.start + "-" + r.span.end] = 1;
+    });
+    var expectRows = Object.keys(segSet).length;
+    ck("★ 页段行数与去重页段数一致", rows.length === expectRows,
+       rows.length + " vs " + expectRows);
     ck("表头是三列（页段 / 自动整理 / 一键存入）",
        !!tbl && /自动整理/.test(tbl.querySelector("thead").textContent) &&
        /一键存入/.test(tbl.querySelector("thead").textContent));
@@ -518,6 +528,18 @@ def main():
             return 2
 
     import web.api as api
+
+    # ★ 2026-11-22：源码态 DATA_DIR 是项目根，其 settings.json 会被本验收的
+    #   浏览器 POST（收藏种子等）污染——沙箱 game_dir 被持久化，下一轮就
+    #   "找不到真实配置目录"。这里强制以用户真实 settings.json 为准。
+    _real_set = os.path.join(r"H:\gamess\Diablo3.3\D2RLoader管理器",
+                             "settings.json")
+    if os.path.isfile(_real_set):
+        import json as _j
+        _gd = (_j.load(io.open(_real_set, encoding="utf-8")) or {}).get("game_dir")
+        if _gd:
+            api.state.settings["game_dir"] = _gd
+            api.state._pm_cache.clear()
     # 验收要验"写盘"，而真实游戏可能正开着（守卫会 409，这是正确行为）。
     # 这里只对本次验收进程放行守卫 —— 不改变产品行为，也不碰用户正在跑的那份配置。
     api._game_on = lambda: False

@@ -3711,6 +3711,25 @@ def player_options_table_cell(req: TableCellReq):
                 text, req.table, req.index, req.column, token, insert=insert)
             if err:
                 raise HTTPException(400, err)
+            # ★ 2026-11-22（昨晚 bulk 整份被拒的教训）：bulk 1.25.1 的配置校验
+            #   遇到一条 codes/patterns **全空**的 page_rules 就整份拒绝
+            #   （插件禁用、按钮不注入）。界面上这种空规则来自「空格 ＋ 添加
+            #   标签」建行后没选任何物品。写盘前拦下，引导玩家选类型或删行。
+            if req.table == "page_rules":
+                try:
+                    import tomllib as _tl
+                    _rows = _tl.loads(new_text).get("page_rules") or []
+                    _row = _rows[req.index] if req.index < len(_rows) else {}
+                    if not (_row.get("codes") or _row.get("patterns")):
+                        raise HTTPException(
+                            400, "一键存入的规则不能什么都不收（第 %d 条现在 "
+                                 "codes/patterns 全是空的，插件会拒绝整份配置）——"
+                                 "先选至少一个物品类型；不要这条规则就点它旁边的「删」"
+                                 % (req.index + 1))
+                except HTTPException:
+                    raise
+                except Exception:
+                    pass      # TOML 解析问题由 set_table_cell 自己的复验兜底
     tmp = req.path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
@@ -8060,6 +8079,17 @@ def root_page():
     if not os.path.isfile(p):
         raise HTTPException(404, f"前端页缺失: {name}")
     return FileResponse(p)
+
+
+@app.middleware("http")
+async def _no_store_middleware(request, call_next):
+    # ★ 2026-11-22：所有响应禁缓存。player.html 里 player.js 的 ?v= 参数停在
+    #   2026-11-01，用户浏览器一直吃旧 JS —— 一周的界面改动（矩阵/池子/皮肤/
+    #   滚动修复）都可能没真正拿到，「改了没生效」「配置不保存」多半是它。
+    #   本地服务无带宽顾虑，no-store 一劳永逸。
+    resp = await call_next(request)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 # ---- 静态前端 ----

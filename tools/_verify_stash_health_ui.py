@@ -258,6 +258,18 @@ def main():
     import uvicorn
     import web.api as api
 
+    # ★ 2026-11-22：源码态 DATA_DIR 是项目根，其 settings.json 会被本验收的
+    #   浏览器 POST（收藏种子等）污染——沙箱 game_dir 被持久化，下一轮就
+    #   "找不到真实配置目录"。这里强制以用户真实 settings.json 为准。
+    _real_set = os.path.join(r"H:\gamess\Diablo3.3\D2RLoader管理器",
+                             "settings.json")
+    if os.path.isfile(_real_set):
+        import json as _j
+        _gd = (_j.load(io.open(_real_set, encoding="utf-8")) or {}).get("game_dir")
+        if _gd:
+            api.state.settings["game_dir"] = _gd
+            api.state._pm_cache.clear()
+
     game = api.state.game_root()
     if not game:
         print("没有配置游戏目录，无法验收")

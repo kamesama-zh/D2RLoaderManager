@@ -1420,9 +1420,13 @@
     },
 
     /** 打开「物品类型」选择面板（浮层，样式与色盘同一套定位逻辑）。 */
-    openTags: function (btn) {
+    openTags: function (btn, onClose) {
       if (btn.disabled) return;
       PD.closeTags();
+      // onClose：面板被取消/关掉时回调（确定路径由 applyTags 清掉不触发）。
+      // 「空格 ＋ 添加标签」用它兜底：建出的空规则若玩家没选任何物品，
+      // 关面板时就地删掉 —— bulk 1.25.1 遇到空 page_rules 会整份拒绝。
+      this._tagOnClose = typeof onClose === "function" ? onClose : null;
       var tbl = btn.closest ? btn.closest(".pd-table") : null;
       var sets = {};
       try { sets = JSON.parse((tbl && tbl.dataset.tagsets) || "{}"); } catch (e) { sets = {}; }
@@ -1484,6 +1488,9 @@
     closeTags: function () {
       if (this._tagPop) { this._tagPop.remove(); this._tagPop = null; }
       this._tagBtn = null;
+      var oc = this._tagOnClose;
+      this._tagOnClose = null;
+      if (oc) { try { oc(); } catch (e) { /* 关面板的收尾不阻断 */ } }
     },
     /** 面板「确定」：把勾选的标签 id 交回后端，由后端换成代码写盘。 */
     applyTags: function () {
@@ -1500,6 +1507,7 @@
         row: Number(src.dataset.row), column: src.dataset.column
       };
       // 原本是空格子、这回又什么都没勾 → 本来就没内容，别为「补一行」去写盘
+      this._tagOnClose = null;   // 确定路径：不触发「取消删空行」的钩子
       var wasEmpty = src.classList.contains("empty");
       // 2026-11-21：在存货页里写的，写完要重画**存货页**（矩阵 chips 才会更新）；
       // 配置页保持原行为（整块重渲染）。
@@ -4004,7 +4012,17 @@
           var b2 = document.querySelector(
             '#pd-stash-body .pd-chip-add[data-table="page_rules"][data-row="' +
             r.index + '"][data-column="codes"]');
-          if (b2) this.openTags(b2);
+          if (b2) {
+            var self = this, idx = r.index;
+            // ★ 面板取消时若这条规则还是空的 → 就地删掉（不能给 bulk 留
+            //   空 page_rules：1.25.1 会整份拒绝，昨晚就是这么炸的）。
+            this.openTags(b2, function () {
+              Api.post("/api/player/stash/rule",
+                       {op: "del", plugin: "bulk", index: idx})
+                .then(function () { return self.loadStash(); })
+                .catch(function () {});
+            });
+          }
         }
       } catch (err) {
         btn.disabled = false;
