@@ -271,6 +271,51 @@ def _find_max_index(text, prefix):
     return max(nums) if nums else 0
 
 
+def remove_subtable_row(text, prefix, index):
+    """删掉 ``[prefix.N]`` 子表块并把后面的编号**依次前移**（不留洞）。
+
+    插件按连续编号遍历（buttons.1..K），中间挖掉一个会出现洞 —— 按钮会
+    从洞的位置开始消失。只动段标题行，字段内容原样保留；块前的空行一并
+    收掉，保持段落间距一致。
+    """
+    import re as _re
+    prefix = (prefix or "").strip()
+    if not _re.match(r"^[A-Za-z0-9_-]+$", prefix):
+        return None, "子表名不合法：%r" % (prefix,)
+    lines = text.splitlines(keepends=True)
+    head = "[%s.%d]" % (prefix, int(index))
+    start = None
+    for i, l in enumerate(lines):
+        if l.strip() == head:
+            start = i
+            break
+    if start is None:
+        return None, "找不到 [%s.%d]" % (prefix, index)
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        t = lines[i].strip()
+        if t.startswith("[") and t.endswith("]"):
+            end = i
+            break
+    s0 = start
+    while s0 > 0 and lines[s0 - 1].strip() == "":
+        s0 -= 1
+    del lines[s0:end]
+    pat = _re.compile(r"^\[(%s)\.(\d+)\]$" % _re.escape(prefix))
+    out = []
+    for l in lines:
+        t = l.strip()
+        m = pat.match(t)
+        if m:
+            n = int(m.group(2))
+            if n > index:
+                # ★ 只重写**纯段头行**：注释里的 `[buttons.N]` 字样不动
+                l = "[%s.%d]" % (prefix, n - 1) + \
+                    ("\n" if l.endswith("\n") else "")
+        out.append(l)
+    return "".join(out), None
+
+
 def append_subtable_row(text, prefix):
     """给 `[prefix.N]` 编号子表加一条（N 自动 +1），复制最后一条的字段。
 

@@ -3937,13 +3937,59 @@
           esc(pg.value) + '" onchange="PD.onOptNum(this)"></span>' +
           '<input type="color" class="pd-qe-color" value="' + esc(color) + '"' +
           dp + ' data-idx="' + (cl.idx == null ? "" : cl.idx) +
-          '" onchange="PD.onQuickColor(this)" title="按钮文字颜色"></div></div>';
+          '" onchange="PD.onQuickColor(this)" title="按钮文字颜色">' +
+          '<button class="pd-qe-del" data-row="' + x.i +
+          '" onclick="PD.delQuickBtn(this)" title="删掉这个按钮">×</button></div></div>';
       }).join("");
       return '<div class="pd-card"><div class="pd-card-head">' +
         '<div class="pd-card-title">仓库快捷页</div>' +
         '<div class="pd-card-desc">仓库里那排跳页按钮：名字 / 跳到第几页 / 文字颜色，' +
-        '改完即时保存</div></div><div class="pd-card-body">' + body + '</div></div>';
+        '改完即时保存</div></div><div class="pd-card-body">' + body +
+        '<div style="padding:8px 10px"><button class="pd-btn sm" onclick="PD.addQuickBtn()">' +
+        '＋ 新增按钮</button></div></div></div>';
     },
+
+    /** 新增按钮：复制最后一条（label 改「新按钮」），改文字/页数/颜色即可。 */
+    addQuickBtn: async function () {
+      var self = this;
+      this.setSave("busy", "保存中…", "新增快捷页按钮");
+      this._chain = this._chain.then(async function () {
+        try {
+          await Api.post("/api/player/stash/quick-btn", {op: "add"});
+          self.setSave("saved", "已保存");
+          await self.loadStash();
+          return true;
+        } catch (e) {
+          self.setSaveFailed(e);
+          self.toast("新增失败：" + errText(e), "err");
+          return false;
+        }
+      });
+      return this._chain;
+    },
+
+    /** 删按钮：编号自动前移（不留洞），确认后执行。 */
+    delQuickBtn: function (btn) {
+      var n = Number(btn.dataset.row);
+      if (!n) return;
+      var self = this;
+      if (!window.confirm("删掉第 " + n + " 个按钮？后面的按钮编号会自动补位。")) return;
+      this._chain = this._chain.then(async function () {
+        try {
+          await Api.post("/api/player/stash/quick-btn",
+                         {op: "del", index: n});
+          self.setSave("saved", "已保存");
+          await self.loadStash();
+          return true;
+        } catch (e) {
+          self.setSaveFailed(e);
+          self.toast("删除失败：" + errText(e), "err");
+          return false;
+        }
+      });
+      return this._chain;
+    },
+
 
     /** 颜色选择：原生色板输出小写 hex，统一转大写（与插件原配置一致）。 */
     onQuickColor: function (el) {

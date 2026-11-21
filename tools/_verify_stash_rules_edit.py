@@ -382,6 +382,41 @@ function rowByPages(a, b) {
       }
     }
 
+    // ⑮ 快捷页按钮增删（S3 改版补，2026-11-22）
+    var qeRow0 = D().querySelectorAll('#pd-stash-body .pd-quickedit').length;
+    ck("★ 快捷页编辑行存在（基线）", qeRow0 > 0, String(qeRow0));
+    var addBtn2 = D().querySelector('#pd-stash-body [onclick*="addQuickBtn"]');
+    ck("★ 有「＋ 新增按钮」", !!addBtn2);
+    var delBtn0 = D().querySelector('#pd-stash-body .pd-qe-del');
+    ck("★ 每行有「×」删除", !!delBtn0);
+    var colorSq = D().querySelector('#pd-stash-body .pd-qe-color');
+    ck("★ 颜色块是 input[type=color]", !!colorSq &&
+       colorSq.type === "color");
+    if (addBtn2) {
+      addBtn2.click();
+      var grew = await waitFor(function () {
+        return D().querySelectorAll('#pd-stash-body .pd-quickedit').length === qeRow0 + 1;
+      }, 20000);
+      ck("★ 新增一个按钮（行数 +1）", grew,
+         String(D().querySelectorAll('#pd-stash-body .pd-quickedit').length));
+      // 新行 label = 新按钮
+      var rowsNow = D().querySelectorAll('#pd-stash-body .pd-quickedit');
+      var lastLabel = rowsNow.length
+        ? (rowsNow[rowsNow.length - 1].querySelector(".pd-qe-label") || {}).value : "";
+      ck("★ 新行名字 = 新按钮", lastLabel === "新按钮", String(lastLabel));
+      // 删掉它（删最后一行 → 恢复基线）
+      var lastDel = rowsNow.length
+        ? rowsNow[rowsNow.length - 1].querySelector(".pd-qe-del") : null;
+      if (lastDel) {
+        lastDel.click();
+        var shrank = await waitFor(function () {
+          return D().querySelectorAll('#pd-stash-body .pd-quickedit').length === qeRow0;
+        }, 20000);
+        ck("★ 删掉后回到基线行数", shrank,
+           String(D().querySelectorAll('#pd-stash-body .pd-quickedit').length));
+      }
+    }
+
     // ⑬⑭ bulk 标签：加 → × 删（2026-11-21 用户反馈"这些标签没有删除选项"）。
     // ★ 用 data-row + data-column 精确定位同一格，拿 ＋ 按钮上的 data-tags
     //   当基线 —— 505 行本来就带着珠宝/墨水两个标签，不能靠"数 chip 个数"猜。

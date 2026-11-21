@@ -7548,6 +7548,83 @@ def game_running():
             "error": gameproc.last_error() or ""}
 
 
+class QuickBtnReq(BaseModel):
+    op: str                      # add | del
+    index: int = 0               # del：要删的按钮号（buttons.N 的 N）
+
+
+def _relabel_last_button(text, label):
+    """把最后一个 [buttons.N] 块的 label 行换成指定文字（追加新按钮用）。"""
+    import re as _re
+    lines = text.splitlines(keepends=True)
+    last = None
+    pat = _re.compile(r"^\[buttons\.(\d+)\]$")
+    for i, l in enumerate(lines):
+        if pat.match(l.strip()):
+            last = i
+    if last is None:
+        return text
+    end = len(lines)
+    for i in range(last + 1, len(lines)):
+        t = lines[i].strip()
+        if t.startswith("[") and t.endswith("]"):
+            end = i
+            break
+    for i in range(last + 1, end):
+        if lines[i].strip().startswith("label"):
+            lines[i] = 'label = "%s"\n' % label
+            break
+    return "".join(lines)
+
+
+@app.post("/api/player/stash/quick-btn")
+def player_quick_btn(req: QuickBtnReq):
+    """快捷页按钮的**增 / 删**（S3 改版补，2026-11-22）。
+
+    add：append_subtable_row 复制最后一条（序号自动 +1），label 改「新按钮」；
+    del：remove_subtable_row 删块并把后续编号**前移**（不留洞 —— 插件按
+    连续编号遍历按钮）。
+    """
+    if _game_on():
+        raise HTTPException(409, "游戏正在运行，先关掉游戏再改配置")
+    cfg_dir = _scope_config_dir(None)
+    qname = stash_overview.PLUGIN_FILES.get("quick") or "d2rl-stash-quick-pages.toml"
+    qpath = os.path.join(cfg_dir, qname)
+    try:
+        with open(qpath, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise HTTPException(500, "读取失败：%s" % e)
+    op = (req.op or "").strip()
+    if op == "add":
+        new_text, err = player_options.append_subtable_row(text, "buttons")
+        if err:
+            raise HTTPException(400, err)
+        new_text = _relabel_last_button(new_text, "新按钮")
+    elif op == "del":
+        if req.index < 1:
+            raise HTTPException(400, "按钮号从 1 开始")
+        new_text, err = player_options.remove_subtable_row(
+            text, "buttons", req.index)
+        if err:
+            raise HTTPException(400, err)
+    else:
+        raise HTTPException(400, "op 只支持 add / del")
+    tmp = qpath + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+        os.replace(tmp, qpath)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise HTTPException(500, "写入失败：%s" % e)
+    state.reload_tabs_for(qpath)
+    return {"ok": True, "op": op}
+
+
 @app.get("/api/player/quick-edit")
 def player_quick_edit():
     """启动页快捷按钮的**编辑数据**（S3 改版，2026-11-22）。
