@@ -382,6 +382,27 @@ function rowByPages(a, b) {
       }
     }
 
+    // ⑯ 体检「去改」本页跳转 + 闪烁（2026-11-22）
+    var healthCard2 = null;
+    D().querySelectorAll('#pd-stash-body .pd-card').forEach(function (el) {
+      if ((el.querySelector('.pd-card-title') || {}).textContent === "体检")
+        healthCard2 = el;
+    });
+    ck("★ 体检卡存在", !!healthCard2);
+    var goBtn = healthCard2
+      ? healthCard2.querySelector('[onclick*="gotoHealthIssue"]') : null;
+    ck("★ 「去改」是本页跳转（gotoHealthIssue）", !!goBtn);
+    if (goBtn) {
+      // 滚到体检卡再点（去改会往回滚到矩阵）
+      goBtn.scrollIntoView();
+      goBtn.click();
+      await sleep(600);               // ★ 动画 1.1s，1.5s 后查就错过了
+      var flashed = D().querySelector('#pd-stash-body table.pd-table tr.flash');
+      ck("★ 对应矩阵行在闪烁（tr.flash）", !!flashed,
+         flashed ? "行页段=" + (flashed.querySelector('.pd-pagein[data-end="0"]') || {}).value
+                 : "没有");
+    }
+
     // ⑮ 快捷页按钮增删（S3 改版补，2026-11-22）
     var qeRow0 = D().querySelectorAll('#pd-stash-body .pd-quickedit').length;
     ck("★ 快捷页编辑行存在（基线）", qeRow0 > 0, String(qeRow0));

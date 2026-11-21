@@ -3531,22 +3531,62 @@
         var g = byCode[c.code];
         if (!g) {
           g = byCode[c.code] = {code: c.code, level: c.level,
-                                title: c.title, items: []};
+                                title: c.title, items: [], refs: []};
           groups.push(g);
         }
         g.items.push(c);
+        // ★ 组收齐所有冲突的 refs（plugin + 规则下标）——「去改」本页跳转用
+        (c.refs || []).forEach(function (r) { g.refs.push(r); });
       });
       return groups;
+    },
+
+    /** 体检「去改」：滚动到**本页矩阵**里对应规则的那一行并高亮闪烁。
+     *  定位：组.refs[0] = {plugin, i}（规则下标）→ 该规则页段 → 找起止页
+     *  输入框匹配的行。没有 refs 的组由调用方兜底跳配置页。 */
+    gotoHealthIssue: function (plugin, idx) {
+      var hit = null;
+      this._stashRules().forEach(function (r) {
+        if (hit) return;
+        if (r.plugin === plugin && r.index === idx) hit = r;
+      });
+      if (!hit) {
+        var t0 = document.querySelector('#pd-stash-body table.pd-table');
+        if (t0) t0.scrollIntoView({behavior: "smooth", block: "center"});
+        return;
+      }
+      var row = null;
+      document.querySelectorAll('#pd-stash-body table.pd-table tbody tr')
+        .forEach(function (tr) {
+          if (row) return;
+          var a = tr.querySelector('.pd-pagein[data-end="0"]');
+          var b = tr.querySelector('.pd-pagein[data-end="1"]');
+          if (a && b && Number(a.value) === hit.start &&
+              Number(b.value) === hit.end) row = tr;
+        });
+      if (!row) return;
+      row.scrollIntoView({behavior: "smooth", block: "center"});
+      row.classList.remove("flash");
+      void row.offsetWidth;          // 强制重排，连点也能重新播动画
+      row.classList.add("flash");
+      setTimeout(function () { row.classList.remove("flash"); }, 1200);
     },
 
     _healthRows: function (groups, files) {
       return groups.map(function (g, gi) {
         var role = PD._healthRole(g.code, g.items[0]);
         var f = files[role] || {};
-        var jump = (f.exists && f.path)
-          ? '<button class="pd-btn sm" data-p="' + esc(f.path) + '" data-n="' +
-            esc(role) + '" onclick="PD.openFav(this.dataset.p, this.dataset.n)">去改</button>'
-          : "";
+        // ★ 2026-11-22（用户反馈）：体检项带 refs（plugin + 规则下标）的，
+        //   「去改」直接**跳到本页矩阵对应的那一行并高亮闪烁**（和保存时
+        //   的闪烁同款），不再切去配置页；没有 refs 的组保底跳配置页。
+        var jump = (g.refs || []).length
+          ? '<button class="pd-btn sm" data-refp="' + esc(g.refs[0].plugin) +
+            '" data-refi="' + Number(g.refs[0].i) +
+            '" onclick="PD.gotoHealthIssue(this.dataset.refp, Number(this.dataset.refi))">去改</button>'
+          : ((f.exists && f.path)
+              ? '<button class="pd-btn sm" data-p="' + esc(f.path) + '" data-n="' +
+                esc(role) + '" onclick="PD.openFav(this.dataset.p, this.dataset.n)">去改</button>'
+              : "");
         var detail = g.items.map(function (c) {
           return '<div class="pd-hint-line" style="margin:6px 0 0 0">' +
             esc(c.detail) + '</div>';
