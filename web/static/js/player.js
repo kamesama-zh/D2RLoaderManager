@@ -4652,6 +4652,13 @@
         d.classList.toggle("on", d.dataset.skin === s);
       });
       try { localStorage.setItem("pd_skin", s); } catch (e) {}
+      // ★ 2026-11-21（用户反馈「配色重启不保存」）：exe 内嵌浏览器的
+      //   localStorage 不保证持久（profile 可能是临时的），所以同步存一份到
+      //   settings.json；启动时以**后端**为准（见 init）。失败静默——
+      //   localStorage 至少在本次会话内有效。
+      try {
+        Api.post("/api/settings", {settings: {pd_skin: s}}).catch(function () {});
+      } catch (e2) {}
     },
     bindSkins: function () {
       var self = this;
@@ -4681,6 +4688,10 @@
       var saved = "focus";
       try { saved = localStorage.getItem("pd_skin") || "focus"; } catch (e) {}
       this.applySkin(saved);
+      // ★ 后端保存的皮肤优先（localStorage 在 exe 里不可靠，见 applySkin）
+      Api.get("/api/settings").then(function (s) {
+        if (s && s.pd_skin && s.pd_skin !== self._skin) self.applySkin(s.pd_skin);
+      }).catch(function () {});
       this.bindNav();
       this.bindSkins();
       this.bindModDrop();      // 改进项 3：拖入文件夹 = 复制进 Mods 并登记

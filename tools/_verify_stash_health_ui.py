@@ -70,7 +70,10 @@ async function waitFor(fn, ms) {
     ck("★ 体检页渲染出来", got);
     var body = D().getElementById("pd-stash-body");
     var txt = body ? (body.textContent || "").replace(/\s+/g, " ") : "";
-    ck("★ 报出区间重叠 ×10", txt.indexOf("×10") >= 0, txt.slice(0, 140));
+    // 动态基线：与 overview 接口的重叠数对齐（用户真机规则一直在变）
+    var ovN = ((((W().PD._stash || {}).counts || {}).auto_overlap)) || 0;
+    ck("★ 报出区间重叠 ×N（与接口一致：×" + ovN + "）",
+       ovN > 0 && txt.indexOf("×" + ovN) >= 0, txt.slice(0, 140));
     ck("★ 报出兜底页压住分类页 ×5", txt.indexOf("×5") >= 0, txt.slice(0, 140));
     ck("块一：体检（含共 1000 页）", txt.indexOf("共 1000 页") >= 0, txt.slice(0, 120));
     ck("块二：四插件坐标对照", txt.indexOf("四个插件各用哪套坐标") >= 0);
@@ -176,9 +179,11 @@ async function waitFor(fn, ms) {
     D().querySelectorAll('#pd-stash-body .pd-src').forEach(function (el) {
       if ((el.textContent || "").indexOf("互斥") >= 0) badgeTxt = el.textContent || "";
     });
-    ck("★ 互斥徽标：已由插件保护 + 两个版本号",
-       /互斥已由插件保护/.test(badgeTxt) && /1\.92\.0/.test(badgeTxt) &&
-       /1\.25\.1/.test(badgeTxt), badgeTxt.slice(0, 70));
+    var pv = ((W().PD._stash || {}).plugin_versions) || {};
+    var va = (pv.auto || {}).version || "", vb = (pv.bulk || {}).version || "";
+    ck("★ 互斥徽标：已由插件保护 + 两个版本号（" + va + " / " + vb + "）",
+       /互斥已由插件保护/.test(badgeTxt) && !!va && badgeTxt.indexOf(va) >= 0 &&
+       !!vb && badgeTxt.indexOf(vb) >= 0, badgeTxt.slice(0, 70));
 
     // ④ 配置页只留一行入口，且能点回这一页
     var cfgNav = D().querySelector('.pd-nav[data-page="config"]');

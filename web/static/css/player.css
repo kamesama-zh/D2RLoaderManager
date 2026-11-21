@@ -220,7 +220,12 @@ html[data-skin="glass"] .pd-top { background: rgba(13,17,30,.22); }
   scrollbar-width: thin;            /* Firefox */
   scrollbar-color: var(--line) transparent;
 }
-.pd-page { display: none; max-width: 960px; }
+.pd-page {
+  display: none;
+  /* ★ 2026-11-21（用户反馈）：960 在高分辨率窗口下只占一半、右边全空。
+     放开到 1720 逻辑宽：1920 铺满，更大屏留一点边距保可读。 */
+  max-width: min(1720px, 100%);
+}
 .pd-page.on { display: block; animation: pdIn .25s ease; }
 @keyframes pdIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .pd-title { font-size: 21px; font-weight: 700; letter-spacing: -.3px; margin-bottom: 4px; }
