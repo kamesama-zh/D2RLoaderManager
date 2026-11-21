@@ -3948,7 +3948,7 @@
         ' <i>一条只收一类，要选分类</i></label></div>' +
         '<div id="pd-ns-cats" style="display:none;padding:0 10px 8px">' +
         '<div class="pd-hint-line">可用分类 ' + pool.free.length + ' / ' +
-        pool.total + (pool.taken ? ('（已用的 ' + pool.taken + ' 个不在池子里）') : '') +
+        pool.total + (pool.takenN ? ('（已用的 ' + pool.takenN + ' 个不在此列）') : '') +
         '</div>' +
         '<input class="pd-input" id="pd-ns-filter" placeholder="输入中文或代码过滤…"' +
         ' style="width:100%;margin-bottom:4px" oninput="PD.filterNewSegCats(this.value)">' +
@@ -4060,14 +4060,20 @@
      */
     _catPool: function () {
       var all = (this._stash && this._stash.auto_categories) || [];
-      var used = {};
+      var usedInfo = {};
       var auto = ((this._stash || {}).plugins || {}).auto || {};
       (auto.pages || []).forEach(function (p) {
-        if (p && p.key) used[p.key] = true;
+        if (p && p.key) usedInfo[p.key] = {start: p.start, end: p.end};
       });
-      var free = all.filter(function (c) { return !used[c.key]; });
-      return {all: all, free: free, taken: all.length - free.length,
-              total: all.length};
+      // ★ 2026-11-21（用户反馈）：已用的**不藏掉，置灰列在池子底部**并标明页段 ——
+      //   这样"挪页"时能直接看到它在哪，点它就知道先去哪删。
+      var free = all.filter(function (c) { return !usedInfo[c.key]; });
+      var taken = all.filter(function (c) { return !!usedInfo[c.key]; })
+        .map(function (c) {
+          return {key: c.key, label: c.label, seg: usedInfo[c.key]};
+        });
+      return {all: all, free: free, taken: taken,
+              takenN: taken.length, total: all.length};
     },
 
     openCatPick: function (btn) {
@@ -4083,28 +4089,41 @@
         return;
       }
       var pop = document.createElement("div");
-      pop.className = "pd-colorpop pd-tagpop";
+      pop.className = "pd-colorpop pd-tagpop pd-poolpop";
       pop.id = "pd-catpop";
+      // ★ 2026-11-21（用户反馈「小框显示不全」）：弹窗改成 **flex 列布局** ——
+      //   标题和过滤框固定，只有中间列表滚动，底部说明与「取消」**永远可见**。
+      //   以前整个弹窗 overflow:auto，列表一长底部就被推到可视区外。
       pop.innerHTML = '<div class="cp-h">给第 ' + btn.dataset.s + '–' + btn.dataset.e +
         ' 页加一个分类<span class="cp-sub">池里还有 ' + pool.free.length +
         ' / ' + pool.total + ' 个</span></div>' +
-        '<div style="padding:6px 10px"><input class="pd-input" id="pd-cat-filter"' +
+        '<div class="pd-poolfilter"><input class="pd-input" id="pd-cat-filter"' +
         ' placeholder="输入中文或代码过滤…" style="width:100%"' +
         ' oninput="PD.filterCats(this.value)"></div>' +
-        '<div class="pd-taglist" id="pd-catlist">' + pool.free.map(function (c) {
+        '<div class="pd-taglist pd-poollist" id="pd-catlist">' +
+        pool.free.map(function (c) {
           return '<div class="pd-tagopt" data-key="' + esc(c.key) + '"' +
             ' data-s="' + esc(btn.dataset.s) + '" data-e="' + esc(btn.dataset.e) + '"' +
             ' onclick="PD.pickCat(this)">' +
             '<span class="nm">' + esc(c.label) + '</span>' +
             '<span class="cnt">' + esc(c.key) + '</span></div>';
-        }).join("") + '</div>' +
-        '<div class="pd-tagfoot pd-poolfoot">' +
-        (pool.taken
-          ? '<span class="pd-hint-inline">已用的 ' + pool.taken +
-            ' 个分类不在池子里（一个分类只能占一个页段）</span>'
-          : '<span class="pd-hint-inline">一个分类只能占一个页段，用过的会自动移出池子</span>') +
-        '<button class="pd-btn sm ghost"' +
-        ' onclick="PD.closeCatPick()">取消</button></div>';
+        }).join("") +
+        // 已分配的：置灰收在底部，点它告诉你去哪删（挪页的入口）
+        (pool.takenN
+          ? '<div class="pd-pool-sep">已分配 ' + pool.takenN +
+            ' 个（要用得先去原页段删掉）</div>' +
+            pool.taken.map(function (c) {
+              return '<div class="pd-tagopt off" data-key="' + esc(c.key) + '"' +
+                ' onclick="PD.pickCatUsed(this)" title="已分配给第 ' +
+                c.seg.start + '–' + c.seg.end + ' 页">' +
+                '<span class="nm">' + esc(c.label) + '</span>' +
+                '<span class="cnt">第 ' + c.seg.start + '–' + c.seg.end + ' 页</span></div>';
+            }).join("")
+          : "") + '</div>' +
+        '<div class="pd-poolfoot2">' +
+        '<div class="pd-hint-inline">上面的能直接加；置灰的是已经分配了页段的 —— 一个分类只能占一个页段</div>' +
+        '<div class="pd-tagfoot"><button class="pd-btn sm ghost"' +
+        ' onclick="PD.closeCatPick()">取消</button></div></div>';
       document.body.appendChild(pop);
       var r = btn.getBoundingClientRect();
       var pw = 340, ph = Math.min(420, window.innerHeight - 40);
@@ -4112,7 +4131,7 @@
       var top = r.bottom + 6;
       if (top + ph > window.innerHeight - 10) top = Math.max(10, r.top - ph - 6);
       pop.style.cssText += 'position:fixed;left:' + left + 'px;top:' + top +
-        'px;width:' + pw + 'px;max-height:' + ph + 'px;overflow:auto;z-index:9999';
+        'px;width:' + pw + 'px;max-height:' + ph + 'px;z-index:9999';
       this._catOpenedAt = Date.now();
     },
 
@@ -4127,6 +4146,15 @@
         var t = (el.textContent || "").toLowerCase();
         el.style.display = (!q || t.indexOf(q) >= 0) ? "" : "none";
       });
+    },
+
+    /** 点了**已分配**的分类：不去添加，告诉玩家它在哪、怎么挪。 */
+    pickCatUsed: function (el) {
+      var pool = this._catPool();
+      var hit = pool.taken.filter(function (c) { return c.key === el.dataset.key; })[0];
+      if (!hit) return;
+      this.toast("「" + hit.label + "」已经分配给第 " + hit.seg.start + "–" +
+                 hit.seg.end + " 页：先在那一行点它的 × 删掉，再回到这里加", "warn");
     },
 
     pickCat: async function (el) {

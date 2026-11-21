@@ -128,16 +128,21 @@ async function waitFor(fn, ms) {
       catBtn.click();
       var poolOpen = await waitFor(function () { return D().getElementById("pd-catpop"); }, 8000);
       var cpop = D().getElementById("pd-catpop");
-      var nOpt = cpop ? cpop.querySelectorAll(".pd-tagopt").length : 0;
+      // 2026-11-21（用户反馈）：已分配的**不藏掉**，置灰收在池子底部并标页段
+      var nFree = cpop ? cpop.querySelectorAll(".pd-tagopt:not(.off)").length : 0;
+      var nOff = cpop ? cpop.querySelectorAll(".pd-tagopt.off").length : 0;
       var pool = W().PD._catPool();
-      ck("★ 分类池：可用数 = 全部 - 已分配",
-         poolOpen && nOpt === pool.free.length && pool.free.length < pool.total,
-         "面板 " + nOpt + " / 可用 " + pool.free.length + " / 共 " + pool.total);
+      ck("★ 分类池：可选 76 + 置灰 33 = 109",
+         poolOpen && nFree === pool.free.length && nOff === pool.takenN &&
+         nFree + nOff === pool.total,
+         "可选 " + nFree + " / 置灰 " + nOff + " / 共 " + pool.total);
       var firstUsed = ((((W().PD._stash || {}).plugins || {}).auto || {}).pages || [])[0];
       var fk = (firstUsed || {}).key || "";
-      ck("★ 已分配的分类不在池子里（" + fk + "）",
-         !!cpop && !!fk && (cpop.textContent || "").indexOf(fk) < 0,
-         (cpop ? (cpop.textContent || "") : "").slice(0, 70));
+      var offHit = cpop && fk
+        ? cpop.querySelector('.pd-tagopt.off[data-key="' + fk + '"]') : null;
+      ck("★ 已分配的分类在置灰区且标注页段（" + fk + "）",
+         !!offHit && /第 \d+/.test(offHit.textContent || ""),
+         offHit ? (offHit.textContent || "").slice(0, 50) : "没找到");
       ck("面板标题写明池里还剩多少",
          !!cpop && /池里还有 \d+ \/ \d+/.test(cpop.textContent || ""),
          (cpop ? cpop.textContent : "").slice(0, 40));

@@ -114,15 +114,24 @@ function rowByPages(a, b) {
       var opened = await waitFor(function () { return D().getElementById("pd-catpop"); }, 8000);
       var pop = D().getElementById("pd-catpop");
       ck("★ 点开分类词典", opened && !!pop);
-      var opts = pop ? pop.querySelectorAll(".pd-tagopt") : [];
+      var opts = pop ? pop.querySelectorAll(".pd-tagopt:not(.off)") : [];
+      var offOpts = pop ? pop.querySelectorAll(".pd-tagopt.off") : [];
       var popTxt = pop ? (pop.textContent || "") : "";
-      // ★ 分类池：33 个已经分配给页段的分类要从 109 条里拿走 → 只剩 76
-      ck("★ 分类池只给没分配的（109 - 33 = 76）", opts.length === 76, String(opts.length));
-      ck("★ 已分配的分类不在池子里（material:ore）",
-         popTxt.indexOf("material:ore") < 0, popTxt.slice(0, 60));
+      // ★ 分类池：可选 76 + 置灰收纳 33 = 全量 109（已用的存起来，不藏掉）
+      ck("★ 可选分类 76（109 - 33）", opts.length === 76, String(opts.length));
+      ck("★ 已分配的置灰收纳 33 个", offOpts.length === 33, String(offOpts.length));
+      ck("★ 置灰项标注原页段（material:ore）",
+         (function () {
+           for (var i = 0; i < offOpts.length; i++) {
+             if ((offOpts[i].dataset.key || "") === "material:ore")
+               return /第 \d+/.test(offOpts[i].textContent || "");
+           }
+           return false;
+         })(),
+         offOpts.length ? (offOpts[0].textContent || "").slice(0, 40) : "");
       ck("标题写明池里还剩多少", /池里还有 76 \/ 109/.test(popTxt), popTxt.slice(0, 46));
-      ck("底部说明「已用的不在池子里」",
-         popTxt.indexOf("不在池子里") >= 0, popTxt.slice(-60));
+      ck("底部说明「置灰的是已分配的」",
+         popTxt.indexOf("置灰") >= 0, popTxt.slice(-60));
       if (opts.length) {
         var pick = opts[0];
         var label = (pick.querySelector(".nm") || {}).textContent || "";
@@ -132,6 +141,27 @@ function rowByPages(a, b) {
         ck("pickCat 没有抛异常", errLog.length === 0, errLog.join(" | "));
         var grew = await waitFor(function () { return autoChips() === n0 + 1; }, 15000);
         ck("★ 加一个分类后 chip 33 → 34", grew, String(autoChips()));
+        // ★ 池子同步：刚用掉的分类要立刻从可选区挪进置灰区（76/33 → 75/34）
+        var reBtn = (function () {
+          var rows2 = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
+          for (var i2 = 0; i2 < rows2.length; i2++) {
+            var b2 = rows2[i2].querySelector('.pd-chip-add[onclick*="openCatPick"]');
+            if (b2 && !b2.disabled) return b2;
+          }
+          return null;
+        })();
+        if (reBtn) {
+          reBtn.click();
+          var reOpen = await waitFor(function () { return D().getElementById("pd-catpop"); }, 8000);
+          var rePop = D().getElementById("pd-catpop");
+          var f2 = rePop ? rePop.querySelectorAll(".pd-tagopt:not(.off)").length : -1;
+          var o2 = rePop ? rePop.querySelectorAll(".pd-tagopt.off").length : -1;
+          ck("★ 用掉一个后池子立刻同步（可选 76 → 75、置灰 33 → 34）",
+             f2 === 75 && o2 === 34, "可选 " + f2 + " / 置灰 " + o2);
+          var cx2 = rePop ? rePop.querySelector(".pd-poolfoot2 .pd-btn.ghost") : null;
+          if (cx2) cx2.click();
+          await sleep(300);
+        }
         // 找刚加的那个 chip 再删（按文字找，不依赖页段输入框 —— 双插件行也适用）
         var victim = null;
         var xs = D().querySelectorAll('#pd-stash-body .pd-chip .pd-chip-x[data-i]');
@@ -143,6 +173,27 @@ function rowByPages(a, b) {
           victim.click();
           var shrank = await waitFor(function () { return autoChips() === n0; }, 15000);
           ck("★ 删掉后回到 33", shrank, String(autoChips()));
+          // ★ 池子也恢复：可选 76、置灰 33
+          var rb3 = (function () {
+            var rows3 = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
+            for (var i3 = 0; i3 < rows3.length; i3++) {
+              var b3 = rows3[i3].querySelector('.pd-chip-add[onclick*="openCatPick"]');
+              if (b3 && !b3.disabled) return b3;
+            }
+            return null;
+          })();
+          if (rb3) {
+            rb3.click();
+            var re3 = await waitFor(function () { return D().getElementById("pd-catpop"); }, 8000);
+            var p3 = D().getElementById("pd-catpop");
+            var f3 = p3 ? p3.querySelectorAll(".pd-tagopt:not(.off)").length : -1;
+            var o3 = p3 ? p3.querySelectorAll(".pd-tagopt.off").length : -1;
+            ck("★ 删掉后池子恢复（可选 75 → 76、置灰 34 → 33）",
+               f3 === 76 && o3 === 33, "可选 " + f3 + " / 置灰 " + o3);
+            var cx3 = p3 ? p3.querySelector(".pd-poolfoot2 .pd-btn.ghost") : null;
+            if (cx3) cx3.click();
+            await sleep(300);
+          }
         }
       }
     }

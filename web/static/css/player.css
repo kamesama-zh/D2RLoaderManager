@@ -251,7 +251,12 @@ html[data-skin="glass"] .pd-top { background: rgba(13,17,30,.22); }
 .pd-row.miss { opacity: .55; }
 .pd-mono { font-family: var(--mono); font-size: 11.5px; }
 
-.pd-switch { position: relative; width: 46px; height: 26px; flex: none; cursor: pointer; }
+/* ★ 2026-11-21：必须 display:inline-block —— width 对行内元素无效，开关塞进
+   普通文本行（如存货卡 .r-name）时整条轨道会塌成 0 宽，只剩一颗悬空的圆点，
+   玩家根本看不出开还是关（实测 track bg 是蓝色、宽度却是 0）。 */
+.pd-switch { position: relative; display: inline-block; vertical-align: middle;
+             width: 46px; height: 26px; flex: none; cursor: pointer; }
+.r-name .pd-switch { margin-left: 10px; }
 .pd-switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .pd-switch .track {
   position: absolute; inset: 0; border-radius: 999px; background: var(--line);
@@ -1026,3 +1031,20 @@ body.pd-dragging::after {
 .pd-par-l { font-size: 11px; color: var(--text2); }
 .pd-par-num { width: 84px; padding: 2px 6px; font-size: 11px; }
 .pd-pars { display: block; margin-top: 4px; }
+
+/* ===== 分类池弹窗（2026-11-21 用户反馈「小框显示不全」）=====
+   flex 列布局：标题/过滤框固定在顶，只有中间列表滚动，底部说明与「取消」永远可见。 */
+.pd-poolpop { display: flex; flex-direction: column; overflow: hidden; }
+.pd-poolfilter { padding: 6px 10px; flex: none; }
+.pd-poollist { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 6px 6px; }
+.pd-poolfoot2 { flex: none; border-top: 1px solid var(--line); padding: 8px 10px; }
+.pd-poolfoot2 .pd-hint-inline { display: block; line-height: 1.5; margin-bottom: 6px; }
+.pd-poolfoot2 .pd-tagfoot { display: flex; justify-content: flex-end; margin: 0; }
+
+/* 分类池里「已分配」分组：置灰、不可选 —— 存起来而不是藏掉，挪页时能找到 */
+.pd-pool-sep {
+  padding: 8px 10px 4px; font-size: 10.5px; color: var(--text2);
+  border-top: 1px solid var(--line); margin-top: 6px;
+}
+.pd-tagopt.off { opacity: .45; cursor: help; }
+.pd-tagopt.off .cnt { color: var(--warn); }
