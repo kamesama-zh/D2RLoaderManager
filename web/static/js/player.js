@@ -3343,7 +3343,7 @@
       this._stashViews = {};
       this._stashPaths = {};
       var jobs = [];
-      ["auto", "bulk"].forEach(function (k) {
+      ["auto", "bulk", "gold"].forEach(function (k) {
         var f = (d.files || {})[k] || {};
         if (!f.exists || !f.path) return;
         jobs.push(Api.get("/api/player/options?path=" + encodeURIComponent(f.path) + "&" + bust.slice(1))
@@ -3475,8 +3475,9 @@
         '<div class="pd-card-desc">同一个「别存」的意图散在四处、合并生效 —— 删一处不一定真删掉</div>' +
         '</div><div class="pd-card-body">' + brows + '</div></div>';
 
+      var toggles = this.stashTogglesHtml();
       var rules = this.stashRulesHtml(this._stashRules());
-      return rules + health + plugins + blacklist;
+      return toggles + rules + health + plugins + blacklist;
     },
 
     // ---------- 规则总表：把 auto 的 33 条与 bulk 的 5 条并成一张（2026-11-21）----------
@@ -3735,6 +3736,113 @@
         else out.push({start: p, end: p});
       });
       return out;
+    },
+
+    // ---------- ② 存货开关与参数（三家并列，2026-11-21）----------
+    /** 从声明视图里取某个选项（和配置页**同一份数据**，写回走同一条路）。 */
+    _stashOpt: function (plugin, key) {
+      var v = (this._stashViews || {})[plugin];
+      var hit = null;
+      ((v && v.groups) || []).forEach(function (g) {
+        (g.options || []).forEach(function (o) {
+          if (o.key === key) hit = o;
+        });
+      });
+      return hit;
+    },
+
+    /** 用配置页**同一套** data 属性渲染控件，change 直接调 `PD.onOptBool/onOptNum`
+     *  —— 不新增写接口：`ensureTab → /api/tab/{id}/update → save`。 */
+    _stashCtrl: function (plugin, key) {
+      var o = this._stashOpt(plugin, key);
+      if (!o) return "";
+      var dp = ' data-path="' + esc(this._stashPaths[plugin] || "") +
+        '" data-idx="' + (o.idx == null ? "" : o.idx) + '"';
+      if (o.jpath) dp += ' data-jpath="' + esc(JSON.stringify(o.jpath)) + '"';
+      if (o.type === "bool") {
+        return '<label class="pd-switch"><input type="checkbox" data-opt-bool="' +
+          esc(o.key) + '"' + dp + ' onchange="PD.onOptBool(this)"' +
+          (String(o.value) === "true" ? " checked" : "") +
+          '><span class="track"></span><span class="thumb"></span></label>';
+      }
+      if (o.type === "number") {
+        return '<input class="pd-input pd-par-num" type="text" data-opt-num="' +
+          esc(o.key) + '"' + dp +
+          ' data-min="' + (o.min != null ? o.min : "") +
+          '" data-max="' + (o.max != null ? o.max : "") +
+          '" data-allow="' + esc((o.allow || []).join(",")) +
+          '" data-hint="' + esc(o.range_hint || "") +
+          '" data-decimals="' + this.numDecimals(o.value) +
+          '" value="' + esc(o.value) + '" onchange="PD.onOptNum(this)">';
+      }
+      return "";
+    },
+
+    /** 一行参数：「中文名 + 控件」。 */
+    _stashPar: function (plugin, key) {
+      var o = this._stashOpt(plugin, key);
+      if (!o) return "";
+      var ctrl = this._stashCtrl(plugin, key);
+      if (!ctrl) return "";
+      return '<span class="pd-par"><span class="pd-par-l">' + esc(o.label || key) +
+        '</span>' + ctrl + '</span>';
+    },
+
+    /** 互斥徽标：两家 DLL 里都内置了命名互斥才算就绪。
+     *  依据是**二进制里搜互斥名**（`D2RRL-Deposit-Owner`），不是版本号比对 ——
+     *  版本号会说谎（本地改过构建），互斥名不会。 */
+    _mutexBadge: function () {
+      var pv = (this._stash || {}).plugin_versions || {};
+      var a = pv.auto || {}, b = pv.bulk || {};
+      var both = a.mutex && b.mutex;
+      var txt = '自动整理 ' + (a.version || "未装") + ' · 一键存入 ' +
+        (b.version || "未装");
+      return '<span class="pd-src' + (both ? "" : " warn") +
+        '" title="两家插件都内置了「同一时刻只有一家在搬」的互斥锁：' +
+        '一家正在搬材料时，另一家按 SHIFT+D 会整批跳过并写日志，不会再抢同一批物品">' +
+        (both ? "存货互斥已由插件保护（" + txt + "）"
+              : "插件互斥未就绪（" + txt + "，建议两家都更新到带互斥的版本）") +
+        '</span>';
+    },
+
+    /** 三家的存货开关与参数。**不联动、不互斥** —— 互斥归插件；
+     *  这里只是把散在三个文件里的存货键集中到一页，谁开着展开谁。 */
+    stashTogglesHtml: function () {
+      var self = this;
+      var rows = [
+        {plugin: "auto", name: "自动整理 · 整理后吸额",
+         main: "enabled",
+         pars: ["depositAfterOrganize", "depositMaterialsFirst", "depositMaxItems"],
+         note: "整理背包时把材料顺手吸进游戏原生材料仓库"},
+        {plugin: "bulk", name: "一键存入",
+         main: "deposit.enabled",
+         pars: ["deposit.sdk_fallback", "deposit.sdk_page",
+                "deposit.sdk_page_span", "deposit.skip_known_failures"],
+         note: "SHIFT+D 批量存：原生材料页优先，满了才落分类页"},
+        {plugin: "gold", name: "金宠捡完自动存",
+         main: "deposit_to_stash",
+         pars: ["deposit_page"],
+         note: "金宠捡完东西后自动存进仓库"}
+      ];
+      var body = rows.map(function (m) {
+        var main = self._stashOpt(m.plugin, m.main);
+        var sw = self._stashCtrl(m.plugin, m.main);
+        var pars = m.pars.map(function (k) { return self._stashPar(m.plugin, k); })
+          .filter(Boolean).join("");
+        var off = main && String(main.value) !== "true"
+          ? '<span class="pd-src">关</span> ' : "";
+        return '<div class="pd-row"><div class="r-main">' +
+          '<div class="r-name">' + esc(m.name) +
+          (sw ? ' ' + sw : '') + (off ? ' ' + off : '') + '</div>' +
+          '<div class="r-sub">' + esc(m.note) +
+          (pars ? '<span class="pd-pars">' + pars + '</span>' : '') +
+          '</div></div></div>';
+      }).join("");
+      return '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">存货开关与参数</div>' +
+        '<div class="pd-card-desc">三家并列、各自独立 —— 拨一个只改它自己那个键 · ' +
+        this._mutexBadge() + '</div></div>' +
+        '<div class="pd-card-body">' + body + '</div></div>';
     },
 
     _stashPageMax: function () {

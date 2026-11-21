@@ -355,6 +355,60 @@ def _recon(own, legacy, local=None):
 # ---------------------------------------------------------------------------
 # 主入口
 # ---------------------------------------------------------------------------
+_MUTEX_NAME = "D2RRL-Deposit-Owner"      # 互斥版插件（auto ≥1.90.1 / bulk ≥1.25.1）内置
+
+
+def _dll_file_version(path):
+    """读 DLL 的 FileVersion → `"1.25.1"`；读不到返回 None（纯标准库 ctypes）。"""
+    try:
+        import ctypes
+        ver = ctypes.windll.version
+        size = ver.GetFileVersionInfoSizeW(path, None)
+        if not size:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        if not ver.GetFileVersionInfoW(path, 0, size, buf):
+            return None
+        val = ctypes.c_void_p()
+        ln = ctypes.c_uint()
+        if not ver.VerQueryValueW(buf, "\\", ctypes.byref(val), ctypes.byref(ln)):
+            return None
+        dw = ctypes.cast(val, ctypes.POINTER(ctypes.c_uint32 * 13)).contents
+        # VS_FIXEDFILEINFO：[2]=dwFileVersionMS、[3]=dwFileVersionLS
+        ms, ls = int(dw[2]), int(dw[3])
+        return "%d.%d.%d" % (ms >> 16, ms & 0xFFFF, ls >> 16)
+    except Exception:                    # noqa: BLE001  版本读不到不该挡体检
+        return None
+
+
+def plugin_versions(config_dir):
+    """三个插件 DLL 的版本 + **互斥标记**（2026-11-21，给存货卡的徽标用）。
+
+    互斥标记 = DLL 二进制里能搜到 UTF-16 的互斥名 `D2RRL-Deposit-Owner`
+    （存货互斥与重试熔断那次加的）。auto ≥1.90.1 / bulk ≥1.25.1 都带；
+    gold 不参与互斥（它是旁观者），恒为 False。
+    """
+    pdir = os.path.join(os.path.dirname(os.path.abspath(config_dir or "")),
+                        "plugins")
+    out = {}
+    needle = _MUTEX_NAME.encode("utf-16-le")
+    for role, fn in (("auto", "d2rl-auto-organize.dll"),
+                     ("bulk", "d2rl-ruffneckk-bulk-currency-deposit.dll"),
+                     ("gold", "d2rl-gold-pet.dll")):
+        p = os.path.join(pdir, fn)
+        installed = os.path.isfile(p)
+        ver = _dll_file_version(p) if installed else None
+        mutex = False
+        if installed and role in ("auto", "bulk"):
+            try:
+                with open(p, "rb") as f:
+                    mutex = needle in f.read()
+            except OSError:
+                pass
+        out[role] = {"version": ver, "installed": installed, "mutex": mutex}
+    return out
+
+
 def overview(config_dir, d2rloader_toml=None, plugin_files=None):
     """读四份配置 + d2rloader.toml，返回归一化视图与冲突清单（**只读**）。
 
@@ -568,6 +622,7 @@ def overview(config_dir, d2rloader_toml=None, plugin_files=None):
         "files": meta,
         "plugins": {"auto": auto, "bulk": bulk, "gold": gold, "quick": quick},
         "blacklist": blacklist,
+        "plugin_versions": plugin_versions(config_dir),
         "conflicts": conflicts,
         "counts": counts,
         "total_conflicts": len(conflicts),

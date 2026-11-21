@@ -147,6 +147,30 @@ async function waitFor(fn, ms) {
       ck("取消后分类面板关闭", !D().getElementById("pd-catpop"));
     }
 
+    // ⑪ 存货开关与参数卡：三家主开关状态与互斥徽标（真实只读，不写盘）
+    var _tsw = function (key) {
+      return D().querySelector('#pd-stash-body .pd-switch input[data-opt-bool="' + key + '"]');
+    };
+    var ta = _tsw("enabled");
+    ck("★ 自动整理主开关=开（与文件一致）", !!ta && ta.checked === true,
+       ta ? String(ta.checked) : "没找到");
+    var tb = _tsw("deposit.enabled");
+    ck("★ 一键存入主开关=开（与文件一致）", !!tb && tb.checked === true,
+       tb ? String(tb.checked) : "没找到");
+    var tg2 = _tsw("deposit_to_stash");
+    ck("★ 金宠开关=关（与文件一致）", !!tg2 && tg2.checked === false,
+       tg2 ? String(tg2.checked) : "没找到");
+    var goldNum = D().querySelector('#pd-stash-body input[data-opt-num="deposit_page"]');
+    ck("金宠「存到第几页」有输入框（值 499）",
+       !!goldNum && goldNum.value === "499", goldNum ? goldNum.value : "");
+    var badgeTxt = "";
+    D().querySelectorAll('#pd-stash-body .pd-src').forEach(function (el) {
+      if ((el.textContent || "").indexOf("互斥") >= 0) badgeTxt = el.textContent || "";
+    });
+    ck("★ 互斥徽标：已由插件保护 + 两个版本号",
+       /互斥已由插件保护/.test(badgeTxt) && /1\.92\.0/.test(badgeTxt) &&
+       /1\.25\.1/.test(badgeTxt), badgeTxt.slice(0, 70));
+
     // ④ 配置页只留一行入口，且能点回这一页
     var cfgNav = D().querySelector('.pd-nav[data-page="config"]');
     if (cfgNav) cfgNav.click();

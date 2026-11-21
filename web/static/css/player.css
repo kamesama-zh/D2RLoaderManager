@@ -1019,3 +1019,10 @@ body.pd-dragging::after {
   gap: 10px; flex-wrap: wrap;
 }
 .pd-poolfoot .pd-hint-inline { flex: 1 1 180px; }
+
+/* ===== 存货开关与参数卡（2026-11-21） ===== */
+/* 参数小行：中文名 + 控件，横向排 —— 三家各一行，别占太多高度 */
+.pd-par { display: inline-flex; align-items: center; gap: 6px; margin: 4px 16px 0 0; }
+.pd-par-l { font-size: 11px; color: var(--text2); }
+.pd-par-num { width: 84px; padding: 2px 6px; font-size: 11px; }
+.pd-pars { display: block; margin-top: 4px; }

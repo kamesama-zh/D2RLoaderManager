@@ -267,6 +267,25 @@ function rowByPages(a, b) {
       }
     }
 
+    // ⑫ 存货卡拨开关：拨 auto 的总开关 开→关→开，别的文件不能被波及
+    var swA = D().querySelector('#pd-stash-body .pd-switch input[data-opt-bool="enabled"]');
+    ck("存货卡：自动整理总开关存在", !!swA);
+    if (swA) {
+      swA.click();
+      var offed = await waitFor(function () {
+        var el = D().querySelector('#pd-stash-body .pd-switch input[data-opt-bool="enabled"]');
+        return el && el.checked === false;
+      }, 15000);
+      ck("★ 拨一下总开关（开 → 关）", offed);
+      swA = D().querySelector('#pd-stash-body .pd-switch input[data-opt-bool="enabled"]');
+      if (swA) swA.click();
+      var backed = await waitFor(function () {
+        var el = D().querySelector('#pd-stash-body .pd-switch input[data-opt-bool="enabled"]');
+        return el && el.checked === true;
+      }, 15000);
+      ck("★ 再拨回来（关 → 开）", backed);
+    }
+
     // ⑦ 每一行都有「删」；页级黑名单按区间显示
     var delCount = D().querySelectorAll('#pd-stash-body .pd-rowdel').length;
     var rowCount = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr').length;
@@ -420,10 +439,15 @@ def main():
         # 重排这个数组（原文件可能是多行），所以不保证逐字节 —— 但"别的键一个没动"
         # 必须保证。（分类数组的加/删是保真替换，那一条另有逐字节断言。）
         ok_auto = _a2 == _b2
+        # 存货卡来回拨总开关后应逐字节还原（bool true→false→true 保真替换）
+        ok_bounce = md5(auto) == auto_md5
         _byte = md5(auto) == auto_md5
         print("  %s 　　附：整份文件 %s" % ("PASS" if _byte else "　　",
               "逐字节未变" if _byte else "因排除页数组重排而不同（内容一致）"))
         print("  %s ★ auto 的其它键一个没动（分类仍 33 条、顺序未变）" % ("PASS" if ok_auto else "FAIL"))
+        print("  %s ★ 总开关拨过去再拨回来，整份文件逐字节还原 %s"
+              % ("PASS" if ok_bounce else "FAIL",
+                 "" if ok_bounce else " md5 变了"))
         if not ok_auto:
             fails.append("auto")
         print("\n共 %d 项，失败 %d 项" % (len(lines) + 4, len(fails)))
