@@ -4744,17 +4744,24 @@
         });
       });
     },
-    applySkin: function (s) {
+    /** ``silent``：启动默认值**不写后端**。
+     *
+     * ★ 2026-11-22（"配色永远恢复成暗色"的真凶）：init 先用 localStorage
+     *   默认值 applySkin("focus")，旧版会把它 POST 回后端 —— **每次启动
+     *   都把用户存好的皮肤覆盖成默认**，随后的 GET 读到的自然就是 focus。
+     *   启动默认只改界面，不落盘；只有玩家**真的点了色点**才写后端。
+     */
+    applySkin: function (s, silent) {
       this._skin = s;
       document.documentElement.setAttribute("data-skin", s);
       document.querySelectorAll(".pd-skin-dot").forEach(function (d) {
         d.classList.toggle("on", d.dataset.skin === s);
       });
       try { localStorage.setItem("pd_skin", s); } catch (e) {}
-      // ★ 2026-11-21（用户反馈「配色重启不保存」）：exe 内嵌浏览器的
-      //   localStorage 不保证持久（profile 可能是临时的），所以同步存一份到
-      //   settings.json；启动时以**后端**为准（见 init）。失败静默——
-      //   localStorage 至少在本次会话内有效。
+      if (silent) return;
+      // ★ 2026-11-21：exe 内嵌浏览器的 localStorage 不保证持久（profile 可能
+      //   是临时的），所以同步存一份到 settings.json；启动时以**后端**为准。
+      //   失败静默 —— localStorage 至少在本次会话内有效。
       try {
         Api.post("/api/settings", {settings: {pd_skin: s}}).catch(function () {});
       } catch (e2) {}
@@ -4786,7 +4793,7 @@
       var self = this;
       var saved = "focus";
       try { saved = localStorage.getItem("pd_skin") || "focus"; } catch (e) {}
-      this.applySkin(saved);
+      this.applySkin(saved, true);      // ★ silent：启动默认不写后端
       // ★ 后端保存的皮肤优先（localStorage 在 exe 里不可靠，见 applySkin）
       Api.get("/api/settings").then(function (s) {
         if (s && s.pd_skin && s.pd_skin !== self._skin) self.applySkin(s.pd_skin);
