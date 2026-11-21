@@ -132,10 +132,14 @@ async function waitFor(fn, ms) {
       var nFree = cpop ? cpop.querySelectorAll(".pd-tagopt:not(.off)").length : 0;
       var nOff = cpop ? cpop.querySelectorAll(".pd-tagopt.off").length : 0;
       var pool = W().PD._catPool();
-      ck("★ 分类池：可选 76 + 置灰 33 = 109",
+      ck("★ 分类池：可选 + 置灰 = 词典（动态）",
          poolOpen && nFree === pool.free.length && nOff === pool.takenN &&
          nFree + nOff === pool.total,
          "可选 " + nFree + " / 置灰 " + nOff + " / 共 " + pool.total);
+      var popAll = cpop ? (cpop.textContent || "") : "";
+      ck("★ 品级变体已移出词典（·套装/·普通/·暗金 不出现）",
+         popAll.indexOf("·套装") < 0 && popAll.indexOf("·普通") < 0 &&
+         popAll.indexOf("·暗金") < 0, popAll.slice(0, 70));
       var firstUsed = ((((W().PD._stash || {}).plugins || {}).auto || {}).pages || [])[0];
       var fk = (firstUsed || {}).key || "";
       var offHit = cpop && fk

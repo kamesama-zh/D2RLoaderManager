@@ -94,7 +94,7 @@ function rowByPages(a, b) {
       var bulkAdd = r505.querySelector('.pd-chip-add[data-tagset]');
       var autoAdd = r505.querySelector('.pd-chip-add[onclick*="openCatPick"]');
       ck("★ 同一行里两列各有自己的 ＋", !!bulkAdd && !!autoAdd);
-      ck("沙箱无物品库 → bulk 的 ＋ 按预期禁用", !!bulkAdd && bulkAdd.disabled === true,
+      ck("沙箱已复制物品库 → bulk 的 ＋ 可用", !!bulkAdd && bulkAdd.disabled !== true,
          bulkAdd ? String(bulkAdd.disabled) : "");
       ck("auto 的 ＋ 可用（不需要物品库，只要分类词典）",
          !!autoAdd && autoAdd.disabled !== true);
@@ -117,9 +117,17 @@ function rowByPages(a, b) {
       var opts = pop ? pop.querySelectorAll(".pd-tagopt:not(.off)") : [];
       var offOpts = pop ? pop.querySelectorAll(".pd-tagopt.off") : [];
       var popTxt = pop ? (pop.textContent || "") : "";
-      // ★ 分类池：可选 76 + 置灰收纳 33 = 全量 109（已用的存起来，不藏掉）
-      ck("★ 可选分类 76（109 - 33）", opts.length === 76, String(opts.length));
-      ck("★ 已分配的置灰收纳 33 个", offOpts.length === 33, String(offOpts.length));
+      var pool2 = W().PD._catPool();
+      // ★ 分类池（动态基线）：可选 = 词典 - 已用；置灰收纳已用的
+      ck("★ 可选分类 = 词典 - 已用", opts.length === pool2.free.length &&
+         opts.length > 0 && offOpts.length === pool2.takenN,
+         "可选 " + opts.length + " / 置灰 " + offOpts.length +
+         " / 词典 " + pool2.total);
+      // ★ 2026-11-21（用户要求）：品级变体（咒符·套装 / 材料·暗金 这类）不进池子
+      ck("★ 品级变体已移出词典（·套装/·普通/·暗金 都不出现）",
+         popTxt.indexOf("·套装") < 0 && popTxt.indexOf("·普通") < 0 &&
+         popTxt.indexOf("·暗金") < 0 && popTxt.indexOf("charm:set") < 0,
+         popTxt.slice(0, 70));
       ck("★ 置灰项标注原页段（material:ore）",
          (function () {
            for (var i = 0; i < offOpts.length; i++) {
@@ -129,13 +137,16 @@ function rowByPages(a, b) {
            return false;
          })(),
          offOpts.length ? (offOpts[0].textContent || "").slice(0, 40) : "");
-      ck("标题写明池里还剩多少", /池里还有 76 \/ 109/.test(popTxt), popTxt.slice(0, 46));
+      ck("标题写明池里还剩多少", /池里还有 \d+ \/ \d+/.test(popTxt), popTxt.slice(0, 46));
       ck("底部说明「置灰的是已分配的」",
          popTxt.indexOf("置灰") >= 0, popTxt.slice(-60));
       if (opts.length) {
         var pick = opts[0];
         var label = (pick.querySelector(".nm") || {}).textContent || "";
         ck("PD.pickCat 函数存在", typeof W().PD.pickCat === "function");
+        // ★ 用户反馈「点一下添加标签回到顶部」：先滚到中部再点，写完必须还在
+        var _box = D().querySelector(".pd-content");
+        if (_box) _box.scrollTop = 600;
         var errLog = [];
         try { await W().PD.pickCat(pick); } catch (e2) { errLog.push(String(e2)); }
         ck("pickCat 没有抛异常", errLog.length === 0, errLog.join(" | "));
@@ -156,8 +167,9 @@ function rowByPages(a, b) {
           var rePop = D().getElementById("pd-catpop");
           var f2 = rePop ? rePop.querySelectorAll(".pd-tagopt:not(.off)").length : -1;
           var o2 = rePop ? rePop.querySelectorAll(".pd-tagopt.off").length : -1;
-          ck("★ 用掉一个后池子立刻同步（可选 76 → 75、置灰 33 → 34）",
-             f2 === 75 && o2 === 34, "可选 " + f2 + " / 置灰 " + o2);
+          ck("★ 用掉一个后池子立刻同步（可选 -1、置灰 +1）",
+             f2 === opts.length - 1 && o2 === offOpts.length + 1,
+             "可选 " + f2 + " / 置灰 " + o2);
           var cx2 = rePop ? rePop.querySelector(".pd-poolfoot2 .pd-btn.ghost") : null;
           if (cx2) cx2.click();
           await sleep(300);
@@ -188,11 +200,16 @@ function rowByPages(a, b) {
             var p3 = D().getElementById("pd-catpop");
             var f3 = p3 ? p3.querySelectorAll(".pd-tagopt:not(.off)").length : -1;
             var o3 = p3 ? p3.querySelectorAll(".pd-tagopt.off").length : -1;
-            ck("★ 删掉后池子恢复（可选 75 → 76、置灰 34 → 33）",
-               f3 === 76 && o3 === 33, "可选 " + f3 + " / 置灰 " + o3);
+            ck("★ 删掉后池子恢复（回到初始可选/置灰数）",
+               f3 === opts.length && o3 === offOpts.length,
+               "可选 " + f3 + " / 置灰 " + o3);
             var cx3 = p3 ? p3.querySelector(".pd-poolfoot2 .pd-btn.ghost") : null;
             if (cx3) cx3.click();
-            await sleep(300);
+            await sleep(400);
+            // ★ 全流程（加分类×3 次重渲染、删行×1）结束，滚动位置必须还在原地
+            var _st = (D().querySelector(".pd-content") || {}).scrollTop;
+            ck("★ 加/删分类全程不回到顶部（scrollTop 保持 600 附近）",
+               Math.abs(_st - 600) < 60, "scrollTop=" + _st);
           }
         }
       }
@@ -318,6 +335,52 @@ function rowByPages(a, b) {
       }
     }
 
+    // ⑬ bulk 标签写回（＋ 添加标签 → 勾选 → 确定）：写完不回顶、chips 更新
+    var bulkAdd2 = null;
+    var rows5 = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
+    for (var i5 = 0; i5 < rows5.length; i5++) {
+      var b5 = rows5[i5].querySelector('.pd-chip-add[data-tagset]:not([disabled])');
+      if (b5) { bulkAdd2 = b5; break; }
+    }
+    ck("找到可点的「＋ 添加标签」（沙箱已复制物品库）", !!bulkAdd2);
+    if (bulkAdd2) {
+      var _box2 = D().querySelector(".pd-content");
+      if (_box2) _box2.scrollTop = 600;
+      bulkAdd2.click();
+      var tagOpen = await waitFor(function () { return D().querySelector(".pd-tagpop"); }, 8000);
+      ck("标签面板打开", !!tagOpen);
+      var opt1 = D().querySelector(".pd-tagpop .pd-tagopt");
+      if (opt1) opt1.click();
+      var okBtn = D().querySelector(".pd-tagpop .pd-tagfoot .pd-btn.primary");
+      if (okBtn) okBtn.click();
+      await waitFor(function () { return !D().querySelector(".pd-tagpop"); }, 15000);
+      await sleep(600);
+      var _st2 = (D().querySelector(".pd-content") || {}).scrollTop;
+      ck("★ 写完标签后不回到顶部（scrollTop 保持 600 附近）",
+         Math.abs(_st2 - 600) < 60, "scrollTop=" + _st2);
+      ck("★ 矩阵 chips 有更新（出现了至少一个物品 chip）",
+         D().querySelectorAll('#pd-stash-body .pd-chip').length > 0,
+         "chips=" + D().querySelectorAll('#pd-stash-body .pd-chip').length);
+      // 撤销：把刚勾的去掉（同一格再来一遍，全不勾 = 恢复空）
+      var bulkAdd3 = null;
+      var rows6 = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
+      for (var i6 = 0; i6 < rows6.length; i6++) {
+        var b6 = rows6[i6].querySelector('.pd-chip-add[data-tagset]:not([disabled])');
+        if (b6) { bulkAdd3 = b6; break; }
+      }
+      if (bulkAdd3) {
+        bulkAdd3.click();
+        await waitFor(function () { return D().querySelector(".pd-tagpop"); }, 8000);
+        D().querySelectorAll(".pd-tagpop .pd-tagopt.on").forEach(function (el) {
+          el.classList.remove("on");
+        });
+        var okBtn2 = D().querySelector(".pd-tagpop .pd-tagfoot .pd-btn.primary");
+        if (okBtn2) okBtn2.click();
+        await waitFor(function () { return !D().querySelector(".pd-tagpop"); }, 15000);
+        await sleep(400);
+      }
+    }
+
     // ⑫ 存货卡拨开关：拨 auto 的总开关 开→关→开，别的文件不能被波及
     var swA = D().querySelector('#pd-stash-body .pd-switch input[data-opt-bool="enabled"]');
     ck("存货卡：自动整理总开关存在", !!swA);
@@ -396,6 +459,16 @@ def main():
         src = os.path.join(real, n)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(cfg, n))
+    # 物品库：没有它 bulk 的「＋ 添加标签」按预期禁用，测不了"写回后不回顶"
+    items_src = os.path.join(os.path.dirname(real), "plugins",
+                             "d2rl-auto-organize.mpq")
+    for _n in ("sizes.json", "names.json"):
+        _src = os.path.join(items_src, _n)
+        if os.path.isfile(_src):
+            _dst = os.path.join(game, "d2rloader", "plugins",
+                                "d2rl-auto-organize.mpq")
+            os.makedirs(_dst, exist_ok=True)
+            shutil.copy2(_src, os.path.join(_dst, _n))
     data = os.path.join(tmp, "data")
     os.makedirs(data, exist_ok=True)
     bulk = os.path.join(cfg, "ruffneckk-bulk-currency-deposit.toml")

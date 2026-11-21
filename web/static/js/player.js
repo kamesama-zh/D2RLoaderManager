@@ -1433,8 +1433,20 @@
       };
       // 原本是空格子、这回又什么都没勾 → 本来就没内容，别为「补一行」去写盘
       var wasEmpty = src.classList.contains("empty");
+      // 2026-11-21：在存货页里写的，写完要重画**存货页**（矩阵 chips 才会更新）；
+      // 配置页保持原行为（整块重渲染）。
+      var onStash = !!(src.closest && src.closest("#pd-stash-body"));
       this.closeTags();
       if (wasEmpty && !ids.length && !extra.length) return;
+      if (onStash) {
+        this.writeTableCell(info, { tags: ids, extra: extra }, {
+          noRender: true,
+          after: function () {
+            return this.keepScroll(function () { return this.loadStash(); });
+          }.bind(this)
+        });
+        return;
+      }
       this.writeTableCell(info, { tags: ids, extra: extra });
     },
 
@@ -3319,8 +3331,20 @@
     },
 
     // ==================== 仓库与存货（独立页，2026-11-21） ====================
-    /** 体检页：四套页号坐标 + 冲突 + 黑名单对账。**只读**，改还是回配置页。 */
+    /** 体检页：四套页号坐标 + 冲突 + 黑名单对账。**只读**，改还是回配置页。
+     *
+     * ★ 2026-11-21（用户反馈「点一下添加标签回到顶部」）：整页重渲染前先抓滚动
+     *   位置、渲染后放回去 —— loadStash 先画骨架屏（高度骤减），外层滚动被夹回
+     *   0，渲染完就"回到顶部"了。包 keepScroll 后所有调用方（加分类/删行/
+     *   拨开关/改页段）自动受益。 */
     loadStash: async function () {
+      var self = this;
+      await this.keepScroll(async function () {
+        await self._loadStashInner();
+      });
+    },
+
+    _loadStashInner: async function () {
       var host = document.getElementById("pd-stash-body");
       if (!host) return;
       host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
@@ -4246,8 +4270,10 @@
     restoreInnerScroll: function (m) {
       if (!m) return;
       Object.keys(m).forEach(function (k) {
-        var el = document.querySelector(
-          '#pd-cfg-view .pd-tablescroll[data-table="' + k.replace(/"/g, '\\"') + '"]');
+        // 2026-11-21：存货页的长表也按同一份记录恢复
+        var sel = '.pd-tablescroll[data-table="' + k.replace(/"/g, '\\"') + '"]';
+        var el = document.querySelector('#pd-cfg-view ' + sel) ||
+                 document.querySelector('#pd-stash-body ' + sel);
         if (el) el.scrollTop = m[k];
       });
     },

@@ -2563,6 +2563,12 @@ def player_stash_overview(scope: str = "global"):
             for o in g.get("options") or []:
                 if o.get("key") == "categoryPages":
                     labels = o.get("value_labels") or {}
+        # ★ 2026-11-21（用户要求）：品级变体（「咒符·套装」charm:set 这类
+        #   类型:品级）不再进矩阵的分类池 —— 78 条全是噪音，玩家按大类收。
+        #   只过滤**展示**：已配置的规则不受影响，配置页的完整词典也不动。
+        _quality = {"set", "normal", "unique", "rare", "superior", "magic"}
+        labels = {k: v for k, v in labels.items()
+                  if ":" not in k or k.split(":", 1)[1] not in _quality}
         res["auto_categories"] = [{"key": k, "label": v}
                                   for k, v in sorted(labels.items(),
                                                      key=lambda kv: kv[1])]
