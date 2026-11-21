@@ -1459,7 +1459,12 @@
         this.writeTableCell(info, { tags: ids, extra: extra }, {
           noRender: true,
           after: function () {
-            return this.keepScroll(function () { return this.loadStash(); });
+            // ★ 2026-11-21：内层函数是裸调用（keepScroll 里 `await fn()`），
+            //   严格模式下 this 是 undefined —— 真机报
+            //   "Cannot read properties of undefined (reading 'loadStash')"。
+            //   写盘已成功（"已保存"），回调一炸就被 catch 成"保存失败"，很吓人。
+            //   直接用 PD 单例引用，不依赖任何 this。
+            return PD.keepScroll(function () { return PD.loadStash(); });
           }.bind(this)
         });
         return;
@@ -1496,7 +1501,12 @@
         onStash ? {
           noRender: true,
           after: function () {
-            return this.keepScroll(function () { return this.loadStash(); });
+            // ★ 2026-11-21：内层函数是裸调用（keepScroll 里 `await fn()`），
+            //   严格模式下 this 是 undefined —— 真机报
+            //   "Cannot read properties of undefined (reading 'loadStash')"。
+            //   写盘已成功（"已保存"），回调一炸就被 catch 成"保存失败"，很吓人。
+            //   直接用 PD 单例引用，不依赖任何 this。
+            return PD.keepScroll(function () { return PD.loadStash(); });
           }.bind(this)
         } : {});
     },

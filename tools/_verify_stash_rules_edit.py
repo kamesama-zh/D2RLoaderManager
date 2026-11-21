@@ -448,6 +448,11 @@ function rowByPages(a, b) {
         ck("★ 点 × 把标签删掉（服务端视图 codes 回到 " + nBefore + " 条）",
            v2.indexOf(newId) < 0 && v2.length === nBefore,
            "chips=" + JSON.stringify(v2).slice(0, 90));
+        // ★ 2026-11-21 真机报错回归位：写回链里任何回调抛错都会被 catch 成
+        //   "保存失败"（写盘其实已成功）。这里必须干净。
+        var toasts2 = (D().getElementById("pd-toasts") || {}).textContent || "";
+        ck("★ 写回链没有抛错（toast 无「保存失败」）",
+           toasts2.indexOf("保存失败") < 0, toasts2.slice(-90));
         if (holder.parentNode) holder.parentNode.removeChild(holder);
       }
     }
