@@ -387,8 +387,10 @@ function rowByPages(a, b) {
     ck("★ 快捷页编辑行存在（基线）", qeRow0 > 0, String(qeRow0));
     var addBtn2 = D().querySelector('#pd-stash-body [onclick*="addQuickBtn"]');
     ck("★ 有「＋ 新增按钮」", !!addBtn2);
-    var delBtn0 = D().querySelector('#pd-stash-body .pd-qe-del');
-    ck("★ 每行有「×」删除", !!delBtn0);
+    var delBtn0 = D().querySelector(
+      '#pd-stash-body .pd-quickedit .pd-rowdel');
+    ck("★ 每行有「删」（与矩阵同款按钮）", !!delBtn0 &&
+       (delBtn0.textContent || "").indexOf("删") >= 0);
     var colorSq = D().querySelector('#pd-stash-body .pd-qe-color');
     ck("★ 颜色块是 input[type=color]", !!colorSq &&
        colorSq.type === "color");
@@ -406,7 +408,7 @@ function rowByPages(a, b) {
       ck("★ 新行名字 = 新按钮", lastLabel === "新按钮", String(lastLabel));
       // 删掉它（删最后一行 → 恢复基线）
       var lastDel = rowsNow.length
-        ? rowsNow[rowsNow.length - 1].querySelector(".pd-qe-del") : null;
+        ? rowsNow[rowsNow.length - 1].querySelector(".pd-rowdel") : null;
       if (lastDel) {
         lastDel.click();
         var shrank = await waitFor(function () {
@@ -532,7 +534,9 @@ function rowByPages(a, b) {
     }
 
     // ⑦ 每一行都有「删」；页级黑名单按区间显示
-    var delCount = D().querySelectorAll('#pd-stash-body .pd-rowdel').length;
+    // （快捷页也用 pd-rowdel 了——这里只数**矩阵表内**的）
+    var delCount = D().querySelectorAll(
+      '#pd-stash-body table.pd-table .pd-rowdel').length;
     var rowCount = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr').length;
     ck("★ 每一行都有「删」按钮", delCount === rowCount, delCount + "/" + rowCount);
     var mz = D().querySelectorAll('#pd-stash-body table.pd-matrix td.pd-mz1').length;

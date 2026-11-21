@@ -3938,8 +3938,8 @@
           '<input type="color" class="pd-qe-color" value="' + esc(color) + '"' +
           dp + ' data-idx="' + (cl.idx == null ? "" : cl.idx) +
           '" onchange="PD.onQuickColor(this)" title="按钮文字颜色">' +
-          '<button class="pd-qe-del" data-row="' + x.i +
-          '" onclick="PD.delQuickBtn(this)" title="删掉这个按钮">×</button></div></div>';
+          '<button class="pd-btn sm ghost pd-rowdel" data-row="' + x.i +
+          '" onclick="PD.delQuickBtn(this)" title="删掉这个按钮">删</button></div></div>';
       }).join("");
       return '<div class="pd-card"><div class="pd-card-head">' +
         '<div class="pd-card-title">仓库快捷页</div>' +
