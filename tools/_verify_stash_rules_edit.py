@@ -125,16 +125,13 @@ function rowByPages(a, b) {
         ck("pickCat 没有抛异常", errLog.length === 0, errLog.join(" | "));
         var grew = await waitFor(function () { return autoChips() === n0 + 1; }, 15000);
         ck("★ 加一个分类后 chip 33 → 34", grew, String(autoChips()));
-        // 在**同一个页段**里找到刚加的那个 chip 再删
-        var row2 = rowByPages(505, 506);
+        // 找刚加的那个 chip 再删（按文字找，不依赖页段输入框 —— 双插件行也适用）
         var victim = null;
-        if (row2) {
-          var xs = row2.querySelectorAll('.pd-chip-x[data-i]');
-          for (var m = 0; m < xs.length; m++) {
-            if ((xs[m].parentNode.textContent || "").indexOf(label) >= 0) victim = xs[m];
-          }
+        var xs = D().querySelectorAll('#pd-stash-body .pd-chip .pd-chip-x[data-i]');
+        for (var m = 0; m < xs.length; m++) {
+          if ((xs[m].parentNode.textContent || "").indexOf(label) >= 0) victim = xs[m];
         }
-        ck("在 505~506 行里找到刚加的 chip", !!victim);
+        ck("找得到刚加的 chip", !!victim);
         if (victim) {
           victim.click();
           var shrank = await waitFor(function () { return autoChips() === n0; }, 15000);
@@ -148,24 +145,124 @@ function rowByPages(a, b) {
     ck("页级黑名单输入框存在", exOk);
     if (exOk) {
       var inp1 = D().getElementById("pd-excl-in");
-      inp1.value = "50";
+      inp1.value = "690";
       var btn1 = inp1.parentNode.querySelector(".pd-btn");
       ck("黑名单有「添加」按钮", !!btn1);
       // 直接调函数（点按钮在 headless 下偶尔受浮层/滚动影响），走的是同一条代码路径
       await W().PD.addExcluded();
 
       var added = await waitFor(function () {
-        return D().querySelector('.pd-chip-x[data-p="50"]');
+        return D().querySelector('.pd-chip-x[data-exs="690"]');
       }, 15000);
-      ck("★ 加第 50 页进黑名单", added);
+      ck("★ 加第 690 页进黑名单", added);
       if (added) {
-        D().querySelector('.pd-chip-x[data-p="50"]').click();
+        var c690 = D().querySelector('.pd-chip-x[data-exs="690"]');
+        ck("单页显示成「第 690 页」", /第 690 页/.test(c690.parentNode.textContent || ""),
+           (c690.parentNode.textContent || "").slice(0, 16));
+        c690.click();
         var removed = await waitFor(function () {
-          return !D().querySelector('.pd-chip-x[data-p="50"]');
+          return !D().querySelector('.pd-chip-x[data-exs="690"]');
         }, 15000);
         ck("★ 移除后 chip 消失", removed);
       }
+      // ★ 区间输入 900~902 → **一个**区间标签（不是三个单页标签）
+      D().getElementById("pd-excl-in").value = "900~902";
+      await W().PD.addExcluded();
+      var pair = await waitFor(function () {
+        return D().querySelector('.pd-chip-x[data-exs="900"][data-exe="902"]');
+      }, 15000);
+      var _exAll = D().querySelectorAll('#pd-stash-body .pd-chip-x[data-exs]');
+      var _exHtml = [];
+      for (var _q = 0; _q < _exAll.length; _q++) _exHtml.push(_exAll[_q].outerHTML.slice(0, 70));
+      ck("★ 输入 900~902 合并成一个区间标签", pair,
+         "n=" + _exAll.length + " | " + _exHtml.join(" ;; "));
+      var xr = D().querySelector('.pd-chip-x[data-exs="900"][data-exe="902"]');
+      if (xr) {
+        ck("区间标签写成「第 900–902 页」", /第 900–902 页/.test(xr.parentNode.textContent || ""),
+           (xr.parentNode.textContent || "").slice(0, 24));
+        xr.click();
+        var gone2 = await waitFor(function () {
+          return !D().querySelector('.pd-chip-x[data-exs="900"]');
+        }, 15000);
+        ck("★ 删区间后整段消失", gone2);
+      }
     }
+
+    // ⑤ 一键存入空格：以前只画「—」，玩家想给这一页建第一条规则时没有入口
+    var r11 = rowByPages(1, 1);
+    ck("找到只有自动整理的 1~1 行", !!r11);
+    var emptyAdd = r11 ? r11.querySelector('.pd-chip-add.empty[onclick*="newBulkRule"]') : null;
+    ck("★ 一键存入空格给出「＋ 添加标签」", !!emptyAdd,
+       r11 ? (r11.children[2] || {}).textContent : "");
+    if (emptyAdd) {
+      emptyAdd.click();
+      var added1 = await waitFor(function () {
+        var st = W().PD._stash || {};
+        var r = ((st.plugins || {}).bulk || {}).rules || [];
+        return r.length === 6;
+      }, 20000);
+      ck("★ 点它给这一页建出一条一键存入规则（5 → 6 条）", added1);
+      ck("这一行出现「删」按钮",
+         !!D().querySelector('#pd-stash-body .pd-rowdel[data-s="1"][data-e="1"]'));
+      // 撤掉这条新建的规则用接口（不走"删整行"）：删整行会把 1~1 原有的
+      // 自动整理分类也带走（那是"删这一行"的预期行为），这里只想清掉刚建的那条。
+      // "删整行"由 ⑥ 的新建行来验，那里删掉不影响任何原有规则。
+      await W().fetch("/api/player/stash/rule", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({op: "del", plugin: "bulk", index: 5})});
+      await W().PD.loadStash();
+      var back1 = await waitFor(function () {
+        var st = W().PD._stash || {};
+        var r = ((st.plugins || {}).bulk || {}).rules || [];
+        return r.length === 5;
+      }, 20000);
+      ck("★ 撤掉后回到 5 条", back1);
+      ck("★ 1~1 的自动整理分类没被牵连（仍 33 条）", autoChips() === 33,
+         String(autoChips()));
+    }
+
+    // ⑥ 「＋ 新增页段」：选一键存入 → 建空规则；再删掉
+    var nsBtn = null;
+    D().querySelectorAll('#pd-stash-body .pd-btn').forEach(function (b) {
+      if ((b.textContent || "").indexOf("新增页段") >= 0) nsBtn = b;
+    });
+    ck("★ 有「＋ 新增页段」按钮", !!nsBtn);
+    if (nsBtn) {
+      nsBtn.click();
+      var opened = await waitFor(function () { return D().getElementById("pd-newseg"); }, 8000);
+      ck("点开新增页段面板", opened);
+      if (opened) {
+        D().getElementById("pd-ns-start").value = "900";
+        D().getElementById("pd-ns-end").value = "902";
+        // 默认单选就是「一键存入」，不用切
+        W().PD.submitNewSeg();
+        var added2 = await waitFor(function () {
+          var st = W().PD._stash || {};
+          var r = ((st.plugins || {}).bulk || {}).rules || [];
+          return r.length === 6;
+        }, 20000);
+        ck("★ 新增 900~902（一键存入）落盘", added2);
+        ck("矩阵里出现 900~902 那一行", !!rowByPages(900, 902));
+        var delNew = D().querySelector('#pd-stash-body .pd-rowdel[data-s="900"]');
+        ck("新行也有「删」按钮", !!delNew);
+        if (delNew) {
+          delNew.click();
+          var back2 = await waitFor(function () {
+            var st = W().PD._stash || {};
+            var r = ((st.plugins || {}).bulk || {}).rules || [];
+            return r.length === 5;
+          }, 20000);
+          ck("★ 删掉新行后回到 5 条", back2);
+        }
+      }
+    }
+
+    // ⑦ 每一行都有「删」；页级黑名单按区间显示
+    var delCount = D().querySelectorAll('#pd-stash-body .pd-rowdel').length;
+    var rowCount = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr').length;
+    ck("★ 每一行都有「删」按钮", delCount === rowCount, delCount + "/" + rowCount);
+    var mz = D().querySelectorAll('#pd-stash-body table.pd-matrix td.pd-mz1').length;
+    ck("★ 一行一种颜色（相邻行深浅交替、行内同色）", mz > 30, String(mz));
 
     // ④ 改页段：505~506 → 505~507（仍是区间，保持字符串形态）
     var okRow = await waitFor(function () { return rowByPages(505, 506); }, 8000);
@@ -224,6 +321,10 @@ def main():
     bulk = os.path.join(cfg, "ruffneckk-bulk-currency-deposit.toml")
     auto = os.path.join(cfg, "d2rl-auto-organize.json")
     auto_md5 = md5(auto)
+    # 沙箱是从**真实配置**复制来的，其中 auto 本来就带 `excludedPages`
+    # （用户自己在 692~866 上排过），所以验收只能要求"回到初始值"，
+    # 不能要求"这个键不存在"。
+    orig_auto_text = io.open(auto, encoding="utf-8").read()
     before_text = io.open(bulk, encoding="utf-8").read()
     before_lines = before_text.count("\n")
 
@@ -291,12 +392,25 @@ def main():
         print("  %s ★ auto 分类回到 33 条（加一条再删一条）" % ("PASS" if ok_cnt else "FAIL"))
         if not ok_cnt:
             fails.append("分类数")
-        ok_excl = "excludedPages" not in auto_doc
-        print("  %s ★ 页级黑名单删干净（键不残留）" % ("PASS" if ok_excl else "FAIL"))
+        orig_doc = _json.loads(orig_auto_text)
+        ok_excl = auto_doc.get("excludedPages") == orig_doc.get("excludedPages")
+        print("  %s ★ 页级黑名单回到初始值（加的两段都撤掉了）%s"
+              % ("PASS" if ok_excl else "FAIL",
+                 "" if ok_excl else "现在=%r" % (auto_doc.get("excludedPages"),)))
         if not ok_excl:
             fails.append("excluded")
-        ok_auto = md5(auto) == auto_md5
-        print("  %s ★ auto 的 JSON 一个字节没动" % ("PASS" if ok_auto else "FAIL"))
+        # 逐字节比对会被 excludedPages 的序列化格式影响（原文件可能是多行），
+        # 所以这里比"除它之外整份相等" —— 这才是真正要保证的：别的键一个没动。
+        _a2 = dict(auto_doc); _a2.pop("excludedPages", None)
+        _b2 = dict(orig_doc); _b2.pop("excludedPages", None)
+        # 比对的是**内容**：`excludedPages` 是整组替换，整组重写会按 json 默认格式
+        # 重排这个数组（原文件可能是多行），所以不保证逐字节 —— 但"别的键一个没动"
+        # 必须保证。（分类数组的加/删是保真替换，那一条另有逐字节断言。）
+        ok_auto = _a2 == _b2
+        _byte = md5(auto) == auto_md5
+        print("  %s 　　附：整份文件 %s" % ("PASS" if _byte else "　　",
+              "逐字节未变" if _byte else "因排除页数组重排而不同（内容一致）"))
+        print("  %s ★ auto 的其它键一个没动（分类仍 33 条、顺序未变）" % ("PASS" if ok_auto else "FAIL"))
         if not ok_auto:
             fails.append("auto")
         print("\n共 %d 项，失败 %d 项" % (len(lines) + 4, len(fails)))

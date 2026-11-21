@@ -2516,6 +2516,24 @@ class StashExcludedReq(BaseModel):
     pages: list = []           # 1 基显示页；空 = 删掉这个键
 
 
+class StashRuleReq(BaseModel):
+    """整条规则的新增/删除（2026-11-21，规则矩阵补的「＋ 新增页段 / 删这一行」）。
+
+    为什么单独一个端点而不是复用 `table-add`：两个插件的存储形态不一样，
+    界面不该知道 auto 是 JSON 数组、bulk 是 `[[page_rules]]`。
+      - auto：`categoryPages`（JSON 对象数组）→ `stash_edit` 的保真数组替换
+      - bulk：`[[page_rules]]`（TOML 数组表）→ `player_options.append_row` /
+        `delete_table_row`（自带「删完复验条数 -1」）
+    """
+    scope: str = "global"
+    op: str = "add"            # add | del
+    plugin: str = "bulk"       # auto | bulk
+    key: str = ""              # add + auto 必填：分类 key（如 material:ore）
+    start: int = 0
+    end: int = 0
+    index: int = -1            # del 用：条目下标（0 起）
+
+
 @app.get("/api/player/stash-overview")
 def player_stash_overview(scope: str = "global"):
     """玩家模式：四插件「仓库分页与存货」**只读体检**（2026-11-21）。
@@ -2605,6 +2623,96 @@ def player_stash_excluded(req: StashExcludedReq):
         return {"ok": True, "changed": False}
     bdir = _stash_write(path, new_text)
     return {"ok": True, "changed": True, "backup": bdir}
+
+
+def _bulk_add_rule(text, start, end):
+    """给「一键存入」新增一条 `[[page_rules]]` → ``(new_text, error, new_index)``。
+
+    与 ``player_options.append_row`` 的区别：那个是通用表格加行，不知道
+    「页段该填多少」；这里补上**把页段改成界面指定的值**，并且复验两件事：
+
+    1. 条数正好 +1（不能顺手多/少一条）；
+    2. **新增这条的物品清单必须是空的** —— 万一 `blank` 没生效、把上一条的
+       `codes` 复制过来了，那就是"玩家只想加个空页段，结果悄悄多收一批物品"，
+       属于静默改行为，必须直接放弃写入。
+    """
+    import tomllib as _toml
+    try:
+        n_before = len(_toml.loads(text).get("page_rules") or [])
+    except Exception as e:               # noqa: BLE001
+        return None, "配置文件现在就读不出来（先修好它再加）：%s" % e, None
+    new_text, err = player_options.append_row(
+        text, "page_rules", blank=["codes", "patterns"], bump="page")
+    if err:
+        return None, err, None
+    tok = player_options.page_token(start, end)
+    new_text, err = player_options.set_table_cell(
+        new_text, "page_rules", n_before, "page", tok, insert=True)
+    if err:
+        return None, err, None
+    try:
+        rows = _toml.loads(new_text).get("page_rules") or []
+    except Exception as e:               # noqa: BLE001
+        return None, "写出来的 TOML 读不回来，已放弃：%s" % e, None
+    if len(rows) != n_before + 1:
+        return None, "新增后条数不对（%d → %d），已放弃" % (n_before, len(rows)), None
+    row = rows[n_before] or {}
+    if row.get("codes") or row.get("patterns"):
+        return None, ("新增这条把上一条的物品清单也复制过来了，已放弃"
+                      "（否则会静默多收一批物品）"), None
+    return new_text, None, n_before
+
+
+@app.post("/api/player/stash/rule")
+def player_stash_rule(req: StashRuleReq):
+    """规则矩阵：**整条规则**的新增 / 删除（2026-11-21）。
+
+    界面不该知道两个插件的存储形态不同（auto 是 JSON 数组、bulk 是 TOML 数组表），
+    所以这里按 `plugin` 分派，对外只暴露「给哪个插件的哪个页段加/删一条」。
+
+    删 auto 的那条仍要求**下标与页段都对得上**（文件被插件改过时宁可拒绝，
+    也不删错一条）；删 bulk 的复用 `delete_table_row`（自带"删完条数 -1"复验）。
+    """
+    if req.plugin not in ("auto", "bulk"):
+        raise HTTPException(400, "plugin 只能是 auto 或 bulk")
+    if req.op not in ("add", "del"):
+        raise HTTPException(400, "op 只能是 add 或 del")
+    cfg_dir = _scope_config_dir(req.scope)
+    path = os.path.join(cfg_dir, stash_overview.PLUGIN_FILES[req.plugin])
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise HTTPException(500, "读取失败：%s" % e)
+
+    index = None
+    if req.op == "add":
+        if req.start <= 0 or req.end <= 0:
+            raise HTTPException(400, "起止页都要填（页号 1 起算）")
+        if req.start > req.end:
+            req.start, req.end = req.end, req.start
+        if req.plugin == "auto":
+            if not (req.key or "").strip():
+                raise HTTPException(400, "给自动整理加规则要选一个分类")
+            new_text, err = stash_edit.add_category(
+                text, req.key.strip(), req.start, req.end)
+        else:
+            new_text, err, index = _bulk_add_rule(text, req.start, req.end)
+    else:
+        if req.index < 0:
+            raise HTTPException(400, "删除要给出条号")
+        if req.plugin == "auto":
+            new_text, err = stash_edit.del_category(
+                text, req.index, req.start, req.end)
+        else:
+            new_text, err = player_options.delete_table_row(
+                text, "page_rules", req.index)
+    if err:
+        raise HTTPException(400, err)
+    if new_text == text:
+        return {"ok": True, "changed": False, "index": index}
+    bdir = _stash_write(path, new_text)
+    return {"ok": True, "changed": True, "backup": bdir, "index": index}
 
 
 class ExportPackReq(BaseModel):

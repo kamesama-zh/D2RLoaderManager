@@ -1282,13 +1282,17 @@
     },
 
     /** 页号格：起 / 止两个数字框。单页就把两个都填成同一个数。 */
-    pageCell: function (cell, cd, o, path, ri) {
+    pageCell: function (cell, cd, o, path, ri, also) {
       var p = cell.page || { start: "", end: "" };
       var mn = cd && cd.min != null ? cd.min : 1;
       var mx = cd && cd.max != null ? cd.max : 999;
+      // `also`：同一个页段在**多个插件**里都有规则时，改这一格要一起改
+      //（规则矩阵的"一行 = 一个页段"，玩家改的是这一页，不是某一条规则）。
+      var extra = (also && also.length)
+        ? ' data-also="' + esc(JSON.stringify(also)) + '"' : "";
       var common = ' type="number" min="' + mn + '" max="' + mx + '"' +
         ' data-path="' + esc(path) + '" data-table="' + esc(o.key) + '"' +
-        ' data-column="' + esc(cd.key) + '" data-row="' + ri + '"' +
+        ' data-column="' + esc(cd.key) + '" data-row="' + ri + '"' + extra +
         ' onchange="PD.onPageCell(this)"' +
         ' onkeydown="PD.onPageKey(this, event)"';
       // data-saved = 文件里当前的值。校验没过时把输入框回滚到它 ——
@@ -1471,10 +1475,37 @@
         restore();
         return;
       }
-      this.writeTableCell({
+      var self = this;
+      var main = {
         path: el.dataset.path, table: el.dataset.table,
         row: Number(el.dataset.row), column: el.dataset.column
-      }, { start: s, end: e }, {inplace: true});
+      };
+      var also = [];
+      try { also = JSON.parse(a.dataset.also || "[]") || []; } catch (e2) { also = []; }
+      // 独立页「仓库与存货」里的页段格：写完后要重画的是这一页，不是配置页
+      //（`applyPageValue` 只认 `#pd-cfg-view`，在那边找不到节点就什么都不刷）。
+      var onStash = !!(el.closest && el.closest("#pd-stash-body"));
+      var refresh = onStash
+        ? function () { return self.keepScroll(function () { return self.loadStash(); }); }
+        : null;
+      if (!also.length) {
+        this.writeTableCell(main, {start: s, end: e},
+                            {inplace: !onStash, noRender: onStash, after: refresh});
+        return;
+      }
+      this.toast("这一页段两个插件都有规则，一起改成第 " + s + "–" + e + " 页", "ok");
+      (async function () {
+        for (var i = 0; i < also.length; i++) {
+          var t = also[i];
+          await self.writeTableCell(
+            {path: t.path, table: t.table, row: t.index,
+             column: t.column || "page"},
+            {start: s, end: e}, {inplace: false, noRender: true});
+        }
+        await self.writeTableCell(main, {start: s, end: e},
+                                  {inplace: false, noRender: true});
+        if (refresh) await refresh();
+      })();
     },
 
     /** 页号框里按回车 = 立刻提交（不然只有离开输入框才保存）。
@@ -1512,7 +1543,8 @@
           //   只存下一半。所以页号格改成**就地回写**：只把这一格两个框的
           //   「已保存底稿」换掉，一个节点都不重建。
           var done = opts.inplace && self.applyPageValue(info, value);
-          if (!done) self.renderConfigView(self._cfgIdx || 0);
+          if (!done && !opts.noRender) self.renderConfigView(self._cfgIdx || 0);
+          if (opts.after) await opts.after();
           return true;
         } catch (e) {
           self.setSaveFailed(e);
@@ -3558,8 +3590,12 @@
         });
       }
 
-      var body = order.map(function (k) {
+      var body = order.map(function (k, ri) {
         var seg = segs[k];
+        // ★ 2026-11-21（用户要求）：**一条（一行）一种颜色**，不做棋盘格 ——
+        //   行内各格同色，相邻行深浅交替，看下来是一条一条的，不会花。
+        var rz = " pd-mz" + (ri % 2);
+
         // —— 自动整理格：chip + × ，外加一个 ＋ ——
         var autoCell = seg.auto.map(function (r) {
           var nm = (r.keyCell && r.keyCell.shown) || r.keyCell && r.keyCell.raw || "";
@@ -3574,7 +3610,11 @@
           ' title="给这一页加一个分类">' +
           (autoCell ? "＋" : "＋ 添加分类") + '</button>';
 
-        // —— 一键存入格：沿用 chipsCell（codes + patterns 两行）——
+        // —— 一键存入格 ——
+        //    有规则：沿用配置页那套 chipsCell（codes + patterns 两行）；
+        //    没规则：也给「＋ 添加标签」。以前空着一律画「—」，玩家想给这页
+        //    建第一条规则时压根没入口（和配置页 2026-11-01 修过的同一个倒挂：
+        //    先有标签才给＋，反过来了）。
         var bulkCell = "";
         if (seg.bulk.length) {
           seg.bulk.forEach(function (r) {
@@ -3586,62 +3626,310 @@
                                      r.o, r.path, r.index);
           });
         } else {
-          bulkCell = '<span class="pd-cell-na">—</span>';
+          bulkCell = '<button class="pd-chip-add empty" data-s="' + seg.start +
+            '" data-e="' + seg.end + '" onclick="PD.newBulkRule(this)"' +
+            ' title="给这一页建一条一键存入规则，建完就能选收什么">' +
+            '＋ 添加标签</button>';
         }
+
+        // —— 行首页段 ——：改这一格 = 改**这个页段**。
+        //   这一行里的每条规则都跟着走（两个插件都有 / 同插件挂多个分类时也一样），
+        //   否则改了主规则、其余几条仍停在原页段，一行会当场裂成两行。
+        var mainRule = seg.auto[0] || seg.bulk[0];
+        var also = [];
+        seg.auto.concat(seg.bulk).forEach(function (r) {
+          if (r === mainRule) return;
+          also.push({path: r.path, table: r.table, index: r.index,
+                     column: (r.pageCd && r.pageCd.key) || "page"});
+        });
+        var pageTd = PD.pageCell(
+          {page: {start: seg.start, end: seg.end}},
+          {key: "page", type: "page_range", min: 1, max: PD._stashPageMax()},
+          {key: mainRule.table}, mainRule.path, mainRule.index, also);
 
         var flag = seg.notes.length
           ? ' <span class="pd-src warn" title="' + esc(seg.notes.join("；")) +
             '">重叠</span>' : "";
-        return '<tr><td>' + PD.pageCell(
-                    {page: {start: seg.start, end: seg.end}},
-                    {key: "page", type: "page_range", min: 1,
-                     max: PD._stashPageMax()},
-                    {key: seg.auto.length ? seg.auto[0].table : (seg.bulk[0] || {}).table},
-                    seg.auto.length ? seg.auto[0].path : (seg.bulk[0] || {}).path,
-                    seg.auto.length ? seg.auto[0].index : (seg.bulk[0] || {}).index) +
-          '</td><td><div class="pd-chips">' + autoCell + '</div></td>' +
-          '<td><div class="pd-chips">' + bulkCell + '</div></td>' +
-          '<td>' + flag + '</td></tr>';
+        // 删掉**这一整行**的规则（两个插件都有就都删）。以前只能一个个点 chip 的 ×，
+        // 想撤掉一条规则得先把它的物品一个个删干净，很别扭。
+        var idxA = seg.auto.map(function (r) { return r.index; }).join(",");
+        var idxB = seg.bulk.map(function (r) { return r.index; }).join(",");
+        var delBtn = '<button class="pd-btn sm ghost pd-rowdel" data-s="' + seg.start +
+          '" data-e="' + seg.end + '" data-a="' + idxA + '" data-b="' + idxB +
+          '" title="删掉这一页段的规则（' +
+          (seg.auto.length ? "自动整理 " + seg.auto.length + " 条" : "") +
+          (seg.auto.length && seg.bulk.length ? "、" : "") +
+          (seg.bulk.length ? "一键存入 " + seg.bulk.length + " 条" : "") +
+          '）" onclick="PD.delSeg(this)">删</button>';
+
+        return '<tr><td class="' + rz.trim() + '">' + pageTd +
+          '</td><td class="' + rz.trim() + '"><div class="pd-chips">' + autoCell +
+          '</div></td><td class="' + rz.trim() + '"><div class="pd-chips">' + bulkCell +
+          '</div></td><td class="' + rz.trim() + ' pd-rowops">' +
+          flag + delBtn + '</td></tr>';
       }).join("");
 
-      var head = '<tr><th style="width:160px">页段</th>' +
+      var head = '<tr><th style="width:150px">页段</th>' +
         '<th>自动整理<span class="pd-th-sub">一格一类，多点几条</span></th>' +
         '<th>一键存入<span class="pd-th-sub">一格可多选</span></th>' +
-        '<th style="width:66px"></th></tr>';
+        '<th style="width:96px"></th></tr>';
       return '<div class="pd-card"><div class="pd-card-head">' +
         '<div class="pd-card-title">规则矩阵</div>' +
         '<div class="pd-card-desc">共 ' + order.length + ' 个页段 · 改页段/点分类即时保存 · ' +
         '同一页段两个插件都有内容时会标「重叠」</div></div>' +
         '<div class="pd-card-body">' +
         '<div class="pd-tablescroll tall" data-table="stash-matrix">' +
-        '<table class="pd-table" data-tagsets="' + esc(tagSets) + '"><thead>' + head +
+        '<table class="pd-table pd-matrix" data-tagsets="' + esc(tagSets) + '"><thead>' + head +
         '</thead><tbody>' + body + '</tbody></table></div>' +
+        '<div class="pd-inline" style="margin-top:10px">' +
+        '<button class="pd-btn sm" onclick="PD.openNewSeg()">＋ 新增页段</button>' +
+        '<span class="pd-hint-inline" style="margin-left:8px">' +
+        '给自动整理加一行要选一个分类；给一键存入加一行先建空的，再点它的「＋ 添加标签」</span>' +
+        '</div>' +
         this.stashExcludedHtml() + '</div></div>';
     },
 
-    /** 页级黑名单（auto 1.91.0 的 `excludedPages`）：整页退出整理，物品纹丝不动。 */
+    /** 页级黑名单（auto 1.91.0 的 `excludedPages`）：整页退出整理，物品纹丝不动。
+     *
+     * ★ 2026-11-21（用户反馈）：以前**一页一个 chip**，玩家写 `692~866` 就铺出一屏
+     *   175 个「第 692 页」标签，把整页淹了。现在按**连续区间**合并显示
+     *   （`第 692–866 页` 一个标签），删除也按区间删。
+     */
     stashExcludedHtml: function () {
       var auto = (this._stash && this._stash.plugins && this._stash.plugins.auto) || {};
-      var pages = auto.excluded_pages || [];
-      var chips = pages.map(function (p) {
-        return '<span class="pd-chip" title="第 ' + p + ' 页整页退出整理">第 ' + p +
-          ' 页<button class="pd-chip-x" data-p="' + p +
-          '" onclick="PD.delExcluded(this)" title="不再排除">×</button></span>';
+      var ranges = this._pageRanges(auto.excluded_pages || []);
+      var total = ranges.reduce(function (n, r) { return n + (r.end - r.start + 1); }, 0);
+      var chips = ranges.map(function (r) {
+        var one = r.start === r.end;
+        return '<span class="pd-chip" title="第 ' + r.start + (one ? "" : "–" + r.end) +
+          ' 页整页退出整理（' + (r.end - r.start + 1) + ' 页）">' +
+          (one ? ("第 " + r.start + " 页") : ("第 " + r.start + "–" + r.end + " 页")) +
+          '<button class="pd-chip-x" data-exs="' + r.start +
+          '" data-exe="' + r.end +
+          '" onclick="PD.delExcluded(this)" title="这一整段不再排除">×</button></span>';
       }).join("");
       return '<div class="pd-subsep"><b>页级黑名单</b>' +
-        '<span class="pd-hint-inline">整页退出整理：物品不动、页不被认领/驱逐/当目标/页内紧凑，吸额也不会往里搬</span>' +
+        '<span class="pd-hint-inline">整页退出整理：物品不动、页不被认领/驱逐/当目标/页内紧凑，吸额也不会往里搬' +
+        (total ? '（共 ' + total + ' 页）' : '') + '</span>' +
         '</div><div class="pd-chips" style="margin-top:6px">' + chips +
         '<input class="pd-input pd-pageadd" id="pd-excl-in" placeholder="页号，如 50 或 50~52"' +
         ' style="max-width:170px" onkeydown="if(event.keyCode===13)PD.addExcluded()">' +
         '<button class="pd-btn sm ghost" onclick="PD.addExcluded()">添加</button>' +
-        '<button class="pd-btn sm ghost" data-page="config"' +
-        ' onclick="PD.goPage(this.dataset.page)">去配置页看全部</button>' +
         '</div>';
+    },
+
+    /** 一串页号 → 连续区间 `[{start, end}]`（升序、合并相邻）。
+     *
+     * 显示与删除都按它来：玩家写 `692~866` 进来是 175 个数字，
+     * 界面上必须还原成"一段"，否则一屏全是标签。
+     */
+    _pageRanges: function (pages) {
+      var ps = (pages || []).filter(function (p) {
+        return typeof p === "number" && isFinite(p);
+      }).sort(function (a, b) { return a - b; });
+      var out = [];
+      ps.forEach(function (p) {
+        var last = out[out.length - 1];
+        if (last && p === last.end + 1) last.end = p;
+        else if (last && p === last.end) { /* 重复页号：忽略 */ }
+        else out.push({start: p, end: p});
+      });
+      return out;
     },
 
     _stashPageMax: function () {
       var ps = (this._stash && this._stash.page_space) || {};
       return ps.total_known ? ps.total : 999;
+    },
+
+    // ---------- 规则矩阵的行级操作（2026-11-21 用户反馈补）----------
+    /** 给某个页段建**第一条**一键存入规则（原来空格只画「—」，没有入口）。
+     *
+     * 建完立刻把标签面板挂到新规则上：玩家点一次就能选收什么，
+     * 不用去猜"刚建的那条跑到哪了"。
+     */
+    newBulkRule: async function (btn) {
+      var s = Number(btn.dataset.s), e = Number(btn.dataset.e);
+      btn.disabled = true;
+      try {
+        var r = await Api.post("/api/player/stash/rule",
+                               {op: "add", plugin: "bulk", start: s, end: e});
+        await this.loadStash();
+        this.toast("已建一条第 " + s + "–" + e + " 页的规则，接着选收什么", "ok");
+        if (r && typeof r.index === "number") {
+          var b2 = document.querySelector(
+            '#pd-stash-body .pd-chip-add[data-table="page_rules"][data-row="' +
+            r.index + '"][data-column="codes"]');
+          if (b2) this.openTags(b2);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        this.toast("新建规则失败：" + errText(err), "err");
+      }
+    },
+
+    /** 删掉**这一整行**的规则：两个插件都有就都删（倒序删，避免下标漂移）。 */
+    delSeg: async function (btn) {
+      var s = Number(btn.dataset.s), e = Number(btn.dataset.e);
+      var pick = function (raw) {
+        return String(raw || "").split(",")
+          .filter(function (x) { return x !== ""; })
+          .map(Number);
+      };
+      var a = pick(btn.dataset.a), b = pick(btn.dataset.b);
+      var parts = [];
+      if (a.length) parts.push("自动整理 " + a.length + " 条");
+      if (b.length) parts.push("一键存入 " + b.length + " 条");
+      if (!parts.length) return;
+      if (!window.confirm("删掉第 " + s + "–" + e + " 页的规则？\n要删：" +
+                          parts.join("、") +
+                          "\n（删之前会自动备份整个配置文件）")) return;
+      btn.disabled = true;
+      var fails = [];
+      try {
+        for (var i = a.length - 1; i >= 0; i--) {
+          try {
+            await Api.post("/api/player/stash/rule",
+                           {op: "del", plugin: "auto", index: a[i],
+                            start: s, end: e});
+          } catch (err) {
+            fails.push("自动整理第 " + (a[i] + 1) + " 条：" + errText(err));
+          }
+        }
+        for (var j = b.length - 1; j >= 0; j--) {
+          try {
+            await Api.post("/api/player/stash/rule",
+                           {op: "del", plugin: "bulk", index: b[j]});
+          } catch (err2) {
+            fails.push("一键存入第 " + (b[j] + 1) + " 条：" + errText(err2));
+          }
+        }
+      } finally {
+        await this.loadStash();
+      }
+      if (fails.length) this.toast("有 " + fails.length + " 条没删掉：" + fails[0], "err");
+      else this.toast("已删除", "ok");
+    },
+
+    /** 「＋ 新增页段」：起止页 + 加到哪个插件（auto 要顺带选分类）。 */
+    openNewSeg: function () {
+      PD.closeNewSeg();
+      var cats = (this._stash && this._stash.auto_categories) || [];
+      this._nsCat = "";
+      var pop = document.createElement("div");
+      pop.className = "pd-colorpop pd-tagpop";
+      pop.id = "pd-newseg";
+      pop.innerHTML =
+        '<div class="cp-h">新增一个页段</div>' +
+        '<div style="padding:8px 10px;display:flex;align-items:center;gap:8px">' +
+        '<input class="pd-input" id="pd-ns-start" type="number" min="1"' +
+        ' placeholder="起始页" style="width:96px">' +
+        '<span style="opacity:.6">~</span>' +
+        '<input class="pd-input" id="pd-ns-end" type="number" min="1"' +
+        ' placeholder="结束页" style="width:96px">' +
+        '<span class="pd-hint-inline">共 1–' + this._stashPageMax() + ' 页</span></div>' +
+        '<div style="padding:0 10px 8px;display:flex;flex-direction:column;gap:4px">' +
+        '<label class="pd-ns-opt"><input type="radio" name="pd-ns-plugin" value="bulk"' +
+        ' checked onchange="PD.onNewSegPlugin()"> 一键存入' +
+        ' <i>先建一条空规则，随后选收什么</i></label>' +
+        '<label class="pd-ns-opt"><input type="radio" name="pd-ns-plugin" value="auto"' +
+        ' onchange="PD.onNewSegPlugin()"> 自动整理' +
+        ' <i>一条只收一类，要选分类</i></label></div>' +
+        '<div id="pd-ns-cats" style="display:none;padding:0 10px 8px">' +
+        '<input class="pd-input" id="pd-ns-filter" placeholder="输入中文或代码过滤…"' +
+        ' style="width:100%;margin-bottom:4px" oninput="PD.filterNewSegCats(this.value)">' +
+        '<div class="pd-taglist" id="pd-ns-catlist" style="max-height:220px;overflow:auto">' +
+        cats.map(function (c) {
+          return '<div class="pd-tagopt" data-key="' + esc(c.key) + '"' +
+            ' onclick="PD.pickNewSegCat(this)"><span class="nm">' + esc(c.label) +
+            '</span><span class="cnt">' + esc(c.key) + '</span></div>';
+        }).join("") + '</div></div>' +
+        '<div class="pd-tagfoot">' +
+        '<button class="pd-btn sm ghost" onclick="PD.closeNewSeg()">取消</button>' +
+        '<button class="pd-btn sm" onclick="PD.submitNewSeg()">加进去</button></div>';
+      document.body.appendChild(pop);
+      pop.style.cssText += 'position:fixed;left:calc(50% - 190px);top:90px;width:380px;' +
+        'max-height:76vh;overflow:auto;z-index:9999';
+      var inp = document.getElementById("pd-ns-start");
+      if (inp) inp.focus();
+    },
+
+    closeNewSeg: function () {
+      var el = document.getElementById("pd-newseg");
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    },
+
+    onNewSegPlugin: function () {
+      var v = (document.querySelector('input[name="pd-ns-plugin"]:checked') || {}).value;
+      var box = document.getElementById("pd-ns-cats");
+      if (box) box.style.display = v === "auto" ? "" : "none";
+    },
+
+    filterNewSegCats: function (kw) {
+      var q = String(kw || "").trim().toLowerCase();
+      var list = document.getElementById("pd-ns-catlist");
+      if (!list) return;
+      list.querySelectorAll(".pd-tagopt").forEach(function (el) {
+        var t = (el.textContent || "").toLowerCase();
+        el.style.display = (!q || t.indexOf(q) >= 0) ? "" : "none";
+      });
+    },
+
+    pickNewSegCat: function (el) {
+      this._nsCat = el.dataset.key || "";
+      var list = document.getElementById("pd-ns-catlist");
+      if (list) {
+        list.querySelectorAll(".pd-tagopt").forEach(function (x) {
+          x.classList.toggle("on", x === el);
+        });
+      }
+    },
+
+    submitNewSeg: async function () {
+      var sv = (document.getElementById("pd-ns-start") || {}).value;
+      var ev = (document.getElementById("pd-ns-end") || {}).value;
+      var s = parseInt(sv, 10), e = parseInt(ev, 10);
+      if (!isFinite(s) || !isFinite(e) || s < 1 || e < 1) {
+        this.toast("起止页都要填（页号 1 起算）", "warn");
+        return;
+      }
+      if (!sv || !ev) { /* 只填一个时按同页处理 */ }
+      if (!ev) e = s;
+      if (!sv) s = e;
+      if (s > e) { var t = s; s = e; e = t; }
+      var mx = this._stashPageMax();
+      if (e > mx) {
+        this.toast("超过共享仓库总页数（第 " + mx + " 页是最后一页）", "warn");
+        return;
+      }
+      var plug = (document.querySelector('input[name="pd-ns-plugin"]:checked') || {}).value
+        || "bulk";
+      var body = {op: "add", plugin: plug, start: s, end: e};
+      if (plug === "auto") {
+        if (!this._nsCat) {
+          this.toast("给自动整理加规则要先选一个分类", "warn");
+          return;
+        }
+        body.key = this._nsCat;
+      }
+      var btn = document.querySelector('#pd-newseg .pd-tagfoot .pd-btn:last-child');
+      if (btn) btn.disabled = true;
+      try {
+        var r = await Api.post("/api/player/stash/rule", body);
+        this.closeNewSeg();
+        this.toast("已加第 " + s + "–" + e + " 页（" +
+                   (plug === "auto" ? "自动整理" : "一键存入") + "）", "ok");
+        await this.loadStash();
+        if (plug === "bulk" && r && typeof r.index === "number") {
+          var b2 = document.querySelector(
+            '#pd-stash-body .pd-chip-add[data-table="page_rules"][data-row="' +
+            r.index + '"][data-column="codes"]');
+          if (b2) this.openTags(b2);
+        }
+      } catch (err) {
+        if (btn) btn.disabled = false;
+        this.toast("新增失败：" + errText(err), "err");
+      }
     },
 
     /** 给某个页段加一个 auto 分类：弹出全量分类词典（109 条，可过滤）。 */
@@ -3746,13 +4034,17 @@
       }
     },
 
+    /** 移除一整段页级黑名单（显示已按连续区间合并，删也必须按段删）。 */
     delExcluded: async function (btn) {
       var auto = (this._stash && this._stash.plugins && this._stash.plugins.auto) || {};
-      var p = Number(btn.dataset.p);
-      var pages = (auto.excluded_pages || []).filter(function (x) { return x !== p; });
+      var s = Number(btn.dataset.exs), e = Number(btn.dataset.exe);
+      var pages = (auto.excluded_pages || []).filter(function (x) {
+        return x < s || x > e;
+      });
       try {
         await Api.post("/api/player/stash/excluded-pages", {pages: pages});
-        this.toast("已移出黑名单", "ok");
+        this.toast(s === e ? ("已移出第 " + s + " 页")
+                           : ("已移出第 " + s + "–" + e + " 页"), "ok");
         await this.loadStash();
       } catch (err) {
         this.toast("保存失败：" + errText(err), "err");

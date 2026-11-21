@@ -134,6 +134,13 @@ def set_excluded_pages(text, pages, total=None):
         nums = [n for n in nums if 1 <= n <= int(total)]
     else:
         nums = [n for n in nums if n >= 1]
+    # 值没变（只是顺序/重复不同）→ **一个字节都不动**。
+    # 整组替换会按 json 的默认格式重排这个数组（原文件可能是多行），
+    # 玩家点进来又取消、或"加了一个又删掉"时不该留下格式 diff。
+    cur = doc.root.get(EXCLUDED)
+    cur_nums = sorted({int(x) for x in cur}) if isinstance(cur, list) else []
+    if cur_nums == nums:
+        return text, ""
     root = dict(doc.root)
     if nums:
         root[EXCLUDED] = nums

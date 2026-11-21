@@ -989,3 +989,25 @@ body.pd-dragging::after {
   margin-top:14px; padding-top:12px; border-top:1px solid var(--line);
 }
 .pd-hint-inline { font-size:11.5px; opacity:.6; }
+
+/* ===== 规则矩阵：一条一种颜色（2026-11-21 用户要求）=====
+   相邻行深浅交替（斑马纹），行内各格同色 —— 一条一条看下来，
+   不会像棋盘格那样花。第一版做过按列交错，用户明确否掉了。 */
+.pd-matrix td.pd-mz1 { background: rgba(255, 255, 255, .045); }
+.pd-matrix td.pd-mz0 { background: transparent; }
+.pd-matrix tbody tr:hover td { background: rgba(120, 170, 255, .10); }
+/* 行操作列：删按钮平时压暗，hover 才亮成红 —— 它挨着内容，不能抢注意力 */
+.pd-rowops { text-align: right; white-space: nowrap; }
+.pd-rowdel { opacity: .55; padding: 2px 8px; }
+.pd-rowdel:hover { opacity: 1; color: #ff7b72; border-color: #ff7b72; }
+/* 两个插件同段时页段只读：看起来就不像输入框 */
+.pd-pageseg { font-family: var(--mono); font-size: 11.5px; opacity: .75; }
+/* 「新增页段」面板里的两个单选项 */
+.pd-ns-opt {
+  display: flex; align-items: baseline; gap: 6px;
+  font-size: 12px; color: var(--text); cursor: pointer;
+}
+.pd-ns-opt i { font-style: normal; font-size: 11px; color: var(--text2); opacity: .8; }
+.pd-ns-opt input { margin: 0; }
+/* 分类列表里选中项 */
+#pd-ns-catlist .pd-tagopt.on { background: rgba(120, 170, 255, .18); }

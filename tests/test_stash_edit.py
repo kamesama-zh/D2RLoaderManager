@@ -145,9 +145,11 @@ check("接口 /api/player/stash/category 存在",
       '"/api/player/stash/category"' in api_src)
 check("接口 /api/player/stash/excluded-pages 存在",
       '"/api/player/stash/excluded-pages"' in api_src)
-check("两个接口都走 _stash_write（白名单+游戏守卫+备份）",
-      api_src.count("bdir = _stash_write(path, new_text)") == 2,
+check("三个写口都走 _stash_write（白名单+游戏守卫+备份）",
+      api_src.count("bdir = _stash_write(path, new_text)") == 3,
       str(api_src.count("bdir = _stash_write(path, new_text)")))
+check("接口 /api/player/stash/rule 存在（整条规则增删）",
+      '"/api/player/stash/rule"' in api_src)
 check("备份目录带唯一化后缀（同秒不共用）", "while os.path.exists(bdir)" in api_src)
 
 # ---------------------------------------------------------------------------

@@ -63,10 +63,15 @@ def main():
     print("\n=== 1. 页号保存：就地回写，不整块重建 ===")
     wt = _fn_body(js, "writeTableCell")
     check("writeTableCell 支持 inplace 选项", "opts.inplace" in wt, wt[:120])
+    # 2026-11-21：多了 `opts.noRender`（独立页「仓库与存货」写完要重画的是自己那一页，
+    # 不是配置页）。要求不变：**只有就地回写失败时**才退回整块重建。
     check("只有就地回写失败时才退回整块重建",
-          re.search(r"if \(!done\) self\.renderConfigView", wt) is not None, "")
+          re.search(r"if \(!done && !opts\.noRender\) self\.renderConfigView",
+                    wt) is not None, "")
     on_page = _fn_body(js, "onPageCell")
-    check("onPageCell 用 inplace 提交", "{inplace: true}" in on_page, on_page[-160:])
+    check("配置页那一路仍用 inplace 提交（独立页改为写完重画自己这一页）",
+          "inplace: !onStash" in on_page and "noRender: onStash" in on_page,
+          on_page[-200:])
     applyv = _fn_body(js, "applyPageValue")
     check("applyPageValue 按 data-table/row/column/end 定点找框",
           "data-table=" in applyv and "data-end=" in applyv, "")

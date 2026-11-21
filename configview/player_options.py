@@ -670,6 +670,13 @@ def delete_table_row(text, table, index):
             break
     while end > start and not lines[end - 1].strip():
         end -= 1
+    # 删的是**末尾那一块**（它后面只剩空行）→ 连它前面那个分隔空行、后面那些空行
+    # 一起收掉。`append_table_row` 追加时会在新块前后各留一个空行，不收掉的话
+    # 反复"加一条再删掉"会让文件末尾每轮多 2 个空行（逐字节永远对不上）。
+    if not any(x.strip() for x in lines[end:]):
+        while start > 0 and not lines[start - 1].strip():
+            start -= 1
+        end = len(lines)
     del lines[start:end]
     # 删掉的是中间那条时，前后块会贴在一起 → 补一个空行保持可读
     if 0 < start < len(lines) and lines[start].strip().startswith("["):
