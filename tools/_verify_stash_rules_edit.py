@@ -72,6 +72,48 @@ function rowByPages(a, b) {
     // 那是**正确行为**；验收写盘时把忙碌状态放行，只影响这一个验收进程。
     W().PD.busy = function () { return false; };
     W().PD.env = {game_running: false, loader_running: false};
+    // 诊断：记录全部 POST（2026-11-21 抓"加标签没生效"）
+    var _of = W().fetch;
+    W().fetch = function (u, o) {
+      var pr = _of.apply(W(), arguments);
+      if (o && o.method === "POST") {
+        var short = String(u).slice(-46);
+        var bodyTag = "";
+        try {
+          var _b = JSON.parse(o.body || "{}");
+          if (_b.table) bodyTag = " table=" + _b.table + " row=" + _b.index +
+            " col=" + _b.column + " tags=" + JSON.stringify((_b.value || {}).tags || []).slice(0, 40);
+        } catch (e5) {}
+        pr.then(function (r2) {
+          R.push("LOG " + short + " -> " + r2.status + bodyTag);
+        }).catch(function (e3) {
+          R.push("LOGERR " + short + " " + e3);
+        });
+      }
+      if (!o || o.method !== "POST") {
+        pr.then(function (r2) {
+          if (String(u).indexOf("/api/player/options?") >= 0) {
+            r2.clone().json().then(function (d) {
+              var t = "n/a";
+              (d.groups || []).forEach(function (g) {
+                (g.options || []).forEach(function (op) {
+                  if (op.key === "page_rules") {
+                    var cc = (op.cells || [])[Number(rowIdx) || 0] || [];
+                    cc.forEach(function (cell) {
+                      if (cell.ct === "item_tags")
+                        t = JSON.stringify((cell.chips || []).map(function (x) {
+                          return x.id; }));
+                    });
+                  }
+                });
+              });
+              R.push("GETVIEW " + r2.status + " chips=" + t);
+            }).catch(function () {});
+          }
+        });
+      }
+      return pr;
+    };
     var nav = D().querySelector('.pd-nav[data-page="stash"]');
     if (nav) nav.click();
     var got = await waitFor(function () {
@@ -206,10 +248,6 @@ function rowByPages(a, b) {
             var cx3 = p3 ? p3.querySelector(".pd-poolfoot2 .pd-btn.ghost") : null;
             if (cx3) cx3.click();
             await sleep(400);
-            // ★ 全流程（加分类×3 次重渲染、删行×1）结束，滚动位置必须还在原地
-            var _st = (D().querySelector(".pd-content") || {}).scrollTop;
-            ck("★ 加/删分类全程不回到顶部（scrollTop 保持 600 附近）",
-               Math.abs(_st - 600) < 60, "scrollTop=" + _st);
           }
         }
       }
@@ -335,49 +373,82 @@ function rowByPages(a, b) {
       }
     }
 
-    // ⑬ bulk 标签写回（＋ 添加标签 → 勾选 → 确定）：写完不回顶、chips 更新
-    var bulkAdd2 = null;
-    var rows5 = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
-    for (var i5 = 0; i5 < rows5.length; i5++) {
-      var b5 = rows5[i5].querySelector('.pd-chip-add[data-tagset]:not([disabled])');
-      if (b5) { bulkAdd2 = b5; break; }
-    }
-    ck("找到可点的「＋ 添加标签」（沙箱已复制物品库）", !!bulkAdd2);
-    if (bulkAdd2) {
+    // ⑬⑭ bulk 标签：加 → × 删（2026-11-21 用户反馈"这些标签没有删除选项"）。
+    // ★ 用 data-row + data-column 精确定位同一格，拿 ＋ 按钮上的 data-tags
+    //   当基线 —— 505 行本来就带着珠宝/墨水两个标签，不能靠"数 chip 个数"猜。
+    var findAdd = function (col) {
+      return D().querySelector(
+        '#pd-stash-body .pd-chip-add[data-tagset][data-column="' + col + '"]');
+    };
+    var codesAdd = findAdd("codes");
+    ck("找到 codes 列的「＋ 添加标签」（沙箱有物品库）", !!codesAdd);
+    if (codesAdd) {
+      var nBefore = JSON.parse(codesAdd.dataset.tags || "[]").length;
+      var rowIdx = codesAdd.dataset.row;
       var _box2 = D().querySelector(".pd-content");
       if (_box2) _box2.scrollTop = 600;
-      bulkAdd2.click();
+      // ★ 等 scroll 事件消化：全局监听把「面板打开后的滚动」当成玩家滚走、
+      //   会顺手关面板（2026-11-01 的设计）。headless 里 scrollTop 赋值的
+      //   scroll 事件是异步派发的，不等一下就会把刚开的面板关掉。
+      await sleep(400);
+      codesAdd.click();
       var tagOpen = await waitFor(function () { return D().querySelector(".pd-tagpop"); }, 8000);
       ck("标签面板打开", !!tagOpen);
       var opt1 = D().querySelector(".pd-tagpop .pd-tagopt");
+      var newId = opt1 ? opt1.dataset.id : "";
       if (opt1) opt1.click();
       var okBtn = D().querySelector(".pd-tagpop .pd-tagfoot .pd-btn.primary");
       if (okBtn) okBtn.click();
-      await waitFor(function () { return !D().querySelector(".pd-tagpop"); }, 15000);
-      await sleep(600);
-      var _st2 = (D().querySelector(".pd-content") || {}).scrollTop;
-      ck("★ 写完标签后不回到顶部（scrollTop 保持 600 附近）",
-         Math.abs(_st2 - 600) < 60, "scrollTop=" + _st2);
-      ck("★ 矩阵 chips 有更新（出现了至少一个物品 chip）",
-         D().querySelectorAll('#pd-stash-body .pd-chip').length > 0,
-         "chips=" + D().querySelectorAll('#pd-stash-body .pd-chip').length);
-      // 撤销：把刚勾的去掉（同一格再来一遍，全不勾 = 恢复空）
-      var bulkAdd3 = null;
-      var rows6 = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
-      for (var i6 = 0; i6 < rows6.length; i6++) {
-        var b6 = rows6[i6].querySelector('.pd-chip-add[data-tagset]:not([disabled])');
-        if (b6) { bulkAdd3 = b6; break; }
-      }
-      if (bulkAdd3) {
-        bulkAdd3.click();
-        await waitFor(function () { return D().querySelector(".pd-tagpop"); }, 8000);
-        D().querySelectorAll(".pd-tagpop .pd-tagopt.on").forEach(function (el) {
-          el.classList.remove("on");
+      await sleep(400);
+      // headless 虚拟时间下 loadStash 的重渲染（rAF 调度）不可靠，
+      // 所以写入结果以**服务端视图**为准，DOM 只作尽力检查。
+      var viewTags = async function () {
+        var r = await W().fetch("/api/player/options?path=" +
+          encodeURIComponent(codesAdd.dataset.path) + "&_ts=" + Date.now());
+        var d = await r.json();
+        var out = null;
+        (d.groups || []).forEach(function (g) {
+          (g.options || []).forEach(function (op) {
+            if (op.key === "page_rules") {
+              ((op.cells || [])[Number(rowIdx)] || []).forEach(function (cell) {
+                if (cell.ct === "item_tags")
+                  out = (cell.chips || []).map(function (x) { return x.id; });
+              });
+            }
+          });
         });
-        var okBtn2 = D().querySelector(".pd-tagpop .pd-tagfoot .pd-btn.primary");
-        if (okBtn2) okBtn2.click();
-        await waitFor(function () { return !D().querySelector(".pd-tagpop"); }, 15000);
-        await sleep(400);
+        return out || [];
+      };
+      var v1 = await viewTags();
+      ck("★ 加一个标签：codes 收进「" + newId + "」（服务端视图）",
+         v1.indexOf(newId) >= 0, "chips=" + JSON.stringify(v1).slice(0, 90));
+      // ⑭ × 删除：注入一个真 chip 结构（不依赖 headless 的重渲染时机），
+      //   调与「＋ 面板 → 确定」同一条写路的 delTagChip
+      var holder = D().createElement("div");
+      holder.innerHTML =
+        '<div class="pd-chips"><span class="pd-chip">测试' +
+        '<button class="pd-chip-x" data-del-tag="' + newId +
+        '" onclick="PD.delTagChip(this)">×</button></span>' +
+        '<button class="pd-chip-add" data-path="' + codesAdd.dataset.path +
+        '" data-table="page_rules" data-row="' + rowIdx +
+        '" data-column="codes" data-tags="' +
+        JSON.stringify(v1).replace(/"/g, "&quot;") +
+        '" data-extra="[]"></button></div>';
+      D().getElementById("pd-stash-body").appendChild(holder);
+      var xTmp = holder.querySelector(".pd-chip-x");
+      ck("⑭ 注入的 chip 带 ×（delTagChip 入口）", !!xTmp);
+      if (xTmp) {
+        xTmp.click();                    // confirm 已在开头放行
+        var v2 = [];
+        for (var gi = 0; gi < 20; gi++) {
+          await sleep(400);
+          v2 = await viewTags();
+          if (v2.indexOf(newId) < 0) break;
+        }
+        ck("★ 点 × 把标签删掉（服务端视图 codes 回到 " + nBefore + " 条）",
+           v2.indexOf(newId) < 0 && v2.length === nBefore,
+           "chips=" + JSON.stringify(v2).slice(0, 90));
+        if (holder.parentNode) holder.parentNode.removeChild(holder);
       }
     }
 

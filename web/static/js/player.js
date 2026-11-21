@@ -1308,24 +1308,41 @@
 
     /** 物品类型格：中文 chips + 「添加」。chips 只显示中文名，
      *  「部分」= 这一页只收了该类型里的一部分物品（剩下的仍是具体物品，hover 可见）。 */
-    chipsCell: function (cell, cd, o, path, ri) {
+    /** ``deletable``：每个 chip 带 ×（规则矩阵用 —— 用户要求和自动整理的分类
+     *  一样能直接删）。配置页不传，保持"开面板取消勾选"的原有方式。 */
+    chipsCell: function (cell, cd, o, path, ri, deletable) {
       var chips = cell.chips || [], extras = cell.extras || [];
       var lib = o.tag_library || {};
       var noLib = lib.ok === false;
       var tags = chips.map(function (c) { return c.id; });
       var extraCodes = extras.map(function (e) { return e.code; });
+      var xBtn = function (attr, val, tip) {
+        return '<button class="pd-chip-x" ' + attr + '="' + esc(val) +
+          '" onclick="PD.delTagChip(this)" title="' + esc(tip) + '">×</button>';
+      };
       var html = chips.map(function (c) {
         var tip = c.partial
           ? (c.label + "：共 " + c.total + " 种，这一页只收了 " + c.covered + " 种")
           : (c.label + "：共 " + c.total + " 种");
         return '<span class="pd-chip' + (c.partial ? " partial" : "") +
           '" title="' + esc(tip) + '">' + esc(c.label) +
-          (c.partial ? '<i>部分</i>' : '') + '</span>';
+          (c.partial ? '<i>部分</i>' : '') +
+          (deletable ? xBtn("data-del-tag", c.id, "不再收「" + c.label + "」") : '') +
+          '</span>';
       }).join("");
       if (extras.length) {
-        html += '<span class="pd-chip dim" title="' + esc(extraCodes.join("、")) + '">' +
-          (cd.type === "pattern_tags" ? "其它规则" : "其它物品") +
-          '<i>' + extras.length + '</i></span>';
+        if (deletable) {
+          // 矩阵里逐个列出（每个具体物品都能单独删）；配置页保持合并计数
+          html += extras.map(function (e) {
+            return '<span class="pd-chip dim" title="具体物品代码（不在标签库里的）">' +
+              esc(e.code) +
+              xBtn("data-del-extra", e.code, "不再收这个具体物品") + '</span>';
+          }).join("");
+        } else {
+          html += '<span class="pd-chip dim" title="' + esc(extraCodes.join("、")) + '">' +
+            (cd.type === "pattern_tags" ? "其它规则" : "其它物品") +
+            '<i>' + extras.length + '</i></span>';
+        }
       }
       // ★ 2026-11-01（用户反馈）：这一格**空着**的时候也要给出「添加标签」
       //   按钮，而且和已有标签时是同一个按钮、同一个面板、同一条写盘路径。
@@ -1448,6 +1465,40 @@
         return;
       }
       this.writeTableCell(info, { tags: ids, extra: extra });
+    },
+
+    /** 矩阵里直接删一个物品标签 / 具体物品（× 按钮）。
+     *
+     *  写回走与「＋ 添加标签 → 确定」**完全相同**的一条路
+     *  （`/api/player/options/table-cell`，结构化值），只是 ids/extra 里
+     *  少了被删的那个。存货页写完重画存货页；配置页保持原有刷新。
+     */
+    delTagChip: async function (btn) {
+      var box = btn.closest(".pd-chips");
+      var add = box ? box.querySelector(".pd-chip-add") : null;
+      if (!add) return;
+      var ids = [], extra = [];
+      try { ids = JSON.parse(add.dataset.tags || "[]"); } catch (e) { ids = []; }
+      try { extra = JSON.parse(add.dataset.extra || "[]"); } catch (e2) { extra = []; }
+      var id = btn.dataset.delTag, code = btn.dataset.delExtra;
+      // label 取 chip 的第一个文本节点（后面可能跟着 <i>部分</i> 和 ×）
+      var label = "";
+      var firstText = btn.parentNode.childNodes[0];
+      if (firstText && firstText.nodeType === 3) label = String(firstText.textContent || "").trim();
+      if (id) ids = ids.filter(function (x) { return x !== id; });
+      if (code) extra = extra.filter(function (x) { return x !== code; });
+      if (!window.confirm("不再收「" + (label || id || code) + "」？")) return;
+      var onStash = !!(btn.closest && btn.closest("#pd-stash-body"));
+      this.writeTableCell(
+        {path: add.dataset.path, table: add.dataset.table,
+         row: Number(add.dataset.row), column: add.dataset.column},
+        {tags: ids, extra: extra},
+        onStash ? {
+          noRender: true,
+          after: function () {
+            return this.keepScroll(function () { return this.loadStash(); });
+          }.bind(this)
+        } : {});
     },
 
     /** 页号框改完：起止都校验过才发出去（后端还会再校验一次）。 */
@@ -3645,10 +3696,10 @@
           seg.bulk.forEach(function (r) {
             bulkCell += PD.chipsCell(r.tagsCell || {chips: [], extras: []},
                                      r.tagsCd || {key: "codes", type: "item_tags"},
-                                     r.o, r.path, r.index);
+                                     r.o, r.path, r.index, true);
             bulkCell += PD.chipsCell(r.patCell || {chips: [], extras: []},
                                      r.patCd || {key: "patterns", type: "pattern_tags"},
-                                     r.o, r.path, r.index);
+                                     r.o, r.path, r.index, true);
           });
         } else {
           bulkCell = '<button class="pd-chip-add empty" data-s="' + seg.start +
