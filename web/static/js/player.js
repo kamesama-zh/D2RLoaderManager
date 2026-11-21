@@ -4351,13 +4351,25 @@
       try {
         await fn();
       } finally {
-        // 等一帧：新内容的高度还没算出来时设 scrollTop 会被浏览器夹回 0
-        await new Promise(function (res) {
-          requestAnimationFrame(function () { res(); });
-        });
-        var b2 = document.querySelector(".pd-content");
-        if (b2) b2.scrollTop = top;
-        this.restoreInnerScroll(inner);
+        // ★ 2026-11-21（用户反馈「添加标签成功后还是会回到顶部」）：原来只等
+        //   一帧 —— 但大表格（38 行 + chips）+ 字体的布局恢复不止一帧，
+        //   设早了 scrollTop 会被浏览器**夹回 0 附近**，表现就是回顶。
+        //   改成循环重试：每帧设一次，直到内容高度装得下目标滚动位置
+        //   （或约 260ms 超时放弃，不无限等）。
+        var frames = 0;
+        var settle = function () {
+          return new Promise(function (res) {
+            requestAnimationFrame(function () { res(); });
+          });
+        };
+        for (var i = 0; i < 16; i++) {
+          await settle();
+          var b2 = document.querySelector(".pd-content");
+          if (!b2) break;
+          b2.scrollTop = top;
+          this.restoreInnerScroll(inner);
+          if (top === 0 || b2.scrollHeight >= top + b2.clientHeight) break;
+        }
       }
     },
 

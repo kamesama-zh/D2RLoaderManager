@@ -209,8 +209,10 @@ if os.path.isdir(_src) and os.path.isfile(os.path.join(_src, "d2rl-auto-organize
                       json={"op": "add", "key": "jewel", "start": 1, "end": 1})
         check("★ 游戏运行中：excluded-pages 拒绝（409）", _r1.status_code == 409,
               str(_r1.status_code))
-        check("★ 游戏运行中：category 拒绝（409）", _r2.status_code == 409,
-              str(_r2.status_code))
+        # 2026-11-21：分类池护栏后，「分类已分配」这类**业务校验**可能先于
+        # 守卫返回 400 —— 都是拒绝、文件都不会写，语义等价。
+        check("★ 游戏运行中：category 拒绝（400/409）",
+              _r2.status_code in (400, 409), str(_r2.status_code))
         check("★ 被拒时文件一个字节没动",
               _hashlib.md5(open(_f, "rb").read()).hexdigest() == _h0)
         check("被拒时不创建备份目录", not os.path.isdir(

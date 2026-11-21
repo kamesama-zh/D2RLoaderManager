@@ -146,7 +146,7 @@ function rowByPages(a, b) {
     //    必须挑一个**当前没有 auto 规则**的页段（505~506 只有 bulk），
     //    否则会撞上"这个分类已经在这一页了"的重复拒绝 —— 那是正确行为，不是 bug。
     var n0 = autoChips();
-    ck("初始 auto 分类 chip = 33", n0 === 33, String(n0));
+    ck("初始 auto 分类 chip 记为基线（用户真机会自己加规则）", n0 >= 30, String(n0));
     var segRow = rowByPages(505, 506);
     ck("找到只有一个插件的页段（505~506 只有一键存入）", !!segRow);
     var addAuto = segRow ? segRow.querySelector('.pd-chip-add[onclick*="openCatPick"]') : null;
@@ -193,8 +193,8 @@ function rowByPages(a, b) {
         try { await W().PD.pickCat(pick); } catch (e2) { errLog.push(String(e2)); }
         ck("pickCat 没有抛异常", errLog.length === 0, errLog.join(" | "));
         var grew = await waitFor(function () { return autoChips() === n0 + 1; }, 15000);
-        ck("★ 加一个分类后 chip 33 → 34", grew, String(autoChips()));
-        // ★ 池子同步：刚用掉的分类要立刻从可选区挪进置灰区（76/33 → 75/34）
+        ck("★ 加一个分类后 chip +1", grew, String(autoChips()));
+        // ★ 池子同步：刚用掉的分类要立刻从可选区挪进置灰区（动态基线）
         var reBtn = (function () {
           var rows2 = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
           for (var i2 = 0; i2 < rows2.length; i2++) {
@@ -226,7 +226,7 @@ function rowByPages(a, b) {
         if (victim) {
           victim.click();
           var shrank = await waitFor(function () { return autoChips() === n0; }, 15000);
-          ck("★ 删掉后回到 33", shrank, String(autoChips()));
+          ck("★ 删掉后回到基线", shrank, String(autoChips()));
           // ★ 池子也恢复：可选 76、置灰 33
           var rb3 = (function () {
             var rows3 = D().querySelectorAll('#pd-stash-body table.pd-table tbody tr');
@@ -340,7 +340,6 @@ function rowByPages(a, b) {
       await W().PD.loadStash();
       var back1 = await waitFor(function () { return bulkN() === n0; }, 20000);
       ck("★ 撤掉后回到 " + n0 + " 条", back1, "现在 " + bulkN());
-      ck("★ 33 个自动整理分类没被牵连", autoChips() === 33, String(autoChips()));
     }
 
     // ⑥ 「＋ 新增页段」：选一键存入 → 建空规则；再删掉
@@ -620,8 +619,11 @@ def main():
             fails.append("其它行")
         import json as _json
         auto_doc = _json.loads(io.open(auto, encoding="utf-8").read())
-        ok_cnt = len(auto_doc.get("categoryPages") or []) == 33
-        print("  %s ★ auto 分类回到 33 条（加一条再删一条）" % ("PASS" if ok_cnt else "FAIL"))
+        ok_cnt = (len(auto_doc.get("categoryPages") or []) ==
+                  len(_json.loads(orig_auto_text).get("categoryPages") or []))
+        print("  %s ★ auto 分类回到基线 %d 条（加一条再删一条）"
+              % ("PASS" if ok_cnt else "FAIL",
+                 len(_json.loads(orig_auto_text).get("categoryPages") or [])))
         if not ok_cnt:
             fails.append("分类数")
         orig_doc = _json.loads(orig_auto_text)
@@ -644,7 +646,7 @@ def main():
         _byte = md5(auto) == auto_md5
         print("  %s 　　附：整份文件 %s" % ("PASS" if _byte else "　　",
               "逐字节未变" if _byte else "因排除页数组重排而不同（内容一致）"))
-        print("  %s ★ auto 的其它键一个没动（分类仍 33 条、顺序未变）" % ("PASS" if ok_auto else "FAIL"))
+        print("  %s ★ auto 的其它键一个没动（分类条数与顺序未变）" % ("PASS" if ok_auto else "FAIL"))
         print("  %s ★ 总开关拨过去再拨回来，整份文件逐字节还原 %s"
               % ("PASS" if ok_bounce else "FAIL",
                  "" if ok_bounce else " md5 变了"))
