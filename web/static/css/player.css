@@ -218,6 +218,9 @@ html[data-skin="glass"] .pd-top { background: rgba(13,17,30,.22); }
   overscroll-behavior-y: contain;   /* 滚到底不把整页/父容器一起带动 */
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;            /* Firefox */
+  overflow-anchor: none;            /* ★ 2026-11-22：内容骤减(骨架屏)再骤增时，
+                                       Chrome 的滚动锚定会把位置拉回顶部——
+                                       恢复交由 keepScroll 负责，锚定只会捣乱 */
   scrollbar-color: var(--line) transparent;
 }
 .pd-page {

@@ -389,8 +389,19 @@ function rowByPages(a, b) {
       return D().querySelector(
         '#pd-stash-body .pd-chip-add[data-tagset][data-column="' + col + '"]');
     };
-    var codesAdd = findAdd("codes");
-    ck("找到 codes 列的「＋ 添加标签」（沙箱有物品库）", !!codesAdd);
+    // ★ 锚定到**已有标签的行**（data-tags 非空）：加一个再删一个，净行数不变 ——
+    //   不踩"空格建行"路径（那条路的行数会 +1/-1，真机配置形态一变断言就漂）。
+    var codesAdd = null;
+    D().querySelectorAll(
+      '#pd-stash-body .pd-chip-add[data-tagset][data-column="codes"]')
+      .forEach(function (el) {
+        if (!codesAdd) {
+          try {
+            if (JSON.parse(el.dataset.tags || "[]").length > 0) codesAdd = el;
+          } catch (e8) {}
+        }
+      });
+    ck("找到已有一键存入规则的行（codes 非空）", !!codesAdd);
     if (codesAdd) {
       var nBefore = JSON.parse(codesAdd.dataset.tags || "[]").length;
       var rowIdx = codesAdd.dataset.row;

@@ -1023,6 +1023,27 @@ def main():
     check('id="sidebar"' in get(port, "/"),
           "[11] 切回 dev 后根路由恢复开发者页（模式已还原，不留副作用）")
 
+    # ---------- [11b] 皮肤持久化链路（2026-11-22 用户两次反馈"配色重启丢"） ----------
+    # 写入 → settings.json 落键 → GET 回读一致。**打包态的数据目录**（%APPDATA%
+    # 或 exe 旁）必须真的有这个键 —— 这条链在源码态测不出来。
+    _skin_set = json.loads(post_json(port, "/api/settings",
+                                     {"settings": {"pd_skin": "warm"}}))
+    check(_skin_set.get("ok") is True,
+          "[11b] POST /api/settings 接受 pd_skin（皮肤写入）")
+    _skin_read = json.loads(get(port, "/api/settings")).get("pd_skin")
+    check(_skin_read == "warm",
+          "[11b] GET /api/settings 回读 pd_skin=warm（打包态数据目录落盘）")
+    _resp_hdr = None
+    try:
+        import urllib.request as _ur
+        _rq = _ur.Request("http://127.0.0.1:%d/api/settings" % port)
+        _resp_hdr = _ur.urlopen(_rq, timeout=10).headers.get("Cache-Control")
+    except Exception:
+        pass
+    check(_resp_hdr == "no-store",
+          "[11b] 响应带 Cache-Control: no-store（浏览器不再吃旧 JS/旧 GET）")
+    post_json(port, "/api/settings", {"settings": {"pd_skin": "focus"}})
+
     # 内置声明是否随包：拿真实全局 d2rloader.toml 打玩家视图端点。
     _game = st.get("game_dir") or ""
     _gtoml = os.path.join(_game, "d2rloader", "config", "d2rloader.toml") if _game else ""

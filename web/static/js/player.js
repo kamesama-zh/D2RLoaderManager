@@ -820,9 +820,9 @@
 
       var html = "";
       html += this.gameDirCard();          // 换盘/重装后能就地重选
+      html += this.saveFolderCard();       // 2026-11-21：存档位置（用户要求紧跟游戏目录）
       html += this.viewLanguageCard(view, path);
       html += this.argsCards();
-      html += this.saveFolderCard();       // 2026-11-21：存档位置（打开/看路径）
       html += this.moreOptions(view, path);
       host.innerHTML = html;
       this.refreshSeedFavs();
@@ -1551,6 +1551,25 @@
       if (firstText && firstText.nodeType === 3) label = String(firstText.textContent || "").trim();
       if (id) ids = ids.filter(function (x) { return x !== id; });
       if (code) extra = extra.filter(function (x) { return x !== code; });
+      // ★ 2026-11-22：删到**全空**时这条规则就不该存在了 —— bulk 1.25.1 遇到
+      //   空 page_rules 会整份拒绝，后端的写盘硬防也会拒绝写空。正确动作是
+      //   把**整条规则**删掉（矩阵里点行尾「删」的等效操作）。
+      if (!ids.length && !extra.length) {
+        if (!window.confirm("「" + (label || id || code) +
+            "」是这条规则最后收的东西了：删掉它整条规则就空了，\n" +
+            "把整条规则删掉？")) {
+          return;
+        }
+        var rIdx = Number(add.dataset.row);
+        Api.post("/api/player/stash/rule",
+                 {op: "del", plugin: "bulk", index: rIdx})
+          .then(function () {
+            return PD.keepScroll(function () { return PD.loadStash(); });
+          })
+          .then(function () { PD.toast("已删掉这条空规则", "ok"); })
+          .catch(function (e) { PD.toast(errText(e), "err"); });
+        return;
+      }
       if (!window.confirm("不再收「" + (label || id || code) + "」？")) return;
       var onStash = !!(btn.closest && btn.closest("#pd-stash-body"));
       this.writeTableCell(
@@ -3766,9 +3785,16 @@
             bulkCell += PD.chipsCell(r.tagsCell || {chips: [], extras: []},
                                      r.tagsCd || {key: "codes", type: "item_tags"},
                                      r.o, r.path, r.index, true);
-            bulkCell += PD.chipsCell(r.patCell || {chips: [], extras: []},
-                                     r.patCd || {key: "patterns", type: "pattern_tags"},
-                                     r.o, r.path, r.index, true);
+            // patterns（名称规则）列：**空格不显示 ＋** —— 普通玩家用不到
+            // （古代兑换券那种 ##[a-k] 按名称规则收的才有），多一个「＋ 添加
+            // 标签」只会让人困惑哪个是哪个。有内容才显示 chips（带 × 可删）。
+            var patHas = ((r.patCell || {}).chips || []).length +
+                         ((r.patCell || {}).extras || []).length;
+            if (patHas) {
+              bulkCell += PD.chipsCell(r.patCell || {chips: [], extras: []},
+                                       r.patCd || {key: "patterns", type: "pattern_tags"},
+                                       r.o, r.path, r.index, true);
+            }
           });
         } else {
           bulkCell = '<button class="pd-chip-add empty" data-s="' + seg.start +
@@ -4431,7 +4457,11 @@
             requestAnimationFrame(function () { res(); });
           });
         };
-        for (var i = 0; i < 16; i++) {
+        // ★ 2026-11-22（用户反馈"点击添加标签后还是回顶"）：16 帧(260ms)不够 ——
+        //   loadStash 要串行拉 3 份声明视图再渲染 38 行大表，260ms 时高度常常
+        //   还没恢复，循环耗尽后没人再设 → 回顶。放宽到 200 帧(约 3.3s)，
+        //   成功即提前退出，失败兜底也比"没人恢复"强。
+        for (var i = 0; i < 200; i++) {
           await settle();
           var b2 = document.querySelector(".pd-content");
           if (!b2) break;
