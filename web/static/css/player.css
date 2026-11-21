@@ -1056,3 +1056,10 @@ body.pd-dragging::after {
 }
 .pd-tagopt.off { opacity: .45; cursor: help; }
 .pd-tagopt.off .cnt { color: var(--warn); }
+
+/* ===== 仓库快捷页（S3） ===== */
+.pd-quickdot { display:inline-block; width:10px; height:10px; border-radius:50%;
+               margin-right:8px; vertical-align:middle;
+               border:1px solid rgba(255,255,255,.35); }
+.pd-quickdiff { border:1px solid var(--line); border-radius:8px;
+                padding:10px 12px; margin:6px 10px 4px; }

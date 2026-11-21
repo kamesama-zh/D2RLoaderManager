@@ -205,6 +205,23 @@ async function waitFor(fn, ms) {
        /互斥已由插件保护/.test(badgeTxt) && !!va && badgeTxt.indexOf(va) >= 0 &&
        !!vb && badgeTxt.indexOf(vb) >= 0, badgeTxt.slice(0, 70));
 
+    // ⑫ 仓库快捷页（S3）：11 个按钮的跟随关系 + 重算入口（真实只读）
+    var qfCard = null;
+    D().querySelectorAll('#pd-stash-body .pd-card').forEach(function (el) {
+      if ((el.querySelector('.pd-card-title') || {}).textContent === "仓库快捷页")
+        qfCard = el;
+    });
+    ck("★ 仓库快捷页卡存在", !!qfCard);
+    var qfRows = qfCard ? qfCard.querySelectorAll(".pd-row").length : 0;
+    ck("★ 11 个按钮都列出", qfRows === 11, String(qfRows));
+    var qfFollow = qfCard ? (qfCard.textContent || "") : "";
+    ck("★ 跟随关系已算（含「跟随「全部装备 · 暗金」」）",
+       qfFollow.indexOf("全部装备") >= 0, qfFollow.slice(0, 80));
+    ck("★ 有「按规则重算页号」按钮",
+       !!qfCard && !!qfCard.querySelector('[onclick*="quickRecalcDiff"]'));
+    ck("★ 对齐状态文案（全部对齐 / 待重算）",
+       /全部对齐|待重算/.test(qfFollow), qfFollow.slice(-80));
+
     // ④ 配置页只留一行入口，且能点回这一页
     var cfgNav = D().querySelector('.pd-nav[data-page="config"]');
     if (cfgNav) cfgNav.click();

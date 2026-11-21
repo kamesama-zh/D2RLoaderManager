@@ -7548,6 +7548,62 @@ def game_running():
             "error": gameproc.last_error() or ""}
 
 
+@app.get("/api/player/quick-follow")
+def player_quick_follow():
+    """S3：快捷页 11 个按钮的**跟随关系**（只读）。
+
+    每个按钮 → 匹配的自动整理分类（label 互相包含，评分取最高）+ 该分类
+    页段起点 = 重算后的页号。diff 由前端展示；**应用**走现有单键写口
+    （writeOption：tab update + save），只写变化的 buttons.N.page。
+    """
+    cfg_dir = _scope_config_dir(None)
+    ov = stash_overview.overview(
+        cfg_dir, os.path.join(cfg_dir, "d2rloader.toml"))
+    q = (ov.get("plugins") or {}).get("quick") or {}
+    # 用**全量**词典（含品级变体）——"暗金装备"要能跟随「全部装备·暗金」(*:unique)
+    decl, _src, derr = player_options.load_decl(
+        stash_overview.PLUGIN_FILES.get("auto") or "d2rl-auto-organize.json",
+        DATA_DIR)
+    cats = []
+    if not derr and decl:
+        for g in (decl.get("groups") or []):
+            for o in (g.get("options") or []):
+                if o.get("key") == "categoryPages":
+                    cats = [{"key": k, "label": v}
+                            for k, v in sorted((o.get("value_labels") or {}).items(),
+                                               key=lambda kv: kv[1])]
+    rows = stash_overview.quick_follow(q.get("buttons") or [],
+                                       (ov.get("plugins") or {}).get("auto", {})
+                                       .get("pages") or [],
+                                       cats)
+    # idx：buttons.N.page 在视图里的行号 —— 应用时走现有单键写口（tab update）
+    qname = stash_overview.PLUGIN_FILES.get("quick") or "d2rl-stash-quick-pages.toml"
+    qpath = os.path.join(cfg_dir, qname)
+    idx_map = {}
+    try:
+        with open(qpath, "r", encoding="utf-8") as f:
+            qtext = f.read()
+        qdecl, _s2, _e2 = player_options.load_decl(qname, DATA_DIR)
+        if not _e2 and qdecl:
+            qv = player_options.build_view(qtext, qdecl,
+                                           game_root=state.game_root())
+            for g in (qv.get("groups") or []):
+                for o in (g.get("options") or []):
+                    parts = str(o.get("key") or "").split(".")
+                    if (o.get("type") == "number" and len(parts) == 3
+                            and parts[0] == "buttons" and parts[2] == "page"):
+                        idx_map[int(parts[1])] = o.get("idx")
+    except Exception:                    # noqa: BLE001  idx 拿不到就只读展示
+        pass
+    for x in rows:
+        x["idx"] = idx_map.get(x.get("i"))
+    return {"ok": True, "path": qpath,
+            "main": (modwall.load_state(DATA_DIR).get("main") or ""),
+            "buttons": rows,
+            "changes": sum(1 for x in rows if x["new_page"] is not None
+                           and x["new_page"] != x["page"])}
+
+
 @app.get("/api/player/mod-save-folder")
 def player_mod_save_folder_info():
     r"""启动页「存档位置」卡：**当前主 mod** 的存档目录（只读信息）。
