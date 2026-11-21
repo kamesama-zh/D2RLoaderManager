@@ -13,6 +13,7 @@
 import hashlib
 import io
 import os
+import shutil
 import re
 import socket
 import subprocess
@@ -55,6 +56,25 @@ async function waitFor(fn, ms) {
     var ok = await waitFor(function () { return W() && W().PD && D(); }, 25000);
     ck("玩家页初始化", ok);
     if (!ok) { document.getElementById("out").textContent = "RESULT||" + R.join("||"); return; }
+
+    // ⓪ 启动页「存档位置」卡（真实只读）：savepath → D2R 官方 Saved Games 目录
+    var homeNav = D().querySelector('.pd-nav[data-page="home"]');
+    if (homeNav) {
+      homeNav.click();
+      var homeGot = await waitFor(function () {
+        return (D().querySelector('#pd-home-body') || {}).textContent &&
+               D().querySelector('#pd-home-body .pd-card');
+      }, 20000);
+      var homeTxt = (D().querySelector('#pd-home-body') || {}).textContent || "";
+      ck("★ 启动页有「存档位置」卡", homeGot && homeTxt.indexOf("存档位置") >= 0,
+         homeTxt.slice(0, 80));
+      var sfBtn = D().querySelector('#pd-home-body [onclick*="openSaveFolder"]');
+      ck("★ 卡里有「打开存档位置」按钮", !!sfBtn);
+      ck("★ 路径指向 Eastern_Sun_Resurrected 的存档目录",
+         homeTxt.indexOf("Saved Games") >= 0 &&
+         homeTxt.indexOf("Eastern_Sun_Resurrected") >= 0,
+         (homeTxt.match(/C:\Users[^·]*/) || [""])[0].slice(0, 90));
+    }
 
     // ① 导航里多了这一页
     var nav = D().querySelector('.pd-nav[data-page="stash"]');
@@ -244,6 +264,16 @@ def main():
         return 2
     cfg_dir = os.path.join(game, "d2rloader", "config")
     before = md5_cfg(cfg_dir)
+
+    # ★ 2026-11-21：启动页「存档位置」卡读 modwall 账本（当前主 mod）——
+    #   真实账本在用户数据目录，测试进程的 DATA_DIR（源码态 = 项目根）里没有。
+    #   复制一份（只读验收，不写回）。
+    # app_paths.data_dir() 在源码态/打包态指向不同位置，按既有事实找真实账本：
+    for cand in (r"H:\gamess\Diablo3.3\D2RLoader管理器\modwall.json",
+                 os.path.join(api.DATA_DIR, "modwall.json")):
+        if os.path.isfile(cand) and cand != os.path.join(api.DATA_DIR, "modwall.json"):
+            shutil.copy2(cand, os.path.join(api.DATA_DIR, "modwall.json"))
+            break
 
     server = uvicorn.Server(uvicorn.Config(api.app, host="127.0.0.1", port=PORT,
                                           log_level="warning", access_log=False))

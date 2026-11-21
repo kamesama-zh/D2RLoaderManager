@@ -191,6 +191,31 @@ def mod_info_path(game_dir, mod_name):
     return p if os.path.isfile(p) else ""
 
 
+def mod_save_path(game_dir, mod_name):
+    r"""modinfo.json 的 ``savepath`` → 存档目录绝对路径；没有则 ""。
+
+    路径规则（D2R 官方）：存档在
+    ``%USERPROFILE%\Saved Games\Diablo II Resurrected\mods\<savepath>\``，
+    savepath 与版本号写在同一个 modinfo.json（如 Eastern_Sun："Eastern_Sun_Resurrected/"）。
+
+    防御：savepath 是 mod 作者写的，规范化后**必须仍在 ...\mods 目录内**
+    （拒绝 `..\..\` 越界写法），否则返回 ""。
+    """
+    p = mod_info_path(game_dir, mod_name)
+    if not p:
+        return ""
+    d = _read_json(p)
+    sp = str(d.get("savepath") or "").strip().strip("/\\")
+    if not sp:
+        return ""
+    base = os.path.join(os.path.expanduser("~"), "Saved Games",
+                        "Diablo II Resurrected", "mods")
+    target = os.path.normpath(os.path.join(base, sp))
+    if not target.lower().startswith(base.lower() + os.sep):
+        return ""
+    return target
+
+
 def mod_version(game_dir, mod_name):
     """读 mod 版本。
 

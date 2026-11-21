@@ -7529,6 +7529,67 @@ def game_running():
             "error": gameproc.last_error() or ""}
 
 
+@app.get("/api/player/mod-save-folder")
+def player_mod_save_folder_info():
+    r"""启动页「存档位置」卡：**当前主 mod** 的存档目录（只读信息）。
+
+    路径规则（D2R 官方）：存档在
+    `%USERPROFILE%\Saved Games\Diablo II Resurrected\mods\<savepath>\`，
+    savepath 来自 modinfo.json（和版本号同一个文件）。modinfo 没有 savepath
+    字段时 `found=False`（旧版 mod，界面显示「未标注」）。
+    """
+    game = state.game_root()
+    st = modwall.load_state(DATA_DIR)
+    main = (st.get("main") or "").strip()
+    out = {"main": main, "found": False, "path": "", "exists": False,
+           "parent": "", "source": ""}
+    if not (game and main):
+        return out
+    target = env_probe.mod_save_path(game, main)
+    if not target:
+        p = env_probe.mod_info_path(game, main)
+        out["source"] = ("modinfo.json（无 savepath 字段）"
+                         if p else "modinfo.json 未找到")
+        return out
+    parent = os.path.dirname(target)
+    out.update({"found": True, "path": target, "exists": os.path.isdir(target),
+                "parent": parent, "source": "modinfo.json"})
+    return out
+
+
+@app.post("/api/player/mod-save-folder/open")
+def player_mod_save_folder_open():
+    r"""打开当前主 mod 的存档目录。
+
+    目录不存在时**先创建**再打开 —— 空目录无副作用（游戏存档本来就写这里），
+    玩家点按钮就是要去那个位置。存档路径来自 modinfo.json 的 savepath，
+    `mod_save_path` 已做过越界防御（规范化后必须仍在 ...\mods 内）。
+    """
+    info = player_mod_save_folder_info()
+    if not info.get("found"):
+        raise HTTPException(400, info.get("source") or
+                            "没有可打开的存档位置（先在模组页选主 mod）")
+    p = info["path"]
+    created = False
+    if not os.path.isdir(p):
+        try:
+            os.makedirs(p, exist_ok=True)
+            created = True
+        except OSError as e:
+            raise HTTPException(500, "创建存档目录失败：%s" % e)
+    if OPEN_STUB is not None:
+        OPEN_STUB(p)
+        return {"ok": True, "opened": p, "created": created, "error": None}
+    if not sys.platform.startswith("win"):
+        return {"ok": False, "opened": None, "created": created,
+                "error": "当前平台不支持打开文件夹"}
+    try:
+        os.startfile(p)                      # noqa: S606  (仅 Windows)
+    except Exception as e:
+        return {"ok": False, "opened": None, "created": created, "error": str(e)}
+    return {"ok": True, "opened": p, "created": created, "error": None}
+
+
 @app.post("/api/reveal")
 async def reveal_path(req: RevealReq):
     """H4：在资源管理器里打开某个目录（只允许白名单目录及其子目录）。"""

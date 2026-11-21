@@ -814,15 +814,66 @@
         }
       } catch (e) { /* tab 打不开时参数区禁用 */ }
 
+      try {
+        this._saveFolder = await Api.get("/api/player/mod-save-folder");
+      } catch (e7) { this._saveFolder = null; }
+
       var html = "";
       html += this.gameDirCard();          // 换盘/重装后能就地重选
       html += this.viewLanguageCard(view, path);
       html += this.argsCards();
+      html += this.saveFolderCard();       // 2026-11-21：存档位置（打开/看路径）
       html += this.moreOptions(view, path);
       host.innerHTML = html;
       this.refreshSeedFavs();
       this.renderTopbar();
     },
+    // ==================== 存档位置（2026-11-21）====================
+    /** 启动页「存档位置」卡：路径来自当前主 mod 的 modinfo.json 的 savepath
+     *  字段（和版本号同一个文件），目录是 D2R 官方的
+     *  %USERPROFILE%\Saved Games\Diablo II Resurrected\mods\<savepath>\。 */
+    saveFolderCard: function () {
+      var info = this._saveFolder;
+      if (!info) return "";                // 接口没读到就不摆这卡
+      var body;
+      if (!info.found) {
+        body = '<div class="pd-row"><div class="r-main">' +
+          '<div class="r-name">未标注</div>' +
+          '<div class="r-sub">这个 mod 的 modinfo.json 里没有 savepath 字段' +
+          '（旧版 mod 才会这样）。存档位置请看游戏官方目录。</div>' +
+          '</div></div>';
+      } else {
+        body = '<div class="pd-row"><div class="r-main">' +
+          '<div class="r-name pd-mono" style="font-size:12.5px;word-break:break-all">' +
+          esc(info.path) + '</div>' +
+          '<div class="r-sub">' +
+          (info.exists ? "文件夹已存在" : "文件夹还不存在（点打开会先创建）") +
+          ' · 来自 modinfo.json 的 savepath</div></div>' +
+          '<div class="r-side"><button class="pd-btn sm" onclick="PD.openSaveFolder()">' +
+          '打开存档位置</button></div></div>';
+      }
+      return '<div class="pd-card"><div class="pd-card-head">' +
+        '<div class="pd-card-title">存档位置</div>' +
+        '<div class="pd-card-desc">当前主 mod「' + esc(info.main || "-") +
+        '」的存档目录（D2R 官方的 Saved Games 位置，备份存档就备份这里）</div>' +
+        '</div><div class="pd-card-body">' + body + '</div></div>';
+    },
+
+    /** 「打开存档位置」：目录不存在时后端会先创建（空目录无副作用）。 */
+    openSaveFolder: async function () {
+      try {
+        var r = await Api.post("/api/player/mod-save-folder/open");
+        if (r && r.ok) {
+          this.toast(r.created ? "文件夹原来不存在，已创建并打开"
+                               : "已在资源管理器中打开存档位置", "ok");
+        } else {
+          this.toast((r && r.error) || "打开失败", "err");
+        }
+      } catch (err) {
+        this.toast(errText(err), "err");
+      }
+    },
+
     // ==================== 游戏目录（玩家侧唯一入口）====================
     /** 启动页最上面那张卡：已配置 → 路径 + 更换；未配置 → 三个入口。
      *  为什么放在启动页而不是设置里：玩家模式没有设置弹窗，而"游戏装在哪"
