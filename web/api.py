@@ -7548,60 +7548,46 @@ def game_running():
             "error": gameproc.last_error() or ""}
 
 
-@app.get("/api/player/quick-follow")
-def player_quick_follow():
-    """S3：快捷页 11 个按钮的**跟随关系**（只读）。
+@app.get("/api/player/quick-edit")
+def player_quick_edit():
+    """启动页快捷按钮的**编辑数据**（S3 改版，2026-11-22）。
 
-    每个按钮 → 匹配的自动整理分类（label 互相包含，评分取最高）+ 该分类
-    页段起点 = 重算后的页号。diff 由前端展示；**应用**走现有单键写口
-    （writeOption：tab update + save），只写变化的 buttons.N.page。
+    用户反馈：不要"跟随匹配"，直接「名字 / 页数 / 颜色」一排方便编辑。
+    返回每个按钮三个键（label/page/color）的 idx 与当前值 —— 前端渲染成
+    一行三控件，改动走**现有单键写口**（tab update + save，即改即存）。
     """
     cfg_dir = _scope_config_dir(None)
-    ov = stash_overview.overview(
-        cfg_dir, os.path.join(cfg_dir, "d2rloader.toml"))
-    q = (ov.get("plugins") or {}).get("quick") or {}
-    # 用**全量**词典（含品级变体）——"暗金装备"要能跟随「全部装备·暗金」(*:unique)
-    decl, _src, derr = player_options.load_decl(
-        stash_overview.PLUGIN_FILES.get("auto") or "d2rl-auto-organize.json",
-        DATA_DIR)
-    cats = []
-    if not derr and decl:
-        for g in (decl.get("groups") or []):
-            for o in (g.get("options") or []):
-                if o.get("key") == "categoryPages":
-                    cats = [{"key": k, "label": v}
-                            for k, v in sorted((o.get("value_labels") or {}).items(),
-                                               key=lambda kv: kv[1])]
-    rows = stash_overview.quick_follow(q.get("buttons") or [],
-                                       (ov.get("plugins") or {}).get("auto", {})
-                                       .get("pages") or [],
-                                       cats)
-    # idx：buttons.N.page 在视图里的行号 —— 应用时走现有单键写口（tab update）
     qname = stash_overview.PLUGIN_FILES.get("quick") or "d2rl-stash-quick-pages.toml"
     qpath = os.path.join(cfg_dir, qname)
-    idx_map = {}
+    out = {"ok": True, "path": qpath, "rows": []}
     try:
         with open(qpath, "r", encoding="utf-8") as f:
             qtext = f.read()
-        qdecl, _s2, _e2 = player_options.load_decl(qname, DATA_DIR)
-        if not _e2 and qdecl:
-            qv = player_options.build_view(qtext, qdecl,
-                                           game_root=state.game_root())
-            for g in (qv.get("groups") or []):
-                for o in (g.get("options") or []):
-                    parts = str(o.get("key") or "").split(".")
-                    if (o.get("type") == "number" and len(parts) == 3
-                            and parts[0] == "buttons" and parts[2] == "page"):
-                        idx_map[int(parts[1])] = o.get("idx")
-    except Exception:                    # noqa: BLE001  idx 拿不到就只读展示
-        pass
-    for x in rows:
-        x["idx"] = idx_map.get(x.get("i"))
-    return {"ok": True, "path": qpath,
-            "main": (modwall.load_state(DATA_DIR).get("main") or ""),
-            "buttons": rows,
-            "changes": sum(1 for x in rows if x["new_page"] is not None
-                           and x["new_page"] != x["page"])}
+    except OSError as e:
+        out["error"] = str(e)
+        return out
+    qdecl, _s2, derr = player_options.load_decl(qname, DATA_DIR)
+    if derr or not qdecl:
+        out["error"] = derr or "声明缺失"
+        return out
+    qv = player_options.build_view(qtext, qdecl, game_root=state.game_root())
+    # buttons.N.{label,page,color} → 按钮号归组
+    rows = {}
+    for g in (qv.get("groups") or []):
+        for o in (g.get("options") or []):
+            parts = str(o.get("key") or "").split(".")
+            if len(parts) != 3 or parts[0] != "buttons":
+                continue
+            try:
+                n = int(parts[1])
+            except ValueError:
+                continue
+            row = rows.setdefault(n, {"i": n})
+            field = parts[2]
+            row[field] = {"idx": o.get("idx"), "value": o.get("value"),
+                          "min": o.get("min"), "max": o.get("max")}
+    out["rows"] = [rows[k] for k in sorted(rows)]
+    return out
 
 
 @app.get("/api/player/mod-save-folder")

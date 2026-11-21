@@ -205,22 +205,24 @@ async function waitFor(fn, ms) {
        /互斥已由插件保护/.test(badgeTxt) && !!va && badgeTxt.indexOf(va) >= 0 &&
        !!vb && badgeTxt.indexOf(vb) >= 0, badgeTxt.slice(0, 70));
 
-    // ⑫ 仓库快捷页（S3）：11 个按钮的跟随关系 + 重算入口（真实只读）
+    // ⑫ 仓库快捷页（S3 改版）：名字/页数/颜色 一行编辑（真实只读）
     var qfCard = null;
     D().querySelectorAll('#pd-stash-body .pd-card').forEach(function (el) {
       if ((el.querySelector('.pd-card-title') || {}).textContent === "仓库快捷页")
         qfCard = el;
     });
     ck("★ 仓库快捷页卡存在", !!qfCard);
-    var qfRows = qfCard ? qfCard.querySelectorAll(".pd-row").length : 0;
-    ck("★ 11 个按钮都列出", qfRows === 11, String(qfRows));
-    var qfFollow = qfCard ? (qfCard.textContent || "") : "";
-    ck("★ 跟随关系已算（含「跟随「全部装备 · 暗金」」）",
-       qfFollow.indexOf("全部装备") >= 0, qfFollow.slice(0, 80));
-    ck("★ 有「按规则重算页号」按钮",
-       !!qfCard && !!qfCard.querySelector('[onclick*="quickRecalcDiff"]'));
-    ck("★ 对齐状态文案（全部对齐 / 待重算）",
-       /全部对齐|待重算/.test(qfFollow), qfFollow.slice(-80));
+    var qfRows = qfCard ? qfCard.querySelectorAll(".pd-quickedit").length : 0;
+    ck("★ 11 行编辑（每行 名字/页数/颜色）", qfRows === 11, String(qfRows));
+    var qfLabels = qfCard ? qfCard.querySelectorAll(".pd-qe-label") : [];
+    ck("★ 名字输入框里有当前值（暗金装备）",
+       qfLabels.length && (qfLabels[0].value || "").indexOf("暗金装备") >= 0,
+       qfLabels.length ? qfLabels[0].value : "");
+    ck("★ 页数输入框有当前值（第 1 个 = 50）",
+       qfLabels.length && (qfCard.querySelector(".pd-qe-page-in") || {}).value === "50",
+       (qfCard.querySelector(".pd-qe-page-in") || {}).value);
+    ck("★ 颜色是原生色板（type=color）",
+       qfCard && !!qfCard.querySelector('.pd-qe-color[type="color"]'));
 
     // ④ 配置页只留一行入口，且能点回这一页
     var cfgNav = D().querySelector('.pd-nav[data-page="config"]');
