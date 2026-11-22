@@ -1082,3 +1082,9 @@ body.pd-dragging::after {
 .pd-qe-color::-webkit-color-swatch-wrapper { padding: 0; }
 .pd-qe-color::-webkit-color-swatch { border: 1px solid rgba(0,0,0,.35);
                                      border-radius: 6px; }
+
+/* 合并标签面板的节标题 */
+.pd-tagsec { font-size: 11.5px; color: var(--text2); padding: 8px 12px 4px;
+             border-top: 1px solid var(--line); margin-top: 4px; }
+.pd-tagsec:first-child { border-top: 0; margin-top: 0; }
+.pd-tagsec i { font-style: normal; opacity: .75; }

@@ -207,8 +207,15 @@ def main():
           'pd-chip-add\' + (isEmpty ? " empty" : "")' in js, "")
     check("空态按钮有说明文案（不是光秃秃一个加号）",
           "这一条还没收任何物品类型" in js and "这一条还没用名称规则" in js, "")
-    check("空格子 + 什么都没勾 → 不发请求",
-          "if (wasEmpty && !ids.length && !extra.length) return;" in js, "")
+    # ★ 2026-11-22（合并面板改版）：空格 + 什么都没勾的**正确行为**是
+    #   触发「取消删空行」钩子（stash/rule del 删掉刚建的空规则），不再是
+    #   纯不发请求；真正的写盘（table-cell）仍然不发。
+    check("空格子 + 什么都没勾 → 删空规则钩子（pendingClose）",
+          "var pendingClose = this._tagOnClose;" in js and
+          "if (wasEmpty && nothing) {" in js, "")
+    check("空格子 + 什么都没勾 → 不写 table-cell",
+          "if (wasEmpty && nothing) {" in js and
+          "PD.keepScroll(function () { return PD.loadStash(); });" in js, "")
     check("空态按钮与已有标签共用同一个面板入口（PD.openTags）",
           js.count('onclick="PD.openTags(this)"') == 1, "")
 

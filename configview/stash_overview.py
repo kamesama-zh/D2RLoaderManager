@@ -462,6 +462,10 @@ def overview(config_dir, d2rloader_toml=None, plugin_files=None):
             return False
     auto_ver = (plugin_versions(config_dir).get("auto") or {}).get("version") or ""
     mixed_on = bool((raw.get("auto") or {}).get("allowMixedPages")) and         _ver_ge(auto_ver, (1, 93, 0))
+    # ★ 1.94.0 的页允许集合判定：物品的目标区间覆盖当前页就保留 ——
+    #   **多分类共用同一页段在 1.94 下是合法共存**（不再"先命中者生效"）。
+    #   配置里连键都还没有的 1.94 用户（默认行为即如此）也按共存算。
+    auto_194 = _ver_ge(auto_ver, (1, 94, 0))
 
     # ---- ① auto 自身区间重叠（插件只 WARN，先命中者生效）----
     # ★ 1.93.0 混页模式：区间组互斥被旁路 —— 重叠区间是**有意共存**，
@@ -479,6 +483,18 @@ def overview(config_dir, d2rloader_toml=None, plugin_files=None):
                          "%s（第 %d–%d 页）与 %s（第 %d–%d 页）共用第 %d–%d 页。"
                          "混页模式（allowMixedPages）开启时允许一页存多类型，"
                          "多条规则按尺寸降序压实，互不驱逐。想恢复独占语义就关掉混页。"
+                         % (p["key"], p["start"], p["end"], q["key"], q["start"], q["end"],
+                            shared_lo, shared_hi),
+                         refs=[{"plugin": "auto", "i": p["i"]},
+                               {"plugin": "auto", "i": q["i"]}])
+                elif auto_194:
+                    _err("auto_overlap", LEVEL_INFO,
+                         "自动整理：多分类共用同一页段（1.94 支持）",
+                         "%s（第 %d–%d 页）与 %s（第 %d–%d 页）共用第 %d–%d 页。"
+                         "1.94.0 起一页可以共存多个分类（页允许集合判定：物品的目标"
+                         "区间覆盖该页就保留，不覆盖才驱逐），不再是旧版的"
+                         "「先命中者生效」。想明确声明这个行为，可在配置页打开"
+                         "「混页模式」。"
                          % (p["key"], p["start"], p["end"], q["key"], q["start"], q["end"],
                             shared_lo, shared_hi),
                          refs=[{"plugin": "auto", "i": p["i"]},

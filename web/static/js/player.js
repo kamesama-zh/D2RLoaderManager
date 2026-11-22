@@ -1441,23 +1441,70 @@
       }
       var cur = [];
       try { cur = JSON.parse(btn.dataset.tags || "[]"); } catch (e) { cur = []; }
+
+      // ★ 2026-11-22（用户反馈）：一键存入的「名称规则」（古代兑换券那种
+      //   按物品名匹配的）不再单独一个面板 —— 合并进同一个池子：
+      //   上段「物品类型」+ 下段「名称规则」，一次勾选、确定分别写两列。
+      //   没有它就得点两次，还容易落下空规则。
+      var isBulk = (btn.dataset.table || "") === "page_rules";
+      var patAll = isBulk ? (node.tags || []).filter(function (t) {
+        return (t.kind || "codes") === "pattern";
+      }) : [];
+      var patCur = { tags: [], extra: [] };
+      if (patAll.length) {
+        // 另一列的当前值（勾选初值要对上，确定是**替换**语义）
+        var twin = tbl.querySelector(
+          '.pd-chip-add[data-tagset][data-row="' + btn.dataset.row +
+          '"][data-column="' + (kind === "codes" ? "patterns" : "codes") + '"]');
+        if (twin) {
+          try { patCur.tags = JSON.parse(twin.dataset.tags || "[]"); } catch (e1) {}
+          try { patCur.extra = JSON.parse(twin.dataset.extra || "[]"); } catch (e2) {}
+        }
+      }
+      this._tagDual = patAll.length
+        ? { kind: kind, patCur: patCur } : null;
       var pop = document.createElement("div");
       pop.className = "pd-colorpop pd-tagpop";
       // ★ 2026-11-01：这里原来是 <label>。点 label 会让浏览器把焦点交给
       //   里面的控件、并**把 .pd-taglist 滚动到该项可见** —— 那个 scroll
       //   事件被下面的全局监听当成「玩家滚走了」，面板立刻被关掉，
       //   表现就是「点一下就没了」。改成 div 自己管状态，不再有焦点滚动。
+      var secT = function (t, sub) {
+        return '<div class="pd-tagsec">' + esc(t) +
+               (sub ? ' <i>' + esc(sub) + '</i>' : '') + '</div>';
+      };
+      var opt = function (t, init) {
+        var on = init.indexOf(t.id) >= 0 ? " on" : "";
+        return '<div class="pd-tagopt' + on + '" role="checkbox" tabindex="-1"' +
+          ' aria-checked="' + (on ? "true" : "false") + '"' +
+          ' data-id="' + esc(t.id) + '" data-kind="' + (t.kind || "codes") + '">' +
+          '<span class="box"></span><span class="nm">' + esc(t.label) + '</span>' +
+          '<span class="cnt">' + ((t.kind || "codes") === "pattern"
+            ? "按规则" : t.count + " 种") + '</span></div>';
+      };
+      var listHtml;
+      if (this._tagDual) {
+        // 合并面板：主节 + 另一节（互为上下）
+        var other = patAll;
+        var otherInit = patCur.tags;
+        listHtml =
+          (kind === "codes"
+            ? secT("物品类型", "勾了写进「收集物品类型」") +
+              all.map(function (t) { return opt(t, cur); }).join("") +
+              (other.length ? secT("名称规则", "按物品名匹配（如古代兑换券）") +
+                other.map(function (t) { return opt(t, otherInit); }).join("") : "")
+            : secT("名称规则", "按物品名匹配") +
+              all.map(function (t) { return opt(t, cur); }).join("") +
+              (other.length ? secT("物品类型", "勾了写进「收集物品类型」") +
+                other.map(function (t) { return opt(t, otherInit); }).join("") : ""));
+      } else {
+        listHtml = all.map(function (t) { return opt(t, cur); }).join("");
+      }
       pop.innerHTML = '<div class="cp-h">' +
-        (kind === "pattern" ? "选预设的名称规则" : "选这一页收哪些物品类型") + '</div>' +
-        '<div class="pd-taglist">' + all.map(function (t) {
-          var on = cur.indexOf(t.id) >= 0 ? " on" : "";
-          return '<div class="pd-tagopt' + on + '" role="checkbox" tabindex="-1"' +
-            ' aria-checked="' + (on ? "true" : "false") + '"' +
-            ' data-id="' + esc(t.id) + '">' +
-            '<span class="box"></span><span class="nm">' + esc(t.label) + '</span>' +
-            '<span class="cnt">' + (t.kind === "pattern" ? "按规则" : t.count + " 种") +
-            '</span></div>';
-        }).join("") + '</div>' +
+        (this._tagDual
+          ? "选这一页收哪些物品（类型 + 名称规则）"
+          : (kind === "pattern" ? "选预设的名称规则" : "选这一页收哪些物品类型")) +
+        '</div><div class="pd-taglist">' + listHtml + '</div>' +
         '<div class="pd-tagfoot">' +
         '<button class="pd-btn sm ghost" onclick="PD.closeTags()">取消</button>' +
         '<button class="pd-btn sm primary" onclick="PD.applyTags(this)">确定</button>' +
@@ -1496,9 +1543,11 @@
     applyTags: function () {
       var src = this._tagBtn;
       if (!src || !this._tagPop) return;
-      var ids = [];
+      // ★ 2026-11-22：合并面板里勾选项分两类（物品类型→codes、名称规则→patterns）
+      var codeIds = [], patIds = [];
       this._tagPop.querySelectorAll(".pd-tagopt.on").forEach(function (el) {
-        ids.push(el.dataset.id);
+        ((el.dataset.kind || "codes") === "pattern" ? patIds : codeIds)
+          .push(el.dataset.id);
       });
       var extra = [];
       try { extra = JSON.parse(src.dataset.extra || "[]"); } catch (e) { extra = []; }
@@ -1507,15 +1556,63 @@
         row: Number(src.dataset.row), column: src.dataset.column
       };
       // 原本是空格子、这回又什么都没勾 → 本来就没内容，别为「补一行」去写盘
+      // ★ 捕获 newBulkRule 的「取消删空行」钩子再清掉：
+      // - 正常写入 → 规则非空，钩子作废；
+      // - **什么都没选就点确定**（wasEmpty 且两列都空）→ 必须手动触发，
+      //   否则刚建的空 page_rules 会留在文件里（bulk 1.25.1 整份拒绝）。
+      var dual = this._tagDual;          // 合并面板的另一列当前值
+      this._tagDual = null;
+      var pendingClose = this._tagOnClose;
       this._tagOnClose = null;   // 确定路径：不触发「取消删空行」的钩子
       var wasEmpty = src.classList.contains("empty");
       // 2026-11-21：在存货页里写的，写完要重画**存货页**（矩阵 chips 才会更新）；
       // 配置页保持原行为（整块重渲染）。
       var onStash = !!(src.closest && src.closest("#pd-stash-body"));
       this.closeTags();
-      if (wasEmpty && !ids.length && !extra.length) return;
+      var nothing = !codeIds.length && !patIds.length && !extra.length &&
+        !(dual && ((dual.patCur.tags || []).length ||
+                   (dual.patCur.extra || []).length));
+      if (wasEmpty && nothing) {
+        if (pendingClose) { try { pendingClose(); } catch (e0) {} }
+        return;
+      }
+      // ★ 2026-11-22 合并面板（bulk）：两列分别写。**先 patterns 后 codes** ——
+      //   后端硬防拒绝"整行全空"的写盘：只勾了名称规则的新行先写 patterns
+      //   （行非空），再写 codes（空数组合法）就不会撞 400。
+      if (dual && onStash && src.dataset.table === "page_rules") {
+        var patChanged = (JSON.stringify(dual.patCur.tags || []) !==
+                          JSON.stringify(patIds)) ||
+                         (dual.patCur.extra || []).length > 0;
+        var post = function (col, value) {
+          return Api.post("/api/player/options/table-cell", {
+            path: info.path, table: info.table,
+            index: info.row, column: col, value: value});
+        };
+        this._chain = this._chain.then(async function () {
+          try {
+            // patterns：有勾选、或原本就有内容且被改 → 写（保持 extras）
+            if (patIds.length || (dual.patCur.tags || []).length) {
+              await post("patterns",
+                         {tags: patIds, extra: dual.patCur.extra || []});
+            }
+            // codes：有勾选/备注，或行已非空（patterns 刚写过或本来就有）
+            if (codeIds.length || extra.length ||
+                patIds.length || (dual.patCur.tags || []).length) {
+              await post("codes", {tags: codeIds, extra: extra});
+            }
+            PD.setSave("saved", "已保存");
+            await PD.keepScroll(function () { return PD.loadStash(); });
+            return true;
+          } catch (e) {
+            PD.setSaveFailed(e);
+            PD.toast("保存失败：" + errText(e), "err");
+            return false;
+          }
+        });
+        return;
+      }
       if (onStash) {
-        this.writeTableCell(info, { tags: ids, extra: extra }, {
+        this.writeTableCell(info, { tags: codeIds, extra: extra }, {
           noRender: true,
           after: function () {
             // ★ 2026-11-21：内层函数是裸调用（keepScroll 里 `await fn()`），
@@ -1528,7 +1625,7 @@
         });
         return;
       }
-      this.writeTableCell(info, { tags: ids, extra: extra });
+      this.writeTableCell(info, { tags: codeIds, extra: extra });
     },
 
     /** 矩阵里直接删一个物品标签 / 具体物品（× 按钮）。
