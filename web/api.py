@@ -3074,6 +3074,40 @@ def export_pack(req: ExportPackReq):
                                  "（.bak / .tmp，不是生效的声明）" % dinfo["backup"])
                 continue
 
+            if part == "modwall":
+                # ★ 2026-11-22（用户要求：导入按部署状态同步从 mod）：导出
+                #   **净版账本** —— 只带 from 的 name/enabled/order（部署意图），
+                #   **不带**：绝对路径（换机器必然失效）、files 部署记录
+                #   （接收者自己部署生成）、main/last_deploy（本机状态）。
+                #   接收者导入时会先取消自己的已部署项，再按这份清单重建
+                #   从 mod（path 用接收者自己的 mods-src），最后只部署包里
+                #   标记已部署的项。
+                if not src or not os.path.exists(src):
+                    notes.append("叠加账本：本机还没有任何从 mod，跳过")
+                    continue
+                import json as _json, io as _io_mod
+                try:
+                    _st = _json.load(_io_mod.open(src, encoding="utf-8"))
+                except Exception:
+                    notes.append("叠加账本：本机账本读取失败，跳过")
+                    continue
+                _clean = {"schema": 1, "kind": "share",
+                          "from": [{"name": x.get("name", ""),
+                                    "enabled": bool(x.get("enabled")),
+                                    "order": int(x.get("order", 0) or 0)}
+                                   for x in (_st.get("from") or [])
+                                   if x.get("name")]}
+                out = os.path.join(stage, rel.replace("/", os.sep))
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                _io_mod.open(out, "w", encoding="utf-8").write(
+                    _json.dumps(_clean, ensure_ascii=False, indent=1))
+                n_part = 1
+                n_bytes += os.path.getsize(out)
+                _dep = sum(1 for x in _clean["from"] if x["enabled"])
+                written.append("叠加账本（%d 个从 mod，其中 %d 个标记已部署）"
+                               % (len(_clean["from"]), _dep))
+                continue
+
             if not src or not os.path.exists(src):
                 # 以前这里默默 `continue`，勾了某个部件却一个文件都没有，
                 # 界面上只看到「已生成」，没人知道少了什么。
@@ -3174,8 +3208,14 @@ def _pack_scan(src):
         #   不在 config/），所以这份账本对共享没有任何正向价值。
         #   接收者要复刻叠加，应在自己的模组页重新勾选从 mod 并部署。
         if sub == "modwall.json":
-            actions.append({"rel": sub, "dst": "", "action": "skip_modwall",
-                            "summary": "跳过：叠加账本（本机部署状态，不随包共享）"})
+            # ★ 2026-11-22：受控同步 —— 不是原样覆盖账本（那会带进导出者的
+            #   绝对路径假条目），而是：先取消本机全部已部署 → 按包内清单
+            #   重建从 mod（path 用接收者自己的 mods-src）→ 只重新部署包里
+            #   标记已部署的项。真正执行在 _pack_apply（要在 mods-src 原件
+            #   落地之后跑）。
+            actions.append({"rel": sub, "dst": "", "action": "sync_modwall",
+                            "summary": "同步从 mod：取消本机已部署 → 按包内清单"
+                                       "重建 → 部署包内标记的项"})
             continue
         if sub == FAV_PACK_NAME:
             # 不是「覆盖某个文件」，而是并进本机设置（见 _merge_favorites）。
@@ -3206,26 +3246,111 @@ def _pack_scan(src):
     return actions
 
 
+def _sync_modwall_from_pack(pack_modwall_path):
+    """★ 2026-11-22（用户要求）：按包内净版账本受控同步从 mod。
+
+    流程（结果可预测，不产生假条目）：
+      1. **取消本机全部已部署项**：本机 from 里 enabled=True 的全部关闭，
+         再执行一次部署（plan 会把之前部署的文件还原/删除，账本同步更新）；
+      2. **按包内清单重建从 mod**：包里有的名字 → path 重写为**本机**
+         mods-src/<名字>（原件来自包内 mods-src，不存在则跳过并计数），
+         enabled/order 按包内；本机**独有**的从 mod 保留但保持未部署；
+      3. **只重新部署包里标记已部署的项**：再执行一次部署（只含包内
+         enabled=True 且原件存在的从 mod）。
+    返回 {"ok", "undeployed", "rebuilt", "deployed", "skipped_no_src", ...}。
+    """
+    import json as _json, io as _io_mod
+    out = {"ok": False, "undeployed": 0, "rebuilt": 0, "deployed": 0,
+           "skipped_no_src": 0, "error": ""}
+    try:
+        want = _json.load(_io_mod.open(pack_modwall_path, encoding="utf-8"))
+    except Exception as e:
+        out["error"] = "包内叠加账本读取失败：%s" % e
+        return out
+    if (want or {}).get("kind") != "share":
+        out["error"] = "包内叠加账本不是可移植格式（旧版整份账本），已跳过"
+        return out
+    game_dir = state.game_root()
+    if not game_dir:
+        out["error"] = "还没设置游戏目录，无法同步从 mod"
+        return out
+    st = modwall.load_state(DATA_DIR)
+
+    # ---- 1. 取消本机全部已部署项（关开关 + 部署一次 = 还原/删除）----
+    for f in st.get("from") or []:
+        if f.get("enabled"):
+            f["enabled"] = False
+            out["undeployed"] += 1
+    modwall.save_state(DATA_DIR, st)
+    if out["undeployed"]:
+        modwall.deploy(DATA_DIR, game_dir)
+
+    # ---- 2. 按包内清单重建（path 用本机 mods-src）----
+    my_src = os.path.join(DATA_DIR, "mods-src")
+    by_name = {x.get("name"): x for x in st.get("from") or []}
+    rebuilt, keep, seen = 0, [], set()
+    for w in sorted(want.get("from") or [], key=lambda x: x.get("order", 0)):
+        nm = w.get("name") or ""
+        if not nm or nm in seen:
+            continue
+        seen.add(nm)
+        src_dir = os.path.join(my_src, nm)
+        has_src = os.path.isdir(src_dir) and os.listdir(src_dir)
+        rec = by_name.get(nm)
+        if rec is None:
+            if not has_src:
+                out["skipped_no_src"] += 1
+                continue
+            modwall.add_from(st, src_dir, name=nm)
+            rec = [x for x in st["from"] if x.get("name") == nm][0]
+        else:
+            rec["path"] = src_dir          # path 统一改写为本机 mods-src
+        rec["enabled"] = bool(w.get("enabled")) and bool(has_src)
+        if not has_src:
+            out["skipped_no_src"] += 1
+        rec["order"] = int(w.get("order", 0) or 0)
+        rebuilt += 1
+        keep.append(nm)
+    # 本机独有：保留条目但保持未部署（不破坏用户自己的登记）
+    for x in st.get("from") or []:
+        if x.get("name") not in keep:
+            x["enabled"] = False
+    modwall.save_state(DATA_DIR, st)
+
+    # ---- 3. 只部署包内标记已部署的项 ----
+    rep = modwall.deploy(DATA_DIR, game_dir)
+    out["deployed"] = sum(1 for x in st.get("from") or [] if x.get("enabled"))
+    out["deploy_report"] = {"counts": rep.get("counts"),
+                            "warnings": (rep.get("warnings") or [])[:6],
+                            "error": rep.get("error")}
+    out["ok"] = not out["error"]
+    return out
+
+
 def _pack_apply(src, actions):
-    """按扫描结果真的写盘（覆盖前先备份）。返回摘要。"""
+    """按扫描结果真的写盘。
+
+    ★ 2026-11-22（用户要求）：
+    - **不再自动备份**到 backups/import-*：导入有预览确认、内容相同的文件
+      自动跳过，每次导入都生成一份整份备份只会堆废文件（用户实测：反复
+      导入几次就攒出一堆 import-* 目录，UI 里也没法恢复/删除它们）；
+    - `sync_modwall` **最后执行**（在 mods-src 原件落地之后）：
+      先取消本机全部已部署 → 按包内净版清单重建从 mod（path 用本机
+      mods-src）→ 只重新部署包里标记已部署的项。
+    """
     if _game_on():
         raise HTTPException(409, "游戏正在运行，先关掉游戏再导入")
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    bak = os.path.join(DATA_DIR, "backups", "import-" + stamp)
-    done = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "skip_modwall": 0}
+    done = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0,
+            "sync_modwall": 0, "skip_modwall": 0}
+    bak = ""
     for a in actions:
-        if a["action"] == "skip_modwall":
-            done["skip_modwall"] += 1
-            continue                    # ★ 叠加账本一律不落地（见 _pack_scan）
+        if a["action"] == "sync_modwall":
+            continue                    # 收尾统一执行（见函数末尾）
         if a["action"] == "skip":
             done["skip"] += 1
             continue
         if a["action"] == "merge":
-            # 合并「常用配置与收藏」：改的是 settings.json，先整份备份
-            if os.path.isfile(SETTINGS_PATH):
-                out = os.path.join(bak, "settings.json")
-                os.makedirs(os.path.dirname(out), exist_ok=True)
-                shutil.copy2(SETTINGS_PATH, out)
+            # 合并「常用配置与收藏」：只增不改，合并失败原 settings 不受影响
             r = _merge_favorites(os.path.join(src, a["rel"].replace("/", os.sep)))
             done["merge"] += 1
             if r.get("ok"):
@@ -3235,16 +3360,21 @@ def _pack_apply(src, actions):
             else:
                 done.setdefault("errors", []).append(r.get("error") or "合并失败")
             continue
-        if a["action"] == "overwrite":
-            rel_bak = a["rel"].replace("/", os.sep)
-            out = os.path.join(bak, rel_bak)
-            os.makedirs(os.path.dirname(out), exist_ok=True)
-            shutil.copy2(a["dst"], out)
         os.makedirs(os.path.dirname(a["dst"]), exist_ok=True)
         shutil.copy2(os.path.join(src, a["rel"].replace("/", os.sep)), a["dst"])
         done[a["action"]] += 1
+    # ---- 收尾：受控同步从 mod（mods-src 原件已落地，可以部署了）----
+    _syncs = [a for a in actions if a["action"] == "sync_modwall"]
+    for a in _syncs:
+        r = _sync_modwall_from_pack(os.path.join(src, a["rel"].replace("/", os.sep)))
+        done["sync_modwall"] += 1
+        for k in ("undeployed", "rebuilt", "deployed", "skipped_no_src"):
+            if r.get(k):
+                done["sync_" + k] = r[k]
+        if r.get("error"):
+            done.setdefault("errors", []).append(r["error"])
     return {"ok": True, "dry_run": False, "counts": done,
-            "backup_dir": bak if (done["overwrite"] or done["merge"]) else ""}
+            "sync_report": r if _syncs else None}
 
 
 @app.post("/api/import-pack")
@@ -3257,12 +3387,12 @@ def import_pack(req: ImportPackReq):
         raise HTTPException(400, "这个文件夹是空的")
     actions = _pack_scan(src)
     if req.dry_run:
-        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "skip_modwall": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "sync_modwall": 0}
         for a in actions:
             counts[a["action"]] = counts.get(a["action"], 0) + 1
         return {"ok": True, "dry_run": True, "counts": counts,
                 "items": actions[:200], "total": len(actions),
-                "backup_hint": os.path.join(DATA_DIR, "backups")}
+                "backup_hint": ""}   # ★ 2026-11-22：导入不再自动备份
     return _pack_apply(src, actions)
 
 
@@ -3355,13 +3485,13 @@ async def import_pack_upload(file: UploadFile = File(...)):
             raise HTTPException(400, err)
         _remember_pack_tmp(keep)
         actions = _pack_scan(root)
-        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "skip_modwall": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "sync_modwall": 0}
         for a in actions:
             counts[a["action"]] = counts.get(a["action"], 0) + 1
         return {"ok": True, "dry_run": True, "counts": counts,
                 "items": actions[:200], "total": len(actions),
                 "extract_dir": root, "zip_name": file.filename,
-                "backup_hint": os.path.join(DATA_DIR, "backups")}
+                "backup_hint": ""}   # ★ 2026-11-22：导入不再自动备份
     finally:
         try:
             os.remove(tmp_zip)
@@ -3380,7 +3510,7 @@ def import_pack_from_zip(zip_path, dry_run=False):
         return {"ok": False, "error": err}
     try:
         actions = _pack_scan(root)
-        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "skip_modwall": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "sync_modwall": 0}
         for a in actions:
             counts[a["action"]] = counts.get(a["action"], 0) + 1
         if dry_run:

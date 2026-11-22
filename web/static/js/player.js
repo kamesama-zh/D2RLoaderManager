@@ -3162,12 +3162,13 @@
          d: "对方用你发的本体就自带；只发 zip 时靠它", on: true},
         {id: "favorites", t: "常用配置与收藏", p: "favorites.json",
          d: "侧栏「常用配置」的书签 + 收藏的固定种子", on: true},
-        // ★ 2026-11-22（用户要求评估副作用）：叠加账本是**本机的部署状态**
-        //   （哪些文件被从 mod 替换过、原件备份在哪）—— 换一台机器这些全部
-        //   失效，导入方还会拿到一份指向不存在文件的假账本。默认不勾，且
-        //   后端导入时一律跳过（见 _pack_scan）。
-        {id: "modwall", t: "叠加账本", p: "modwall.json",
-         d: "本机的部署状态（哪些文件被替换过）—— 换台机器就失效，不建议勾；勾了导入时也会被跳过", on: false},
+        // ★ 2026-11-22（用户要求：导入按部署状态同步从 mod）：导出的是
+        //   **净版账本**（只有从 mod 名单、开关与顺序）—— 绝对路径与部署
+        //   记录都不带；接收者导入时会先取消自己的已部署项，再按这份清单
+        //   重建（path 用接收者自己的 mods-src），最后只部署包里标记已部署
+        //   的项。所以可以放心默认勾选。
+        {id: "modwall", t: "从 mod 部署状态", p: "modwall.json",
+         d: "从 mod 名单与开关（净版：不含路径与部署记录）—— 对方导入会自动按它同步部署", on: true},
         {id: "overrides", t: "插件中文名", p: "name_overrides.json", d: "可选：对方的插件列表也变中文", on: false},
         {id: "mods_src", t: "从 mod 原件", p: "mods-src", d: "体积可能很大（GB 级），要叠同一套才需要", on: false},
         {id: "exe", t: "程序本体", p: "D2RLoader管理器.exe", d: "对方没有启动器时才勾", on: false}
@@ -3269,7 +3270,7 @@
         ' · 新增 ' + (c.create || 0) + ' · 跳过 ' + (c.skip || 0) + mergeTxt +
         '</b>（共 ' + (r.total || 0) + ' 个）</div>' +
         '<div class="pd-pklist-scroll"><table class="pd-table">' + items + '</table></div>' +
-        '<div class="pd-hint-line">覆盖前会把原文件备份到 backups\import-时间戳\，导错了能退回去。</div>' +
+        '<div class="pd-hint-line">内容相同的文件自动跳过，不会重复写盘；导入不再自动生成整份备份（预览看清再确认）。</div>' +
         '<button class="pd-btn primary" style="width:100%;margin-top:10px" ' +
         'data-path="' + esc(path) + '" onclick="PD.doImportPack(this)">确认导入</button>';
     },

@@ -58,8 +58,9 @@ def main():
     check("扫描时 favorites.json 走「合并」而不是覆盖",
           'a["action"] == "merge"' in api_src
           or 'action": "merge"' in api_src)
-    check("合并前备份 settings.json",
-          'out = os.path.join(bak, "settings.json")' in api_src)
+    # ★ 2026-11-22：导入不再自动备份（合并只增不改，失败不影响原 settings）
+    check("合并是只增不改（不再整份备份 settings.json）",
+          'out = os.path.join(bak, "settings.json")' not in api_src)
     check("前端导出面板有这一项",
           '{id: "favorites", t: "常用配置与收藏"' in js)
     check("前端预览认得「合并」标签", 'a.action === "merge"' in js)

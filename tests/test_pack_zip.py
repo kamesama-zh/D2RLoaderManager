@@ -141,8 +141,9 @@ try:
     check("覆盖了 1 个文件", (res.get("counts") or {}).get("overwrite") == 1, res)
     check("a.toml 内容恢复成包里的", "sandbox" in io.open(cfg, encoding="utf-8").read()
           and "被本地改坏" not in io.open(cfg, encoding="utf-8").read())
-    check("覆盖前留了备份", bool(res.get("backup_dir")) and
-          os.path.isdir(res.get("backup_dir") or ""), res.get("backup_dir"))
+    # ★ 2026-11-22（用户要求）：导入不再自动生成 backups/import-* 备份目录
+    check("不再自动生成 import-* 备份目录",
+          not res.get("backup_dir"), res.get("backup_dir"))
 
     print("\n=== 4. 上传端点（拖拽用）===")
     data = io.open(zpath, "rb").read()

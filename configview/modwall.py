@@ -778,7 +778,34 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
         ent["last_deploy"] = ts
     _mains(st)[main] = ent
     save_state(data_dir, st)
+    # ★ 2026-11-22：本次有 restore/delete（备份被 os.replace 搬回主 mod）时，
+    #   对应时间戳目录只剩空壳 —— 清掉，不留废目录。只删**真正空**的目录。
+    if any(a.get("type") in ("restore", "delete") for a in done):
+        report["pruned_dirs"] = prune_empty_backups(game_dir, main)
     return report
+
+
+def prune_empty_backups(game_dir, main_name=None):
+    """★ 2026-11-22（用户要求：部署/还原后不留垃圾）：把备份根目录下**已经空了**
+    的时间戳目录删掉 —— 还原/取消部署时备份文件是 `os.replace` **搬回**主 mod
+    的（不是复制），搬走之后留下的只有一层层空目录。自底向上尝试 `os.rmdir`，
+    非空目录自动失败忽略 —— 只删真正空的，绝不碰有文件的备份。"""
+    if not main_name:
+        st = load_state(data_dir)
+        main_name = st.get("main") or ""
+    if not main_name or not game_dir:
+        return 0
+    root = backup_root(game_dir, main_name)
+    if not os.path.isdir(root):
+        return 0
+    removed = 0
+    for dirpath, _dirs, _files in os.walk(root, topdown=False):
+        try:
+            os.rmdir(dirpath)          # 只有空目录才会成功
+            removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def restore_all(data_dir, game_dir, main_name=None):
@@ -826,6 +853,9 @@ def restore_all(data_dir, game_dir, main_name=None):
     for rec in st.get("from") or []:
         rec["enabled"] = False
     save_state(data_dir, st)
+    # ★ 还原 = 备份文件已搬回主 mod（os.replace 移动），成功的那批时间戳
+    #   目录只剩空壳 —— 清掉，不留废目录。
+    out["pruned_dirs"] = prune_empty_backups(game_dir, main)
     out["ok"] = not out["failed"]
     return out
 
