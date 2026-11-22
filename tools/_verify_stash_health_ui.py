@@ -227,6 +227,11 @@ async function waitFor(fn, ms) {
     ck("★ 颜色是原生色板（type=color）",
        qfCard && !!qfCard.querySelector('.pd-qe-color[type="color"]'));
 
+    // ⑯b 存货卡里的「混页模式」开关（auto 1.93+ 才显示，2026-11-22）
+    var togTxt = (D().querySelector('#pd-stash-body') || {}).textContent || "";
+    ck("★ 存货卡有「混页模式」开关", togTxt.indexOf("混页模式") >= 0,
+       togTxt.slice(0, 100));
+
     // ④ 配置页只留一行入口，且能点回这一页
     var cfgNav = D().querySelector('.pd-nav[data-page="config"]');
     if (cfgNav) cfgNav.click();

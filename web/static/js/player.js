@@ -4254,6 +4254,18 @@
          pars: ["deposit_page"],
          note: "金宠捡完东西后自动存进仓库"}
       ];
+      // ★ 2026-11-22（用户要求）：混页模式开关也进这张卡 —— auto 1.93+ 才有
+      //   这个键（老版本拨了也不生效），版本不够就不显示。
+      var av = (((this._stash || {}).plugin_versions || {}).auto || {}).version || "";
+      var avNum = String(av).split(".").reduce(function (acc, x, i) {
+        return acc + (parseInt(x, 10) || 0) * [10000, 100, 1][i] || acc;
+      }, 0);
+      if (avNum >= 19300) {
+        rows.push({plugin: "auto", name: "自动整理 · 混页模式",
+                   main: "allowMixedPages",
+                   pars: [],
+                   note: "允许一页存多类型：重叠区间共存、按尺寸降序压实；开启后体检不再提示区间重叠"});
+      }
       var body = rows.map(function (m) {
         var main = self._stashOpt(m.plugin, m.main);
         var sw = self._stashCtrl(m.plugin, m.main);
