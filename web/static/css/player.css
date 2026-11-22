@@ -473,7 +473,9 @@ html[data-skin="focus"] .pd-chipf.on { outline: 1px solid var(--accent-line); }
 .pd-save.err .dot { background: var(--danger); }
 
 /* 刚保存过的那一行：左侧一条绿线闪一下（比弹 toast 更不打扰） */
-.pd-row.flash, #pd-stash-body tr.flash { animation: pdFlash 1.1s ease; }
+.pd-row.flash { animation: pdFlash 1.1s ease; }
+/* 体检「去改」的行闪烁：更长的 2.2s（跨页滚动到达后再闪，得让人看清） */
+#pd-stash-body tr.flash { animation: pdFlash 2.2s ease; }
 @keyframes pdFlash {
   0% { box-shadow: inset 3px 0 0 var(--ok); background: var(--ok-soft); }
   100% { box-shadow: inset 3px 0 0 transparent; background: transparent; }

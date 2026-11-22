@@ -3566,10 +3566,23 @@
         });
       if (!row) return;
       row.scrollIntoView({behavior: "smooth", block: "center"});
-      row.classList.remove("flash");
-      void row.offsetWidth;          // 强制重排，连点也能重新播动画
-      row.classList.add("flash");
-      setTimeout(function () { row.classList.remove("flash"); }, 1200);
+      // ★ 2026-11-22（用户反馈"跳到那已经看不见了"）：smooth 滚动要 1~2 秒，
+      //   旧实现边滚边闪 —— 等滚到那行动画早播完了。改成**监听滚动停止**
+      //   （连续 240ms 没动 = 到位）才开始闪，兜底 2.5s 强制开闪。
+      var box = document.querySelector(".pd-content");
+      var started = Date.now(), lastTop = -1, still = 0;
+      var timer = setInterval(function () {
+        var t = box ? box.scrollTop : 0;
+        if (Math.abs(t - lastTop) < 1) still += 120; else still = 0;
+        lastTop = t;
+        if (still >= 240 || Date.now() - started > 2500) {
+          clearInterval(timer);
+          row.classList.remove("flash");
+          void row.offsetWidth;      // 强制重排，连点也能重新播动画
+          row.classList.add("flash");
+          setTimeout(function () { row.classList.remove("flash"); }, 2200);
+        }
+      }, 120);
     },
 
     _healthRows: function (groups, files) {

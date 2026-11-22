@@ -396,10 +396,13 @@ function rowByPages(a, b) {
       // 滚到体检卡再点（去改会往回滚到矩阵）
       goBtn.scrollIntoView();
       goBtn.click();
-      await sleep(600);               // ★ 动画 1.1s，1.5s 后查就错过了
+      // ★ 现在是"滚动到位后才闪"——flash 出现时间不定，用 waitFor 等
+      await waitFor(function () {
+        return !!D().querySelector('#pd-stash-body table.pd-table tr.flash');
+      }, 5000);
       var flashed = D().querySelector('#pd-stash-body table.pd-table tr.flash');
-      ck("★ 对应矩阵行在闪烁（tr.flash）", !!flashed,
-         flashed ? "行页段=" + (flashed.querySelector('.pd-pagein[data-end="0"]') || {}).value
+      ck("★ 对应矩阵行在闪烁（tr.flash，滚动到位后才出现）", !!flashed,
+         flashed ? "行页段=" + ((flashed.querySelector('.pd-pagein[data-end="0"]') || {}).value || "")
                  : "没有");
     }
 
