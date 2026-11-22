@@ -1361,7 +1361,7 @@
      *  「部分」= 这一页只收了该类型里的一部分物品（剩下的仍是具体物品，hover 可见）。 */
     /** ``deletable``：每个 chip 带 ×（规则矩阵用 —— 用户要求和自动整理的分类
      *  一样能直接删）。配置页不传，保持"开面板取消勾选"的原有方式。 */
-    chipsCell: function (cell, cd, o, path, ri, deletable) {
+    chipsCell: function (cell, cd, o, path, ri, deletable, compact) {
       var chips = cell.chips || [], extras = cell.extras || [];
       var lib = o.tag_library || {};
       var noLib = lib.ok === false;
@@ -1415,7 +1415,7 @@
         '" data-extra="' + esc(JSON.stringify(extraCodes)) +
         '" onclick="PD.openTags(this)" title="' + esc(btnTip) + '"' +
         (noLib ? " disabled" : "") +
-        '>' + (isEmpty ? '＋ 添加标签' : '＋') + '</button>';
+        '>' + (isEmpty ? (compact ? '＋' : '＋ 添加标签') : '＋') + '</button>';
       return '<div class="pd-chips">' + html + '</div>';
     },
 
@@ -1447,11 +1447,14 @@
       //   上段「物品类型」+ 下段「名称规则」，一次勾选、确定分别写两列。
       //   没有它就得点两次，还容易落下空规则。
       var isBulk = (btn.dataset.table || "") === "page_rules";
-      var patAll = isBulk ? (node.tags || []).filter(function (t) {
-        return (t.kind || "codes") === "pattern";
+      // ★ 2026-11-22（用户反馈）：patterns ＋ 打开时"物品类型节"错拿 pattern
+      //   列表（只剩"古代兑换券"一项）。次节 = **另一种 kind** 的完整列表。
+      var otherKind = kind === "codes" ? "pattern" : "codes";
+      var otherAll = isBulk ? (node.tags || []).filter(function (t) {
+        return (t.kind || "codes") === otherKind;
       }) : [];
       var patCur = { tags: [], extra: [] };
-      if (patAll.length) {
+      if (otherAll.length) {
         // 另一列的当前值（勾选初值要对上，确定是**替换**语义）
         var twin = tbl.querySelector(
           '.pd-chip-add[data-tagset][data-row="' + btn.dataset.row +
@@ -1461,7 +1464,7 @@
           try { patCur.extra = JSON.parse(twin.dataset.extra || "[]"); } catch (e2) {}
         }
       }
-      this._tagDual = patAll.length
+      this._tagDual = otherAll.length
         ? { kind: kind, patCur: patCur } : null;
       var pop = document.createElement("div");
       pop.className = "pd-colorpop pd-tagpop";
@@ -1484,19 +1487,17 @@
       };
       var listHtml;
       if (this._tagDual) {
-        // 合并面板：主节 + 另一节（互为上下）
-        var other = patAll;
-        var otherInit = patCur.tags;
+        // 合并面板：主节（本列）+ 次节（另一列的**完整**选项列表）
         listHtml =
           (kind === "codes"
             ? secT("物品类型", "勾了写进「收集物品类型」") +
               all.map(function (t) { return opt(t, cur); }).join("") +
-              (other.length ? secT("名称规则", "按物品名匹配（如古代兑换券）") +
-                other.map(function (t) { return opt(t, otherInit); }).join("") : "")
+              (otherAll.length ? secT("名称规则", "按物品名匹配（如古代兑换券）") +
+                otherAll.map(function (t) { return opt(t, patCur.tags); }).join("") : "")
             : secT("名称规则", "按物品名匹配") +
               all.map(function (t) { return opt(t, cur); }).join("") +
-              (other.length ? secT("物品类型", "勾了写进「收集物品类型」") +
-                other.map(function (t) { return opt(t, otherInit); }).join("") : ""));
+              (otherAll.length ? secT("物品类型", "勾了写进「收集物品类型」") +
+                otherAll.map(function (t) { return opt(t, patCur.tags); }).join("") : ""));
       } else {
         listHtml = all.map(function (t) { return opt(t, cur); }).join("");
       }
@@ -3946,26 +3947,34 @@
         //    先有标签才给＋，反过来了）。
         var bulkCell = "";
         if (seg.bulk.length) {
+          // ★ 行级"有内容"判定：**整个页段**（auto + bulk 两边）任一处有
+          //   chips/extras 就算 —— 矩阵一行是 auto+bulk 合并展示的，只看
+          //   bulk 自己会漏掉 auto 侧的内容（6~6 宝石行误显示大按钮）。
+          var rowHas = seg.auto.concat(seg.bulk).some(function (r) {
+            return ((r.tagsCell || {}).chips || []).length > 0 ||
+                   ((r.tagsCell || {}).extras || []).length > 0 ||
+                   ((r.patCell || {}).chips || []).length > 0 ||
+                   ((r.patCell || {}).extras || []).length > 0 ||
+                   (r.keyCell ? 1 : 0);          // auto 的分类 chip 也算
+          }) || seg.auto.length > 0;
           seg.bulk.forEach(function (r) {
             bulkCell += PD.chipsCell(r.tagsCell || {chips: [], extras: []},
                                      r.tagsCd || {key: "codes", type: "item_tags"},
-                                     r.o, r.path, r.index, true);
-            // patterns（名称规则）列：**空格不显示 ＋** —— 普通玩家用不到
-            // （古代兑换券那种 ##[a-k] 按名称规则收的才有），多一个「＋ 添加
-            // 标签」只会让人困惑哪个是哪个。有内容才显示 chips（带 × 可删）。
+                                     r.o, r.path, r.index, true, rowHas > 0);
             var patHas = ((r.patCell || {}).chips || []).length +
                          ((r.patCell || {}).extras || []).length;
-            if (patHas) {
+            if (patHas || rowHas > 0) {
               bulkCell += PD.chipsCell(r.patCell || {chips: [], extras: []},
                                        r.patCd || {key: "patterns", type: "pattern_tags"},
-                                       r.o, r.path, r.index, true);
+                                       r.o, r.path, r.index, true, rowHas > 0);
             }
           });
         } else {
+          // ★ 行 auto 侧已有内容时降级成紧凑小「＋」（和有规则行的口径一致）
           bulkCell = '<button class="pd-chip-add empty" data-s="' + seg.start +
             '" data-e="' + seg.end + '" onclick="PD.newBulkRule(this)"' +
             ' title="给这一页建一条一键存入规则，建完就能选收什么">' +
-            '＋ 添加标签</button>';
+            (seg.auto.length ? '＋' : '＋ 添加标签') + '</button>';
         }
 
         // —— 行首页段 ——：改这一格 = 改**这个页段**。
@@ -4242,7 +4251,8 @@
       var rows = [
         {plugin: "auto", name: "自动整理 · 整理后吸额",
          main: "enabled",
-         pars: ["depositAfterOrganize", "depositMaterialsFirst", "depositMaxItems"],
+         pars: ["depositAfterOrganize", "depositMaterialsFirst", "depositMaxItems",
+                "allowMixedPages"],
          note: "整理背包时把材料顺手吸进游戏原生材料仓库"},
         {plugin: "bulk", name: "一键存入",
          main: "deposit.enabled",
@@ -4254,18 +4264,9 @@
          pars: ["deposit_page"],
          note: "金宠捡完东西后自动存进仓库"}
       ];
-      // ★ 2026-11-22（用户要求）：混页模式开关也进这张卡 —— auto 1.93+ 才有
-      //   这个键（老版本拨了也不生效），版本不够就不显示。
-      var av = (((this._stash || {}).plugin_versions || {}).auto || {}).version || "";
-      var avNum = String(av).split(".").reduce(function (acc, x, i) {
-        return acc + (parseInt(x, 10) || 0) * [10000, 100, 1][i] || acc;
-      }, 0);
-      if (avNum >= 19300) {
-        rows.push({plugin: "auto", name: "自动整理 · 混页模式",
-                   main: "allowMixedPages",
-                   pars: [],
-                   note: "允许一页存多类型：重叠区间共存、按尺寸降序压实；开启后体检不再提示区间重叠"});
-      }
+      // ★ 2026-11-22：混页模式开关放在**自动整理那一行的参数区**（用户要求：
+      //   不要新增一列）。版本 <1.93 时该键不在声明视图里，_stashPar 返回空
+      //   自然隐藏，无需额外判断。
       var body = rows.map(function (m) {
         var main = self._stashOpt(m.plugin, m.main);
         var sw = self._stashCtrl(m.plugin, m.main);
