@@ -3289,6 +3289,10 @@
         return;
       }
       this.goPage("sync");
+      // ★ 2026-11-23（用户要求"丢压缩包的时候就要弹出提示"）：**拖进 zip 的
+      //   一瞬间**就上全屏蒙层 —— 上传（大包几十秒）+ 解包期间界面无响应，
+      //   没提示会被当成卡死。确认弹窗是原生对话框永远置顶，不受蒙层影响。
+      this._packMask(true, "正在读取配置包…");
       var res = document.getElementById("pd-pk-res");
       if (res) res.innerHTML = '<div class="pd-hint-line">正在读取「' +
         esc(file.name) + '」…</div>';
@@ -3298,14 +3302,21 @@
         var resp = await fetch("/api/import-pack/upload", {method: "POST", body: fd});
         var data = await resp.json();
         if (!resp.ok) throw new Error(data.detail || "上传失败");
+        this._packMask(false);         // 读取完成：先撤蒙层，让玩家看清预览
         this.renderPackPreview(data, data.extract_dir);
         var c = data.counts || {};
         var go = window.confirm("识别到配置包：\n" + file.name + "\n\n" +
           "将覆盖 " + (c.overwrite || 0) + " 个、新增 " + (c.create || 0) +
-          " 个文件（覆盖前自动备份）。\n\n现在导入吗？");
-        if (go) await this.importPackPath(data.extract_dir);
+          " 个文件（内容相同的自动跳过）。\n\n现在导入吗？");
+        if (go) {
+          // 确认后蒙层由 importPackPath 重新挂上（标题切到"正在导入…"）
+          await this.importPackPath(data.extract_dir);
+        } else {
+          this._packMask(false);
+        }
       } catch (e) {
         this.toast("配置包读取失败：" + errText(e), "err");
+        this._packMask(false);
       }
     },
 
@@ -3363,27 +3374,33 @@
      *  ★ 2026-11-22（用户要求"导入给个明显的加载提示防止误操作"）：全屏蒙层
      *  —— 导入要写大量文件 + 同步从 mod 部署（取消已部署 → 重建 → 重新部署），
      *  期间界面不响应，没有醒目提示会被当成卡死去重复点击或关页面。 */
-    _packMask: function (on) {
+    _packMask: function (on, title) {
       var id = "pd-pack-busy";
       var old = document.getElementById(id);
       if (!on) { if (old) old.remove(); return; }
-      if (old) return;
+      var t = title || "正在导入配置包…";
+      if (old) {                       // 幂等：蒙层已开就只更新阶段标题
+        var ot = old.querySelector(".pk-busy-t");
+        if (ot) ot.textContent = t;
+        return;
+      }
       var m = document.createElement("div");
       m.id = id;
       m.innerHTML =
         '<div class="pk-busy-box">' +
         '<div class="pk-busy-spin"></div>' +
-        '<div class="pk-busy-t">正在导入配置包…</div>' +
+        '<div class="pk-busy-t"></div>' +
         '<div class="pk-busy-d">正在同步插件配置与从 mod 部署状态<br>' +
         '（取消本机已部署 → 按包内清单重建 → 重新部署 → 写入配置）<br>' +
         '文件较多时可能需要十几秒</div>' +
         '<div class="pk-busy-w">请勿关闭页面或重复点击</div>' +
         '</div>';
+      m.querySelector(".pk-busy-t").textContent = t;
       document.body.appendChild(m);
     },
 
     importPackPath: async function (path) {
-      this._packMask(true);
+      this._packMask(true, "正在导入配置包…");
       try {
         var r = await Api.post("/api/import-pack", {path: path, dry_run: false});
         var c = r.counts || {};
