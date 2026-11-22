@@ -3353,8 +3353,31 @@
       } catch (e) { /* 没有 flash 就什么都不做 */ }
     },
 
-    /** 真正执行导入（按钮与拖拽都走它）。 */
+    /** 真正执行导入（按钮与拖拽都走它）。
+     *  ★ 2026-11-22（用户要求"导入给个明显的加载提示防止误操作"）：全屏蒙层
+     *  —— 导入要写大量文件 + 同步从 mod 部署（取消已部署 → 重建 → 重新部署），
+     *  期间界面不响应，没有醒目提示会被当成卡死去重复点击或关页面。 */
+    _packMask: function (on) {
+      var id = "pd-pack-busy";
+      var old = document.getElementById(id);
+      if (!on) { if (old) old.remove(); return; }
+      if (old) return;
+      var m = document.createElement("div");
+      m.id = id;
+      m.innerHTML =
+        '<div class="pk-busy-box">' +
+        '<div class="pk-busy-spin"></div>' +
+        '<div class="pk-busy-t">正在导入配置包…</div>' +
+        '<div class="pk-busy-d">正在同步插件配置与从 mod 部署状态<br>' +
+        '（取消本机已部署 → 按包内清单重建 → 重新部署 → 写入配置）<br>' +
+        '文件较多时可能需要十几秒</div>' +
+        '<div class="pk-busy-w">请勿关闭页面或重复点击</div>' +
+        '</div>';
+      document.body.appendChild(m);
+    },
+
     importPackPath: async function (path) {
+      this._packMask(true);
       try {
         var r = await Api.post("/api/import-pack", {path: path, dry_run: false});
         var c = r.counts || {};
@@ -3373,6 +3396,8 @@
       } catch (e) {
         this.toast("导入失败：" + errText(e), "err");
         return false;
+      } finally {
+        this._packMask(false);
       }
     },
 
