@@ -28,7 +28,7 @@
   {
    "name": "中文物品描述覆盖包",
    "path": "H:\\gamess\\Diablo3.3\\D2RLoader管理器\\mods-src\\中文物品描述覆盖包",
-   "enabled": false,
+   "enabled": true,
    "order": 12
   },
   {
@@ -9074,9 +9074,159 @@
     "仓库背包符文符咒替换"
    ],
    "base": null
+  },
+  "hd/ui/fonts/arfangxinshuh7c95b5_eb_t.ttf": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/bnet.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/chinese-overlay.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/commands.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/item-gems.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/item-modifiers.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/item-modifiers.json.bak-20261112": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": null
+  },
+  "local/lng/strings/item-nameaffixes.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/item-names.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/item-runes.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/keybinds.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/levels.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/mercenaries.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/metadata/metadata-audio-vo.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/monsters.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/npcs.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/objects.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/presence-states.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/quests.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/shrines.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/skills.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/skills.json.bak-20261112": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": null
+  },
+  "local/lng/strings/ui-controller.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/ui.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
+  },
+  "local/lng/strings/vo.json": {
+   "chain": [
+    "中文物品描述覆盖包"
+   ],
+   "base": "20261122-211841"
   }
  },
- "last_deploy": "20261122-033308",
+ "last_deploy": "20261122-211841",
  "mains": {
   "Eastern_Sun_Resurrected": {
    "files": {
@@ -18097,9 +18247,159 @@
       "仓库背包符文符咒替换"
      ],
      "base": null
+    },
+    "hd/ui/fonts/arfangxinshuh7c95b5_eb_t.ttf": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/bnet.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/chinese-overlay.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/commands.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/item-gems.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/item-modifiers.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/item-modifiers.json.bak-20261112": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": null
+    },
+    "local/lng/strings/item-nameaffixes.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/item-names.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/item-runes.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/keybinds.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/levels.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/mercenaries.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/metadata/metadata-audio-vo.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/monsters.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/npcs.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/objects.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/presence-states.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/quests.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/shrines.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/skills.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/skills.json.bak-20261112": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": null
+    },
+    "local/lng/strings/ui-controller.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/ui.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
+    },
+    "local/lng/strings/vo.json": {
+     "chain": [
+      "中文物品描述覆盖包"
+     ],
+     "base": "20261122-211841"
     }
    },
-   "last_deploy": "20261122-033308"
+   "last_deploy": "20261122-211841"
   }
  }
 }

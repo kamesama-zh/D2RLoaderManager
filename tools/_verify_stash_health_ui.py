@@ -216,7 +216,10 @@ async function waitFor(fn, ms) {
     });
     ck("★ 仓库快捷页卡存在", !!qfCard);
     var qfRows = qfCard ? qfCard.querySelectorAll(".pd-quickedit").length : 0;
-    ck("★ 11 行编辑（每行 名字/页数/颜色）", qfRows === 11, String(qfRows));
+    // 动态基线：DOM 行数 = 数据里的按钮数（用户会自己加/删按钮）
+    var qfData = (((W().PD._quickEdit || {}).rows) || []).length;
+    ck("★ 编辑行数与数据一致（每行 名字/页数/颜色）",
+       qfRows === qfData && qfRows > 0, qfRows + " vs " + qfData);
     var qfLabels = qfCard ? qfCard.querySelectorAll(".pd-qe-label") : [];
     ck("★ 名字输入框里有当前值（暗金装备）",
        qfLabels.length && (qfLabels[0].value || "").indexOf("暗金装备") >= 0,

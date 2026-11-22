@@ -101,6 +101,8 @@
     _scopes: null,       // /api/player/scopes（全局 + 各模组的插件清单）
     _scopeFilter: "",    // 插件页来源筛选 chips 的当前值（"" = 全部）
     _tabs: new Map(),    // path -> {id, data}
+    _pendingSaves: {},   // ★ 2026-11-22：防抖队列（path → 改动重放数组）
+    _saveTimer: null,    // ★ 防抖定时器
     _argsRaw: "",        // launch_arguments 原文
     _argsIdx: -1,        // launch_arguments 的行号
     _tomlPath: "",       // d2rloader.toml 绝对路径
@@ -444,6 +446,8 @@
       }
     },
     launch: async function () {
+      // ★ 2026-11-22：启动游戏读配置 —— 防抖队列里的改动先强制落盘
+      if (this.flushPendingSaves) { try { await this.flushPendingSaves(); } catch (e0) {} }
       if (!this.env || !this.env.configured) {
         this.toast("还没有配置游戏目录：请先切到开发者模式完成一次设置", "warn");
         return;
@@ -488,7 +492,7 @@
     writeOption: function (path, idx, value, el) {
       var self = this;
       if (!this.guardWrite()) return Promise.resolve(false);
-      this.setSave("busy", "保存中…", "正在写入 " + (path || ""));
+      this.setSave("busy", "待保存…", "改动已记录，稍后自动写入 " + (path || ""));
       this._chain = this._chain.then(async function () {
         try {
           var t = await self.ensureTab(path);
@@ -500,8 +504,15 @@
           if (!payload.path) payload.idx = idx;      // TOML：按行号
           var r = await Api.post("/api/tab/" + t.id + "/update", payload);
           if (r && r.data) t.data = r.data;   // 同步页面缓存（否则重渲染显示旧值）
-          await Api.post("/api/tab/" + t.id + "/save", {allow_while_running: false});
-          self.setSaved(el);
+          // ★ 2026-11-22（用户要求：实时保存降频）：update 立即进内存，save
+          //   进**防抖队列**（1.2s）—— 连续拨开关/改数字只落盘一次；关键节点
+          //   （切页/启动游戏/导出导入/关闭页面）由 flushPendingSaves 强制落盘。
+          //   pending 按 path 存**改动重放队列**：flush 时若撞 disk_sig 409
+          //   （1.2s 窗口内文件被其它入口动过），ensureTab 重建后**重放改动**
+          //   再落盘 —— 自愈，用户改动不丢。
+          (self._pendingSaves[path] = self._pendingSaves[path] || [])
+            .push({idx: idx, value: String(value), jpath: jp || null});
+          self._scheduleSave();
           return true;
         } catch (e) {
           self.setSaveFailed(e);
@@ -510,6 +521,71 @@
         }
       }).catch(function () { /* 已 toast，链继续 */
         return false;                       // 让调用方知道没成功（keylist 要回滚）
+      });
+      return this._chain;
+    },
+
+    /** ★ 2026-11-22：防抖写盘 —— 1.2s 内的连续改动合并成一次整份写盘。 */
+    _scheduleSave: function () {
+      var self = this;
+      clearTimeout(this._saveTimer);
+      this._saveTimer = setTimeout(function () { self.flushPendingSaves(); }, 1200);
+    },
+
+    /** ★ 2026-11-22：强制把所有待保存的 tab 落盘
+     *  （切页 / 启动游戏 / 导出导入 / 关闭或切走页面前调用）。
+     *  返回 Promise（全部落盘 resolve；首个失败 reject 且**改动放回队列**不丢）。 */
+    flushPendingSaves: function () {
+      var self = this;
+      if (!this._pendingSaves) this._pendingSaves = {};
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+      var paths = Object.keys(this._pendingSaves || {});
+      if (!paths.length) return Promise.resolve(true);
+      var replays = this._pendingSaves;
+      this._pendingSaves = {};
+      this.setSave("busy", "保存中…", "写入 " + paths.length + " 个文件的改动");
+      this._chain = this._chain.then(async function () {
+        var failed = {};
+        try {
+          for (var i = 0; i < paths.length; i++) {
+            var p = paths[i];
+            try {
+              // ★ ensureTab 拿**最新** tab（409 时后端已重读；缓存里的旧 tab
+              //   会一直撞 disk_sig 409 —— 这就是此前"拨开关保存失败"的死循环）
+              var t = await self.ensureTab(p);
+              // 重放该文件的全部改动（update × n）
+              var items = replays[p] || [];
+              for (var k = 0; k < items.length; k++) {
+                var it = items[k];
+                var payload = {value: it.value};
+                if (it.jpath) {
+                  try { payload.path = JSON.parse(it.jpath); } catch (e1) { payload.path = null; }
+                }
+                if (!payload.path) payload.idx = it.idx;
+                var r = await Api.post("/api/tab/" + t.id + "/update", payload);
+                if (r && r.data) t.data = r.data;
+              }
+              await Api.post("/api/tab/" + t.id + "/save",
+                             {allow_while_running: false});
+            } catch (e2) {
+              failed[p] = replays[p] || [];   // 失败的放回队列（关键节点再试，不丢）
+            }
+          }
+          var nf = Object.keys(failed).length;
+          if (!nf) { self.setSaved(null); return true; }
+          self._pendingSaves = failed;      // 失败的留给下个 flush 节点
+          self.setSaveFailed(new Error(nf + " 个文件没保存成功"));
+          self.toast("有 " + nf + " 个文件的改动还没写入，稍后会自动重试", "err");
+          // ★ 不 throw：_chain 一旦 rejected，后续所有写操作的 .then 都不会
+          //   执行（实测：一次失败后开关全部点不动）。改动已放回队列，
+          //   下个 flush 节点（切页/启动/1.2s 防抖）会自动重试。
+          return false;
+        } catch (e) {
+          self.setSaveFailed(e);
+          self.toast("保存失败：" + errText(e), "err");
+          return false;                     // ★ 同上，链保持可用
+        }
       });
       return this._chain;
     },
@@ -3086,7 +3162,12 @@
          d: "对方用你发的本体就自带；只发 zip 时靠它", on: true},
         {id: "favorites", t: "常用配置与收藏", p: "favorites.json",
          d: "侧栏「常用配置」的书签 + 收藏的固定种子", on: true},
-        {id: "modwall", t: "叠加账本", p: "modwall.json", d: "哪个从 mod 覆盖了哪个文件、顺序如何", on: true},
+        // ★ 2026-11-22（用户要求评估副作用）：叠加账本是**本机的部署状态**
+        //   （哪些文件被从 mod 替换过、原件备份在哪）—— 换一台机器这些全部
+        //   失效，导入方还会拿到一份指向不存在文件的假账本。默认不勾，且
+        //   后端导入时一律跳过（见 _pack_scan）。
+        {id: "modwall", t: "叠加账本", p: "modwall.json",
+         d: "本机的部署状态（哪些文件被替换过）—— 换台机器就失效，不建议勾；勾了导入时也会被跳过", on: false},
         {id: "overrides", t: "插件中文名", p: "name_overrides.json", d: "可选：对方的插件列表也变中文", on: false},
         {id: "mods_src", t: "从 mod 原件", p: "mods-src", d: "体积可能很大（GB 级），要叠同一套才需要", on: false},
         {id: "exe", t: "程序本体", p: "D2RLoader管理器.exe", d: "对方没有启动器时才勾", on: false}
@@ -3125,6 +3206,8 @@
     },
 
     exportPack: async function (btn) {
+      // ★ 导出读的是磁盘文件 —— 防抖队列里的改动先落盘，否则不会进包
+      if (this.flushPendingSaves) { try { await this.flushPendingSaves(); } catch (e0) {} }
       var parts = [];
       document.querySelectorAll("[data-part]").forEach(function (el) {
         if (el.checked) parts.push(el.dataset.part);
@@ -3299,6 +3382,8 @@
     },
 
     previewPack: async function (btn) {
+      // ★ 导入有 disk_sig 冲突检查 —— 先把防抖队列落盘，避免 409
+      if (this.flushPendingSaves) { try { await this.flushPendingSaves(); } catch (e0) {} }
       var inp = document.getElementById("pd-pk-in");
       var path = (inp && inp.value || "").trim().replace(/^"|"$/g, "");
       var res = document.getElementById("pd-pk-res");
@@ -5001,6 +5086,7 @@
     // ==================== 导航 / 皮肤 / 初始化 ====================
     /** 切到某一页（供侧栏按钮调用，导航项高亮按页面归属决定）。 */
     goPage: function (page) {
+      if (this.flushPendingSaves) this.flushPendingSaves();   // ★ 切页前强制落盘
       // 切页 = 从头看。先滚回顶部，再让 loadX 的 keepScroll 抓到 0 ——
       // 否则从「滚到一半的配置页」跳到插件页，会带着上一页的偏移，看着像丢内容。
       var _box = document.querySelector(".pd-content");
@@ -5150,6 +5236,22 @@
   window.PD = PD;
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { PD.init(); });
+  // ★ 2026-11-22：关闭/切走页面前把防抖队列强制落盘（未保存内容不丢）
+  window.addEventListener("beforeunload", function () {
+    if (window.PD && PD._pendingSaves && Object.keys(PD._pendingSaves).length) {
+      Object.keys(PD._pendingSaves).forEach(function (id) {
+        // keepalive：页面卸载后请求仍会送达
+        fetch("/api/tab/" + id + "/save", {
+          method: "POST", keepalive: true,
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({allow_while_running: false})
+        }).catch(function () {});
+      });
+    }
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden && window.PD && PD.flushPendingSaves) PD.flushPendingSaves();
+  });
   } else {
     PD.init();
   }

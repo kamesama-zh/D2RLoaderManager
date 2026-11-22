@@ -3164,6 +3164,19 @@ def _pack_scan(src):
     for sub, full in _iter_files(src):
         if not sub:
             continue                     # 顶层的「说明.txt」不用导
+        # ★ 2026-11-22（用户要求评估副作用）：**叠加账本一律不落地**。
+        #   modwall.json 记的是导出者机器上的部署状态：main 主 mod 名、
+        #   from 从 mod 清单（指向导出者的 Mods 路径）、files 部署账本
+        #   （哪些主 mod 文件被替换过、原件备份在哪）。导入方拿到的是一份
+        #   指向不存在文件的假账本 —— 界面会显示"已叠加 N 个文件"的假状态，
+        #   还原动作会试图从不存在的备份恢复，部署会把不存在的从 mod 往
+        #   主 mod 叠。**从 mod 的修改文件本身不在包里**（它们在使用目录，
+        #   不在 config/），所以这份账本对共享没有任何正向价值。
+        #   接收者要复刻叠加，应在自己的模组页重新勾选从 mod 并部署。
+        if sub == "modwall.json":
+            actions.append({"rel": sub, "dst": "", "action": "skip_modwall",
+                            "summary": "跳过：叠加账本（本机部署状态，不随包共享）"})
+            continue
         if sub == FAV_PACK_NAME:
             # 不是「覆盖某个文件」，而是并进本机设置（见 _merge_favorites）。
             # dst 指 settings.json：合并前会把它整份备份，导错了能退回去。
@@ -3199,8 +3212,11 @@ def _pack_apply(src, actions):
         raise HTTPException(409, "游戏正在运行，先关掉游戏再导入")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     bak = os.path.join(DATA_DIR, "backups", "import-" + stamp)
-    done = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0}
+    done = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "skip_modwall": 0}
     for a in actions:
+        if a["action"] == "skip_modwall":
+            done["skip_modwall"] += 1
+            continue                    # ★ 叠加账本一律不落地（见 _pack_scan）
         if a["action"] == "skip":
             done["skip"] += 1
             continue
@@ -3241,7 +3257,7 @@ def import_pack(req: ImportPackReq):
         raise HTTPException(400, "这个文件夹是空的")
     actions = _pack_scan(src)
     if req.dry_run:
-        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "skip_modwall": 0}
         for a in actions:
             counts[a["action"]] = counts.get(a["action"], 0) + 1
         return {"ok": True, "dry_run": True, "counts": counts,
@@ -3339,7 +3355,7 @@ async def import_pack_upload(file: UploadFile = File(...)):
             raise HTTPException(400, err)
         _remember_pack_tmp(keep)
         actions = _pack_scan(root)
-        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "skip_modwall": 0}
         for a in actions:
             counts[a["action"]] = counts.get(a["action"], 0) + 1
         return {"ok": True, "dry_run": True, "counts": counts,
@@ -3364,7 +3380,7 @@ def import_pack_from_zip(zip_path, dry_run=False):
         return {"ok": False, "error": err}
     try:
         actions = _pack_scan(root)
-        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0}
+        counts = {"overwrite": 0, "create": 0, "skip": 0, "merge": 0, "skip_modwall": 0}
         for a in actions:
             counts[a["action"]] = counts.get(a["action"], 0) + 1
         if dry_run:

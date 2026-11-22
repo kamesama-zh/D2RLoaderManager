@@ -258,6 +258,10 @@ function done() {
       else { boolEl.value = String(Number(old) + 1); boolEl.dispatchEvent(new w.Event("change")); }
       await sleep(1800);
       push("save_after_change", saveTxt.textContent);
+      // ★ 2026-11-22：抓保存失败的具体原因（toast 文本 + 详情）
+      var toastEl = w.document.querySelector(".pd-toast");
+      push("toast_txt", toastEl ? toastEl.textContent : "(无 toast)");
+      push("pending_n", Object.keys(w.PD._pendingSaves || {}).length);
       push("save_saved_class", saveChip.classList.contains("saved") ? 1 : 0);
       // 复原（同样走一次保存），避免改坏沙盒配置
       const back = one("#pd-cfg-view [data-opt-bool]") || one("#pd-cfg-view input.pd-input[data-opt-num]");
