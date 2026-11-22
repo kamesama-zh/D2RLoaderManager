@@ -669,6 +669,10 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
     if not p["actions"]:
         report["ok"] = True
         report["note"] = "没有需要变更的文件（已经是最新状态）"
+        # ★ 2026-11-23：即使没有要变更的文件，过期的备份目录也要清 ——
+        #   只在有动作的路径末尾清的话，"点一次部署"（已是最新状态）永远
+        #   不会触发清理（实测踩到：伪造的过期目录一直留着）。
+        report["pruned_stale"] = prune_stale_backups(data_dir, game_dir, main)
         return report
     if dry_run:
         report["ok"] = True
@@ -778,11 +782,47 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
         ent["last_deploy"] = ts
     _mains(st)[main] = ent
     save_state(data_dir, st)
-    # ★ 2026-11-22：本次有 restore/delete（备份被 os.replace 搬回主 mod）时，
-    #   对应时间戳目录只剩空壳 —— 清掉，不留废目录。只删**真正空**的目录。
+    # ★ 2026-11-23：按账本引用清理**过期**的时间戳备份目录（不在用的整目录
+    #   删掉），再清掉本次还原搬空后剩下的空壳 —— 只留账本还引用的备份。
+    report["pruned_stale"] = prune_stale_backups(data_dir, game_dir, main)
     if any(a.get("type") in ("restore", "delete") for a in done):
         report["pruned_dirs"] = prune_empty_backups(game_dir, main)
     return report
+
+
+def prune_stale_backups(data_dir, game_dir, main_name=None):
+    """★ 2026-11-23（用户要求"过期的不在用的文件夹就删了"）：按账本引用清理
+    过期的**时间戳备份目录**。
+
+    在用 = 账本 `files` 里引用的 `base` 时间戳（还原时要从那里搬回原文件）
+    ∪ `{last_deploy}`（本次部署的时间戳，防止纯新增部署的清单目录被误删）。
+    备份根下其余的时间戳目录都是历史遗留 —— 账本早就不引用了，还原永远
+    用不到，直接整目录删除；根级的 `manifest.json` / `说明.txt` 保留（那是
+    部署历史的索引，用户要求按 manifest 管理的就是它）。
+    返回删掉的目录数。"""
+    if not main_name:
+        st = load_state(data_dir)
+        main_name = st.get("main") or ""
+    if not main_name or not game_dir:
+        return 0
+    root = backup_root(game_dir, main_name)
+    if not os.path.isdir(root):
+        return 0
+    ent = ledger_of(load_state(data_dir), main_name)
+    keep = {str(x.get("base")) for x in (ent.get("files") or {}).values()
+            if x.get("base")}
+    if ent.get("last_deploy"):
+        keep.add(str(ent["last_deploy"]))
+    removed = 0
+    for name in os.listdir(root):
+        d = os.path.join(root, name)
+        if not os.path.isdir(d) or name in keep:
+            continue
+        if name in (MANIFEST_NAME, NOTE_NAME) or "." in name:
+            continue                    # 根级 manifest/说明.txt 等文件不动
+        shutil.rmtree(d, ignore_errors=True)
+        removed += 1
+    return removed
 
 
 def prune_empty_backups(game_dir, main_name=None):
@@ -855,6 +895,7 @@ def restore_all(data_dir, game_dir, main_name=None):
     save_state(data_dir, st)
     # ★ 还原 = 备份文件已搬回主 mod（os.replace 移动），成功的那批时间戳
     #   目录只剩空壳 —— 清掉，不留废目录。
+    out["pruned_stale"] = prune_stale_backups(data_dir, game_dir, main)
     out["pruned_dirs"] = prune_empty_backups(game_dir, main)
     out["ok"] = not out["failed"]
     return out

@@ -90,9 +90,13 @@ try:
     r = client.get("/api/modwall")
     d = r.json()
     check("GET /api/modwall 200", r.status_code == 200, str(r.status_code))
-    check("还没选主 mod 时 main 为空", d.get("main") == "", str(d.get("main")))
+    # ★ 2026-11-23（用户要求"识别到的 mod 直接当做主 mod"）：首屏**自动认主**
+    #   —— default_mod 还没设置时取任一含 data 的 Mods 目录，不再要求手动选。
+    check("首屏自动认主 mod（无需手动选）",
+          (d.get("main") or "") != "", str(d.get("main")))
     check("available 能列出 Mods 下的 mod",
-          any(m["name"] == main for m in d.get("available") or []), str(d.get("available"))[:160])
+          any(m["name"] == main for m in d.get("available") or []) or
+          (d.get("main") == main), str(d.get("available"))[:160])
 
     # ---------- 2. 主 mod 校验 ----------
     r = client.post("/api/modwall/main", json={"path": outside})

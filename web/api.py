@@ -4219,6 +4219,15 @@ def _modwall_default_mod(game):
 def _modwall_view():
     game = _modwall_game()
     st = modwall.load_state(DATA_DIR)
+    # ★ 2026-11-22（用户要求"识别到的 mod 直接当做主 mod"）：主 mod 还没认
+    #   过时**自动认** —— 优先顶部「切换模组」的 default_mod（就是玩家正在
+    #   玩的那套），没有再取任一含 data 的 Mods 目录。不需要玩家再手动选。
+    if not (st.get("main") or ""):
+        try:
+            if modwall.auto_main(st, game, _modwall_default_mod(game)):
+                modwall.save_state(DATA_DIR, st)
+        except OSError:
+            pass
     main = st.get("main") or ""
     mods = modwall.list_mods_in(game)
     main_info = None
@@ -5545,7 +5554,8 @@ def list_mods():
             names = sorted(
                 (n for n in os.listdir(mods_dir)
                  if os.path.isdir(os.path.join(mods_dir, n))
-                 and not n.startswith(".")),
+                 and not n.startswith(".")
+                 and n != modwall.BACKUP_DIRNAME),   # ★ 备份根不是 mod
                 key=lambda s: s.lower())
         except OSError:
             names = []
@@ -5579,6 +5589,8 @@ async def set_mod_default(req: ModReq):
     if mod:
         if any(c in mod for c in ("/", "\\")) or mod in (".", ".."):
             raise HTTPException(400, "模组名不合法")
+        if mod == modwall.BACKUP_DIRNAME:
+            raise HTTPException(400, "_launcher_backups 是备份目录，不是模组")
         if not os.path.isdir(os.path.join(game, scope_mod.MODS_DIRNAME, mod)):
             raise HTTPException(400, f"Mods\\ 下没有模组：{mod}")
     _running_guard("修改默认模组")     # ← 只有真要写盘时才查游戏
