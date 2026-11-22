@@ -3171,6 +3171,12 @@
          d: "从 mod 名单与开关（净版：不含路径与部署记录）—— 对方导入会自动按它同步部署", on: true},
         {id: "overrides", t: "插件中文名", p: "name_overrides.json", d: "可选：对方的插件列表也变中文", on: false},
         {id: "mods_src", t: "从 mod 原件", p: "mods-src", d: "体积可能很大（GB 级），要叠同一套才需要", on: false},
+        // ★ 2026-11-22：运行时已启用的全局插件（DLL 本体）也打进包——
+        //   以前只带配置，对方拿到配置没有插件本体，插件根本不加载。
+        //   导出时按 SHA256 去重（同一 DLL 两个名字只收一份）；导入时再与
+        //   对方已有的插件按内容指纹比对，相同即跳过，避免重复注册。
+        {id: "plugins", t: "已启用的全局插件", p: "d2rloader/plugins",
+         d: "插件 DLL 本体（按内容指纹去重）—— 对方导入后插件直接可用", on: true},
         {id: "exe", t: "程序本体", p: "D2RLoader管理器.exe", d: "对方没有启动器时才勾", on: false}
       ];
       var rows = parts.map(function (x) {

@@ -55,6 +55,7 @@ if _PARENT not in __import__("sys").path:
     __import__("sys").path.insert(0, _PARENT)
 
 from configview import config_model as cm  # noqa: E402
+from configview import fsutil  # noqa: E402
 from configview import datadir_migrate  # noqa: E402
 from configview import env_probe  # noqa: E402
 from configview import gameproc  # noqa: E402
@@ -2745,6 +2746,7 @@ _PACK_PARTS = {
     "modwall":  ("modwall.json",       "data"),   # 叠加账本
     "overrides": ("name_overrides.json", "data"),  # 插件中文名
     "mods_src": ("mods-src",           "data"),   # 从 mod 原件（暂存区）
+    "plugins":  ("d2rloader/plugins",  "game"),   # ★ 已启用的全局插件（导出时按 MD5 去重收集）
     # ★ 2026-11-04（用户反馈）：侧栏「常用配置」书签 + 收藏的种子。
     #   它们存在 settings.json 里，而包里**故意不带** settings.json（本机绝对路径），
     #   于是配置全过去了、常用配置却是空的。这里导出一份可移植的
@@ -3074,6 +3076,56 @@ def export_pack(req: ExportPackReq):
                                  "（.bak / .tmp，不是生效的声明）" % dinfo["backup"])
                 continue
 
+            if part == "plugins":
+                # ★ 2026-11-22（用户要求）：把**运行时已启用的全局插件**（DLL
+                #   本体）打进包 —— 以前只带 config，对方拿到配置没有插件，
+                #   插件根本不加载。收集规则：
+                #   - 只收**全局**范围（d2rloader/plugins）**已启用**（.dll）的；
+                #     禁用态（无扩展名 MZ 文件）是用户故意关的，不收集；
+                #   - **按 MD5 去重**：同一份 DLL 常以两个名字各存一份
+                #     （plugin_manager 注释里的实测：不同文件名 MD5 相同），
+                #     只收先出现的一份（名字按字母序更稳），重复的记进 notes；
+                #   - **同名不同内容 = 不同插件**，照常都收（不能按名字误去重）。
+                g = state.game_root()
+                if not g:
+                    notes.append("已启用插件：还没设置游戏目录，跳过")
+                    continue
+                pm_dir = os.path.join(g, "d2rloader", "plugins")
+                if not os.path.isdir(pm_dir):
+                    notes.append("已启用插件：全局 plugins 目录不存在，跳过")
+                    continue
+                os.makedirs(os.path.join(stage, "d2rloader", "plugins"),
+                            exist_ok=True)
+                seen_md5, kept, dup = set(), 0, []
+                for fn in sorted(os.listdir(pm_dir), key=lambda s: s.lower()):
+                    fp = os.path.join(pm_dir, fn)
+                    if not os.path.isfile(fp) or not fn.lower().endswith(".dll"):
+                        continue        # 禁用态/资源文件不收
+                    try:
+                        digest = fsutil.sha256_file(fp)[:16]
+                    except OSError:
+                        notes.append("已启用插件：%s 读取失败（可能被占用），跳过" % fn)
+                        continue
+                    if digest in seen_md5:
+                        dup.append(fn)
+                        continue        # 同一份 DLL 的另一个名字，去重
+                    seen_md5.add(digest)
+                    out = os.path.join(stage, "d2rloader", "plugins", fn)
+                    shutil.copy2(fp, out)
+                    n_bytes += os.path.getsize(out)
+                    kept += 1
+                n_part = kept
+                if kept:
+                    line = "已启用的全局插件（%d 个）" % kept
+                    if dup:
+                        line += "；去重掉 %d 个同内容副本（%s）" % (
+                            len(dup), "、".join(dup[:3]) +
+                            ("…" if len(dup) > 3 else ""))
+                    written.append(line)
+                else:
+                    notes.append("已启用插件：全局范围没有已启用的 DLL，跳过")
+                continue
+
             if part == "modwall":
                 # ★ 2026-11-22（用户要求：导入按部署状态同步从 mod）：导出
                 #   **净版账本** —— 只带 from 的 name/enabled/order（部署意图），
@@ -3230,6 +3282,26 @@ def _pack_scan(src):
             if not g:
                 raise HTTPException(400, "还没设置游戏目录，导入前先设置一下")
             dst = os.path.join(g, sub.replace("/", os.sep))
+            # ★ 2026-11-22（用户要求：导入/加载阶段按唯一标识去重）：包里的
+            #   **插件 DLL** 与目标目录里的文件按 **SHA256**（内容指纹）比对：
+            #   - 同一插件"全局已加载 + 包里显式带" → 内容相同 → **跳过**，
+            #     避免重复落盘/重复注册/重复执行；
+            #   - **同名不同内容 = 不同插件（或新版本）** → 覆盖（预览里
+            #     显示 overwrite，不会按名字误去重）；
+            #   - 指纹读不出来（文件被占用等）→ 保守跳过并提示。
+            if sub.startswith("d2rloader/plugins/") and sub.lower().endswith(".dll"):
+                if os.path.isfile(dst):
+                    try:
+                        same = (fsutil.sha256_file(dst) ==
+                                fsutil.sha256_file(os.path.join(src, sub.replace("/", os.sep))))
+                    except OSError:
+                        actions.append({"rel": sub, "dst": dst, "action": "skip",
+                                        "summary": "插件指纹读不出来（可能被占用），保守跳过"})
+                        continue
+                    if same:
+                        actions.append({"rel": sub, "dst": dst, "action": "skip",
+                                        "summary": "插件与已加载的同一插件内容相同，跳过（避免重复注册）"})
+                        continue
         else:
             dst = os.path.join(DATA_DIR, sub.replace("/", os.sep))
         if os.path.exists(dst):
