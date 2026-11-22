@@ -57,6 +57,7 @@ GOLD_SENTINEL = 499
 #: 未同步 = warn（措辞用"可能"）。
 LEVEL_ERROR = "error"
 LEVEL_WARN = "warn"
+LEVEL_INFO = "info"
 
 
 # ---------------------------------------------------------------------------
@@ -450,7 +451,21 @@ def overview(config_dir, d2rloader_toml=None, plugin_files=None):
     gold = _gold_view(raw.get("gold") or {})
     quick = _quick_view(raw.get("quick") or {})
 
+    # ---- ★ 2026-11-22：auto 1.93/1.94 的混页模式（allowMixedPages）----
+    # 配置里显式开启、且 DLL 版本 ≥1.93.0（老版本不认识这个键，写了也不生效）
+    # 才算混页真的开着。
+    def _ver_ge(v, want):
+        try:
+            got = tuple(int(x) for x in str(v or "").split("."))
+            return got >= want
+        except (ValueError, TypeError):
+            return False
+    auto_ver = (plugin_versions(config_dir).get("auto") or {}).get("version") or ""
+    mixed_on = bool((raw.get("auto") or {}).get("allowMixedPages")) and         _ver_ge(auto_ver, (1, 93, 0))
+
     # ---- ① auto 自身区间重叠（插件只 WARN，先命中者生效）----
+    # ★ 1.93.0 混页模式：区间组互斥被旁路 —— 重叠区间是**有意共存**，
+    #   "先命中者生效/白配"的警告不再成立，降为 info 并说明语义。
     pages = auto["pages"]
     for i in range(len(pages)):
         for j in range(i + 1, len(pages)):
@@ -458,12 +473,33 @@ def overview(config_dir, d2rloader_toml=None, plugin_files=None):
             if _overlap(p["start"], p["end"], q["start"], q["end"]):
                 shared_lo = max(p["start"], q["start"])
                 shared_hi = min(p["end"], q["end"])
-                _err("auto_overlap", LEVEL_WARN, "自动整理：分类页区间重叠",
-                     "%s（第 %d–%d 页）与 %s（第 %d–%d 页）共用第 %d–%d 页，"
-                     "排序时**先命中者生效**，后面那条等于白配。"
-                     % (p["key"], p["start"], p["end"], q["key"], q["start"], q["end"],
-                        shared_lo, shared_hi),
-                     refs=[{"plugin": "auto", "i": p["i"]}, {"plugin": "auto", "i": q["i"]}])
+                if mixed_on:
+                    _err("auto_overlap", LEVEL_INFO,
+                         "自动整理：分类页区间重叠（混页模式下共存）",
+                         "%s（第 %d–%d 页）与 %s（第 %d–%d 页）共用第 %d–%d 页。"
+                         "混页模式（allowMixedPages）开启时允许一页存多类型，"
+                         "多条规则按尺寸降序压实，互不驱逐。想恢复独占语义就关掉混页。"
+                         % (p["key"], p["start"], p["end"], q["key"], q["start"], q["end"],
+                            shared_lo, shared_hi),
+                         refs=[{"plugin": "auto", "i": p["i"]},
+                               {"plugin": "auto", "i": q["i"]}])
+                else:
+                    _err("auto_overlap", LEVEL_WARN, "自动整理：分类页区间重叠",
+                         "%s（第 %d–%d 页）与 %s（第 %d–%d 页）共用第 %d–%d 页，"
+                         "排序时**先命中者生效**，后面那条等于白配。"
+                         % (p["key"], p["start"], p["end"], q["key"], q["start"], q["end"],
+                            shared_lo, shared_hi),
+                         refs=[{"plugin": "auto", "i": p["i"]},
+                               {"plugin": "auto", "i": q["i"]}])
+
+    # ---- ①b 混页模式状态说明（开启才提示，info 级）----
+    if mixed_on:
+        _err("mixed_mode", LEVEL_INFO, "自动整理：混页模式开启（allowMixedPages）",
+             "1.93.0：允许一页存多类型，区间组互斥旁路，多类型按尺寸降序压实，"
+             "普通组（typeId 组）之间仍独占页池。"
+             "1.94.0：驱逐改为页允许集合判定 —— 物品的目标区间覆盖当前页就保留"
+             "（页允许集合 = 所有覆盖该页的区间规则），不覆盖才驱逐；"
+             "未识别物品统一归 other 页段（未配置则原地保留）。")
 
     # ---- ② bulk 兜底页横跨分类规则页 ----
     if isinstance(bulk["sdk_page"], int) and isinstance(bulk["sdk_span"], int) \

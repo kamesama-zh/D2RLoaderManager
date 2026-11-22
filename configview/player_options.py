@@ -539,6 +539,34 @@ def cell_meta(text, table, index, key):
 def set_json_cell(text, edits, expect=None):
     """JSON 里定点改若干标量（对象数组的一格 / 一对字段）→ ``(new_text, error)``。
 
+    ★ 2026-11-22：实现并入 `_json_edit_scalar`（多了一条"顶层标量缺失键
+    自动建键"），本函数保留为别名，老调用方一字不改。
+    """
+    return _json_edit_scalar(text, edits, expect)
+
+
+def _insert_top_scalar(text, key, value):
+    """顶层对象缺 key 时，在**第一个键之前**插入 ``"key": value,``。
+
+    缩进对齐首键行；其余字节（注释、键序、空行）不动。JSON 声明里有、
+    配置里还没出现的新键（如 1.93.0 的 allowMixedPages）首次修改时靠它落地。
+    """
+    import re as _re
+    import json as _j
+    m = _re.search(r"\{", text or "")
+    if not m:
+        return None, "不是 JSON 对象"
+    nl = text.find("\n", m.end())
+    first_line = text[m.end(): nl if nl != -1 else len(text)]
+    indent = first_line[:len(first_line) - len(first_line.lstrip())] or "    "
+    at = (nl + 1) if nl != -1 else len(text)
+    ins = indent + '"%s": %s,\n' % (key, _j.dumps(value, ensure_ascii=False))
+    return text[:at] + ins + text[at:], None
+
+
+def _json_edit_scalar(text, edits, expect=None):
+    """JSON 里定点改若干标量（对象数组的一格 / 一对字段）→ ``(new_text, error)``。
+
     ``edits`` = ``[(键名路径元组, 新值), ...]``。逐条走 `jsonconf.set_scalar`
     （区间替换：注释、缩进、键序不动），每写一条都重新解析一次 —— 上一处的
     替换会让后面所有 span 位移，拿旧 span 继续写会写错位置。
@@ -555,7 +583,14 @@ def set_json_cell(text, edits, expect=None):
         try:
             cur = jsonconf.set_scalar(doc, tuple(path), value)
         except KeyError as e:
-            return None, "找不到这一项：%s" % e
+            # ★ 2026-11-22：声明里有、配置里还没写出的**顶层标量**（如
+            #   1.93.0 的 allowMixedPages）首次修改时自动建键。
+            if len(path) == 1:
+                cur, ins_err = _insert_top_scalar(cur, path[0], value)
+                if ins_err:
+                    return None, "找不到这一项：%s" % e
+            else:
+                return None, "找不到这一项：%s" % e
         except Exception as e:                   # noqa: BLE001
             return None, "写入失败：%s" % e
     try:
@@ -1334,7 +1369,12 @@ def build_view(config_text, decl, game_root=None, data_dir=None,
                     "value": shown,
                     "type": typ if typ != "objarray" else "list",
                     # 写入要用的键名路径（JSON 不走行号）
-                    "jpath": list(jpaths.get(o.get("key")) or ()),
+                    # ★ 2026-11-22：声明里有、配置里还没写出的**顶层标量**
+                    #   （如 1.93.0 的 allowMixedPages）—— jpath 回退 [键名]，
+                    #   写盘端点会自动建键（见 _insert_top_scalar）。
+                    "jpath": list(jpaths.get(o.get("key")) or
+                                  ([o.get("key")]
+                                   if o.get("key") else ())),
                 }
                 if typ in ("object", "objarray"):
                     # 对象 / 对象数组没法用一个输入框改 → 只读，并给一个
