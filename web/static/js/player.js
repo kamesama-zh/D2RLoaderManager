@@ -1583,6 +1583,14 @@
         var patChanged = (JSON.stringify(dual.patCur.tags || []) !==
                           JSON.stringify(patIds)) ||
                          (dual.patCur.extra || []).length > 0;
+        // ★ 2026-11-22（用户反馈"点击添加标签后又回弹到顶部"）：写盘前抓
+        //   一次滚动位置，loadStash 后**双保险恢复**（rAF 一帧 + 300ms 再补
+        //   一次）—— 骨架屏骤减再骤增、或后渲染高度变化，恢复都不落空。
+        var top0 = (document.querySelector(".pd-content") || {}).scrollTop || 0;
+        var rePin = function () {
+          var b = document.querySelector(".pd-content");
+          if (b && top0) b.scrollTop = top0;
+        };
         var post = function (col, value) {
           return Api.post("/api/player/options/table-cell", {
             path: info.path, table: info.table,
@@ -1602,6 +1610,8 @@
             }
             PD.setSave("saved", "已保存");
             await PD.keepScroll(function () { return PD.loadStash(); });
+            rePin();
+            setTimeout(rePin, 300);
             return true;
           } catch (e) {
             PD.setSaveFailed(e);
@@ -4102,12 +4112,17 @@
     /** 新增按钮：复制最后一条（label 改「新按钮」），改文字/页数/颜色即可。 */
     addQuickBtn: async function () {
       var self = this;
+      var top0 = (document.querySelector(".pd-content") || {}).scrollTop || 0;
       this.setSave("busy", "保存中…", "新增快捷页按钮");
       this._chain = this._chain.then(async function () {
         try {
           await Api.post("/api/player/stash/quick-btn", {op: "add"});
           self.setSave("saved", "已保存");
           await self.loadStash();
+          setTimeout(function () {
+            var b = document.querySelector(".pd-content");
+            if (b && top0) b.scrollTop = top0;
+          }, 300);
           return true;
         } catch (e) {
           self.setSaveFailed(e);
@@ -4123,6 +4138,7 @@
       var n = Number(btn.dataset.row);
       if (!n) return;
       var self = this;
+      var top0 = (document.querySelector(".pd-content") || {}).scrollTop || 0;
       if (!window.confirm("删掉第 " + n + " 个按钮？后面的按钮编号会自动补位。")) return;
       this._chain = this._chain.then(async function () {
         try {
@@ -4130,6 +4146,10 @@
                          {op: "del", index: n});
           self.setSave("saved", "已保存");
           await self.loadStash();
+          setTimeout(function () {
+            var b = document.querySelector(".pd-content");
+            if (b && top0) b.scrollTop = top0;
+          }, 300);
           return true;
         } catch (e) {
           self.setSaveFailed(e);

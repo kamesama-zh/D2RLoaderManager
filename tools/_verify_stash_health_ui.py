@@ -94,7 +94,10 @@ async function waitFor(fn, ms) {
     var ovN = ((((W().PD._stash || {}).counts || {}).auto_overlap)) || 0;
     ck("★ 报出区间重叠 ×N（与接口一致：×" + ovN + "）",
        ovN > 0 && txt.indexOf("×" + ovN) >= 0, txt.slice(0, 140));
-    ck("★ 报出兜底页压住分类页 ×5", txt.indexOf("×5") >= 0, txt.slice(0, 140));
+    // 动态基线：与接口 counts 对齐（用户真机规则一直在变）
+    var bn = ((((W().PD._stash || {}).counts || {}).bulk_span_over_rules)) || 0;
+    ck("★ 报出兜底页压住分类页 ×N（与接口一致：×" + bn + "）",
+       bn > 0 && txt.indexOf("×" + bn) >= 0, txt.slice(0, 140));
     ck("块一：体检（含共 1000 页）", txt.indexOf("共 1000 页") >= 0, txt.slice(0, 120));
     ck("块二：四插件坐标对照", txt.indexOf("四个插件各用哪套坐标") >= 0);
     ck("块二：金宠那行写明「原生页 / 499」",
