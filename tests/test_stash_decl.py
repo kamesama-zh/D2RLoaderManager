@@ -117,8 +117,8 @@ check("★ 拿到真实总数时，页号列 max = 1000（第 1000 页不再被�
       str((cols.get("page") or {}).get("max")))
 v_none = flat(po.build_view(bulk_txt, bulk_decl, page_total=None))
 cols_none = {c["key"]: c for c in (v_none.get("page_rules") or {}).get("columns") or []}
-check("读不到总数时退回声明里的 max（不假报、也不无限放开）",
-      (cols_none.get("page") or {}).get("max") == 999,
+check("读不到总数时退回声明里的 max（不假报、也不无限放开；★ 1.25.3 页号统一规则：声明 max 已随 1..N 口径提到 1000）",
+      (cols_none.get("page") or {}).get("max") == 1000,
       str((cols_none.get("page") or {}).get("max")))
 
 sp = v1000.get("deposit.sdk_page") or {}

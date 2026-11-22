@@ -3711,6 +3711,27 @@ def player_options_table_cell(req: TableCellReq):
                 text, req.table, req.index, req.column, token, insert=insert)
             if err:
                 raise HTTPException(400, err)
+            # ★ 2026-11-22（bulk 1.25.3 页号统一规则）：共享页号统一为 1..N
+            #   （N = 启动器/loader 配置的共享仓库总页数，N 读取失败按 1000）。
+            #   插件会裁剪越界页号，但 UI 侧先拦住并提示更友好。
+            if req.table == "page_rules" and req.column == "page":
+                import re as _re_pg
+                _nums = [int(x) for x in _re_pg.findall(r"\d+", token)]
+                if _nums:
+                    try:
+                        _ov = stash_overview.overview(
+                            _scope_config_dir(None),
+                            os.path.join(_scope_config_dir(None), "d2rloader.toml"))
+                        _n = (((_ov.get("page_space") or {}).get("total")))
+                    except Exception:
+                        _n = None
+                    _n = int(_n) if _n else 1000
+                    _bad = [x for x in _nums if x < 1 or x > _n]
+                    if _bad:
+                        raise HTTPException(
+                            400, "共享页号 %s 超出范围（应为 1..%d，共 %d 页）——"
+                                 "越界的页号插件会直接裁剪，请改成 1..%d 以内的页号。"
+                                 % ("、".join(str(x) for x in _bad[:4]), _n, _n, _n))
             # ★ 2026-11-22（昨晚 bulk 整份被拒的教训）：bulk 1.25.1 的配置校验
             #   遇到一条 codes/patterns **全空**的 page_rules 就整份拒绝
             #   （插件禁用、按钮不注入）。界面上这种空规则来自「空格 ＋ 添加

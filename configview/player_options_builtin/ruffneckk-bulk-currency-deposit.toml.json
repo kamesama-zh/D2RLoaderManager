@@ -139,7 +139,7 @@
        "label": "箱子页",
        "type": "page_range",
        "min": 1,
-       "max": 999,
+       "max": 1000,
        "desc": "起止相同就是一页"
       },
       {
