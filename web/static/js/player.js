@@ -4322,6 +4322,13 @@
             r.index + '"][data-column="codes"]');
           if (b2) {
             var self = this, idx = r.index;
+            // ★ 2026-11-22（用户三图反馈"页面回弹"）：建行渲染会让页面轻微
+            //   跳动，面板又在渲染后的位置弹出 —— 玩家点的＋和面板错位，
+            //   看起来像"页面弹回去了"。先把**目标行带回视口中心**再开面板，
+            //   面板就贴着玩家操作的那一行。
+            // ★ behavior 用默认瞬时：smooth 的滚动事件会拖到 300ms 豁免期
+            //   之后，把刚打开的面板当"玩家滚走了"关掉（实测面板秒关）。
+            b2.scrollIntoView({block: "center"});
             // ★ 面板取消时若这条规则还是空的 → 就地删掉（不能给 bulk 留
             //   空 page_rules：1.25.1 会整份拒绝，昨晚就是这么炸的）。
             this.openTags(b2, function () {
@@ -5177,7 +5184,9 @@ document.addEventListener("scroll", function (e) {
   if (Date.now() - (PD._colorOpenedAt || 0) >= 300 && PD.closeColor && PD._colorPop) {
     PD.closeColor();
   }
-  if (Date.now() - (PD._tagOpenedAt || 0) >= 300 && PD.closeTags && PD._tagPop) {
+  // ★ 2026-11-22：豁免期 300 → 600ms —— newBulkRule 建行渲染 + scrollIntoView
+  //   的程序性滚动会持续到 ~500ms，300ms 时面板刚开就被误关（面板秒关）。
+  if (Date.now() - (PD._tagOpenedAt || 0) >= 600 && PD.closeTags && PD._tagPop) {
     PD.closeTags();
   }
 }, true);
