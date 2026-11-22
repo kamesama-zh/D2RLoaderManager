@@ -1295,7 +1295,9 @@
           }
           if (canEdit && (cd.type === "item_tags" || cd.type === "pattern_tags") &&
               cell.readable) {
-            return '<td>' + self.chipsCell(cell, cd, o, path, ri) + '</td>';
+            return '<td>' + self.chipsCell(cell, cd, o, path, ri,
+                                           true, false,
+                                           cd.type === "pattern_tags") + '</td>';
           }
           return '<td>' + self.plainCell(cell) + '</td>';
         }).join("");
@@ -1361,7 +1363,7 @@
      *  「部分」= 这一页只收了该类型里的一部分物品（剩下的仍是具体物品，hover 可见）。 */
     /** ``deletable``：每个 chip 带 ×（规则矩阵用 —— 用户要求和自动整理的分类
      *  一样能直接删）。配置页不传，保持"开面板取消勾选"的原有方式。 */
-    chipsCell: function (cell, cd, o, path, ri, deletable, compact) {
+    chipsCell: function (cell, cd, o, path, ri, deletable, compact, noAdd) {
       var chips = cell.chips || [], extras = cell.extras || [];
       var lib = o.tag_library || {};
       var noLib = lib.ok === false;
@@ -1405,7 +1407,11 @@
             ? "这一条还没用名称规则，点这里选预设规则"
             : "这一条还没收任何物品类型，点这里选")
           : "再加一个");
-      html += '<button class="pd-chip-add' + (isEmpty ? " empty" : "") +
+      // ★ 2026-11-22（用户反馈"有两＋号"）：patterns（名称规则）列**不再画
+      //   自己的「＋」** —— 合并面板（从物品类型列的 ＋ 打开）两节都能勾，
+      //   两个一样的 ＋ 并排只会让人分不清。noAdd=true 时连按钮一起不输出。
+      var addBtn = noAdd ? "" :
+        '<button class="pd-chip-add' + (isEmpty ? " empty" : "") +
         '" data-path="' + esc(path) +
         '" data-table="' + esc(o.key) + '" data-row="' + ri +
         '" data-column="' + esc(cd.key) +
@@ -1416,6 +1422,8 @@
         '" onclick="PD.openTags(this)" title="' + esc(btnTip) + '"' +
         (noLib ? " disabled" : "") +
         '>' + (isEmpty ? (compact ? '＋' : '＋ 添加标签') : '＋') + '</button>';
+      html += addBtn;
+      if (!html && noAdd) html = '<span class="pd-chips-empty"></span>';
       return '<div class="pd-chips">' + html + '</div>';
     },
 
@@ -3964,9 +3972,10 @@
             var patHas = ((r.patCell || {}).chips || []).length +
                          ((r.patCell || {}).extras || []).length;
             if (patHas || rowHas > 0) {
+              // patterns 列 noAdd=true：自己的 ＋ 不画（合并面板是唯一入口）
               bulkCell += PD.chipsCell(r.patCell || {chips: [], extras: []},
                                        r.patCd || {key: "patterns", type: "pattern_tags"},
-                                       r.o, r.path, r.index, true, rowHas > 0);
+                                       r.o, r.path, r.index, true, rowHas > 0, true);
             }
           });
         } else {
