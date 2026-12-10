@@ -1,0 +1,6 @@
+[
+ {
+  "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/d2rl-celestialrayone-chronicle-tracker.dll",
+  "reason": "改版关闭该插件：本插件是直接删除，未改为禁用态文件（其余 4 个关闭的插件是去掉 .dll 扩展名保留）"
+ }
+]
