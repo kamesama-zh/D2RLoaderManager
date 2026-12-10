@@ -325,9 +325,132 @@ function done() {
     one('.pd-nav[data-page="mods"]').click();
     await sleep(800);
     push("openfolder_lbl_mods", ofLbl ? ofLbl.textContent : "");
+    one('.pd-nav[data-page="filters"]').click();
+    await sleep(800);
+    push("openfolder_lbl_filters", ofLbl ? ofLbl.textContent : "");
+    push("openfolder_title_has_lf",
+      ofBtn && /LootFilters/i.test(ofBtn.title || "") ? 1 : 0);
     one('.pd-nav[data-page="home"]').click();
     await sleep(1200);
     push("openfolder_lbl_home", ofLbl ? ofLbl.textContent : "");
+
+    // ================= ⑤ 过滤器页（ESR「选择过滤器」移植，2026-12-10）=================
+    // 覆盖：导航位序（启动 → 过滤器 → 模组）、三源合并（ESR / YOURS 徽章）、
+    //      坏文件的红色错误行、单档时档位下拉不可选（ESR 的 IsEnabled 规则）、
+    //      **本地暂存 + 显式保存**（★ 2026-12-10：点一下不再立刻写盘，
+    //      改完点「保存改动」才落盘）、落点在沙盒里（不许写进玩家真实存档）。
+    one('.pd-nav[data-page="filters"]').click();
+    await sleep(1800);
+    const navBtns = Array.prototype.map.call(q(".pd-nav"), b => b.dataset.page);
+    push("nav_filters", navBtns.indexOf("filters") >= 0 ? 1 : 0);
+    push("nav_filters_pos", navBtns.join(","));
+    push("lf_page_exists", d.getElementById("pd-filters") ? 1 : 0);
+    push("lf_title", ((one("#pd-filters .pd-title") || {}).textContent || "").trim());
+    push("lf_items", q("#pd-filters-body .pd-lf-item").length);
+    push("lf_badge_esr", q("#pd-filters-body .pd-src.lf-shipped").length);
+    push("lf_badge_user", q("#pd-filters-body .pd-src.lf-user").length);
+    push("lf_err_rows", q("#pd-filters-body .pd-lf-err").length);
+    push("lf_none_row", q("#pd-filters-body .pd-lf-item.none").length);
+    push("lf_note", ((one("#pd-filters-body .pd-actionbar .note-txt") ||
+                     {}).textContent || "").replace(/\s+/g, " ").slice(0, 60));
+    push("lf_active_title", ((one("#pd-filters-body .pd-lf-item.on .pd-lf-title") ||
+                              {}).textContent || "").replace(/\s+/g, " ").slice(0, 40));
+    const lvSel = one("#pd-lf-level");
+    push("lf_level_exists", lvSel ? 1 : 0);
+    push("lf_level_opts", lvSel ? lvSel.options.length : -1);
+    // 初始选中的是单档过滤器 → 按 ESR 规则档位下拉**不可选**
+    push("lf_level_disabled", lvSel && lvSel.disabled ? 1 : 0);
+    push("lf_switches", q("#pd-filters-body .pd-lf-field .pd-switch input").length);
+    // ★ 2026-12-10 快速修复①：「掉落音效 / 聊天提示」开关**显示错位**
+    //   （轨道被拉成 84px 长条、白色圆点悬空在轨道右侧外侧）。
+    //   根因：`.pd-lf-field > label`（特异度 0,1,1）把**开关本身**
+    //   （开关也是 <label class="pd-switch">）一起命中，
+    //   `min-width: 84px` 把 46px 的轨道撑成 84px；而 `.pd-switch .thumb`
+    //   的 `translateX(20px)` 是按 46px 轨道设计的 → 圆点只走 20px。
+    //   ⇒ 用**几何**把它钉死：轨道宽必须回到 46px，且圆点必须**落在轨道内**。
+    //   ⚠ 反向验证过（把 CSS 临时改回旧写法跑一次）：轨道宽会变成 84/84 →
+    //   `lf_switch_w_ok` 变红。**圆点其实并没有跑到轨道外面**，只是停在
+    //   拉长后的轨道中段 —— 看上去像「轨道和滑块错位、白点悬空」。
+    //   所以**真正抓到它的是宽度断言**，「圆点在轨道内」只是辅助不变量。
+    const swGeom = Array.prototype.map.call(
+      q("#pd-filters-body .pd-lf-field .pd-switch"), el => {
+        const tr = el.querySelector(".track");
+        const th = el.querySelector(".thumb");
+        const r = (tr || el).getBoundingClientRect();
+        const t = th ? th.getBoundingClientRect() : null;
+        return {
+          w: Math.round(r.width * 10) / 10,
+          // 圆点必须在轨道矩形内（左右各留 1px 容差）
+          inside: t ? (t.left >= r.left - 1 && t.right <= r.right + 1) : false
+        };
+      });
+    push("lf_switch_widths", swGeom.map(x => x.w).join("/"));
+    push("lf_switch_w_ok",
+          swGeom.length ? (swGeom.every(x => x.w >= 44 && x.w <= 48) ? 1 : 0) : 0);
+    push("lf_switch_thumb_inside",
+          swGeom.length ? (swGeom.every(x => x.inside) ? 1 : 0) : 0);
+    // 「保存改动」按钮存在，且**没有改动时是禁用的**
+    const saveBtn0 = one("#pd-lf-save");
+    push("lf_save_btn_exists", saveBtn0 ? 1 : 0);
+    push("lf_save_btn_disabled_at_start", saveBtn0 && saveBtn0.disabled ? 1 : 0);
+    push("lf_dirty_hidden_at_start",
+          (one("#pd-lf-dirty") || {}).style
+            && one("#pd-lf-dirty").style.display === "none" ? 1 : 0);
+
+    // 切到「随包过滤器」→ 展开区变成可选档位（2 档）
+    const shippedHead = d.querySelector('#pd-filters-body .pd-lf-item:not(.none) ' +
+                                        '[data-fid^="shipped:"]');
+    if (shippedHead) {
+      shippedHead.click();
+      await sleep(400);            // ★ 现在是本地暂存，不需要等往返
+      const lv2 = one("#pd-lf-level");
+      push("lf2_level_exists", lv2 ? 1 : 0);
+      push("lf2_level_opts", lv2 ? lv2.options.length : -1);
+      push("lf2_level_disabled", lv2 && lv2.disabled ? 1 : 0);
+      // ★ 点一下之后：本地立刻切了，但**磁盘还没动**（还没点保存）
+      push("lf2_active_local",
+            ((one("#pd-filters-body .pd-lf-item.on .pd-lf-title") || {})
+              .textContent || "").indexOf("沙盒随包过滤器") >= 0 ? 1 : 0);
+      const saveBtn1 = one("#pd-lf-save");
+      push("lf2_save_btn_enabled", saveBtn1 && !saveBtn1.disabled ? 1 : 0);
+      push("lf2_dirty_shown",
+            one("#pd-lf-dirty") && one("#pd-lf-dirty").style.display !== "none" ? 1 : 0);
+      const lfBefore = await (await fetch("/api/player/lootfilters?mod=Alpha",
+                                           {cache: "no-store"})).json();
+      push("lf2_not_saved_yet",
+            (lfBefore.active_id || "").indexOf("shipped:") === 0 ? 0 : 1);
+      // 改档位（选第 1 档）
+      if (lv2 && !lv2.disabled && lv2.options.length > 1) {
+        lv2.value = String(lv2.options[0].value);
+        lv2.dispatchEvent(new w.Event("change"));
+        await sleep(200);
+      }
+      // 拨开关（把「掉落音效」关掉）
+      const sw = one("#pd-filters-body .pd-lf-field .pd-switch input");
+      if (sw) { sw.click(); await sleep(200); }
+      // ★ 点「保存改动」→ 才真正写盘
+      const saveBtn2 = one("#pd-lf-save");
+      if (saveBtn2 && !saveBtn2.disabled) {
+        saveBtn2.click();
+        await sleep(1200);
+      }
+      // 读回后端状态：activeFilter / levels / playSounds 必须都变了
+      const lf = await (await fetch("/api/player/lootfilters?mod=Alpha",
+                                    {cache: "no-store"})).json();
+      push("lf2_active", lf.active_id || "");
+      push("lf2_level", (lf.selection.levels || {})["shipped:shipped-a.json"] || 0);
+      push("lf2_sounds_off", lf.selection.playSounds === false ? 1 : 0);
+      push("lf2_sel_path", lf.selection_path || "");
+      // ★ 写盘落点必须在沙盒里 —— 写进玩家真实存档就是污染
+      push("lf2_sel_in_sandbox",
+            (lf.selection_path || "").indexOf("saved_games") >= 0 ? 1 : 0);
+      push("lf2_user_dir", lf.user_dir || "");
+      // 保存后按钮应回到「已保存 / 禁用」
+      const saveBtn3 = one("#pd-lf-save");
+      push("lf3_save_btn_disabled_after", saveBtn3 && saveBtn3.disabled ? 1 : 0);
+    } else {
+      push("EXCEPTION", "过滤器列表里找不到随包（shipped:）那条");
+    }
 
     // ---- 双模式根路由 + 玩家声明视图端点 ----
     const rIdx = await (await fetch("/", {cache: "no-store"})).text();

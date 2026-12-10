@@ -1123,3 +1123,90 @@ body.pd-dragging::after {
   background: rgba(232,195,107,.12); border: 1px solid rgba(232,195,107,.35);
   border-radius: 8px; padding: 8px 14px; display: inline-block;
 }
+
+/* ==================== 过滤器页（ESR「选择过滤器」移植，2026-12-10） ====================
+   结构照搬 ESR：一张列表，每行一个过滤器（徽章 + 副标题），
+   选中那行展开「档位下拉 + 两个开关」。配色全部走 token。 */
+.pd-lf-wrap { display: flex; flex-direction: column; gap: 12px; }
+
+/* 顶部：换 mod（装了多套带过滤器的 mod 时才出现） */
+.pd-lf-mod {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  font-size: 13px; color: var(--text2);
+}
+.pd-lf-mod select { width: auto; min-width: 190px; max-width: 320px; }
+
+.pd-lf-list { display: flex; flex-direction: column; gap: 8px; }
+
+.pd-lf-item {
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--card); padding: 11px 14px;
+  transition: border-color .15s ease, background .15s ease;
+}
+.pd-lf-item:hover { border-color: var(--accent-line); }
+.pd-lf-item.on {
+  border-color: var(--accent); background: var(--accent-soft);
+}
+.pd-lf-item.bad { border-color: var(--danger); }
+.pd-lf-item.none { border-style: dashed; }
+
+.pd-lf-head {
+  display: flex; align-items: flex-start; gap: 10px; cursor: pointer;
+}
+.pd-lf-mark {
+  flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%;
+  border: 1.5px solid var(--line); background: var(--bg);
+  display: flex; align-items: center; justify-content: center;
+}
+.pd-lf-item.on .pd-lf-mark { border-color: var(--accent); background: var(--accent); }
+.pd-lf-item.on .pd-lf-mark::after {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--on-accent);
+}
+.pd-lf-main { min-width: 0; flex: 1; }
+.pd-lf-title {
+  font-size: 14.5px; font-weight: 600; display: flex; align-items: center;
+  gap: 8px; flex-wrap: wrap;
+}
+/* 副标题 / 描述 / 错误各占一行（这三个是 <span>，不给 block 会连成一段） */
+.pd-lf-meta { display: block; font-size: 12px; color: var(--text2); margin-top: 2px; }
+.pd-lf-desc {
+  display: block; font-size: 12.5px; color: var(--text2); margin-top: 5px; line-height: 1.6;
+}
+.pd-lf-err {
+  display: block; font-size: 12.5px; color: var(--danger); margin-top: 4px; line-height: 1.5;
+}
+
+/* 徽章：ESR（随 mod 发布）/ LIVE（远程仓库）/ YOURS（玩家自建） */
+.pd-src.lf-shipped { color: var(--text2); }
+.pd-src.lf-repo { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+.pd-src.lf-user { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+
+/* 展开区：档位 + 两个开关 */
+.pd-lf-detail {
+  margin-top: 11px; padding-top: 11px; border-top: 1px dashed var(--line);
+  display: flex; flex-direction: column; gap: 11px;
+}
+.pd-lf-field { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* ★ 2026-12-10 修复「掉落音效 / 聊天提示」开关显示错位（用户实截反馈）：
+   开关本身也是 <label>，上面那条 `> label` 会把它一起命中，于是
+   `min-width: 84px` 把 **46px 的轨道撑成 84px**，而 `.pd-switch .thumb`
+   的位移（translateX(20px)）是按 46px 轨道算的 —— 结果轨道被拉长、
+   白色圆点却只走 20px，停在轨道中段，看起来就是「轨道和滑块错位」。
+   修法：宽度只给**文字标签**（:not(.pd-switch)），开关自己显式钉死 46×26。 */
+.pd-lf-field > label:not(.pd-switch) {
+  font-size: 13px; font-weight: 600; min-width: 84px; flex: none;
+}
+.pd-lf-field .pd-select { width: auto; min-width: 190px; max-width: 280px; flex: 0 0 auto; }
+.pd-lf-field .pd-switch { flex: none; width: 46px; min-width: 46px; height: 26px; }
+.pd-lf-field .pd-hint-line { flex: 1 1 180px; }
+
+.pd-lf-empty { color: var(--text2); font-size: 12px; margin-left: 8px; }
+
+/* 底部操作条：提示 + 「有未保存的修改」+ 保存/放弃按钮 */
+.pd-lf-dirty {
+  font-size: 12px; color: var(--warn); font-weight: 600;
+  padding: 2px 9px; border-radius: 999px;
+  background: var(--warn-soft); border: 1px solid var(--warn);
+}
+.pd-lf-btns { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.pd-lf-btns .pd-btn { margin-left: 0; }

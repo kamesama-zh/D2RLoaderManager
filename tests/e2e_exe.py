@@ -1002,6 +1002,61 @@ def main():
     check('data-skin="glass"' in _pcss and ".pd-row" in _pcss,
           "[11] player.css 进了包（四皮肤块 + 列表行样式在）")
 
+    # ★ 2026-12-10：「过滤器」独立页（ESR 选择过滤器移植）。
+    #   这页最容易在打包态悄悄消失：前端三个文件都是**静态资源**，
+    #   后端 `configview/lootfilters.py` 是**顶层静态 import**（PyInstaller 会收），
+    #   但「过滤器的 JSON 在游戏目录 / Saved Games 下」这件事只有跑起来才知道。
+    #   所以这里逐项查：页面在、JS 在、CSS 在、端点在、端点真能读出过滤器。
+    check('id="pd-filters"' in _pth and 'data-page="filters"' in _pth,
+          "[11b] player.html 进了包且含「过滤器」独立页容器与导航项")
+    check("loadFilters" in _pjs and "pickLootFilter" in _pjs
+          and "setLootLevel" in _pjs and "setLootPref" in _pjs,
+          "[11b] player.js 进了包（过滤器页四个入口都在）")
+    check(".pd-lf-item" in _pcss and ".pd-lf-mark" in _pcss,
+          "[11b] player.css 进了包（过滤器页样式块在）")
+    try:
+        _lf = json.loads(get(port, "/api/player/lootfilters"))
+        check(_lf.get("ok") is True and isinstance(_lf.get("filters"), list)
+              and "selection_path" in _lf,
+              "[11b] 打包态过滤器端点可用（ok + filters 列表 + selection_path）")
+        check(isinstance(_lf.get("selection"), dict)
+              and "activeFilter" in _lf["selection"],
+              "[11b] 打包态读得到 selection.json 的 activeFilter")
+    except Exception as _e:
+        bad("[11b] 打包态过滤器端点可用（%s）" % _e)
+
+    # ★ 2026-12-10 快速修复：过滤器页改「本地暂存 + 显式保存」。
+    #   打包态要额外证明三件事：① 新端点路由进了包；② 前端草稿机制进了包；
+    #   ③ 新端点的**校验**真的生效。
+    #   ⚠⚠ 绝不能为了测端点就写玩家的 selection.json。所以只用**必定在写盘前
+    #   就抛错**的请求去撞它（抛异常 = 直接返回，`_lf_save` 根本没机会跑）：
+    #     a) 不存在的 mod  → `_lf_scan` 抛 400（证明路由在，不是 404）
+    #     b) 已知过滤器 + 非法档位 → 400（证明校验没被放过）
+    #   全程**不落盘**。
+    check("saveLootFilters" in _pjs and "lfDraft" in _pjs
+          and "discardLootFilters" in _pjs,
+          "[11b] player.js 进了包（本地暂存 _lfDraft + 保存/放弃入口在）")
+    check(".pd-lf-dirty" in _pcss and ".pd-lf-btns" in _pcss,
+          "[11b] player.css 进了包（未保存徽标 + 底部按钮条样式在）")
+    _st1, _b1 = post_status(port, "/api/player/lootfilters/save",
+                             {"mod": "__no_such_mod__", "active_filter": ""})
+    check(_st1 == 400 and "Mods" in (_b1 or ""),
+          "[11b] 打包态 /api/player/lootfilters/save 路由已收录"
+          "（不存在的 mod 回 400 而非 404，实际=%s）" % _st1)
+    # 已知过滤器 + **非法档位** → 必须 400（校验没被放过）；同样在写盘前抛出
+    try:
+        _fid = next((f["id"] for f in (_lf.get("filters") or []) if f.get("id")), "")
+    except Exception:
+        _fid = ""
+    if _fid:
+        _st2, _b2 = post_status(port, "/api/player/lootfilters/save",
+                                 {"mod": "", "levels": {_fid: 999999}})
+        check(_st2 == 400 and "档位" in (_b2 or ""),
+              "[11b] 保存端点的非法档位被明确拒绝（回 400 且文案可读，实际=%s）"
+              % _st2)
+    else:
+        check(True, "[11b] 本机没有可用过滤器，跳过非法档位断言")
+
     # 2026-11-01：默认界面改成玩家模式后，「根路由默认开发者页」不再成立。
     # 这条断言的本意是「根路由按当前模式返回、没被写死」，所以改成
     # **与 /api/mode 报告的模式一致**，不再预设是哪一种。

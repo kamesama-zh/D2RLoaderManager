@@ -224,6 +224,14 @@ try:
     mods = modwall.list_mods_in(game)
     check("list_mods_in 能列出主 mod 且识别 data",
           any(m["name"] == main and m["has_data"] for m in mods), str(mods)[:200])
+    # count=False：只列名字、不数文件（过滤器页用它避免 2.6 万次 scandir）
+    mods_nc = modwall.list_mods_in(game, count=False)
+    check("list_mods_in(count=False) 条目数与 count=True 一致",
+          len(mods_nc) == len(mods), "%d vs %d" % (len(mods_nc), len(mods)))
+    check("list_mods_in(count=False) 不统计文件数（全为 0）",
+          all(m["file_count"] == 0 for m in mods_nc), str(mods_nc)[:200])
+    check("list_mods_in(count=False) 仍然识别 has_data",
+          any(m["name"] == main and m["has_data"] for m in mods_nc), str(mods_nc)[:200])
     st2 = modwall.load_state(data)
     got = modwall.auto_main(st2, game, default_mod=main)
     check("auto_main 认出 default_mod", got == main, got)

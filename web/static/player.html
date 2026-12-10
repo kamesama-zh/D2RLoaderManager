@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>D2R 启动器</title>
-<link rel="stylesheet" href="/css/player.css?v=20261101n">
+<link rel="stylesheet" href="/css/player.css?v=20261210a">
 <script>
 // 客户端诊断（与 index.html 同款）：打包体 --noconsole 无控制台，
 // 玩家模式的 JS 异常只能回传服务端落盘（client.log）才能排查。
@@ -42,6 +42,12 @@
     <button class="pd-nav on" data-page="home">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
       启动
+    </button>
+    <!-- 过滤器：独立页（不并入「模组」）。选掉落过滤器 + 定严格度，
+         写的是 Saved Games 里的 selection.json，游戏内立即生效。 -->
+    <button class="pd-nav" data-page="filters" title="选掉落过滤器并设定严格度（改完游戏内立即生效）">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+      过滤器
     </button>
     <button class="pd-nav" data-page="mods">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4"/><path d="M12 11v10"/></svg>
@@ -126,6 +132,13 @@
         <div id="pd-home-body"><div class="pd-skel"><i></i><i></i><i></i></div></div>
       </section>
 
+      <!-- 过滤器：独立页（排在「启动」与「模组」之间） -->
+      <section class="pd-page" id="pd-filters">
+        <div class="pd-title">过滤器</div>
+        <div class="pd-sub">选一套掉落过滤器，再定它有多严格。改完<b>立即在游戏里生效</b>，不用重启。</div>
+        <div id="pd-filters-body"><div class="pd-skel"><i></i><i></i><i></i></div></div>
+      </section>
+
       <section class="pd-page" id="pd-mods">
         <div class="pd-title">模组</div>
         <div class="pd-sub">大型内容包。开关之后要点下面的「部署修改」才会生效。</div>
@@ -170,6 +183,6 @@
 </div>
 <div id="pd-toasts"></div>
 <script src="/js/ctxmenu.js?v=20261101a"></script>
-<script src="/js/player.js?v=20261101n"></script>
+<script src="/js/player.js?v=20261210a"></script>
 </body>
 </html>

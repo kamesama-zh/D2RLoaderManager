@@ -904,8 +904,16 @@ def restore_all(data_dir, game_dir, main_name=None):
 # ---------------------------------------------------------------------------
 # 自动认主 mod / 列可添加的 mod
 # ---------------------------------------------------------------------------
-def list_mods_in(game_dir):
-    """`<Mods>\\` 下的全部目录 + 是否含 data 根（用于「从现有 mod 里挑」）。"""
+def list_mods_in(game_dir, count=True):
+    """`<Mods>\\` 下的全部目录 + 是否含 data 根（用于「从现有 mod 里挑」）。
+
+    ★ `count=False` 时**不统计文件数**。
+
+    为什么要这个开关：`count_files` 会 `os.walk` 走遍每个 mod 的 data 树，
+    一个 ESR mod 就是 6000+ 文件，四个版本 = 2.6 万次 `scandir`
+    （实测 0.93 秒）。只需要「有哪些 mod」的地方（过滤器页找
+    带 LootFilters 的 mod）传 `count=False`，那一圈遍历就省掉了。
+    """
     root = mods_root(game_dir)
     out = []
     if not root or not os.path.isdir(root):
@@ -916,7 +924,8 @@ def list_mods_in(game_dir):
             continue
         dr, shape = data_root_of(d)
         out.append({"name": name, "path": d, "has_data": bool(dr),
-                    "shape": shape, "file_count": count_files(dr) if dr else 0})
+                    "shape": shape,
+                    "file_count": (count_files(dr) if dr else 0) if count else 0})
     return out
 
 

@@ -112,6 +112,8 @@
     _saveState: "idle",          // idle / dirty / busy / saved / err
     _saveTarget: "",             // 当前在改哪个文件（状态条 title 里显示）
     _folders: null,              // /api/player/folders
+    _lf: null,                   // 过滤器页：服务端那份状态（只读基线）
+    _lfDraft: null,              // 过滤器页：本地待保存的改动（null = 无改动）
 
     // ==================== 工具 ====================
     toast: function (msg, level, ms) {
@@ -264,10 +266,10 @@
     },
 
     // ==================== 打开当前文件夹（全局唯一入口）====================
-    /** 玩家模式四个页面对应四个目录，路径一律由后端 `/api/player/folders`
+    /** 玩家模式每个页面对应一个目录，路径一律由后端 `/api/player/folders`
      *  推导（白名单也是后端算的，两边同源），前端只负责「当前页 → 哪个键」。 */
     PAGE_FOLDER: {home: "home", mods: "mods", plugins: "plugins", config: "config",
-                  stash: "config"},   // 仓库与存货的配置就在 config/ 下
+                  stash: "config", filters: "filters"},   // 仓库与存货的配置就在 config/ 下
     currentPage: function () {
       var cur = document.querySelector(".pd-nav.on");
       return cur ? cur.dataset.page : "home";
@@ -287,7 +289,7 @@
       var f = (this._folders && this._folders.folders && this._folders.folders[key]) || null;
       var lbl = document.getElementById("pd-open-folder-lbl");
       var names = {home: "配置", mods: "模组", plugins: "插件", config: "配置",
-                   stash: "配置"};
+                   stash: "配置", filters: "过滤器"};
       if (lbl) lbl.textContent = "打开" + (names[key] || "当前") + "文件夹";
       if (!f) {
         btn.classList.add("disabled");
@@ -440,6 +442,11 @@
         this._tabs.delete(this.tomlPath());
         this.toast("默认模组已切换为 " + (mod || "（无）"), "ok");
         this.loadEnv();
+        // ★ 过滤器跟着模组走：换默认模组后，过滤器页要重新按新模组解析，
+        //   「打开当前文件夹」指向的目录也跟着变。
+        this._lfMod = "";
+        this.loadFolders();
+        if (this.currentPage() === "filters") this.loadFilters();
       } catch (e) {
         this.toast("切换模组失败：" + errText(e), "err");
         this.renderTopbar();
@@ -3562,6 +3569,363 @@
       this.loadConfig();
     },
 
+    // ==================== 过滤器页（ESR「选择过滤器」移植，2026-12-10）====================
+    // 语义**逐条照抄** ESR（`MainWindow.xaml.cs:151-250`）：
+    //   - 列表第一项是伪条目「不用过滤器」（activeFilter = ""）；
+    //   - 选中某项只写 `activeFilter`，**不动 levels**；
+    //   - 档位下拉显示的是「状态里记的档位，否则该过滤器的 defaultLevel」；
+    //   - 换档位只写 `levels[filterId]`，不动文件本身；
+    //   - 两个开关写 `playSounds` / `chatNotifications`；
+    //   - 选了「不用过滤器」时，档位与两个开关**不可用**（照抄 ESR 的 IsEnabled 规则）。
+    //
+    // ★ 2026-12-10 用户反馈「点击切换过滤器反应非常慢」→ 改成
+    //   **本地暂存 + 显式保存**：
+    //   点选 / 切档 / 拨开关只改前端内存（`this._lfDraft`），**一个请求都不发**，
+    //   页面立刻重绘 —— 「点一下卡一秒」的感觉直接没了；
+    //   改完点页面底部的「保存」按钮，才**一次性**写盘（后端一个端点写完）。
+    //   写盘在**游戏运行中也生效**（游戏侧插件实时读 selection.json）。
+    loadFilters: async function () {
+      var host = document.getElementById("pd-filters-body");
+      if (!host) return;
+      host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>';
+      var d = null;
+      try {
+        d = await Api.get("/api/player/lootfilters?mod=" +
+          encodeURIComponent(this._lfMod || ""));
+      } catch (e) {
+        host.innerHTML = '<div class="pd-empty"><b>读不到过滤器</b>' +
+          esc(errText(e)) + '</div>';
+        return;
+      }
+      this._lf = d;
+      this._lfDraft = null;      // 重新读盘 = 放弃未保存的修改
+      this.renderFilters(d);
+    },
+
+    /** 当前「待保存」的选择状态（没有草稿时按服务端状态建一份）。
+     *
+     *  字段与 `selection.json` 一一对应：activeFilter / levels /
+     *  playSounds / chatNotifications。
+     */
+    lfDraft: function () {
+      if (!this._lfDraft) {
+        var d = this._lf || {};
+        var sel = d.selection || {};
+        var lv = {};
+        Object.keys(sel.levels || {}).forEach(function (k) {
+          lv[k] = sel.levels[k];
+        });
+        this._lfDraft = {
+          // ★ 2026-12-10：用**磁盘上的原值** `sel.activeFilter`，不是推导出来的
+          //   `active_id`。磁盘上可能留着「已经被删掉的过滤器」的陈旧条目
+          //   （ESRLauncher 允许这种条目存在），`active_id` 会把它当成
+          //   「没选过」→ 一保存就把别人的状态悄悄清掉了。用原值 = 不擅自动。
+          activeFilter: sel.activeFilter || "",
+          levels: lv,
+          playSounds: sel.playSounds !== false,
+          chatNotifications: sel.chatNotifications !== false
+        };
+      }
+      return this._lfDraft;
+    },
+
+    /** 某个过滤器当前该用第几档（**前端算**，照抄服务端
+     *  `lootfilters.effective_level` 的回落顺序：状态里记的 →
+     *  defaultLevel → 第一档）。 */
+    lfLevelOf: function (f, dr) {
+      var lv = (f && f.levels) || [];
+      if (!lv.length) return 0;
+      var ids = lv.map(function (l) { return l.id; });
+      var want = (dr.levels || {})[f.id];
+      if (ids.indexOf(want) >= 0) return want;
+      if (ids.indexOf(f.default_level) >= 0) return f.default_level;
+      return ids[0];
+    },
+
+    /** 草稿与服务端状态有没有出入（有 = 有未保存的修改）。
+     *
+     *  ★ 基线一律取**磁盘原值**（`sel.*`），不取推导值：
+     *   `sel.playSounds` 缺省时等于「开」（与后端一致），不能拿 `!!undefined`
+     *   去比 —— 那会让页面一进来就显示「有未保存的修改」。
+     */
+    lfDirty: function () {
+      var d = this._lf;
+      if (!d || !this._lfDraft) return false;
+      var sel = d.selection || {};
+      var dr = this._lfDraft;
+      if ((dr.activeFilter || "") !== (sel.activeFilter || "")) return true;
+      if (!!dr.playSounds !== (sel.playSounds !== false)) return true;
+      if (!!dr.chatNotifications !== (sel.chatNotifications !== false)) return true;
+      var a = dr.levels || {}, b = sel.levels || {};
+      var ka = Object.keys(a), kb = Object.keys(b);
+      if (ka.length !== kb.length) return true;
+      for (var i = 0; i < ka.length; i++) {
+        if (a[ka[i]] !== b[ka[i]]) return true;
+      }
+      return false;
+    },
+
+    /** 只刷新底部操作条（不重绘整页 —— 拨开关时不打断焦点/滚动）。 */
+    lfRefreshBar: function () {
+      var dirty = this.lfDirty();
+      var btn = document.getElementById("pd-lf-save");
+      var hint = document.getElementById("pd-lf-dirty");
+      var dis = document.getElementById("pd-lf-discard");
+      if (btn) {
+        btn.disabled = !dirty;
+        btn.textContent = dirty ? "保存改动" : "已保存";
+        if (dirty) { btn.classList.add("primary"); }
+        else { btn.classList.remove("primary"); }
+      }
+      if (dis) dis.disabled = !dirty;
+      if (hint) {
+        hint.textContent = dirty ? "有未保存的修改" : "";
+        hint.style.display = dirty ? "" : "none";
+      }
+    },
+
+    /** 底部操作条（提示文案 + 保存 / 放弃）。 */
+    lfBarHtml: function (d) {
+      var dirty = this.lfDirty();
+      return '<div class="pd-actionbar"><span class="note-txt">' +
+        esc(d.note || "") + '</span>' +
+        '<span class="pd-lf-dirty" id="pd-lf-dirty"' +
+        (dirty ? '' : ' style="display:none"') + '>有未保存的修改</span>' +
+        '<span class="pd-lf-btns">' +
+        '<button class="pd-btn ghost" id="pd-lf-discard"' +
+        (dirty ? '' : ' disabled') +
+        ' onclick="PD.discardLootFilters()">放弃修改</button>' +
+        '<button class="pd-btn primary" id="pd-lf-save"' +
+        (dirty ? '' : ' disabled') +
+        ' onclick="PD.saveLootFilters()">保存改动</button>' +
+        '</span></div>';
+    },
+
+    /** 渲染整页（列表 + 展开区 + 底部提示）。 */
+    renderFilters: function (d) {
+      var host = document.getElementById("pd-filters-body");
+      if (!host) return;
+      var self = this;
+      var dr = this.lfDraft();
+      // 展开的是**草稿里选中**的那一条（不是服务端那份）——
+      // 这样点一下就能立刻看到展开区，不用等一次往返。
+      var active = dr.activeFilter || "";
+
+      // 顶部：换 mod（装了多套带过滤器的 mod 时才出现）
+      var top = "";
+      var mods = d.mods || [];
+      if (mods.length > 1) {
+        var opts = mods.map(function (m) {
+          return '<option value="' + esc(m.name) + '"' +
+            (m.selected ? " selected" : "") + '>' + esc(m.name) +
+            (m.has_filters ? "" : "（没有过滤器）") + '</option>';
+        }).join("");
+        top = '<div class="pd-lf-mod"><label for="pd-lf-modpick">模组</label>' +
+          '<select class="pd-select" id="pd-lf-modpick" ' +
+          'onchange="PD.pickLootMod(this.value)">' + opts + '</select>' +
+          '<span class="pd-hint-line">过滤器跟着模组走，换了模组要重新选一次。</span>' +
+          '</div>';
+      }
+
+      // 列表
+      var items = [];
+      items.push(this.lfNoneHtml(active, d));
+      (d.filters || []).forEach(function (f) {
+        items.push(self.lfItemHtml(f, active, dr, d));
+      });
+      var emptyHint = "";
+      if (!(d.filters || []).length) {
+        emptyHint = '<div class="pd-hint-line" style="margin:4px 2px 2px">' +
+          '这个模组下还没有任何过滤器文件。' +
+          '把 .json 放进下面的「你的过滤器目录」就能出现在这里。</div>';
+      }
+
+      // 底部提示（文案由后端给，和 ESR 的底注一个口径）
+      var probs = (d.problems || []).map(function (p) {
+        return '<div>' + esc(p) + '</div>';
+      }).join("");
+      var warn = probs
+        ? '<div class="pd-banner">' + probs + '</div>' : "";
+
+      host.innerHTML = '<div class="pd-lf-wrap">' + top +
+        '<div class="pd-lf-list">' + items.join("") + '</div>' + emptyHint +
+        this.lfBarHtml(d) + warn +
+        '</div>';
+    },
+
+    /** 伪条目「不用过滤器」（ESR 的 "No filter"）。 */
+    lfNoneHtml: function (active, d) {
+      var on = !active;
+      var h = '<div class="pd-lf-item none' + (on ? " on" : "") + '">' +
+        '<div class="pd-lf-head" data-fid="" ' +
+        'onclick="PD.pickLootFilter(this.dataset.fid)">' +
+        '<span class="pd-lf-mark"></span><span class="pd-lf-main">' +
+        '<span class="pd-lf-title">不用过滤器</span>' +
+        '<span class="pd-lf-meta">所有物品按游戏原本的样子显示</span>' +
+        '</span></div>';
+      if (on) {
+        // 照抄 ESR：没有选中具体过滤器时，两个开关不可用
+        h += '<div class="pd-lf-detail">' +
+          '<div class="pd-lf-field"><label>掉落音效</label>' +
+          '<label class="pd-switch"><input type="checkbox" disabled>' +
+          '<span class="track"></span><span class="thumb"></span></label>' +
+          '</div>' +
+          '<div class="pd-lf-field"><label>聊天提示</label>' +
+          '<label class="pd-switch"><input type="checkbox" disabled>' +
+          '<span class="track"></span><span class="thumb"></span></label>' +
+          '<span class="pd-hint-line">选了具体过滤器才能改这两项。</span>' +
+          '</div></div>';
+      }
+      return h + '</div>';
+    },
+
+    /** 一个过滤器的行（含选中时展开的档位 + 两个开关）。 */
+    lfItemHtml: function (f, active, dr, d) {
+      var on = (f.id === active);
+      var bad = !!f.load_error;
+      var lv = f.levels || [];
+      var bits = [];
+      if (f.author) bits.push("by " + f.author);
+      if (f.version) bits.push("v" + String(f.version).replace(/^[vV]/, ""));
+      bits.push(lv.length > 1 ? (lv.length + " 档严格度") : "1 档严格度");
+      var badge = f.kind === "shipped" ? "ESR" : (f.kind === "repo" ? "LIVE" : "YOURS");
+      var bcls = f.kind === "shipped" ? "lf-shipped"
+               : (f.kind === "repo" ? "lf-repo" : "lf-user");
+      var btip = f.kind === "shipped" ? "随 mod 发布的过滤器"
+               : (f.kind === "repo" ? "远程仓库（LIVE）" : "你自己建的过滤器");
+      var h = '<div class="pd-lf-item' + (on ? " on" : "") + (bad ? " bad" : "") + '">' +
+        '<div class="pd-lf-head" data-fid="' + esc(f.id) + '" ' +
+        'onclick="PD.pickLootFilter(this.dataset.fid)">' +
+        '<span class="pd-lf-mark"></span><span class="pd-lf-main">' +
+        '<span class="pd-lf-title">' + esc(f.title) +
+        '<span class="pd-src ' + bcls + '" title="' + esc(btip) + '">' +
+        badge + '</span></span>' +
+        '<span class="pd-lf-meta">' + esc(bits.join("  ·  ")) + '</span>' +
+        (f.description ? '<span class="pd-lf-desc">' + esc(f.description) +
+          '</span>' : "") +
+        (bad ? '<span class="pd-lf-err">这个文件读不出来：' +
+          esc(f.load_error) + '</span>' : "") +
+        '</span></div>';
+      if (!on) return h + '</div>';
+
+      // 展开区：档位下拉 + 两个开关（照抄 ESR 的可用性规则）
+      // 当前档位按**草稿**算（还没保存的改动也要立刻显示出来）。
+      var cur = this.lfLevelOf(f, dr);
+      var lvOpts = lv.map(function (l) {
+        return '<option value="' + l.id + '"' +
+          (l.id === cur ? " selected" : "") + '>' + esc(l.name) + '</option>';
+      }).join("");
+      // 只有一个档位时不必选（照抄 ESR：Levels.Count > 1 才启用）
+      var lvOff = (bad || lv.length <= 1) ? " disabled" : "";
+      h += '<div class="pd-lf-detail">' +
+        '<div class="pd-lf-field"><label>严格度</label>' +
+        '<select class="pd-select" id="pd-lf-level"' + lvOff +
+        ' onchange="PD.setLootLevel(this.value)">' + lvOpts + '</select>' +
+        '<span class="pd-hint-line">每套过滤器自己定档位，越往后越严格。</span>' +
+        '</div>' +
+        '<div class="pd-lf-field"><label>掉落音效</label>' +
+        '<label class="pd-switch"><input type="checkbox"' + (bad ? " disabled" : "") +
+        ' onchange="PD.setLootPref(\'play_sounds\', this.checked)"' +
+        (dr.playSounds ? " checked" : "") + '>' +
+        '<span class="track"></span><span class="thumb"></span></label>' +
+        '</div>' +
+        '<div class="pd-lf-field"><label>聊天提示</label>' +
+        '<label class="pd-switch"><input type="checkbox"' + (bad ? " disabled" : "") +
+        ' onchange="PD.setLootPref(\'chat_notifications\', this.checked)"' +
+        (dr.chatNotifications ? " checked" : "") + '>' +
+        '<span class="track"></span><span class="thumb"></span></label>' +
+        '<span class="pd-hint-line">掉落了值得捡的东西时，在聊天里说一声。</span>' +
+        '</div></div>';
+      return h + '</div>';
+    },
+
+    /** 选定当前生效的过滤器（空 = 不用过滤器）。
+     *
+     *  ★ 只改**本地草稿**，不发请求 —— 展开区立刻切换，零等待。
+     *    真正落盘在「保存改动」那一步。
+     */
+    pickLootFilter: function (fid) {
+      var dr = this.lfDraft();
+      dr.activeFilter = fid || "";
+      this.renderFilters(this._lf);
+      this.lfRefreshBar();
+    },
+
+    /** 改严格度（只改 levels，不动文件）。 */
+    setLootLevel: function (v) {
+      var dr = this.lfDraft();
+      var fid = dr.activeFilter || "";
+      if (!fid) return;
+      dr.levels[fid] = parseInt(v, 10) || 0;
+      // 只刷新底部条，不重绘整页（保住下拉框的焦点）
+      this.lfRefreshBar();
+    },
+
+    /** 改两个开关。 */
+    setLootPref: function (key, val) {
+      var dr = this.lfDraft();
+      if (key === "play_sounds") dr.playSounds = !!val;
+      else if (key === "chat_notifications") dr.chatNotifications = !!val;
+      this.lfRefreshBar();
+    },
+
+    /** 换 mod（过滤器跟着模组走）。 */
+    pickLootMod: function (name) {
+      this._lfMod = name || "";
+      this._lfDraft = null;
+      this.loadFilters();
+    },
+
+    /** 「保存改动」：把草稿一次写盘（一个请求写完所有改动）。
+     *
+     *  ★ 2026-12-10：只提交**与磁盘原值的差异**。
+     *   磁盘上可能留着「已经被删掉的过滤器」的陈旧条目（ESRLauncher 允许这种
+     *   条目存在，它自己也是原样保留）。如果整份提交 + 后端逐项严格校验，
+     *   一个陈旧条目就会让**整次保存** 400 —— 保存按钮等于永久废了
+     *   （实测：真实机器上 `selection.json` 里就有一条
+     *    `user:sullys-qol-zhCN.json` 的档位，而那个过滤器文件已经不在了）。
+     *   只报差异 = 既不碰别人的状态，也不会被陈旧条目卡住。
+     */
+    saveLootFilters: async function () {
+      var dr = this.lfDraft();
+      var base = (this._lf && this._lf.selection) || {};
+      var btn = document.getElementById("pd-lf-save");
+      if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
+      try {
+        var body = { mod: (this._lf && this._lf.mod) || "", levels: {} };
+        if ((dr.activeFilter || "") !== (base.activeFilter || "")) {
+          body.active_filter = dr.activeFilter || "";
+        }
+        var bl = base.levels || {};
+        Object.keys(dr.levels || {}).forEach(function (k) {
+          if (dr.levels[k] !== bl[k]) body.levels[k] = dr.levels[k];
+        });
+        if (!!dr.playSounds !== (base.playSounds !== false)) {
+          body.play_sounds = !!dr.playSounds;
+        }
+        if (!!dr.chatNotifications !== (base.chatNotifications !== false)) {
+          body.chat_notifications = !!dr.chatNotifications;
+        }
+        var d = await Api.post("/api/player/lootfilters/save", body);
+        this._lf = d;
+        this._lfDraft = null;
+        this.renderFilters(d);
+        this.setSave("saved", "已保存", "过滤器选择已写入 selection.json");
+        this.toast("已保存，游戏里立即生效", "ok");
+      } catch (e) {
+        this.setSaveFailed(e);
+        this.toast("保存失败：" + errText(e), "err");
+        this.lfRefreshBar();
+      }
+    },
+
+    /** 「放弃修改」：丢掉草稿，回到服务端那份。 */
+    discardLootFilters: function () {
+      this._lfDraft = null;
+      if (this._lf) this.renderFilters(this._lf);
+      this.lfRefreshBar();
+    },
+
     // ==================== 配置页（声明视图 + 机翻兜底） ====================
     /** 与插件页同一份聚合数据（`/api/player/scopes`）：把各范围的「有配置文件的
      *  插件」拍平成一个列表，**每项带着来源**（全局 / 模组名），下拉里直接
@@ -5153,6 +5517,7 @@
       if (nav) nav.classList.add("on");
       this.syncFolderBtn();
       if (page === "home") this.loadHome();
+      if (page === "filters") this.loadFilters();
       if (page === "mods") this.loadMods();
       if (page === "plugins") this.loadPlugins();
       if (page === "config") this.loadConfig();
@@ -5258,9 +5623,10 @@
       this.loadHome();
       this.loadFolders();
       this.poll();
-      // 支持 #mods / #plugins / #config 直达（书签 & 无头 DOM 验证用）
+      // 支持 #mods / #plugins / #config / #filters 直达（书签 & 无头 DOM 验证用）
       var hp = (location.hash || "").replace("#", "");
-      if (hp && hp !== "home" && ["mods", "plugins", "config"].indexOf(hp) >= 0) {
+      if (hp && hp !== "home" &&
+          ["mods", "plugins", "config", "filters"].indexOf(hp) >= 0) {
         var btn = document.querySelector('.pd-nav[data-page="' + hp + '"]');
         if (btn) btn.click();
       }
@@ -5273,7 +5639,7 @@
   //   重建后新节点的 scrollTop 天然是 0 —— 玩家拨个开关、加删一行，列表就跳回
   //   第一条。统一用 keepScroll 包一层，位置原样放回去。
   //   （页面切换不在此列：goPage 会先把内容区滚回顶部，这里抓到的就是 0。）
-  ["loadHome", "loadMods", "loadPlugins", "loadFav", "loadSync"].forEach(function (name) {
+  ["loadHome", "loadMods", "loadPlugins", "loadFav", "loadSync", "loadFilters"].forEach(function (name) {
     var orig = PD[name];
     if (typeof orig !== "function") return;
     PD[name] = function () {

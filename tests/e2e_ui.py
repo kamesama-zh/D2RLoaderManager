@@ -1214,12 +1214,45 @@ def build_sandbox():
     _wb(os.path.join(_alpha_pl, "d2rl-alpha-off"), b"MZ alpha plugin off")
     # 2026-11-01（改进项 2）：给 Alpha 造 modinfo.json —— 顶栏「模组 v…」那一段
     # 要有真实数据才测得到；不造的话该段恒为空，断言会空转（假绿）。
+    # ★ 2026-12-10：加了 `savepath` —— 过滤器页要靠它推导 Saved Games 目录
+    #   （没有它就退回用 mod 名，路径就指不到沙盒里）。
     _w(os.path.join(game, "Mods", "Alpha", "Alpha.mpq", "modinfo.json"),
-       '{"name": "Alpha", "version": "3.2.24"}')
+       '{"name": "Alpha", "version": "3.2.24", "savepath": "Alpha/"}')
     # 配置名与插件 stem 同名，`_match_config` 的归一化匹配才认得上 —— 这样
     # 配置页的下拉里会出现一条「模组：Alpha」的选项（方案 C 的来源后缀可断言）。
     _w(os.path.join(game, "Mods", "Alpha", "d2rloader", "config", "d2rl-alpha-on.toml"),
        "# Alpha 层的插件配置\n[alpha]\npower = 12\nenabled = true\n")
+
+    # ---- 2026-12-10：过滤器页（ESR「选择过滤器」移植）的三源 fixture ----
+    #  ① 随 mod 发布（shipped:）：Mods\Alpha\LootFilters\shipped-a.json
+    #  ② 玩家自建（user:）：  <saved_games>\mods\Alpha\LootFilters\mine.json
+    #  ③ 状态文件 selection.json（activeFilter 指向 ②，档位 2）
+    # ⚠️ 玩家目录在 `%USERPROFILE%\Saved Games\...` 下，**默认在沙盒之外**。
+    #   这里把它造在**沙盒的 tmp 里**，并靠 `D2RL_SAVED_GAMES_ROOT` 让后端
+    #   指过来 —— 否则 E2E 会在玩家真实存档里建文件（污染玩家环境）。
+    saved_games = os.path.join(tmp, "saved_games")
+    _lf_ship = os.path.join(game, "Mods", "Alpha", "LootFilters")
+    os.makedirs(_lf_ship, exist_ok=True)
+    _w(os.path.join(_lf_ship, "shipped-a.json"), json.dumps({
+        "title": "沙盒随包过滤器", "author": "e2e", "version": "1.0",
+        "filterLevels": [{"id": 1, "name": "开荒"},
+                         {"id": 2, "name": "严格"}],
+        "defaultLevel": 2,
+    }, ensure_ascii=False))
+    _lf_user = os.path.join(saved_games, "mods", "Alpha", "LootFilters")
+    os.makedirs(_lf_user, exist_ok=True)
+    _w(os.path.join(_lf_user, "mine.json"), json.dumps({
+        "title": "沙盒自建过滤器", "author": "e2e",
+        "filterLevels": [{"id": 1, "name": "Default"}],
+        "defaultLevel": 1,
+    }, ensure_ascii=False))
+    # 坏文件：读不出来时列表要显红（前端 load_error 分支）
+    _w(os.path.join(_lf_user, "broken.json"), "{ this is not json ]")
+    # 初始状态：选中「沙盒自建过滤器」（单档 → 档位下拉按 ESR 规则不可选）
+    _w(os.path.join(_lf_user, "selection.json"), json.dumps({
+        "formatVersion": 1, "activeFilter": "user:mine.json", "levels": {},
+        "playSounds": True, "chatNotifications": True,
+    }, ensure_ascii=False, indent=1) + "\n")
 
     # ---- 第 8 轮 I4：假官方包（三件套内容**刻意**与上面已装的不同）----
     # 用来反证「档案里的三件套来自包内，而不是建档那一刻游戏目录里的现成品」。
@@ -1250,6 +1283,8 @@ def build_sandbox():
             "h6copy": h6copy, "h6_orig": h6_text,
             "zip_path": zip_path, "toml_orig": toml_text, "epack": epack,
             "init_sha": init_sha,
+            # 2026-12-10：过滤器页的「玩家过滤器目录」根（沙盒内，绝不碰真实存档）
+            "saved_games": saved_games,
             # 2026-10-08 E1：整包 fixture（带配置 / 不带配置各一个）
             "e1_pkg": e1_pkg, "e1_pkg_nocfg": e1_pkg_nocfg,
             "unc_pkg": unc_pkg,
@@ -1843,6 +1878,11 @@ def main():
             h6b2 = _read_bool(sb2["h6copy"])
             api.DATA_DIR = sb2["data"]
             api.SETTINGS_PATH = os.path.join(sb2["data"], "settings.json")
+            # ★ 2026-12-10：把「玩家过滤器目录」指到沙盒里。
+            #   过滤器页的 selection.json 在 `%USERPROFILE%\Saved Games\...` 下，
+            #   **在沙盒之外** —— 不指走的话 E2E 会在玩家真实存档里建目录/写文件。
+            #   改写口在 `configview/lootfilters.py:SAVED_GAMES_ROOT_ENV`。
+            os.environ["D2RL_SAVED_GAMES_ROOT"] = sb2["saved_games"]
             api.state.settings = {**api.DEFAULT_SETTINGS, "game_dir": sb2["game"],
                                   "current_scope": "global", "theme": "dark",
                                   # ★ 2026-11-01：默认界面模式已改为**玩家模式**。
@@ -2270,8 +2310,9 @@ def main():
             _pc("PD 已就绪", res3.get("pd_ready") == "1")
             # 2026-11-01：新增「常用配置」与「导出/导入配置」两个页面 → 6 个
             # 2026-11-21：再增「仓库与存货」（四插件分页/存货的只读体检页）→ 7 个
-            _pc("七页容器（启动/模组/插件/配置/仓库与存货/常用配置/导出导入）",
-                res3.get("pages_n") == "7", res3.get("pages_n", ""))
+            # 2026-12-10：再增「过滤器」（ESR 选择过滤器移植，独立页）→ 8 个
+            _pc("八页容器（启动/过滤器/模组/插件/配置/仓库与存货/常用配置/导出导入）",
+                res3.get("pages_n") == "8", res3.get("pages_n", ""))
             _pc("顶栏模组下拉存在", res3.get("modpick_exists") == "1")
             _pc("顶栏模组下拉选项数=2（Alpha/Beta）",
                 res3.get("modpick_opts") == "2", res3.get("modpick_opts", ""))
@@ -2455,10 +2496,16 @@ def main():
             _pc("按钮 title 指向 plugins 目录",
                 res3.get("openfolder_title_has_plugins") == "1",
                 res3.get("openfolder_title_has_plugins", ""))
+            _pc("过滤器页标签=打开过滤器文件夹",
+                "过滤器" in (res3.get("openfolder_lbl_filters") or ""),
+                res3.get("openfolder_lbl_filters", ""))
+            _pc("过滤器页按钮 title 指向 LootFilters 目录",
+                res3.get("openfolder_title_has_lf") == "1",
+                res3.get("openfolder_title_has_lf", ""))
             _pc("/api/player/folders 可用", res3.get("folders_ok") == "1")
-            _pc("folders 含 config/plugins/mods",
+            _pc("folders 含 config/plugins/mods/filters",
                 all(k in (res3.get("folders_keys") or "")
-                    for k in ("config", "plugins", "mods")),
+                    for k in ("config", "plugins", "mods", "filters")),
                 res3.get("folders_keys", ""))
             _pc("config 目录路径正确",
                 res3.get("folders_config_endswith") == "1",
@@ -2469,6 +2516,84 @@ def main():
             _pc("mods 目录路径正确",
                 res3.get("folders_mods_endswith") == "1",
                 res3.get("folders_mods_endswith", ""))
+            # ---- ⑤ 过滤器页（ESR「选择过滤器」移植，2026-12-10）----
+            _pc("侧栏有「过滤器」导航项", res3.get("nav_filters") == "1",
+                res3.get("nav_filters_pos", ""))
+            _pc("过滤器导航在「启动」与「模组」之间",
+                res3.get("nav_filters_pos") == "home,filters,mods,plugins,config,stash,fav",
+                res3.get("nav_filters_pos", ""))
+            _pc("过滤器是独立页（#pd-filters 存在）",
+                res3.get("lf_page_exists") == "1")
+            _pc("页面标题=过滤器", res3.get("lf_title") == "过滤器",
+                res3.get("lf_title", ""))
+            _pc("列表含「不用过滤器」伪条目 + 3 个过滤器",
+                res3.get("lf_items") == "4", res3.get("lf_items", ""))
+            _pc("随包过滤器带 ESR 徽章", res3.get("lf_badge_esr") == "1",
+                res3.get("lf_badge_esr", ""))
+            _pc("自建过滤器带 YOURS 徽章（2 个）",
+                res3.get("lf_badge_user") == "2", res3.get("lf_badge_user", ""))
+            _pc("读不出来的过滤器显红提示", res3.get("lf_err_rows") == "1",
+                res3.get("lf_err_rows", ""))
+            _pc("底部提示在（改动立即生效 + 目录）",
+                "生效" in (res3.get("lf_note") or ""), res3.get("lf_note", ""))
+            _pc("当前选中的是自建那条",
+                "沙盒自建过滤器" in (res3.get("lf_active_title") or ""),
+                res3.get("lf_active_title", ""))
+            _pc("单档过滤器的档位下拉不可选（ESR 规则）",
+                res3.get("lf_level_disabled") == "1",
+                res3.get("lf_level_disabled", ""))
+            _pc("两个开关都在", res3.get("lf_switches") == "2",
+                res3.get("lf_switches", ""))
+            # ★ 2026-12-10 快速修复①：开关**显示错位**（轨道被拉成 84px、
+            #   白色圆点悬空在轨道外）。根因是 `.pd-lf-field > label` 把开关
+            #   自己也命中了，`min-width: 84px` 撑坏了 46px 的轨道。
+            #   这里用几何量钉死：轨道宽必须回到 46px ± 2，且圆点必须落在轨道内。
+            _pc("开关轨道宽度正常（46px 附近，没被拉成 84px）",
+                res3.get("lf_switch_w_ok") == "1",
+                "widths=%s" % res3.get("lf_switch_widths", ""))
+            _pc("开关圆点落在轨道内（没悬空）",
+                res3.get("lf_switch_thumb_inside") == "1",
+                "widths=%s" % res3.get("lf_switch_widths", ""))
+            # ★ 2026-12-10：过滤器页改成「本地暂存 + 显式保存」
+            _pc("有「保存改动」按钮",
+                res3.get("lf_save_btn_exists") == "1",
+                res3.get("lf_save_btn_exists", ""))
+            _pc("没改动时保存按钮是禁用的",
+                res3.get("lf_save_btn_disabled_at_start") == "1",
+                res3.get("lf_save_btn_disabled_at_start", ""))
+            _pc("没改动时不显示「有未保存的修改」",
+                res3.get("lf_dirty_hidden_at_start") == "1",
+                res3.get("lf_dirty_hidden_at_start", ""))
+            _pc("切到随包过滤器后档位下拉可选（2 档）",
+                res3.get("lf2_level_disabled") == "0" and
+                res3.get("lf2_level_opts") == "2",
+                "opts=%s disabled=%s" % (res3.get("lf2_level_opts", ""),
+                                         res3.get("lf2_level_disabled", "")))
+            _pc("点一下后本地立刻切换（不等往返）",
+                res3.get("lf2_active_local") == "1",
+                res3.get("lf2_active_local", ""))
+            _pc("点一下后保存按钮变可用",
+                res3.get("lf2_save_btn_enabled") == "1",
+                res3.get("lf2_save_btn_enabled", ""))
+            _pc("点一下后出现「有未保存的修改」提示",
+                res3.get("lf2_dirty_shown") == "1",
+                res3.get("lf2_dirty_shown", ""))
+            _pc("没点保存前磁盘未改（本地暂存）",
+                res3.get("lf2_not_saved_yet") == "1",
+                res3.get("lf2_not_saved_yet", ""))
+            _pc("点「保存改动」后 activeFilter 写成 shipped: 前缀",
+                (res3.get("lf2_active") or "").startswith("shipped:"),
+                res3.get("lf2_active", ""))
+            _pc("档位写进 levels（值为 1）",
+                res3.get("lf2_level") == "1", res3.get("lf2_level", ""))
+            _pc("掉落音效开关写进 selection.json",
+                res3.get("lf2_sounds_off") == "1", res3.get("lf2_sounds_off", ""))
+            _pc("写盘落在沙盒里（没写进玩家真实存档）",
+                res3.get("lf2_sel_in_sandbox") == "1",
+                res3.get("lf2_sel_path", ""))
+            _pc("保存后按钮回到禁用（已保存）",
+                res3.get("lf3_save_btn_disabled_after") == "1",
+                res3.get("lf3_save_btn_disabled_after", ""))
 
         print(f"\n共断言 {len(res) + n_pc} 项；硬性断言失败 {len(bad)} 项")
         for b in bad:

@@ -64,6 +64,7 @@ from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
 from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
+from configview import lootfilters  # noqa: E402
 from configview import mods_page  # noqa: E402
 from configview import modwall  # noqa: E402
 from configview import paths as app_paths  # noqa: E402
@@ -243,6 +244,20 @@ def _reveal_roots():
         for s in lst:
             if s.path:
                 roots.append(s.path)
+    except Exception:
+        pass
+    # ★ 2026-12-10：过滤器页的「打开当前文件夹」要能打开 Saved Games 里的
+    #   `LootFilters\`（玩家自建过滤器的存放处，也是 selection.json 所在处）。
+    #   它既不在游戏目录也不在数据目录里 —— 不单独加进白名单，点了会报
+    #   「路径不在允许的目录范围内」。
+    try:
+        g2 = state.game_root()
+        if g2:
+            for _n in _lf_mod_candidates(g2):
+                _sh, _ud, _sp = _lf_paths(g2, _n)
+                if _ud:
+                    roots.append(_ud)
+                break          # 只放行「当前这个 mod」的目录（够用且不扩大面）
     except Exception:
         pass
     # 归一化去重，避免同一个目录重复进白名单
@@ -4623,6 +4638,17 @@ def player_folders(scope: Optional[str] = None):
                 "folders": {}}
     mods_dir = os.path.join(state.game_root(), scope_mod.MODS_DIRNAME) \
         if state.game_root() else ""
+    # ★ 2026-12-10：过滤器页（`filters`）的目录在 Saved Games 里，
+    #   和其余页面「当前范围目录」不是一回事，单独算。
+    lf_dir = ""
+    try:
+        g = state.game_root()
+        if g:
+            _cands = _lf_mod_candidates(g)
+            if _cands:
+                _sh, lf_dir, _sp = _lf_paths(g, _cands[0])
+    except Exception:
+        lf_dir = ""
     raw = {
         "home": pm.config_dir,      # 启动页：本次启动读的那份配置
         "config": pm.config_dir,
@@ -4630,6 +4656,7 @@ def player_folders(scope: Optional[str] = None):
         "patches": pm.patches_dir,
         "mods": mods_dir,
         "scope": pm.root,
+        "filters": lf_dir,          # 过滤器页：玩家自己的过滤器目录
     }
     folders = {}
     for k, p in raw.items():
@@ -4647,6 +4674,356 @@ def player_folders(scope: Optional[str] = None):
                   "path": sc.path},
         "folders": folders,
     }
+
+
+# ==================== 掉落过滤器（ESR「选择过滤器」页移植，2026-12-10）====================
+# 业务逻辑全在 `configview/lootfilters.py`（照抄 ESR 语义），这里只做 HTTP 适配。
+#
+# ★ 写盘**故意不套 `_running_guard`**：游戏侧插件
+#   `d2rl-celestialrayone-loot-filter.dll` 的设计就是「游戏运行中改
+#   `selection.json` **立即生效**」，套上守卫就等于「看着改成功、游戏里毫无变化」。
+#
+# ★ 写盘路径**不接受客户端传入**：`selection.json` 的位置由服务端按
+#   「主 mod → modinfo.savepath → Saved Games」解析，客户端只提交
+#   `filter_id` / `level` / 两个开关 —— 不存在「往任意路径写文件」的口子。
+#
+# ★ Id 前缀（`shipped:` / `user:` / `repo:<folder>/`）一字不改，
+#   否则与 ESRLauncher 各写各的，玩家在两边切换后选择会互相覆盖。
+
+
+class LootFilterSelectReq(BaseModel):
+    mod: str = ""                 # 空 = 自动选当前 mod
+    filter_id: str = ""           # 空串 = 「不用过滤器」（ESR 的 "No filter"）
+
+
+class LootFilterLevelReq(BaseModel):
+    mod: str = ""
+    filter_id: str = ""
+    level: int = 0
+
+
+class LootFilterPrefsReq(BaseModel):
+    mod: str = ""
+    play_sounds: Optional[bool] = None
+    chat_notifications: Optional[bool] = None
+
+
+class LootFilterSaveReq(BaseModel):
+    """页面「保存」按钮的一次性提交（**只提交与基线的差异**）。
+
+    ★ 2026-12-10：每一项都可以「不提交」，语义是：
+      - `active_filter is None` → 不改 activeFilter（`""` = 显式「不用过滤器」）
+      - `levels is None` → 不改 levels
+      - `play_sounds is None` → 不改
+
+    为什么改成「可省略」：磁盘上可能留着**已经被删掉的过滤器**的条目
+    （ESRLauncher 允许这种陈旧条目存在，它自己也是原样保留）。
+    如果每次都整份提交 + 逐项严格校验，一个陈旧条目就会让**整次保存**
+    400 —— 保存按钮等于永久废了（实测：真实机器的 `selection.json` 里
+    就有 `user:sullys-qol-zhCN.json` 这条，而那个过滤器文件已经不在了）。
+
+    ⇒ 提交方只报差异；本模型也接受「省略」，从两头避免误伤。
+    """
+
+    mod: str = ""
+    active_filter: Optional[str] = None       # 空串 = 「不用过滤器」
+    levels: Optional[dict] = None             # {filterId: levelId}
+    play_sounds: Optional[bool] = None
+    chat_notifications: Optional[bool] = None
+
+
+def _lf_mod_candidates(game, all_mods=None):
+    """候选 mod（按优先级排序）。
+
+    优先级：**顶栏「切换模组」的 default_mod** → modwall 账本里的主 mod
+    → `Mods` 下任何带 `LootFilters` 目录的 mod（按名字排）。
+
+    为什么这么排：玩家正在玩的那套 mod 才是要配过滤器的对象，
+    所以先把「他明确选过的」放前面。
+
+    `all_mods`：已经列好的 `Mods` 目录清单（`list_mods_in(count=False)`）。
+    传进来可以避免重复遍历（`list_mods_in` 会数每个 mod 的文件总数，
+    ESR 一个 mod 就 6000+ 文件 → 一次 0.9 秒）。
+    """
+    out = []
+
+    def push(name):
+        name = (name or "").strip()
+        if not name or name in out:
+            return
+        # ★ 必须在**当前游戏目录**的 `Mods` 下真实存在：
+        #   账本里的主 mod / 顶栏的 default_mod 都可能指向已经删掉或
+        #   换过游戏目录的旧模组 —— 选它会得到一个空页面。
+        if not os.path.isdir(modwall.main_mod_dir(game, name)):
+            return
+        out.append(name)
+
+    try:
+        push(_modwall_default_mod(game))
+    except Exception:                            # noqa: BLE001
+        pass
+    try:
+        push((modwall.load_state(DATA_DIR) or {}).get("main") or "")
+    except Exception:                            # noqa: BLE001
+        pass
+    try:
+        # ★ `count=False`：过滤器页只要「有哪些 mod」，不需要文件数。
+        mods = (all_mods if all_mods is not None
+                else modwall.list_mods_in(game, count=False))
+        for m in mods:
+            if os.path.isdir(lootfilters.shipped_folder(game, m["name"])):
+                push(m["name"])
+    except Exception:                            # noqa: BLE001
+        pass
+    return out
+
+
+def _lf_paths(game, mod_name):
+    """(随mod发布的目录, 玩家目录, selection.json 路径)。
+
+    玩家目录按 `modinfo.json` 的 `savepath` 推导 —— **不写死 ESR 的 mod 名**，
+    这样装了多个版本 / 换别的带过滤器的 mod 都能对得上。
+    """
+    if not game or not mod_name:
+        return "", "", ""
+    shipped = lootfilters.shipped_folder(game, mod_name)
+    user = lootfilters.user_folder(game, mod_name, env_probe.mod_save_path)
+    return shipped, user, lootfilters.selection_path(user)
+
+
+def _lf_scan(mod=""):
+    """过滤器页的**磁盘部分**（扫目录、读文件）。
+
+    这一步会读盘（过滤器的 JSON、sources.json），比较贵 ——
+    所以拆出来单独一份，让「读一次 → 改 → 写 → 用同一份结果回前端」
+    的写盘路径**只扫一次盘**（以前每个写操作要扫两遍）。
+    """
+    game = state.game_root()
+    if not game:
+        raise HTTPException(400, "尚未配置游戏目录")
+    name = (mod or "").strip()
+    if name:
+        if not os.path.isdir(modwall.main_mod_dir(game, name)):
+            raise HTTPException(400, "游戏目录的 Mods 下没有这个模组：%s" % name)
+    else:
+        cands = _lf_mod_candidates(game)
+        name = cands[0] if cands else ""
+    shipped, user, sel_path = _lf_paths(game, name)
+    filters = lootfilters.scan(game, name, user) if name else []
+    sel = lootfilters.load_selection(sel_path)
+
+    # 候选 mod 列表（供页面顶部的下拉切换）
+    names = []
+
+    def push(n):
+        n = (n or "").strip()
+        if n and n not in names:
+            names.append(n)
+
+    # ★ 只列一次 `Mods` 目录，整段复用。
+    #   之前这里调了 3 次 `list_mods_in`，每次都把 4 个 ESR mod 的
+    #   2.6 万个文件数一遍（0.9 秒 × 3）—— 这就是「点一下要等一秒多」
+    #   的真正原因，跟写盘没关系。
+    try:
+        all_mods = modwall.list_mods_in(game, count=False)
+    except Exception:                            # noqa: BLE001
+        all_mods = []
+    for c in _lf_mod_candidates(game, all_mods):
+        push(c)
+    push(name)
+    try:
+        for m in all_mods:
+            _sh, _ud, _sp = _lf_paths(game, m["name"])
+            if os.path.isdir(_sh) or os.path.isdir(_ud):
+                push(m["name"])
+    except Exception:                            # noqa: BLE001
+        pass
+    mods = []
+    for n in names:
+        _sh, _ud, _sp = _lf_paths(game, n)
+        mods.append({"name": n, "selected": n == name,
+                     "has_filters": bool(os.path.isdir(_sh) or os.path.isdir(_ud))})
+
+    repos, problems = lootfilters.load_sources(
+        os.path.join(shipped, lootfilters.SOURCES_FILE) if shipped else "")
+    return {
+        "ok": True,
+        "game_dir": game,
+        "mod": name,
+        "mods": mods,
+        "shipped_dir": shipped,
+        "user_dir": user,
+        "selection_path": sel_path,
+        "has_selection_file": bool(sel_path) and os.path.isfile(sel_path),
+        "filters": filters,
+        "selection": sel,
+        "repos": repos,
+        "problems": problems,
+    }
+
+
+def _lf_view(ctx, sel=None):
+    """过滤器页的**展示部分**（由状态推导选中项、档位、底注）。
+
+    不碰磁盘 —— 所以「扫一次盘 → 改状态 → 写盘 → 再算一次展示」
+    中间那一步是零成本的。
+    """
+    sel = sel if sel is not None else (ctx.get("selection") or {})
+    filters = ctx.get("filters") or []
+    active = (sel.get("activeFilter") or "").strip()
+    active_info = next((f for f in filters if f["id"] == active), None)
+    # 状态里记的过滤器不见了（被删/被改名）→ 回退「不用过滤器」，并如实提示
+    missing = bool(active) and active_info is None
+    level = lootfilters.effective_level(sel, active_info) if active_info else 0
+    # 底部提示（照抄 ESR 的两段文案，换成中文）
+    note = "改完点「保存」，立即在游戏内生效。你的过滤器目录：%s" % (
+        ctx.get("user_dir") or "（未找到）")
+    if missing:
+        note = "选中的过滤器「%s」已不存在，当前没有使用任何过滤器。%s" % (active, note)
+    out = dict(ctx)
+    out["selection"] = sel
+    out["active_id"] = (active_info or {}).get("id") or ""
+    out["active_missing"] = missing
+    out["effective_level"] = level
+    out["note"] = note
+    return out
+
+
+def _lf_resolve(mod=""):
+    """过滤器页的全部上下文（**只读**，不碰磁盘）。
+
+    返回：mod / 三个目录 / 过滤器列表 / 当前选择 / 当前档位 /
+    LIVE 仓库清单 / 候选 mod 列表 / 底部提示文案。
+    """
+    return _lf_view(_lf_scan(mod))
+
+
+def _lf_save(ctx, sel):
+    """写 `selection.json`（原子写；**不套运行守卫**）。"""
+    path = ctx.get("selection_path") or ""
+    if not path:
+        raise HTTPException(400, "没有可写入的过滤器目录（先确认游戏目录已配置）")
+    try:
+        lootfilters.save_selection(path, sel)
+    except OSError as e:
+        raise HTTPException(500, "写入 selection.json 失败：%s" % e)
+    return sel
+
+
+@app.get("/api/player/lootfilters")
+def player_lootfilters(mod: str = ""):
+    """过滤器页首屏：三源合并后的过滤器列表 + 当前选择 + 底注（**只读**）。
+
+    三源（顺序照抄 ESR）：
+      1. `shipped:` 随 mod 发布 —— `<游戏目录>\\Mods\\<mod>\\LootFilters\\`
+      2. `repo:<文件夹>/` LIVE 仓库 —— `<玩家目录>\\<仓库文件夹>\\`
+      3. `user:` 玩家自建 —— `<玩家目录>\\`
+
+    列表项的 `load_error` 有值时前端要显红（那个过滤器读不出来）。
+    """
+    return _lf_resolve(mod)
+
+
+@app.post("/api/player/lootfilters/select")
+async def player_lootfilters_select(req: LootFilterSelectReq):
+    """选定当前生效的过滤器（只写 `activeFilter`，**不动 levels**）。
+
+    空 `filter_id` = 「不用过滤器」（ESR 的伪条目 "No filter"）。
+    """
+    ctx = _lf_scan(req.mod)
+    fid = (req.filter_id or "").strip()
+    if fid and not any(f["id"] == fid for f in ctx["filters"]):
+        raise HTTPException(400, "没有这个过滤器：%s" % fid)
+    sel = ctx["selection"]
+    sel["activeFilter"] = fid
+    _lf_save(ctx, sel)
+    return _lf_view(ctx, sel)
+
+
+@app.post("/api/player/lootfilters/level")
+async def player_lootfilters_level(req: LootFilterLevelReq):
+    """设置某个过滤器的档位（只写 `levels[filterId]`，**不动文件**）。
+
+    档位必须属于该过滤器自己的档位表 —— 否则游戏侧拿到一个不存在的
+    档位 id 会静默不生效。
+    """
+    ctx = _lf_scan(req.mod)
+    fid = (req.filter_id or "").strip()
+    info = next((f for f in ctx["filters"] if f["id"] == fid), None)
+    if info is None:
+        raise HTTPException(400, "没有这个过滤器：%s" % fid)
+    ids = [l["id"] for l in (info.get("levels") or [])]
+    if req.level not in ids:
+        raise HTTPException(400, "档位 %s 不存在（可选：%s）" % (req.level, ids))
+    sel = ctx["selection"]
+    sel["levels"][fid] = int(req.level)
+    _lf_save(ctx, sel)
+    return _lf_view(ctx, sel)
+
+
+@app.post("/api/player/lootfilters/prefs")
+async def player_lootfilters_prefs(req: LootFilterPrefsReq):
+    """写两个开关：掉落音效 / 聊天通知。"""
+    ctx = _lf_scan(req.mod)
+    sel = ctx["selection"]
+    if req.play_sounds is not None:
+        sel["playSounds"] = bool(req.play_sounds)
+    if req.chat_notifications is not None:
+        sel["chatNotifications"] = bool(req.chat_notifications)
+    _lf_save(ctx, sel)
+    return _lf_view(ctx, sel)
+
+
+@app.post("/api/player/lootfilters/save")
+async def player_lootfilters_save(req: LootFilterSaveReq):
+    """一次写完整个选择状态（**页面上的「保存」按钮走这里**）。
+
+    前端把「选中的过滤器 / 档位 / 两个开关」攒成一份，一次提交、
+    一次落盘 —— 避免每点一下就写一次盘（用户反馈「点击切换过滤器
+    反应非常慢」）。
+
+    语义与 ESR 一致：
+      - `active_filter` 只写 `activeFilter`，**不动 levels**；
+      - `levels` 只写 `levels[filterId]`，**不动文件本身**；
+      - 两个开关写 `playSounds` / `chatNotifications`；
+      - 选了「不用过滤器」时，档位与两个开关**不可用**（照抄 ESR 的
+        IsEnabled 规则，前端负责禁用，后端照单全收）。
+    """
+    ctx = _lf_scan(req.mod)
+    sel = ctx["selection"]
+
+    # activeFilter：**只在本次真的提交了才写**。
+    #   提交了一个当前不存在的 id → **保持原值**（多半是从磁盘继承来的
+    #   陈旧条目，或者是外部 API 乱传）。不写 = 不破坏别人的状态。
+    if req.active_filter is not None:
+        fid = (req.active_filter or "").strip()
+        if not fid or any(f["id"] == fid for f in ctx["filters"]):
+            sel["activeFilter"] = fid
+
+    # levels：只写**本次提交且当前确实存在**的过滤器。
+    #   未知 key → **跳过**（原样保留磁盘上的陈旧条目，ESR 语义）。
+    #   已知 key 但档位不在它的档位表里 → 真错误，400。
+    for key, lv in (req.levels or {}).items():
+        key = str(key).strip()
+        info = next((f for f in ctx["filters"] if f["id"] == key), None)
+        if info is None:
+            continue
+        ids = [l["id"] for l in (info.get("levels") or [])]
+        try:
+            lv = int(lv)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "档位不是数字：%s" % lv)
+        if lv not in ids:
+            raise HTTPException(400, "档位 %s 不存在（可选：%s）" % (lv, ids))
+        sel["levels"][key] = lv
+
+    if req.play_sounds is not None:
+        sel["playSounds"] = bool(req.play_sounds)
+    if req.chat_notifications is not None:
+        sel["chatNotifications"] = bool(req.chat_notifications)
+
+    _lf_save(ctx, sel)
+    return _lf_view(ctx, sel)
 
 
 # ==================== 配置文件编辑 ====================

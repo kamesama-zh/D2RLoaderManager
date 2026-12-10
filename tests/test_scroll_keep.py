@@ -70,9 +70,14 @@ def main():
     check("loadConfig 的抓取在骨架屏之前", k_cap2 < k_skel, "%d vs %d" % (k_cap2, k_skel))
 
     print("\n=== 4. 整页重建统一包 keepScroll；切页反向归零 ===")
-    check("keepScroll 包住了 loadHome/loadMods/loadPlugins/loadFav/loadSync",
-          re.search(r'\["loadHome", "loadMods", "loadPlugins", "loadFav", "loadSync"\]'
-                    r'\.forEach', js) is not None, "")
+    # ★ 2026-12-10：新增「过滤器」页后名单多了 loadFilters —— 断言跟着改，
+    #   但**意图不变**：这几个整页重建入口必须都被 keepScroll 包住。
+    #   这里逐个查名字（不写死整段字面量），免得以后再加页又红一次。
+    _kw = js[js.index('["loadHome"'):js.index(".forEach", js.index('["loadHome"'))]
+    check("keepScroll 包住了 loadHome/loadMods/loadPlugins/loadFav/loadSync/loadFilters",
+          all(('"%s"' % n) in _kw
+              for n in ("loadHome", "loadMods", "loadPlugins", "loadFav",
+                        "loadSync", "loadFilters")), _kw[:120])
     check("keepScroll 等一帧再设（否则被夹回 0）",
           "requestAnimationFrame(function () { res(); });" in js, "")
     gs = js[js.index("    goPage: function"):js.index("    bindNav: function")]
