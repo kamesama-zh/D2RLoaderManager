@@ -2594,6 +2594,39 @@ def main():
             _pc("保存后按钮回到禁用（已保存）",
                 res3.get("lf3_save_btn_disabled_after") == "1",
                 res3.get("lf3_save_btn_disabled_after", ""))
+            # ---- P2：导入 / 复制 / 移除 / 打开目录（2026-12-10）----
+            _pc("有 4 个操作按钮那一排（导入/复制/移除/打开目录）",
+                res3.get("lf_ops_row_exists") == "1" and
+                res3.get("lf_ops_btn_count") == "4",
+                "row=%s count=%s" % (res3.get("lf_ops_row_exists", ""),
+                                     res3.get("lf_ops_btn_count", "")))
+            _pc("4 个按钮文案齐全",
+                res3.get("lf_ops_labels") ==
+                "导入过滤器…|复制到我的过滤器|移除|打开目录",
+                res3.get("lf_ops_labels", ""))
+            _pc("有「移除」按钮", res3.get("lf_remove_btn_exists") == "1",
+                res3.get("lf_remove_btn_exists", ""))
+            _pc("有「复制到我的过滤器」按钮",
+                res3.get("lf_copy_btn_exists") == "1",
+                res3.get("lf_copy_btn_exists", ""))
+            # ★ 随 mod 发布的（shipped:）不能删 —— 删了下次启动模组还会带回来
+            _pc("★ 展开的是 shipped: 时「移除」按钮是灰的",
+                res3.get("lf_remove_disabled_for_shipped") == "1",
+                res3.get("lf_remove_disabled_for_shipped", ""))
+            _pc("★ 「移除」按钮的提示说明了为什么不能删",
+                res3.get("lf_remove_title_for_shipped") == "1",
+                res3.get("lf_remove_title_for_shipped", ""))
+            # ★ 玩家自建的（user:）可以删
+            _pc("★ 展开的是 user: 时「移除」按钮可点",
+                res3.get("lf_remove_enabled_for_user") == "1",
+                res3.get("lf_remove_enabled_for_user", ""))
+            _pc("展开的是 user: 时「复制到我的过滤器」可点",
+                res3.get("lf_copy_enabled_for_user") == "1",
+                res3.get("lf_copy_enabled_for_user", ""))
+            # ★ 坏文件（读不出来）也能删 —— 删掉它正是清理手段
+            _pc("★ 坏文件那条的「移除」按钮也可点（清理坏文件的手段）",
+                res3.get("lf_remove_enabled_for_broken") == "1",
+                res3.get("lf_remove_enabled_for_broken", ""))
 
         print(f"\n共断言 {len(res) + n_pc} 项；硬性断言失败 {len(bad)} 项")
         for b in bad:

@@ -1057,6 +1057,40 @@ def main():
     else:
         check(True, "[11b] 本机没有可用过滤器，跳过非法档位断言")
 
+    # ★ 2026-12-10（P2）：导入 / 复制 / 移除三个端点也必须进了包。
+    #   同样**全程不落盘** —— 只用必定在写盘前抛错的请求去撞：
+    #     a) 导入一个**不存在**的路径 → `import_filter` 抛错 → 400；
+    #     b) 移除一个**不存在**的过滤器 id → `_lf_find` 找不到 → 400；
+    #     c) 复制一个**不存在**的过滤器 id → 400；
+    #   这三条都能证明「路由已收录 + 校验生效」，且**一个字节都不会落盘**。
+    check("importLootFilter" in _pjs and "copyLootFilter" in _pjs
+          and "removeLootFilter" in _pjs and "openLootFilterFolder" in _pjs,
+          "[11b] player.js 进了包（P2 四个操作入口都在）")
+    check(".pd-lf-ops" in _pcss,
+          "[11b] player.css 进了包（P2 操作按钮排样式在）")
+    _st3, _b3 = post_status(port, "/api/player/lootfilters/import",
+                             {"mod": "", "path": "__no_such_file__.json"})
+    check(_st3 == 400,
+          "[11b] 打包态 /api/player/lootfilters/import 路由已收录"
+          "（不存在的文件回 400 而非 404，实际=%s）" % _st3)
+    _st4, _b4 = post_status(port, "/api/player/lootfilters/copy",
+                             {"mod": "", "filter_id": "__no_such_filter__"})
+    check(_st4 == 400,
+          "[11b] 打包态 /api/player/lootfilters/copy 路由已收录"
+          "（不存在的过滤器回 400 而非 404，实际=%s）" % _st4)
+    _st5, _b5 = post_status(port, "/api/player/lootfilters/remove",
+                             {"mod": "", "filter_id": "__no_such_filter__"})
+    check(_st5 == 400,
+          "[11b] 打包态 /api/player/lootfilters/remove 路由已收录"
+          "（不存在的过滤器回 400 而非 404，实际=%s）" % _st5)
+    # 「打开目录」端点是**只读**的，随便查都安全
+    try:
+        _fo = json.loads(get(port, "/api/player/lootfilters/folder"))
+        check(_fo.get("ok") is True and "path" in _fo,
+              "[11b] 打包态 /api/player/lootfilters/folder 端点可用")
+    except Exception as _e:
+        bad("[11b] 打包态 /api/player/lootfilters/folder 端点可用（%s）" % _e)
+
     # 2026-11-01：默认界面改成玩家模式后，「根路由默认开发者页」不再成立。
     # 这条断言的本意是「根路由按当前模式返回、没被写死」，所以改成
     # **与 /api/mode 报告的模式一致**，不再预设是哪一种。

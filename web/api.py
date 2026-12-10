@@ -250,6 +250,13 @@ def _reveal_roots():
     #   `LootFilters\`（玩家自建过滤器的存放处，也是 selection.json 所在处）。
     #   它既不在游戏目录也不在数据目录里 —— 不单独加进白名单，点了会报
     #   「路径不在允许的目录范围内」。
+    #
+    #   ★ 2026-12-10（P2）：这里放行**所有**候选 mod 的玩家目录，
+    #   不只第一个 —— 过滤器页可以切换 mod，每套 mod 的 `savepath` 不同，
+    #   玩家目录也就不同；只放行第一个的话，换了 mod 点「打开目录」
+    #   就会被自己的白名单拦下来。
+    #   安全性不变：这些路径全部由「游戏目录 + modinfo.savepath」推导，
+    #   落在 Saved Games 下，不是任意路径。
     try:
         g2 = state.game_root()
         if g2:
@@ -257,7 +264,6 @@ def _reveal_roots():
                 _sh, _ud, _sp = _lf_paths(g2, _n)
                 if _ud:
                     roots.append(_ud)
-                break          # 只放行「当前这个 mod」的目录（够用且不扩大面）
     except Exception:
         pass
     # 归一化去重，避免同一个目录重复进白名单
@@ -5024,6 +5030,134 @@ async def player_lootfilters_save(req: LootFilterSaveReq):
 
     _lf_save(ctx, sel)
     return _lf_view(ctx, sel)
+
+
+# ---------------------------------------------------------------------------
+# P2：导入 / 复制 / 移除（照抄 ESR 的 `MainWindow.xaml.cs:339-416`）
+# ---------------------------------------------------------------------------
+class LootFilterImportReq(BaseModel):
+    """导入一个外部过滤器文件。
+
+    `path` 由**原生文件对话框**给出（`NativeApi.pick_filter_file()`），
+    或在浏览器模式下由玩家手填绝对路径。
+
+    ⚠️ 这个路径是玩家自己挑的文件，服务端**只读它**、把它复制进玩家目录；
+      不接受上传的字节流 —— 因为资源（`sounds/` / `icons/`）在**源文件旁边**，
+      只有拿到路径才能把资源一起搬过来。
+    """
+
+    mod: str = ""
+    path: str = ""
+
+
+class LootFilterCopyReq(BaseModel):
+    """把一份过滤器复制到玩家目录（`user:`）。"""
+
+    mod: str = ""
+    filter_id: str = ""
+
+
+class LootFilterRemoveReq(BaseModel):
+    """删除一份玩家自建的过滤器（**只允许 `user:` 类**）。"""
+
+    mod: str = ""
+    filter_id: str = ""
+
+
+def _lf_find(ctx, fid):
+    """在当前列表里找一条过滤器（找不到返回 None）。"""
+    fid = (fid or "").strip()
+    if not fid:
+        return None
+    return next((f for f in (ctx.get("filters") or []) if f["id"] == fid), None)
+
+
+@app.post("/api/player/lootfilters/import")
+async def player_lootfilters_import(req: LootFilterImportReq):
+    """导入一个外部过滤器文件（照抄 ESR 的 `BtnImportFilter_Click`）。
+
+    ESR 的原步骤：解析校验 → 找空闲文件名 → 复制 → 搬资源 →
+    然后**把它设为当前生效的过滤器**（`s.ActiveFilter = copy.Id`）。
+
+    这里照抄，包括「导入完自动切过去」这一条 —— 玩家导入就是想用。
+    """
+    src = (req.path or "").strip()
+    if not src:
+        raise HTTPException(400, "没有选文件")
+    ctx = _lf_scan(req.mod)
+    info, err = lootfilters.import_filter(src, ctx["user_dir"])
+    if info is None:
+        raise HTTPException(400, err or "导入失败")
+    # ★ 照抄 ESR：导入完立刻把它设为当前生效的过滤器。
+    sel = ctx["selection"]
+    sel["activeFilter"] = info["id"]
+    _lf_save(ctx, sel)
+    ctx["filters"] = lootfilters.scan(
+        ctx["game_dir"], ctx["mod"], ctx["user_dir"])
+    return _lf_view(ctx, sel)
+
+
+@app.post("/api/player/lootfilters/copy")
+async def player_lootfilters_copy(req: LootFilterCopyReq):
+    """复制一份过滤器到玩家目录（照抄 ESR 的 `BtnCopyFilter_Click`）。
+
+    ESR 会把**原档位一并带过去**（`s.Levels[copy.Id] = 原档位`），
+    然后切到副本 —— 照抄。
+    """
+    ctx = _lf_scan(req.mod)
+    src = _lf_find(ctx, req.filter_id)
+    if src is None:
+        raise HTTPException(400, "没有这个过滤器：%s" % (req.filter_id or ""))
+    info, err = lootfilters.copy_to_user(src, ctx["user_dir"])
+    if info is None:
+        raise HTTPException(400, err or "复制失败")
+    sel = ctx["selection"]
+    # ★ 照抄 ESR：原过滤器记过档位的话，副本继承同一个档位。
+    old_lv = (sel.get("levels") or {}).get(src["id"])
+    if isinstance(old_lv, int) and not isinstance(old_lv, bool):
+        sel["levels"][info["id"]] = old_lv
+    sel["activeFilter"] = info["id"]
+    _lf_save(ctx, sel)
+    ctx["filters"] = lootfilters.scan(
+        ctx["game_dir"], ctx["mod"], ctx["user_dir"])
+    return _lf_view(ctx, sel)
+
+
+@app.post("/api/player/lootfilters/remove")
+async def player_lootfilters_remove(req: LootFilterRemoveReq):
+    """删除一份过滤器（照抄 ESR 的 `BtnRemoveFilter_Click`）。
+
+    ★ 硬约束：**只允许删 `user:` 类**。`shipped:` 删了下次启动 mod 又带回来，
+      `repo:` 跟着仓库清单来去 —— 两种都拒绝（ESR 原版也是抛异常拒绝）。
+      前端把这两类的「移除」按钮灰掉，服务端**再挡一次**。
+
+    ★ 删完之后要清理 `selection.json` 里指向它的记录
+      （照抄 ESR：`s.Levels.Remove(id)`；它是当前过滤器则 `ActiveFilter = ""`）。
+    """
+    ctx = _lf_scan(req.mod)
+    info = _lf_find(ctx, req.filter_id)
+    if info is None:
+        raise HTTPException(400, "没有这个过滤器：%s" % (req.filter_id or ""))
+    ok, err = lootfilters.remove_filter(info)
+    if not ok:
+        raise HTTPException(400, err or "删除失败")
+    sel = ctx["selection"]
+    sel["levels"].pop(info["id"], None)
+    if (sel.get("activeFilter") or "") == info["id"]:
+        sel["activeFilter"] = ""
+    _lf_save(ctx, sel)
+    ctx["filters"] = lootfilters.scan(
+        ctx["game_dir"], ctx["mod"], ctx["user_dir"])
+    return _lf_view(ctx, sel)
+
+
+@app.get("/api/player/lootfilters/folder")
+def player_lootfilters_folder(mod: str = ""):
+    """过滤器页「打开目录」用的目录信息（玩家自建过滤器的存放处）。"""
+    ctx = _lf_scan(mod)
+    d = ctx.get("user_dir") or ""
+    return {"ok": True, "path": d, "exists": bool(d) and os.path.isdir(d),
+            "mod": ctx.get("mod") or ""}
 
 
 # ==================== 配置文件编辑 ====================

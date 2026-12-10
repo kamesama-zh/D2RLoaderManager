@@ -65,6 +65,7 @@ ESR 原版把 mod 名写死成 `Eastern_Sun_Resurrected`。我们**不写死**�
 import json
 import os
 import re
+import shutil
 
 #: 过滤器目录名（ESR 的 `LootFilterLibrary.FolderName`）
 FOLDER_NAME = "LootFilters"
@@ -519,6 +520,208 @@ def effective_level(sel, info):
     if isinstance(dl, int) and dl in ids:
         return dl
     return ids[0]
+
+
+# ---------------------------------------------------------------------------
+# 导入 / 复制 / 移除（照抄 ESR 的 `LootFilterLibrary`）
+# ---------------------------------------------------------------------------
+#: 声音资源的扩展名（照抄 ESR 的 `SoundExtensions`）
+SOUND_EXTENSIONS = (".wav", ".mp3", ".flac")
+
+#: 图标资源的扩展名（照抄 ESR 的 `CopyAssets` 里的 `.sprite`）
+ICON_EXTENSIONS = (".sprite",)
+
+
+def free_path(folder, base_name):
+    """找一个**没被占用**的目标文件名（照抄 ESR 的 `FreePath`）。
+
+    先试 ``<base>.json``；被占了（文件已存在，**或**是保留名）就依次试
+    ``<base> (2).json``、``<base> (3).json``……
+
+    ★ ESR 用的是**带空格的** ``" (2)"``（不是 ``"(2)"``）——照抄，
+      否则和 ESR 启动器互相导入同一个文件时会得到两个名字。
+    """
+    path = os.path.join(folder, base_name + ".json")
+    n = 2
+    while os.path.exists(path) or os.path.basename(path).lower() in RESERVED_NAMES:
+        path = os.path.join(folder, "%s (%d).json" % (base_name, n))
+        n += 1
+    return path
+
+
+def _copy_files(from_dir, to_dir, wanted, recursive=True):
+    """把 `from_dir` 下符合条件的文件复制到 `to_dir`（**保留子目录结构**）。
+
+    照抄 ESR 的 `CopyFiles`：目标已存在就**跳过**（不覆盖），
+    中间目录会自动建。
+
+    `recursive=False` 时只看**顶层**（照抄 ESR 对 `icons/` 用
+    `SearchOption.TopDirectoryOnly`）。
+    """
+    if not from_dir or not os.path.isdir(from_dir):
+        return []
+    copied = []
+    if recursive:
+        walk = [(from_dir, [], os.listdir(from_dir))]
+        while walk:
+            cur, rels, names = walk.pop(0)
+            for name in names:
+                src = os.path.join(cur, name)
+                if os.path.isdir(src):
+                    walk.append((src, rels + [name], os.listdir(src)))
+                    continue
+                _rel = os.path.join(*(rels + [name])) if rels else name
+                if not wanted(src):
+                    continue
+                dst = os.path.join(to_dir, _rel)
+                if os.path.exists(dst):
+                    continue
+                try:
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+                    copied.append(dst)
+                except OSError:
+                    continue
+        return copied
+    try:
+        names = os.listdir(from_dir)
+    except OSError:
+        return []
+    for name in names:
+        src = os.path.join(from_dir, name)
+        if not os.path.isfile(src) or not wanted(src):
+            continue
+        dst = os.path.join(to_dir, name)
+        if os.path.exists(dst):
+            continue
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            copied.append(dst)
+        except OSError:
+            continue
+    return copied
+
+
+def copy_assets(from_folder, to_folder):
+    """把过滤器旁边的**资源**（音效 / 图标）一并搬到玩家目录。
+
+    照抄 ESR 的 `CopyAssets`：
+      - `sounds/` 下的 `.wav` / `.mp3` / `.flac`（**递归**子目录）；
+      - `icons/` 下的 `.sprite`（**只看顶层**）；
+      - 目标已存在的文件**不覆盖**。
+
+    为什么重要：过滤器的 json 里引用的是相对路径的声音文件，
+    只搬 json 不搬资源 → 装了过滤器但游戏里没声音。
+    """
+    if not from_folder or not to_folder:
+        return []
+    out = []
+    out += _copy_files(
+        os.path.join(from_folder, "sounds"), os.path.join(to_folder, "sounds"),
+        lambda p: os.path.splitext(p)[1].lower() in SOUND_EXTENSIONS,
+        recursive=True)
+    out += _copy_files(
+        os.path.join(from_folder, "icons"), os.path.join(to_folder, "icons"),
+        lambda p: os.path.splitext(p)[1].lower() in ICON_EXTENSIONS,
+        recursive=False)
+    return out
+
+
+def import_filter(source_path, user_dir):
+    """导入一个外部过滤器文件（照抄 ESR 的 `LootFilterLibrary.Import`）。
+
+    步骤（**顺序与 ESR 一致**）：
+      1. 先解析一遍 —— 坏 JSON 直接报错，不落任何文件；
+      2. 目标名用 `free_path()` 找空闲名（重名自动加 `` (2)``）；
+      3. 复制 json；
+      4. 把源文件**旁边的** `sounds/` / `icons/` 资源一并搬过来；
+      5. 读回新条目（`user:` 前缀）。
+
+    返回 (info, "")；出错返回 (None, 错误信息)。
+    """
+    if not source_path or not os.path.isfile(source_path):
+        return None, "找不到这个文件：%s" % source_path
+    try:
+        with open(source_path, "r", encoding="utf-8-sig") as f:
+            text = f.read()
+    except OSError as e:
+        return None, "读不了这个文件：%s" % e
+    _meta, err = parse_filter_json(text)
+    if err:
+        return None, "这个文件不是合法的过滤器：%s" % err
+    if not user_dir:
+        return None, "没有玩家过滤器目录（先确认游戏目录已配置）"
+    try:
+        os.makedirs(user_dir, exist_ok=True)
+    except OSError as e:
+        return None, "建不了玩家过滤器目录：%s" % e
+    base = os.path.splitext(os.path.basename(source_path))[0]
+    target = free_path(user_dir, base)
+    try:
+        shutil.copy2(source_path, target)
+    except OSError as e:
+        return None, "复制失败：%s" % e
+    # 资源随迁（源文件所在目录旁边的 sounds/ 与 icons/）
+    copy_assets(os.path.dirname(os.path.abspath(source_path)), user_dir)
+    return read_filter(target, shipped=False), ""
+
+
+def copy_to_user(info, user_dir):
+    """把一份过滤器复制到玩家目录（照抄 ESR 的 `CopyToUser`）。
+
+    ★ ESR 的命名规则：复制**自己已有的**过滤器时，名字后面加 ``" copy"``；
+      复制 `shipped:` / `repo:` 的**不加**后缀（它们本来就有个好名字）。
+      照抄这条，否则玩家会看到自己文件莫名其妙多出「 copy」。
+    """
+    if not info or not info.get("full_path"):
+        return None, "没有可复制的过滤器"
+    if not os.path.isfile(info["full_path"]):
+        return None, "源文件已经不在了：%s" % info.get("file_name")
+    if not user_dir:
+        return None, "没有玩家过滤器目录（先确认游戏目录已配置）"
+    try:
+        os.makedirs(user_dir, exist_ok=True)
+    except OSError as e:
+        return None, "建不了玩家过滤器目录：%s" % e
+    base = os.path.splitext(info.get("file_name") or "")[0]
+    if info.get("kind") == "user":
+        base = base + " copy"
+    target = free_path(user_dir, base)
+    try:
+        shutil.copy2(info["full_path"], target)
+    except OSError as e:
+        return None, "复制失败：%s" % e
+    copy_assets(os.path.dirname(os.path.abspath(info["full_path"])), user_dir)
+    return read_filter(target, shipped=False), ""
+
+
+def remove_filter(info):
+    """删除一份过滤器（照抄 ESR 的 `LootFilterLibrary.Remove`）。
+
+    ★ ESR 的硬约束：
+      - `shipped:`（随 mod 发布的）**不能删** —— 删了下次启动 mod 又回来了；
+      - `repo:`（LIVE 仓库的）**不能删** —— 它跟着仓库清单来去。
+
+    ★ 只删 json 文件本身，**不删** `sounds/` / `icons/` 资源
+      （资源可能是多份过滤器共用的，删了会连累别人）。
+
+    返回 (True, "")；拒绝删除返回 (False, 原因)。
+    """
+    if not info or not info.get("full_path"):
+        return False, "没有可删除的过滤器"
+    if info.get("kind") == "shipped":
+        return False, "随 mod 发布的过滤器不能删（删了下次启动模组还会带回来）"
+    if info.get("kind") == "repo":
+        return False, "远程仓库（LIVE）的过滤器不能删（它跟着仓库清单来去）"
+    path = info["full_path"]
+    if not os.path.isfile(path):
+        return False, "文件已经不在了：%s" % (info.get("file_name") or path)
+    try:
+        os.remove(path)
+    except OSError as e:
+        return False, "删除失败：%s" % e
+    return True, ""
 
 
 # ---------------------------------------------------------------------------

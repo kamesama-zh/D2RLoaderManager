@@ -452,6 +452,64 @@ function done() {
       push("EXCEPTION", "过滤器列表里找不到随包（shipped:）那条");
     }
 
+    // ---- P2：导入 / 复制 / 移除 / 打开目录 四个按钮 ----
+    //   ★ 2026-12-10（P2）：这排按钮是 ESR 原版的四个（MainWindow.xaml:219-222），
+    //     语义照抄。关键断言：
+    //       ① 四个按钮都在；
+    //       ② **「移除」对 shipped:（ESR 徽章）是灰的** ——
+    //          随 mod 发布的删了下次启动模组还会带回来；
+    //       ③ 「移除」对 user:（YOURS 徽章）是可点的；
+    //       ④ 复制对任何一条都可点（有展开项时）。
+    const opsRow = one("#pd-filters-body .pd-lf-ops");
+    push("lf_ops_row_exists", opsRow ? 1 : 0);
+    const opBtns = opsRow ? Array.prototype.slice.call(
+      opsRow.querySelectorAll("button")) : [];
+    push("lf_ops_btn_count", opBtns.length);
+    push("lf_ops_labels", opBtns.map(b => (b.textContent || "").trim()).join("|"));
+    const remBtn = opBtns.filter(b => (b.textContent || "").indexOf("移除") >= 0)[0];
+    const copyBtn = opBtns.filter(
+      b => (b.textContent || "").indexOf("复制") >= 0)[0];
+    push("lf_remove_btn_exists", remBtn ? 1 : 0);
+    push("lf_copy_btn_exists", copyBtn ? 1 : 0);
+    // 当前展开的是 shipped: → 移除按钮必须禁用
+    push("lf_remove_disabled_for_shipped",
+          remBtn && remBtn.disabled ? 1 : 0);
+    push("lf_remove_title_for_shipped",
+          remBtn && (remBtn.title || "").indexOf("随 mod 发布") >= 0 ? 1 : 0);
+
+    // 切到 user: 那条 → 移除按钮必须**可点**（可删的是玩家自建的）
+    //   ⚠ 必须**精确**选 `user:mine.json`：夹具里还有一条 `user:broken.json`
+    //     （坏 JSON，读不出来），列表按标题排序时 "broken" 排在前面，
+    //     用 `[data-fid^="user:"]` 会命中那条坏文件。
+    const userHead = d.querySelector('#pd-filters-body .pd-lf-item:not(.none) ' +
+                                     '[data-fid="user:mine.json"]');
+    if (userHead) {
+      userHead.click();
+      await sleep(400);
+      const opsRow2 = one("#pd-filters-body .pd-lf-ops");
+      const btns2 = opsRow2 ? Array.prototype.slice.call(
+        opsRow2.querySelectorAll("button")) : [];
+      const rem2 = btns2.filter(b => (b.textContent || "").indexOf("移除") >= 0)[0];
+      const cp2 = btns2.filter(b => (b.textContent || "").indexOf("复制") >= 0)[0];
+      push("lf_remove_enabled_for_user", rem2 && !rem2.disabled ? 1 : 0);
+      push("lf_copy_enabled_for_user", cp2 && !cp2.disabled ? 1 : 0);
+    } else {
+      push("EXCEPTION", "过滤器列表里找不到自建（user:mine.json）那条");
+    }
+
+    // 坏文件（读不出来）**也能删** —— 删掉它正是清理手段
+    const badHead = d.querySelector('#pd-filters-body .pd-lf-item:not(.none) ' +
+                                    '[data-fid="user:broken.json"]');
+    if (badHead) {
+      badHead.click();
+      await sleep(400);
+      const opsRow3 = one("#pd-filters-body .pd-lf-ops");
+      const btns3 = opsRow3 ? Array.prototype.slice.call(
+        opsRow3.querySelectorAll("button")) : [];
+      const rem3 = btns3.filter(b => (b.textContent || "").indexOf("移除") >= 0)[0];
+      push("lf_remove_enabled_for_broken", rem3 && !rem3.disabled ? 1 : 0);
+    }
+
     // ---- 双模式根路由 + 玩家声明视图端点 ----
     const rIdx = await (await fetch("/", {cache: "no-store"})).text();
     push("root_default_dev", rIdx.indexOf('id="sidebar"') >= 0 ? 1 : 0);

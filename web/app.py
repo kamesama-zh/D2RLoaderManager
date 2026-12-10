@@ -136,6 +136,22 @@ class NativeApi:
             return None
         return res[0] if isinstance(res, (list, tuple)) else res
 
+    def pick_filter_file(self):
+        """选择一个掉落过滤器文件（*.json），返回绝对路径或 None。
+
+        P2「导入过滤器」用。**只能选单个文件**（ESR 的 `OpenFileDialog`
+        也是 `allow_multiple=False` + `*.json` 过滤）。
+
+        返回**路径**而不是文件内容 —— 因为过滤器的音效 / 图标资源
+        （`sounds/` `icons/`）在**源文件旁边**，只有拿到路径才能一并搬过来。
+        """
+        import webview
+        res = self._dialog(webview.OPEN_DIALOG, allow_multiple=False,
+                           file_types=("过滤器文件 (*.json)", "所有文件 (*.*)"))
+        if not res:
+            return None
+        return res[0] if isinstance(res, (list, tuple)) else res
+
     def quit(self):
         """菜单「退出」：由前端确认未保存后调用，优雅关窗。"""
         if self._window is not None:

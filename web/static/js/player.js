@@ -3701,6 +3701,66 @@
         '</span></div>';
     },
 
+    // ==================== 过滤器：导入 / 复制 / 移除 / 打开目录（P2）====================
+
+    /** 当前「展开着的那一条」（= 草稿里选中的过滤器）。
+     *
+     *  ESR 的「复制 / 移除」作用在 `LbFilters.SelectedItem` 上；
+     *  我们的页面没有独立的「选中」概念 —— 展开的那一条就是当前对象。
+     *  返回 null = 现在展开的是「不用过滤器」或没展开任何一条。
+     */
+    lfCurrent: function () {
+      var dr = this.lfDraft();
+      var fid = (dr && dr.activeFilter) || "";
+      if (!fid) return null;
+      var list = (this._lf && this._lf.filters) || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === fid) return list[i];
+      }
+      return null;
+    },
+
+    /** 4 个操作按钮（照抄 ESR 的 `MainWindow.xaml:219-222` 那一排）。
+     *
+     *  ★ 「移除」对 `shipped:` / `repo:` **置灰**（ESR 里这两个按钮
+     *    是直接 return 的：随 mod 发布的删了会被带回来，LIVE 的跟着
+     *    仓库清单来去）。照抄这条 —— 按钮灰掉比点了报错好。
+     *
+     *  ★ 「复制 / 移除」作用在**当前展开的那一条**上。
+     */
+    lfOpsHtml: function (d) {
+      var cur = this.lfCurrent();
+      // ★「移除」只允许 `user:` 类（ESR 的 Remove 就是这么判的）：
+      //   `shipped:` 删了下次启动模组还会带回来，`repo:` 跟着仓库清单来去。
+      //   **坏文件（读不出来）也能删** —— 删掉它正是清理手段
+      //   （ESR 原版也是直接 File.Delete）。
+      var canRemove = !!(cur && cur.kind === "user");
+      // ★「复制」照抄 ESR：只要有展开项就能复制（ESR 那边没有额外判断）。
+      var canCopy = !!cur;
+      var remTitle = "";
+      if (cur && cur.kind === "shipped") {
+        remTitle = "随 mod 发布的过滤器不能删（删了下次启动模组还会带回来）";
+      } else if (cur && cur.kind === "repo") {
+        remTitle = "远程仓库（LIVE）的过滤器不能删（它跟着仓库清单来去）";
+      } else if (!cur) {
+        remTitle = "先点开一条过滤器再操作";
+      }
+      return '<div class="pd-lf-ops">' +
+        '<button class="pd-btn ghost" onclick="PD.importLootFilter()">' +
+        '导入过滤器…</button>' +
+        '<button class="pd-btn ghost" onclick="PD.copyLootFilter()"' +
+        (canCopy ? '' : ' disabled') +
+        ' title="' + esc(cur ? "把「" + (cur.title || cur.file_name) +
+          "」复制一份到你的过滤器目录" : "先点开一条过滤器") + '">' +
+        '复制到我的过滤器</button>' +
+        '<button class="pd-btn ghost danger" onclick="PD.removeLootFilter()"' +
+        (canRemove ? '' : ' disabled') +
+        ' title="' + esc(remTitle) + '">移除</button>' +
+        '<button class="pd-btn ghost" onclick="PD.openLootFilterFolder()">' +
+        '打开目录</button>' +
+        '</div>';
+    },
+
     /** 渲染整页（列表 + 展开区 + 底部提示）。 */
     renderFilters: function (d) {
       var host = document.getElementById("pd-filters-body");
@@ -3749,7 +3809,7 @@
 
       host.innerHTML = '<div class="pd-lf-wrap">' + top +
         '<div class="pd-lf-list">' + items.join("") + '</div>' + emptyHint +
-        this.lfBarHtml(d) + warn +
+        this.lfOpsHtml(d) + this.lfBarHtml(d) + warn +
         '</div>';
     },
 
@@ -3924,6 +3984,137 @@
       this._lfDraft = null;
       if (this._lf) this.renderFilters(this._lf);
       this.lfRefreshBar();
+    },
+
+    // ==================== 过滤器：导入 / 复制 / 移除 / 打开目录（P2）====================
+
+    /** 操作前先处理「有未保存的修改」这件事。
+     *
+     *  ★ 为什么要有这一步：导入 / 复制 / 移除都会**改写 `selection.json`**
+     *    （ESR 就是这么做的：导入后 `ActiveFilter = 新文件`）。
+     *    如果此刻页面上还有没保存的草稿，直接操作会把草稿悄悄冲掉。
+     *    所以先问一句 —— 玩家要么先保存，要么放弃草稿再操作。
+     *
+     *  返回 true = 可以继续；false = 玩家取消，操作**不要**执行。
+     */
+    lfAskSaveFirst: function (what) {
+      if (!this.lfDirty()) return true;
+      var msg = "当前有未保存的修改。\n\n" +
+        "「" + what + "」会重新写一次选择状态，先把现在的修改保存下来吗？\n" +
+        "（选「取消」= 放弃这些修改，直接继续操作）";
+      if (window.confirm(msg)) {
+        this.saveLootFilters();
+        return true;
+      }
+      // 放弃草稿（回到磁盘那份）再继续
+      this._lfDraft = null;
+      if (this._lf) this.renderFilters(this._lf);
+      return true;
+    },
+
+    /** 原生选文件（pywebview）；浏览器模式下退回到手填路径。 */
+    _pickFilterFile: async function () {
+      try {
+        if (window.pywebview && window.pywebview.api &&
+            window.pywebview.api.pick_filter_file) {
+          var r = await window.pywebview.api.pick_filter_file();
+          return (typeof r === "string" && r) ? r : "";
+        }
+      } catch (e) { /* 落到手填路径 */ }
+      // 浏览器模式：原生对话框不可用，让玩家自己贴路径
+      var v = window.prompt(
+        "当前环境弹不了文件选择框。\n" +
+        "请粘贴过滤器 .json 文件的完整路径：\n" +
+        "（音效和图标资源会跟着源文件一起搬过来）");
+      return v ? String(v).trim() : "";
+    },
+
+    /** 「导入过滤器…」：把外部 .json 复制进玩家目录（照抄 ESR 的 Import）。 */
+    importLootFilter: async function () {
+      var path = await this._pickFilterFile();
+      if (!path) return;
+      if (!this.lfAskSaveFirst("导入过滤器")) return;
+      try {
+        var d = await Api.post("/api/player/lootfilters/import",
+          {mod: (this._lf && this._lf.mod) || "", path: path});
+        this._lf = d;
+        this._lfDraft = null;      // 服务端已经落盘，草稿作废
+        this.renderFilters(d);
+        this.setSave("saved", "已导入", "过滤器已复制到你的过滤器目录");
+        this.toast("已导入并切换到该过滤器", "ok");
+      } catch (e) {
+        this.setSaveFailed(e);
+        this.toast("导入失败：" + errText(e), "err");
+      }
+    },
+
+    /** 「复制到我的过滤器」：把当前那条复制一份到玩家目录（照抄 ESR 的 Copy）。 */
+    copyLootFilter: async function () {
+      var cur = this.lfCurrent();
+      if (!cur) { this.toast("先点开一条过滤器", "warn"); return; }
+      if (!this.lfAskSaveFirst("复制到我的过滤器")) return;
+      try {
+        var d = await Api.post("/api/player/lootfilters/copy",
+          {mod: (this._lf && this._lf.mod) || "", filter_id: cur.id});
+        this._lf = d;
+        this._lfDraft = null;
+        this.renderFilters(d);
+        this.setSave("saved", "已复制", "副本已放进你的过滤器目录");
+        this.toast("已复制到你的过滤器目录", "ok");
+      } catch (e) {
+        this.setSaveFailed(e);
+        this.toast("复制失败：" + errText(e), "err");
+      }
+    },
+
+    /** 「移除」：删掉当前那条玩家自建的过滤器（照抄 ESR 的 Remove）。
+     *
+     *  ★ **二次确认**：ESR 用 MessageBox 问「Delete "标题" (文件名)?」；
+     *    这里是删玩家真实文件，必须确认。
+     *  ★ `shipped:` / `repo:` 服务端会拒；前端按钮已置灰，这里再挡一次。
+     */
+    removeLootFilter: async function () {
+      var cur = this.lfCurrent();
+      if (!cur) { this.toast("先点开一条过滤器", "warn"); return; }
+      if (cur.kind !== "user") {
+        this.toast(cur.kind === "shipped"
+          ? "随 mod 发布的过滤器不能删（删了下次启动模组还会带回来）"
+          : "远程仓库（LIVE）的过滤器不能删（它跟着仓库清单来去）", "warn");
+        return;
+      }
+      var msg = "删除「" + (cur.title || cur.file_name) + "」(" +
+        (cur.file_name || "") + ")？\n\n" +
+        "只删这个 .json 文件，音效和图标资源会留下。\n删了就找不回来了。";
+      if (!window.confirm(msg)) return;
+      if (!this.lfAskSaveFirst("移除")) return;
+      try {
+        var d = await Api.post("/api/player/lootfilters/remove",
+          {mod: (this._lf && this._lf.mod) || "", filter_id: cur.id});
+        this._lf = d;
+        this._lfDraft = null;
+        this.renderFilters(d);
+        this.setSave("saved", "已移除", "已从你的过滤器目录删掉");
+        this.toast("已移除「" + (cur.title || cur.file_name) + "」", "ok");
+      } catch (e) {
+        this.setSaveFailed(e);
+        this.toast("移除失败：" + errText(e), "err");
+      }
+    },
+
+    /** 「打开目录」：在资源管理器里打开玩家自己的过滤器目录。 */
+    openLootFilterFolder: async function () {
+      try {
+        var d = await Api.get("/api/player/lootfilters/folder?mod=" +
+          encodeURIComponent((this._lf && this._lf.mod) || ""));
+        if (!d || !d.path) { this.toast("还没有过滤器目录", "warn"); return; }
+        if (!d.exists) { this.toast("目录还不存在：" + d.path, "warn"); return; }
+        var r = await Api.post("/api/reveal", {path: d.path});
+        if (r && r.ok === false) {
+          this.toast("打不开文件夹：" + (r.error || "未知原因"), "err");
+        }
+      } catch (e) {
+        this.toast("打不开文件夹：" + errText(e), "err");
+      }
     },
 
     // ==================== 配置页（声明视图 + 机翻兜底） ====================

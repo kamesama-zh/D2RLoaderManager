@@ -1210,3 +1210,12 @@ body.pd-dragging::after {
 }
 .pd-lf-btns { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .pd-lf-btns .pd-btn { margin-left: 0; }
+
+/* P2：导入 / 复制 / 移除 / 打开目录 那一排 */
+.pd-lf-ops {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--bg2);
+}
+.pd-lf-ops .pd-btn { margin-left: 0; }
