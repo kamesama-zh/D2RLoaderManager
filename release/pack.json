@@ -1,0 +1,33 @@
+{
+ "formatVersion": 1,
+ "purpose": "modpack",
+ "name": "modpack",
+ "modName": "Eastern_Sun_Resurrected",
+ "esrVersion": "3.3.04",
+ "patchVersion": "1.0.0",
+ "only": "all",
+ "createdUtc": "2026-12-10T19:51:55Z",
+ "manifest": {
+  "file": "manifest.json",
+  "bytes": 2094957,
+  "sha256": "5265fe7c652c9b19906ed274628e4f45fb1bf409107adfa3faf1c07a89a847e7",
+  "entries": 8079
+ },
+ "notes": "包内 pack.json 是本压缩包的自描述条目，不在清单里，解压时必须跳过；其余条目路径即清单 path（相对游戏根）；分包总数见同目录 pack.json",
+ "parts": [
+  {
+   "file": "pack-modpack-1.0.0.zip",
+   "bytes": 623877631,
+   "sha256": "0f8f0e56b1fb669fbd118fa0805c65fb8e2ff1e9a8fe56fda660efaec953014f",
+   "entries": 8079,
+   "uncompressedBytes": 2020093496,
+   "index": 1
+  }
+ ],
+ "partCount": 1,
+ "totalEntries": 8079,
+ "totalBytes": 2020093496,
+ "totalPackedBytes": 623877631,
+ "excluded": [],
+ "buildSeconds": 29.7
+}

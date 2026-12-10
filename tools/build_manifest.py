@@ -44,9 +44,8 @@ def _find_mod_dir(game_dir, mod_name=None):
     cands = []
     for name in sorted(os.listdir(mods_root)):
         d = os.path.join(mods_root, name)
-        if os.path.isdir(d) and any(
-                os.path.isfile(os.path.join(d, n))
-                for n in ("d2rloader",)):
+        # `d2rloader` 是**目录**（mod 作用域插件/配置都在里面）；用 isfile 判会一律落空
+        if os.path.isdir(d) and os.path.isdir(os.path.join(d, "d2rloader")):
             cands.append(d)
     if len(cands) == 1:
         return cands[0]
@@ -217,6 +216,9 @@ def main(argv=None):
 
     print("\n清单终态  : files=%d deleted=%d disabled=%d packs=%d"
           % (len(doc["files"]), len(doc["deleted"]), len(doc["disabled"]), len(doc["packs"])))
+    print("            排除(备份/日志)=%d，条件写入配置=%d，强制校准键=%d"
+          % (doc["stats"]["excluded"], len(doc["configPolicy"]["ifMissing"]),
+             len(doc["configPolicy"]["ensure"])))
     print("            stats=%s" % json.dumps(doc["stats"], ensure_ascii=False))
 
     if args.dry_run:

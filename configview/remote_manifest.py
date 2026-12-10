@@ -56,9 +56,23 @@ def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 #: 历史备份/手工副本的后缀。这些**不进清单**，在对齐计划里作为「疑似多余」候选
-_RESIDUE_SUFFIXES = (".bak", ".tmp", ".orig", ".old", ".copy")
+_RESIDUE_SUFFIXES = (".bak", ".tmp", ".orig", ".old", ".copy", ".sprite_old")
 #: 文件名里出现这些片段即视为副本（本机实测形态：`xxx - 副本`、`xxx - 副本 (2)`）
 _RESIDUE_MARKERS = (" - 副本", "- 副本", "副本)")
+#: 带数字的备份（本机实测形态：`sizes.json.bak165`，`isalpha` 后缀判据抓不到）
+_RESIDUE_BAK_NUM = re.compile(r"\.bak\d+$")
+
+#: 运行时产物目录：父段 `d2rloader` 下的 `logs`。
+#: 插件日志写 `d2rloader/logs/<plugin-id>.log`（PluginSDK 规范），
+#: 改版目录里实测 `mods/<mod>/d2rloader/logs/` 有 121 个日志、75.7 MB，
+#: 其中单个 `*.hits.log` 就 75.5 MB。把日志写进清单的后果是：
+#: 玩家每跑一次游戏日志就变 → 每次对齐都判 hash 不一致 → 反复重写同一批文件。
+_RUNTIME_DIRS = ("logs",)
+_RUNTIME_PARENT = "d2rloader"
+
+#: 玩家可编辑的配置目录（相对 mod 目录或游戏根）。这些文件**随包发**（首次安装要有默认值），
+#: 但对齐时**不覆盖已存在的文件** —— 否则玩家调过的参数每次对齐都被重置。
+_CONFIG_SUBDIR = "d2rloader/config"
 
 
 class ManifestError(RuntimeError):
@@ -115,6 +129,8 @@ def is_residue(rel_path):
     name = parts[-1].casefold()
     if name.startswith("~$"):
         return True
+    if _RESIDUE_BAK_NUM.search(name):
+        return True
     for suf in _RESIDUE_SUFFIXES:
         if name.endswith(suf):
             return True
@@ -126,6 +142,67 @@ def is_residue(rel_path):
             if marker.casefold() in low:
                 return True
     return False
+
+
+def is_runtime_output(rel_path):
+    """是否游戏/插件运行时写出来的东西（日志）。
+
+    判据锚在「`d2rloader` 下的 `logs` 段」而不是「名字里有 logs」：
+    改版目录里确实存在需要随包发的东西落在别的目录，
+    只按名字匹配会把正常文件误排除。
+    """
+    parts = [p for p in rel_path.replace("\\", "/").strip("/").split("/") if p]
+    # 从下标 1 起：既命中目录本身 `…/d2rloader/logs`，也命中其下所有文件
+    for i in range(1, len(parts)):
+        if parts[i].casefold() in _RUNTIME_DIRS \
+                and parts[i - 1].casefold() == _RUNTIME_PARENT:
+            return True
+    return False
+
+
+def is_excluded(rel_path):
+    """**不进清单**的路径：历史备份/副本 + 运行时日志。
+
+    与 `deleted` 的区别：`deleted` 是「官方有、改版故意不要」的声明，
+    这里是「从来就不该被当受管文件」的排除。两者都必须排除，
+    但只有前者要出现在「声明删除」候选里。
+    """
+    return is_residue(rel_path) or is_runtime_output(rel_path)
+
+
+def config_if_missing(paths, mod_name):
+    """玩家可编辑、但对齐时不覆盖的配置路径。
+
+    发布包里带上默认配置（首次安装才有正确初值），但玩家改过的值不能被对齐冲掉。
+    根级 `d2rloader/config/d2rloader.toml` **不在此列**：它承载 `default_mod`，
+    必须由 `ensure` 保证，否则玩家旧配置指向别的 mod 时改版根本不会加载。
+    """
+    root_key = norm_key("d2rloader/config/d2rloader.toml")
+    out = []
+    for p in paths:
+        key = norm_key(p)
+        if key == root_key:
+            continue
+        if not key.endswith(".toml"):
+            continue
+        if _CONFIG_SUBDIR in key:
+            out.append(p)
+    out.sort(key=lambda x: x.casefold())
+    return out
+
+
+def ensure_keys(mod_name):
+    """必须保证的配置键（不是整文件覆盖，只校准这几个键）。
+
+    `default_mod` 决定加载哪个 mod：玩家旧配置指向别的 mod 时，
+    即使文件齐了游戏也不会进改版，所以这一项不能走「文件存在就不动」。
+    """
+    return [{
+        "path": "d2rloader/config/d2rloader.toml",
+        "table": "d2rloader",
+        "key": "default_mod",
+        "value": mod_name,
+    }]
 
 
 # --------------------------------------------------------------------------
@@ -282,12 +359,14 @@ def scan_roots(game_dir, roots, with_hash=True, on_progress=None):
             errors.append((rel_root, "扫描根不存在"))
             continue
         for dirpath, dirnames, filenames in os.walk(ap_root):
-            # 残留目录整枝跳过（`xxx - 副本/` 里通常是完整拷贝，逐个文件算 hash 纯浪费）
+            # 残留/日志目录整枝跳过（`xxx - 副本/` 里通常是完整拷贝，
+            # `logs/` 里是越写越大的运行日志，逐个文件算 hash 纯浪费）
             dirnames[:] = sorted(
-                d for d in dirnames if not is_residue(d))
+                d for d in dirnames if not is_excluded(
+                    _rel_of(game_dir, os.path.join(dirpath, d)) + "/"))
             for fn in sorted(filenames):
                 rel_file = _rel_of(game_dir, os.path.join(dirpath, fn))
-                if is_residue(rel_file):
+                if is_excluded(rel_file):
                     continue
                 _add(os.path.join(dirpath, fn), rel_file)
 
@@ -413,11 +492,21 @@ def build_manifest(official, diff_result, *, mod_name, patch_version,
     下载端靠 sha256 判断「要不要重下」，空值会让每次对齐都重下同一批文件。
     """
     files = []
-    for key, d in diff_result["same"].items():
+    skipped = 0
+    for key, d in list(diff_result["same"].items()):
+        if is_excluded(d["path"]):
+            skipped += 1
+            continue
         files.append({"path": d["path"], "size": d["size"], "sha256": d["sha256"]})
     for key, (b, d) in diff_result["changed"].items():
+        if is_excluded(d["path"]):
+            skipped += 1
+            continue
         files.append({"path": d["path"], "size": d["size"], "sha256": d["sha256"]})
     for key, d in diff_result["added"].items():
+        if is_excluded(d["path"]):
+            skipped += 1
+            continue
         files.append({"path": d["path"], "size": d["size"], "sha256": d["sha256"]})
 
     files.sort(key=lambda x: x["path"].casefold())
@@ -445,10 +534,34 @@ def build_manifest(official, diff_result, *, mod_name, patch_version,
         "mod": {"name": mod_name, "root": "mods/%s" % mod_name,
                 "globalPluginsRoot": GLOBAL_PLUGIN_ROOT},
         "roots": list(managed_roots(mod_name, extra_roots)),
+        "exclude": {
+            "reason": "历史备份/副本与运行时日志不进清单：玩家机器上这两类会持续变化，"
+                      "写进清单会让每次对齐都判 hash 不一致并反复重写",
+            "globs": [
+                "**/d2rloader/logs/**",
+                "*.bak", "*.bak[0-9]*", "*.old", "*.tmp", "*.orig", "*.copy",
+                "*.sprite_old", "~$*", "**/*副本*/**",
+            ],
+        },
         "files": files,
         "deleted": deleted_list,
         "disabled": disabled or [],
         "configs": configs if configs is not None else official.get("configs") or [],
+        "configPolicy": {
+            "ifMissing": config_if_missing([f["path"] for f in files], mod_name),
+            "ensure": ensure_keys(mod_name),
+        },
+        # 相对官方基线的去向。T2 的增量包只取 changed，T5 的对齐报告按它分组，
+        # 两处都要用同一份定义，所以写进清单而不是让下游各算一遍。
+        # 排除项（备份/日志）不进 `files`，这里也不列，避免「delta 里有、包里没有」。
+        "delta": {
+            "changed": sorted(
+                (d["path"] for (_b, d) in diff_result["changed"].values()
+                 if not is_excluded(d["path"])), key=lambda x: x.casefold()),
+            "added": sorted(
+                (d["path"] for d in diff_result["added"].values()
+                 if not is_excluded(d["path"])), key=lambda x: x.casefold()),
+        },
         "launcher": launcher if launcher is not None else official.get("launcher") or {},
         "packs": packs or [],
         "stats": {
@@ -458,6 +571,7 @@ def build_manifest(official, diff_result, *, mod_name, patch_version,
             "added": len(diff_result["added"]),
             "removed": len(diff_result["removed"]),
             "disabled": len(disabled or []),
+            "excluded": skipped,
             "total": len(files),
         },
     }

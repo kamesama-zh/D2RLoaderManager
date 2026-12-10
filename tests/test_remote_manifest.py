@@ -64,6 +64,14 @@ def _disk(*paths):
     return out
 
 
+def _official(files_map=None):
+    """把 `_base()` 的结果包成一份官方清单文档。"""
+    return {
+        "formatVersion": 1, "esrVersion": "3.3.04", "createdUtc": "",
+        "files": dict(files_map or {}), "configs": [], "launcher": {}, "notes": [],
+    }
+
+
 class PathValidationTest(unittest.TestCase):
     """路径校验：清单里的 path 会被直接拼到玩家磁盘上，任何上跳都必须拦住。"""
 
@@ -372,6 +380,111 @@ class ScanRootsTest(unittest.TestCase):
             self.assertEqual(res["errors"][0][0], "mods/Nope")
 
 
+class ExclusionTest(unittest.TestCase):
+    """排除规则。
+
+    这些路径一旦进清单，玩家的日志/备份就会被当成受管文件：
+    日志每次游戏都会变 → 每次对齐都判 hash 不一致 → 反复重写同一批文件，
+    而备份文件被写进清单意味着它会被当成「终态应该存在」而一直被保留下来。
+    """
+
+    def test_runtime_logs_excluded(self):
+        """插件日志的真实落点：`d2rloader/logs/<plugin-id>.log`（全局与 mod 作用域都在这）。"""
+        for p in ("mods/X/d2rloader/logs/a.log",
+                  "mods/X/d2rloader/logs/",
+                  "d2rloader/logs/a.log",
+                  "mods/X/d2rloader/logs/deep/b.log"):
+            self.assertTrue(rm.is_excluded(p), p)
+
+    def test_logs_dir_elsewhere_not_excluded(self):
+        """`logs` 只是目录名：不在 `d2rloader` 下就不是插件日志，可能是素材或说明。"""
+        for p in ("mods/X/logs/a.log",
+                  "mods/X/data/logs/readme.txt",
+                  "mods/X/d2rloader/plugins/esr-wiki/logs/deep/b.log"):
+            self.assertFalse(rm.is_runtime_output(p), p)
+
+    def test_numeric_bak_excluded(self):
+        """本机实测形态：`sizes.json.bak165`。`isalpha` 后缀判据抓不到。"""
+        self.assertTrue(rm.is_residue("a/sizes.json.bak165"))
+        self.assertTrue(rm.is_residue("a/sizes.json.bak167"))
+
+    def test_sprite_old_excluded(self):
+        self.assertTrue(rm.is_residue("a/globe.sprite_old"))
+        # `.sprite` 是正常素材，不能被 `.sprite_old` 规则误伤
+        self.assertFalse(rm.is_residue("a/globe.sprite"))
+
+    def test_build_manifest_drops_excluded(self):
+        """`build_manifest` 自己也要拦：调用方传入的差集可能来自旧版扫描。"""
+        base = _base("keep.txt", "mods/X/d2rloader/logs/a.log")
+        disk = _disk("keep.txt", "mods/X/d2rloader/logs/a.log")
+        d = rm.diff(base, disk)
+        doc = rm.build_manifest(_official(base), d, mod_name="X", patch_version="1.0.0")
+        paths = [f["path"] for f in doc["files"]]
+        self.assertEqual(paths, ["keep.txt"])
+        self.assertEqual(doc["stats"]["excluded"], 1)
+
+
+class ConfigPolicyTest(unittest.TestCase):
+    """配置写入策略。
+
+    两种失败都很难在事后发现：
+    - 覆盖玩家配置 → 玩家调过的参数每次对齐被重置，只会觉得「设置老是丢」；
+    - 不校准 `default_mod` → 文件全都到位但游戏进的不是改版。
+    """
+
+    def test_if_missing_excludes_root_toml(self):
+        paths = ["d2rloader/config/d2rloader.toml",
+                 "d2rloader/config/my-plugin.toml",
+                 "mods/X/d2rloader/config/a.toml",
+                 "mods/X/data/a.txt"]
+        got = rm.config_if_missing(paths, "X")
+        self.assertNotIn("d2rloader/config/d2rloader.toml", got)
+        self.assertIn("d2rloader/config/my-plugin.toml", got)
+        self.assertIn("mods/X/d2rloader/config/a.toml", got)
+        self.assertNotIn("mods/X/data/a.txt", got)
+
+    def test_ensure_keys_pins_default_mod(self):
+        e = rm.ensure_keys("X")
+        self.assertEqual(len(e), 1)
+        self.assertEqual(e[0]["path"], "d2rloader/config/d2rloader.toml")
+        self.assertEqual((e[0]["table"], e[0]["key"], e[0]["value"]),
+                         ("d2rloader", "default_mod", "X"))
+
+    def test_policy_present_in_manifest(self):
+        base = _base("mods/X/d2rloader/config/a.toml")
+        doc = rm.build_manifest(_official(base), rm.diff(base, _disk(
+            "mods/X/d2rloader/config/a.toml")), mod_name="X", patch_version="1.0.0")
+        self.assertEqual(doc["configPolicy"]["ifMissing"],
+                         ["mods/X/d2rloader/config/a.toml"])
+        self.assertEqual(doc["configPolicy"]["ensure"][0]["value"], "X")
+
+
+class DeltaTest(unittest.TestCase):
+    """`delta` 是 T2 增量包与 T5 对齐报告的共同输入，必须与 `files` 自洽。"""
+
+    def test_delta_matches_files(self):
+        base = _base("same.txt", "changed.txt", "gone.txt")
+        disk = _disk("same.txt", "changed.txt", "new.txt")
+        disk[rm.norm_key("changed.txt")]["size"] = 999
+        doc = rm.build_manifest(_official(base), rm.diff(base, disk),
+                               mod_name="X", patch_version="1.0.0")
+        files = {rm.norm_key(f["path"]) for f in doc["files"]}
+        self.assertEqual([rm.norm_key(p) for p in doc["delta"]["changed"]],
+                         [rm.norm_key("changed.txt")])
+        self.assertEqual([rm.norm_key(p) for p in doc["delta"]["added"]],
+                         [rm.norm_key("new.txt")])
+        for p in doc["delta"]["changed"] + doc["delta"]["added"]:
+            self.assertIn(rm.norm_key(p), files, "delta 里的路径必须也在 files 里：%s" % p)
+
+    def test_delta_excludes_runtime_output(self):
+        log = "mods/X/d2rloader/logs/a.log"
+        base = _base("same.txt")
+        disk = _disk("same.txt", log)
+        doc = rm.build_manifest(_official(base), rm.diff(base, disk),
+                               mod_name="X", patch_version="1.0.0")
+        self.assertEqual(doc["delta"]["added"], [])
+
+
 @unittest.skipUnless(
     os.path.isfile(os.path.join(ROOT, "release", "manifest.json")),
     "release/manifest.json 不存在，跳过真实清单自洽校验")
@@ -427,6 +540,29 @@ class RealManifestTest(unittest.TestCase):
     def test_no_residue_in_files(self):
         for f in self.files:
             self.assertFalse(rm.is_residue(f["path"]), f["path"])
+
+    def test_no_runtime_output_in_files(self):
+        """日志/备份一旦进清单，每次对齐都会重写一批会自己变的文件。"""
+        for f in self.files:
+            self.assertFalse(rm.is_runtime_output(f["path"]), f["path"])
+
+    def test_config_policy_self_consistent(self):
+        files = {rm.norm_key(f["path"]) for f in self.files}
+        policy = self.doc.get("configPolicy") or {}
+        for p in policy.get("ifMissing") or []:
+            self.assertIn(rm.norm_key(p), files, "ifMissing 指向的文件必须在 files 里：%s" % p)
+        ensure = policy.get("ensure") or []
+        self.assertEqual(len(ensure), 1)
+        self.assertEqual(ensure[0]["key"], "default_mod")
+        self.assertEqual(ensure[0]["value"], self.doc["mod"]["name"])
+        self.assertIn(rm.norm_key(ensure[0]["path"]), files,
+                      "ensure 的配置文件必须随包发，否则首次安装没有初值")
+
+    def test_delta_within_files(self):
+        files = {rm.norm_key(f["path"]) for f in self.files}
+        delta = self.doc.get("delta") or {}
+        for p in (delta.get("changed") or []) + (delta.get("added") or []):
+            self.assertIn(rm.norm_key(p), files, "delta 里的路径必须也在 files 里：%s" % p)
 
 
 if __name__ == "__main__":
