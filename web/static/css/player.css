@@ -1338,6 +1338,17 @@ body.pd-dragging::after {
   color: var(--text2); max-width: 46%; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
+/* 「停下」按钮：跟在进度行末尾，不抢 .now 的省略号位置。
+   flex-shrink:0 —— 路径很长时按钮不能跟着被压扁（玩家最需要它的时候）。 */
+.pd-al-prog .ln > .btn {
+  flex: 0 0 auto; margin-left: 4px;
+}
+/* 可选清理头部的小按钮（「这些都留着」/「已保留 N 项 · 清除」）：
+   它们长在可折叠的标题行里，点按钮不能触发折叠 —— JS 里已 stopPropagation，
+   这里只保证视觉上是按钮而不是一段文字。 */
+.pd-al-seg .hd > .btn {
+  flex: 0 0 auto; margin-left: 8px;
+}
 .pd-al-prog .bar {
   height: 6px; border-radius: 999px; background: var(--bg);
   margin-top: 9px; overflow: hidden;

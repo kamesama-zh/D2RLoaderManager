@@ -5936,9 +5936,27 @@
     alCandHtml: function (plan, cands) {
       var self = this;
       var groups = plan.deleteGroups || [];
+      // ★「全部留着，别再问了」（2026-12-12 体检补）：后端 `/api/remote/ignore`
+      //   的 keep / forget / clear 三个动作早就实现了，但界面一个入口都没有 ——
+      //   于是「保留记忆」这个功能对玩家等于不存在：候选每次都冒出来。
+      //   这一句只在**有候选时**出现，没候选时不占地方。
+      var keepAll = cands.length
+        ? '<button class="btn sm" onclick="PD.alKeepAll(event)" ' +
+          'title="把这些候选记为「我要留着」，下次对齐不再列出来（可在下面清除）">' +
+          '这些都留着</button>'
+        : "";
+      // 已经记过保留的：给出「清除」，否则玩家永远没法让它们回来。
+      // 数字来自后端 counts.ignoredByMemory（被保留记忆挡掉的候选条数）。
+      var nIgn = (plan.counts || {}).ignoredByMemory || 0;
+      var unKeep = nIgn
+        ? '<button class="btn sm" onclick="PD.alForgetAll(event)" ' +
+          'title="清除保留记忆：之前记下「留着」的 ' + nIgn + ' 项会重新出现在候选里">' +
+          '已保留 ' + nIgn + ' 项 · 清除</button>'
+        : "";
       var head = '<div class="hd" onclick="PD.alToggle(this)">' +
         '<span class="caret">' + self.icon("caret") + '</span>' +
         '<span class="nm">可选清理<small>不勾就不动；勾了也只是移走（能找回）</small></span>' +
+        keepAll + unKeep +
         '<span class="num" id="pd-al-selnum"></span></div>';
       var body = groups.filter(function (g) { return g.count > 0; }).map(function (g) {
         var items = cands.filter(function (c) { return c.group === g.key; });
@@ -6102,8 +6120,15 @@
       var prog = document.createElement("div");
       prog.className = "pd-al-prog";
       prog.id = "pd-al-prog";
+      // ★ 取消按钮（2026-12-12 体检补）：后端 `/api/remote/execute/cancel`
+      //   早就写好了，但界面一直没接 —— 8,079 个文件要写几分钟，中途想停
+      //   却只能等它跑完（弹窗里那句「请不要关闭本程序」正是这个困境的证据）。
+      //   取消是**置标志位**，执行器在下一个检查点停下；已完成的动作不撤销，
+      //   报告记 partial，下次对齐幂等补齐 —— 所以按钮文案是「停下」不是「撤销」。
       prog.innerHTML = '<div class="ln"><span id="pd-al-phase">准备中…</span>' +
-        '<span class="now" id="pd-al-now"></span></div>' +
+        '<span class="now" id="pd-al-now"></span>' +
+        '<button class="btn sm" id="pd-al-cancel" onclick="PD.alCancel()">停下</button>' +
+        '</div>' +
         '<div class="bar"><i id="pd-al-bar"></i></div>';
       if (host) host.insertBefore(prog, host.firstChild.nextSibling);
 
@@ -6170,10 +6195,105 @@
       this._alPollTimer = setInterval(tick, 500);
     },
 
+    /**
+     * 请求停下正在进行的对齐。
+     *
+     * 后端只是**置一个标志位**，执行器在下一个检查点（动作之间 / 解包成员之间）
+     * 才真正停，所以按钮点完要立刻置灰，避免玩家连点。
+     *
+     * 语义要说清楚：停下**不回滚**已完成的动作，报告记 `partial`，
+     * 下次对齐会把剩下的补齐（三段式幂等）。所以按钮叫「停下」不叫「撤销」——
+     * 玩家想回到对齐前，用「导入 / 导出配置」页那份配置包。
+     */
+    alCancel: async function () {
+      var token = this._alToken;
+      if (!token) return;
+      var btn = document.getElementById("pd-al-cancel");
+      if (btn) { btn.disabled = true; btn.textContent = "正在停…"; }
+      var ph = document.getElementById("pd-al-phase");
+      if (ph) ph.textContent = "正在停下（等当前这一步做完）…";
+      try {
+        var r = await Api.post("/api/remote/execute/cancel", { token: token });
+        if (!r || !r.cancelled) {
+          // 任务已经结束或还没开始 —— 不是错误，如实说
+          this.toast(r && r.message ? r.message : "任务已经结束了", "ok", 5000);
+          if (btn) btn.textContent = "已结束";
+        } else {
+          this.toast("已请求停下：当前这一步做完就停。已完成的不会回滚，" +
+                     "下次对齐会补齐剩下的", "ok", 8000);
+        }
+      } catch (e) {
+        this.toast("停下失败：" + errText(e), "err", 6000);
+        if (btn) { btn.disabled = false; btn.textContent = "停下"; }
+      }
+    },
+
     alStopPoll: function () {
       if (this._alPollTimer) {
         clearInterval(this._alPollTimer);
         this._alPollTimer = 0;
+      }
+    },
+
+    /**
+     * 把当前所有清理候选记为「保留」—— 下次对齐不再列出来。
+     *
+     * 为什么需要这个：日志目录这类候选是**每次都生成**的（每跑一次游戏就变），
+     * 玩家已经知道那是垃圾、或者明确想留着，却每次都被问一遍。
+     * 记完之后它们从候选里消失，界面干净；想恢复去设置页清空。
+     *
+     * 绑定的是当前清单指纹 —— 换清单（发新版）后旧记录自动失效，
+     * 避免「上版决定的保留」悄悄影响新版判断。
+     */
+    alKeepAll: async function (ev) {
+      if (ev) ev.stopPropagation();          // 别把点击当成折叠/展开
+      var plan = this._alPlan || null;
+      var cands = (plan && plan.deleteCandidates) || [];
+      if (!cands.length) {
+        // 兜底：`_alPlan` 没拿到就从 DOM 里捞（每行都有 data-path）
+        var seen = {};
+        document.querySelectorAll("#pd-align-body .pd-al-row[data-path]")
+          .forEach(function (el) {
+            var p = el.getAttribute("data-path");
+            if (p && !seen[p]) { seen[p] = 1; cands.push({ path: p }); }
+          });
+      }
+      if (!cands.length) {
+        this.toast("现在没有可选清理项", "ok", 4000);
+        return;
+      }
+      var paths = cands.map(function (c) { return c.path; });
+      var msg = "把下面 " + paths.length + " 项记为「我要留着」？\n\n" +
+        "记完之后它们不再出现在可选清理里。\n" +
+        "以后想恢复：设置 → 清除保留记忆。";
+      if (!window.confirm(msg)) return;
+      try {
+        var r = await Api.post("/api/remote/ignore",
+                               { action: "keep", paths: paths });
+        this.toast("已记下 " + ((r && r.count) || paths.length) +
+                   " 项，下次对齐不再列出", "ok", 6000);
+        this._alSel = {};
+        await this.loadAlign(true);
+      } catch (e) {
+        this.toast("记下失败：" + errText(e), "err", 6000);
+      }
+    },
+
+    /**
+     * 清除保留记忆 —— 之前记过「留着」的候选重新出现。
+     *
+     * 没这个入口的话，玩家一次「这些都留着」就永久静音了那批候选；
+     * 换清单（发新版）时虽然会自动失效，但同一个版本里想反悔就没办法。
+     */
+    alForgetAll: async function (ev) {
+      if (ev) ev.stopPropagation();
+      if (!window.confirm("清除保留记忆？\n\n之前记下「留着」的项会重新出现在可选清理里。")) return;
+      try {
+        var r = await Api.post("/api/remote/ignore", { action: "clear" });
+        this.toast("已清除 " + ((r && r.removed) || 0) + " 项保留记忆", "ok", 6000);
+        await this.loadAlign(true);
+      } catch (e) {
+        this.toast("清除失败：" + errText(e), "err", 6000);
       }
     },
 
