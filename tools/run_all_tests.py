@@ -23,6 +23,9 @@
    还有「17/17 passed」和「xxx：全部通过」。
    ⇒ 不写死位置：取**最后一行含「失败」**里的**最后两个数字**；
    找不到就退回数 `PASS` / `FAIL` 行。
+3. **`unittest` 类式文件没有「失败」二字**（只打 `Ran 24 tests` + `OK`），
+   上面那套规则一条都匹配不上 → 整份记成 `0 项`，总数看着没变。
+   所以单独有一条 `_unittest_counts()` 兜底。
 
 ## 退出码
 
@@ -42,6 +45,33 @@ ENV["PYTHONUTF8"] = "1"
 
 num = re.compile(r"\d+")
 pat_passed = re.compile(r"(\d+)\s*/\s*(\d+)\s*passed")
+#: `unittest` 类式写的文件（`test_remote_exec.py` / `test_remote_exec_api.py` /
+#: `test_remote_manifest.py`）只打 `Ran 24 tests in 1.9s` + `OK`：
+#: **既没有「失败」二字，也没有 PASS 行**。旧逻辑因此把它们整份记成 `0 项` ——
+#: 总数看着没变，实际上新增的 35 项一个都没进统计（本轮踩到）。
+pat_unittest_ran = re.compile(r"^Ran (\d+) tests? in ", re.M)
+pat_unittest_bad = re.compile(r"^FAILED \((.*)\)$", re.M)
+pat_unittest_ok = re.compile(r"^OK(?: \(|$)", re.M)
+
+
+def _unittest_counts(out):
+    """从 `unittest` 的输出里算 `(通过, 失败)`；不像 unittest 就返回 None。"""
+    m = pat_unittest_ran.search(out)
+    if not m:
+        return None
+    total = int(m.group(1))
+    bad = pat_unittest_bad.search(out)
+    if bad:
+        # `FAILED (failures=1, errors=2, skipped=3)`：skipped 不算失败
+        n = 0
+        for part in bad.group(1).split(","):
+            k, _, v = part.partition("=")
+            if k.strip() in ("failures", "errors") and v.strip().isdigit():
+                n += int(v)
+        return total - n, n
+    if pat_unittest_ok.search(out):
+        return total, 0
+    return None
 
 
 def run_one(path):
@@ -64,6 +94,8 @@ def run_one(path):
         m2 = pat_passed.search(out)
         if m2:
             ms = (int(m2.group(1)), int(m2.group(2)) - int(m2.group(1)))
+    if ms is None:
+        ms = _unittest_counts(out)
     if ms is None:
         n_pass = len([x for x in lines if x.strip().startswith("PASS")])
         n_fail = len([x for x in lines if x.strip().startswith("FAIL")])
