@@ -42,6 +42,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -76,6 +77,14 @@ def token():
     except Exception:                                  # noqa: BLE001
         pass
     return "", ""
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
 
 
 def _req(url, tok, method="GET", data=None, headers=None, timeout=60):
@@ -204,6 +213,29 @@ def publish(tok, rid):
     return True
 
 
+def _assets(pack, rel):
+    """要挂到 release 上的附件：`(名字, 本地路径, 期望 sha256)`。
+
+    `pack.json` 排第一 —— 它小、玩家必需，先传它，万一 595 MB 传挂了，
+    至少「包在哪、每个分片该是多少字节」这份说明书已经在上面。
+    """
+    out = []
+    pj = os.path.join(rel, "pack.json")
+    if os.path.isfile(pj):
+        out.append(("pack.json", pj, sha256_of(pj).lower()))
+    for p in (pack.get("parts") or []):
+        nm = os.path.basename(str(p.get("file") or "").replace("/", os.sep))
+        ap = os.path.join(rel, str(p.get("file") or "").replace("/", os.sep))
+        if nm and os.path.isfile(ap):
+            out.append((nm, ap, str(p.get("sha256") or "").lower()))
+    return out
+
+
+def release_url(tok, rid):
+    code, doc = _req("%s/repos/%s/%s/releases/%s" % (API, OWNER, REPO, rid), tok)
+    return doc.get("html_url") if code == 200 else ""
+
+
 def main(argv):
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("--release-dir", default=os.path.join(ROOT, "release"))
@@ -217,17 +249,12 @@ def main(argv):
 
     rel = os.path.abspath(a.release_dir)
     tok, how = token()
-    if not tok:
-        print("没有 GitHub 凭据。两条路选一条：")
-        print("  A) 你自己在终端跑一次 `gh auth login`（token 不会进对话，桌面/浏览器授权即可）")
-        print("  B) 把 classic PAT 放进环境变量 GITHUB_TOKEN 再跑本脚本")
-        return 3
-    print("凭据来源：%s" % how)
 
+    # 先做本地校验（不需要凭据），再谈凭据 —— 这样 `--dry-run` 在没 token
+    # 的时候也能跑，能先看清「会传什么、多少字节」，不必等凭据到位。
     pack = verify(rel)
     if not pack:
         return 1
-    part = (pack.get("parts") or [{}])[0]
     tag = a.tag or ("v%s" % (pack.get("patchVersion") or "0"))
     name = a.name or ("D2R 改版整合包 %s（ESR %s）"
                       % (pack.get("patchVersion"), pack.get("esrVersion")))
@@ -235,6 +262,31 @@ def main(argv):
     if a.notes and os.path.isfile(a.notes):
         with io.open(a.notes, encoding="utf-8") as f:
             notes = f.read()
+
+    # ★ 附件是「pack.json + 全部分片」，不是只有分片。
+    #   玩家手册第一节要求 `packs\` 里同时有这两个文件，而 pack.json 只有
+    #   949 字节 —— 只传 595 MB 的 zip 的话，玩家拿到手还是不知道该怎么放。
+    #   分片按 parts[] 全传（当前 partCount=1，将来拆包不用改脚本）。
+    wanted = []
+    for nm, ap, sha in _assets(pack, rel):
+        wanted.append((ap, nm, os.path.getsize(ap), sha))
+
+    if a.dry_run:
+        print("\n[dry-run] 将执行：tag=%s / 附件 %d 个 / 共 %.1f MB / draft → %s"
+              % (tag, len(wanted), sum(s for _p, _n, s, _h in wanted) / 1048576.0,
+                 "公开" if a.publish else "草稿"))
+        for ap, nm, size, sha in wanted:
+            print("          %-34s %12d  sha256 %s…" % (nm, size, (sha or "?")[:16]))
+        print("[dry-run] 说明 %s 字符" % len(notes))
+        print("[dry-run] 凭据：%s" % (how or "没有（真跑会 exit 3）"))
+        return 0
+
+    if not tok:
+        print("没有 GitHub 凭据。两条路选一条：")
+        print("  A) 你自己在终端跑一次 `gh auth login`（token 不会进对话，桌面/浏览器授权即可）")
+        print("  B) 把 classic PAT 放进环境变量 GITHUB_TOKEN 再跑本脚本")
+        return 3
+    print("凭据来源：%s" % how)
 
     if a.status:
         rid_code, rdoc = _req("%s/repos/%s/%s/releases/tags/%s" % (API, OWNER, REPO, tag), tok)
@@ -248,38 +300,36 @@ def main(argv):
                                                     str(obj.get("digest") or "")[:21]))
         return 0
 
-    if a.dry_run:
-        print("\n[dry-run] 将执行：tag=%s / 分片=%s / %.1f MB / draft → %s"
-              % (tag, part.get("file"),
-                 (part.get("bytes") or 0) / 1048576.0,
-                 "公开" if a.publish else "草稿"))
-        print("[dry-run] 说明 %s 字节" % len(notes))
-        return 0
-
     doc = ensure_release(tok, tag, name, notes, draft=True)
     if not doc:
         return 1
     rid = doc.get("id")
 
-    local = os.path.join(rel, str(part.get("file") or ""))
     have = existing_assets(tok, rid)
-    if os.path.basename(local) in have:
-        print("[3/5] asset 已存在（%s bytes），跳过上传" % have[os.path.basename(local)].get("size"))
-    else:
-        if not upload(tok, rid, local):
+    for ap, nm, size, sha in wanted:
+        if nm in have:
+            print("[3/5] %s 已在（%s bytes），跳过上传" % (nm, have[nm].get("size")))
+            continue
+        if not upload(tok, rid, ap):
             return 1
 
-    if not check_asset(tok, rid, os.path.basename(local),
-                       os.path.getsize(local), str(part.get("sha256") or "")):
-        print("\n上传了但校验没过 —— release 仍是草稿，别公开。")
+    bad = []
+    for ap, nm, size, sha in wanted:
+        if not check_asset(tok, rid, nm, size, sha):
+            bad.append(nm)
+    if bad:
+        print("\n上传了但校验没过（%s）—— release 仍是草稿，别公开。" % "、".join(bad))
         return 1
 
+    pub = release_url(tok, rid)
     if a.publish:
         if not publish(tok, rid):
             return 1
     else:
         print("\n完成（草稿）。确认无误后加 --publish 公开，"
               "或去网页点 Publish release。")
+        if pub:
+            print("草稿预览：%s" % pub)
     return 0
 
 
