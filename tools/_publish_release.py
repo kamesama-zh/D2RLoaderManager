@@ -119,7 +119,7 @@ def verify(rel_dir):
     for line in tail:
         print("      " + line)
     if r.returncode != 0:
-        print("      ✗ 产物校验没过，不上传")
+        print("      [FAIL] 产物校验没过，不上传")
         return None
     with io.open(os.path.join(rel_dir, "pack.json"), encoding="utf-8") as f:
         return json.load(f)
@@ -127,25 +127,19 @@ def verify(rel_dir):
 
 def ensure_release(tok, tag, name, notes, draft):
     print("[2/5] 查/建 release %s …" % tag)
-    code, doc = _req("%s/repos/%s/%s/releases/tags/%s" % (API, OWNER, REPO, tag), tok)
-    if code == 200:
+    doc = find_release(tok, tag)
+    if doc:
         print("      已存在：id=%s draft=%s（复用，不新建）" % (doc.get("id"), doc.get("draft")))
         if not doc.get("draft") and draft:
             print("      注意：这个 release 已经公开，改不回草稿")
         return doc
-    if code not in (404, 0):
-        print("      ✗ 查询失败 HTTP %s：%s" % (code, str(doc)[:300]))
-        return None
-    if code == 0:
-        print("      ✗ 网络不通：%s" % doc.get("error"))
-        return None
     payload = {"tag_name": tag, "name": name, "body": notes,
                "draft": bool(draft), "prerelease": False}
     code, doc = _req("%s/repos/%s/%s/releases" % (API, OWNER, REPO), tok,
                      method="POST", data=json.dumps(payload).encode("utf-8"),
                      headers={"Content-Type": "application/json"})
     if code not in (200, 201):
-        print("      ✗ 建 release 失败 HTTP %s：%s" % (code, str(doc)[:400]))
+        print("      [FAIL] 建 release 失败 HTTP %s：%s" % (code, str(doc)[:400]))
         return None
     print("      已建：id=%s draft=%s" % (doc.get("id"), doc.get("draft")))
     return doc
@@ -170,7 +164,7 @@ def upload(tok, rid, path):
         # 595 MB 单次 POST；给足超时（大文件按 10 分钟量级估）
         code, doc = _req(url, tok, method="POST", data=f, headers=h, timeout=1800)
     if code not in (200, 201):
-        print("      ✗ 上传失败 HTTP %s：%s" % (code, str(doc)[:400]))
+        print("      [FAIL] 上传失败 HTTP %s：%s" % (code, str(doc)[:400]))
         return None
     print("      已上传：id=%s state=%s" % (doc.get("id"), doc.get("state")))
     return doc
@@ -180,23 +174,23 @@ def check_asset(tok, rid, name, local_size, local_sha):
     print("[4/5] 校验 asset 大小与 digest …")
     a = existing_assets(tok, rid).get(name)
     if not a:
-        print("      ✗ release 里没有 %s" % name)
+        print("      [FAIL] release 里没有 %s" % name)
         return False
     ok = True
     print("      大小 %s / 本地 %s" % (a.get("size"), local_size))
     if int(a.get("size") or 0) != local_size:
-        print("      ✗ 大小不一致")
+        print("      [FAIL] 大小不一致")
         ok = False
     dig = str(a.get("digest") or "")
     if dig.startswith("sha256:"):
         print("      digest %s" % dig[:23])
         if dig[7:].lower() != local_sha.lower():
-            print("      ✗ digest 与本地 sha256 不一致")
+            print("      [FAIL] digest 与本地 sha256 不一致")
             ok = False
     else:
         print("      （GitHub 未回 digest，跳过；以本地校验为准）")
     if a.get("state") and a.get("state") != "uploaded":
-        print("      ✗ state=%s（应 uploaded）" % a.get("state"))
+        print("      [FAIL] state=%s（应 uploaded）" % a.get("state"))
         ok = False
     return ok
 
@@ -207,7 +201,7 @@ def publish(tok, rid):
                      method="PATCH", data=json.dumps({"draft": False}).encode("utf-8"),
                      headers={"Content-Type": "application/json"})
     if code != 200:
-        print("      ✗ 转公开失败 HTTP %s：%s" % (code, str(doc)[:300]))
+        print("      [FAIL] 转公开失败 HTTP %s：%s" % (code, str(doc)[:300]))
         return False
     print("      已公开：%s" % doc.get("html_url"))
     return True
@@ -229,6 +223,24 @@ def _assets(pack, rel):
         if nm and os.path.isfile(ap):
             out.append((nm, ap, str(p.get("sha256") or "").lower()))
     return out
+
+
+def find_release(tok, tag):
+    """按 tag 找 release，**草稿也要能找到**。
+
+    `/releases/tags/<tag>` 对草稿会返回 404 —— 草稿的 tag 还没真正建立引用。
+    所以先试 tags 端点，404 再翻 `/releases` 列表按 `tag_name` 匹配。
+    只看 tags 端点的话，「传完了但查不到」会把人吓一跳（真实踩到过）。
+    """
+    code, doc = _req("%s/repos/%s/%s/releases/tags/%s" % (API, OWNER, REPO, tag), tok)
+    if code == 200:
+        return doc
+    code2, lst = _req("%s/repos/%s/%s/releases?per_page=30" % (API, OWNER, REPO), tok)
+    if code2 == 200 and isinstance(lst, list):
+        for x in lst:
+            if x.get("tag_name") == tag:
+                return x
+    return None
 
 
 def release_url(tok, rid):
@@ -269,6 +281,7 @@ def main(argv):
     #   分片按 parts[] 全传（当前 partCount=1，将来拆包不用改脚本）。
     wanted = []
     for nm, ap, sha in _assets(pack, rel):
+        # 元组顺序是 (path, name, size, sha)；下面 upload/check_asset 都按这个解包
         wanted.append((ap, nm, os.path.getsize(ap), sha))
 
     if a.dry_run:
@@ -281,6 +294,12 @@ def main(argv):
         print("[dry-run] 凭据：%s" % (how or "没有（真跑会 exit 3）"))
         return 0
 
+    # 中文 Windows 控制台是 cp936（GBK），希腊/对钩类符号编码不进去会直接
+    # UnicodeEncodeError 崩掉。这里统一用 ASCII 标记 —— 被墙的是符号，
+    # 不是脚本逻辑，但崩在「自查」这一步最容易让人误判成上传失败。
+    def _mark(ok):
+        return "[OK]  " if ok else "[FAIL]"
+
     if not tok:
         print("没有 GitHub 凭据。两条路选一条：")
         print("  A) 你自己在终端跑一次 `gh auth login`（token 不会进对话，桌面/浏览器授权即可）")
@@ -289,16 +308,31 @@ def main(argv):
     print("凭据来源：%s" % how)
 
     if a.status:
-        rid_code, rdoc = _req("%s/repos/%s/%s/releases/tags/%s" % (API, OWNER, REPO, tag), tok)
-        if rid_code != 200:
-            print("release %s 还不存在（HTTP %s）" % (tag, rid_code))
+        rdoc = find_release(tok, tag)
+        if not rdoc:
+            print("release %s 还不存在（tags 端点与列表里都没有）" % tag)
             return 1
-        print("release id=%s draft=%s url=%s" % (rdoc.get("id"), rdoc.get("draft"),
-                                                rdoc.get("html_url")))
-        for nm, obj in existing_assets(tok, rdoc.get("id")).items():
-            print("  asset %-32s %12s bytes  %s" % (nm, obj.get("size"),
-                                                    str(obj.get("digest") or "")[:21]))
-        return 0
+        print("release id=%s tag=%s draft=%s"
+              % (rdoc.get("id"), rdoc.get("tag_name"), rdoc.get("draft")))
+        print("  url %s" % rdoc.get("html_url"))
+        have = existing_assets(tok, rdoc.get("id"))
+        bad = 0
+        for _ap, nm, size, sha in wanted:
+            obj = have.get(nm)
+            if not obj:
+                print("  %s asset %-34s 还没传" % (_mark(False), nm))
+                bad += 1
+                continue
+            ok_size = int(obj.get("size") or 0) == size
+            dig = str(obj.get("digest") or "")
+            ok_dig = (dig[7:].lower() == (sha or "").lower()) if dig.startswith("sha256:") else None
+            good = ok_size and ok_dig is not False and obj.get("state") == "uploaded"
+            print("  %s asset %-34s %12s bytes  state=%s  sha256=%s"
+                  % (_mark(good), nm, obj.get("size"), obj.get("state"),
+                     "一致" if ok_dig else ("未回填" if ok_dig is None else "不一致")))
+            if not good:
+                bad += 1
+        return 1 if bad else 0
 
     doc = ensure_release(tok, tag, name, notes, draft=True)
     if not doc:
@@ -322,14 +356,16 @@ def main(argv):
         return 1
 
     pub = release_url(tok, rid)
-    if a.publish:
-        if not publish(tok, rid):
-            return 1
-    else:
+    if not a.publish:
         print("\n完成（草稿）。确认无误后加 --publish 公开，"
               "或去网页点 Publish release。")
         if pub:
-            print("草稿预览：%s" % pub)
+            # 草稿的 html_url 可能还是 `untagged-…`，点开能预览但不好认
+            print("草稿预览（需登录）：%s" % pub)
+        return 0
+
+    if not publish(tok, rid):
+        return 1
     return 0
 
 
