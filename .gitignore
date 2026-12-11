@@ -84,3 +84,7 @@ node_modules/
 # ---- 2026-12-11: release packs are published as GitHub assets, not repo content ----
 # 595 MB zip cannot live in git (100 MB/file limit); only the descriptor is tracked.
 release/*.zip
+
+# ---- 2026-12-11: 对齐计划的保留记忆是运行期状态，不入库 ----
+# state/remoteignore.json 记录「这个文件我选择保留」，与具体机器绑定
+state/

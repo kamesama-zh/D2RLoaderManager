@@ -66,6 +66,11 @@ extra_datas.append(("assets/VERSION", "assets"))
 # 2026-11-01：托盘图标（网页模式常驻）。spec 的 icon= 只把它塞进 exe 资源，
 # 运行期 web/tray.py 还要 LoadImageW 读这个文件 —— 不随包就只剩系统默认图标。
 extra_datas.append(("assets/icon.ico", "assets"))
+# 2026-12-11（T5 对齐计划）：改版清单是**数据**，由
+# `remote_plan.manifest_fingerprint()` 打开读 —— 静态分析看不见，必须显式收。
+# 不收的后果：打包态 `/api/remote/plan` 一律 400「找不到改版清单」，
+# 源码态却完全正常（又一次「只在打包态炸」的经典形态）。
+extra_datas.append(("release/manifest.json", "release"))
 
 # 2026-10-15（Hub 融合 P1）：Hub 客户端是**新模块**，且 P1 阶段还没被 api.py
 # 导入（P2 才接线）。显式收进来，别踩「spec 漏收 → 源码态全绿、打包态全废」那个坑

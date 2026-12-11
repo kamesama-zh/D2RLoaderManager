@@ -74,6 +74,8 @@ from configview import plugin_manager  # noqa: E402
 from configview import plugin_observe as observe  # noqa: E402
 from configview import player_options  # noqa: E402
 from configview import plugin_rules  # noqa: E402
+from configview import remote_manifest as remote_manifest_mod  # noqa: E402
+from configview import remote_plan as remote_plan_mod  # noqa: E402
 from configview import scopes as scope_mod  # noqa: E402
 from configview import stash_edit  # noqa: E402
 from configview import stash_overview  # noqa: E402
@@ -948,6 +950,16 @@ class ToggleReq(BaseModel):
     enable: bool
     scope: Optional[str] = None
     on_conflict: str = "ask"      # ask | overwrite | rename
+
+
+class RemoteIgnoreReq(BaseModel):
+    """保留记忆的写请求（T5）。
+
+    `action`：`keep` 记保留 / `forget` 撤销 / `clear` 全清；
+    `paths` 是**相对游戏根**的路径（与清单同构），不是绝对路径。
+    """
+    action: str = "keep"
+    paths: list = []
 
 
 class SettingsReq(BaseModel):
@@ -8790,6 +8802,154 @@ async def datadir_reset():
     app_paths.write_pointer(None)
     return {"ok": True, "data_dir": app_paths.data_dir(),
             "note": "已切回默认位置。本次运行仍用旧目录，**重启后生效**。"}
+
+
+# ==================== 远程对齐：只读计划（T5）====================
+#
+# 这一层只回答「要做什么」，**不写游戏目录** —— 执行（staging / rename / 回滚）
+# 属 T7，那一步要能整体撤销，不能和「算计划」混在一起。
+#
+# 计划本身是纯函数产物（`configview/remote_plan.py`），端点只做三件事：
+# ① 找到清单与游戏目录；② 扫盘（最慢的一步）；③ 叠上保留记忆。
+#
+# ⚠️ 为什么要短缓存：8,079 个文件逐个算 sha256，本机实测 12.4 秒。
+#   每次进页面都等一次，用户会以为卡死。给 30 秒短缓存 + `refresh=1` 强制重算；
+#   T7 执行完会调 `_remote_plan_cache.clear()`，避免拿执行前的计划当现状。
+
+REMOTE_PLAN_TTL = 30.0
+_remote_plan_cache = {}
+
+
+def _remote_manifest_path():
+    """找改版清单：打包态随包（spec 里显式收了 `release/manifest.json`），
+    源码态用 `release/manifest.json`。
+
+    找不到就报 400 并列出找过的路径 —— 只说「生成失败」的话，
+    排查要从头猜是不是清单没随包。
+    """
+    cands = [
+        os.path.join(app_paths.bundle_dir(), "release", "manifest.json"),
+        os.path.join(app_paths.bundle_dir(), "manifest.json"),
+        os.path.join(app_paths.exe_dir(), "release", "manifest.json"),
+    ]
+    for cand in cands:
+        if os.path.isfile(cand):
+            return os.path.abspath(cand)
+    raise HTTPException(
+        400, "找不到改版清单 manifest.json。找过：" + "；".join(cands)
+             + "。它应由 tools/build_manifest.py 生成并随包发布")
+
+
+def _remote_game_dir():
+    gd = str(state.settings.get("game_dir") or "").strip()
+    if not gd:
+        raise HTTPException(400, "还没有配置游戏目录：先在设置里选游戏根目录")
+    gd = scope_mod.normalize_game_dir(gd)
+    if not os.path.isdir(gd):
+        raise HTTPException(400, "游戏目录不存在：%s" % gd)
+    return os.path.abspath(gd)
+
+
+@app.get("/api/remote/plan")
+def remote_plan_get(mode: str = "hash", refresh: int = 0):
+    """生成对齐计划（只读）。
+
+    `mode`：`hash`（默认，逐文件比对 sha256）/ `size`（只比大小，快但会漏
+    「size 相同内容被改」的一整批文件，响应里会带 `size-only` 警告）。
+    `refresh=1`：跳过 30 秒缓存。
+    """
+    mode = "size" if str(mode).lower() == "size" else "hash"
+    game = _remote_game_dir()
+    manifest_path = _remote_manifest_path()
+
+    try:
+        doc, sha = remote_plan_mod.manifest_fingerprint(manifest_path)
+    except remote_plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
+
+    key = (game.casefold(), mode, sha)
+    now = time.time()
+    if not refresh:
+        hit = _remote_plan_cache.get(key)
+        if hit and now - hit["at"] < REMOTE_PLAN_TTL:
+            out = dict(hit["plan"])
+            out["cached"] = True
+            out["cachedAgeSec"] = round(now - hit["at"], 1)
+            return out
+
+    mod_name = (doc.get("mod") or {}).get("name") or ""
+    if not mod_name:
+        raise HTTPException(400, "清单里没有 mod.name，无法确定受管子树")
+
+    try:
+        disk = remote_plan_mod.scan_disk(
+            game, remote_manifest_mod.managed_roots(mod_name),
+            with_hash=(mode == "hash"))
+        plan = remote_plan_mod.build_plan(
+            doc, disk, manifest_sha=sha, game_dir=game,
+            # ★ 必须传「文件路径」而不是数据目录：load_ignore 收的是
+            #   `state/remoteignore.json` 的完整路径，传目录会读不到 → 静默退化成
+            #   空记忆（保留项永不生效），而调用处看不出错。
+            ignore=remote_plan_mod.load_ignore(
+                remote_plan_mod.ignore_path(DATA_DIR)),
+            mode=mode, manifest_file=manifest_path)
+    except remote_manifest_mod.ManifestPathError as e:
+        raise HTTPException(400, "清单里的路径不合法：%s" % e)
+    except remote_plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
+
+    plan["cached"] = False
+    plan["running"] = bool(gameproc.which_game_process())
+    plan["manifestPath"] = manifest_path
+    plan["ignorePath"] = remote_plan_mod.ignore_path(DATA_DIR)
+    _remote_plan_cache[key] = {"at": now, "plan": plan}
+    return plan
+
+
+@app.get("/api/remote/ignore")
+def remote_ignore_get():
+    """当前保留记忆（含条目明细，供设置页展示与清除）。"""
+    path = remote_plan_mod.ignore_path(DATA_DIR)
+    doc = remote_plan_mod.load_ignore(path)
+    entries = doc.get("entries") or {}
+    return {"ok": True, "path": path, "count": len(entries), "entries": entries,
+            "updatedUtc": doc.get("updatedUtc") or ""}
+
+
+@app.post("/api/remote/ignore")
+def remote_ignore_post(req: RemoteIgnoreReq):
+    """记录「保留」/ 撤销单条 / 清空。
+
+    `action`：`keep`（把 paths 记为保留）| `forget`（撤销这些路径）| `clear`（全清）。
+    `keep` 绑定当前清单指纹 —— 清单换了之后旧记录自动失效，
+    与 `remote_plan._ignored_keys` 是同一口径。
+    """
+    action = str(req.action or "").strip().lower()
+    try:
+        if action == "clear":
+            got = remote_plan_mod.clear_ignore(DATA_DIR)
+            _remote_plan_cache.clear()
+            return {"ok": True, "action": "clear", "removed": got["removed"],
+                    "path": got["path"]}
+        if action in ("keep", "forget"):
+            if not req.paths:
+                raise HTTPException(400, "缺少 paths：要保留/撤销哪些路径")
+            if action == "forget":
+                got = remote_plan_mod.forget(req.paths, data_dir=DATA_DIR)
+                _remote_plan_cache.clear()
+                return {"ok": True, "action": "forget", "removed": got["removed"]}
+            _doc, sha = remote_plan_mod.manifest_fingerprint(_remote_manifest_path())
+            got = remote_plan_mod.remember_keep(req.paths, manifest_sha=sha,
+                                                data_dir=DATA_DIR)
+            _remote_plan_cache.clear()
+            return {"ok": True, "action": "keep",
+                    "count": len(got.get("entries") or {}),
+                    "manifestSha256": sha}
+        raise HTTPException(400, "action 只能是 keep / forget / clear")
+    except remote_manifest_mod.ManifestPathError as e:
+        raise HTTPException(400, "路径不合法：%s" % e)
+    except remote_plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
 
 
 # ==================== 翻译 WebSocket ====================
