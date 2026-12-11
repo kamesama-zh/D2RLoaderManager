@@ -681,5 +681,171 @@ class ConfigOverlapTest(_Base):
             self.assertEqual(f.read(), data)
 
 
+class CrossVolumeTest(_Base):
+    """跨卷（数据目录与游戏目录不在同一个盘）—— 2026-12-12 体检挖出的**主链级缺陷**。
+
+    ## 为什么这组断言必须有
+
+    D3 决策的默认布局是「数据目录在 C:\\Users\\<用户>\\AppData\\Roaming」、
+    游戏目录在 D:/H:。**staging 与游戏目录天然跨卷**，而 `os.replace`
+    在 Windows 上跨卷直接抛 `[WinError 17] 系统无法将文件移到不同的磁盘驱动器`。
+
+    体检前 `_commit_file` 用的就是裸 `os.replace`，所以按 D3 落实之后，
+    **点「开始对齐」会 100% 失败**，报错是「写入 X 失败：系统无法将文件移到
+    不同的磁盘驱动器」。而此前所有单测与两次双机演练都跑在「同盘」环境
+    （本机数据目录被指到 `H:\\gamess\\Diablo3.3\\D2RLoader管理器`），一次都没暴露。
+
+    真机复现见 `tools/_e2e_cross_volume.py`（C: 数据 + H: 游戏，13 项全过）。
+
+    ## 怎么在单测里造跨卷
+
+    测试目录都在同一个盘，真跨卷造不出来。所以**把 `os.replace` 打桩**：
+    凡是跨目录（不同父目录）的搬动就抛 EXDEV，同目录改名照常。
+    这正好模拟 Windows 的真实行为，又不依赖测试机有几个盘。
+    """
+
+    def setUp(self):
+        super().setUp()
+        self._real_replace = rx.os.replace
+        self.xdev_hits = []
+
+    def tearDown(self):
+        rx.os.replace = self._real_replace
+        super().tearDown()
+
+    def _stub_xdev(self):
+        """让「跨目录」的 os.replace 抛 EXDEV；同目录（纯改名）照常。"""
+        real = self._real_replace
+
+        def fake(src, dst, *a, **kw):
+            same_dir = (os.path.dirname(os.path.abspath(src)).lower()
+                        == os.path.dirname(os.path.abspath(dst)).lower())
+            if not same_dir:
+                self.xdev_hits.append((src, dst))
+                e = OSError(18, "系统无法将文件移到不同的磁盘驱动器")
+                e.winerror = 17
+                raise e
+            return real(src, dst, *a, **kw)
+
+        rx.os.replace = fake
+
+    def test_overwrite_across_volume(self):
+        """跨卷覆盖：旧文件进隔离区、新内容落盘、全程不报错。"""
+        rel = MOD_ROOT + "/data/global/excel/skill.txt"
+        old, new = b"OLD" * 200, b"NEW" * 200
+        _write(self.g(rel), old)
+        pack = os.path.join(self.packs, "p.zip")
+        _make_pack(pack, {rel: new})
+        plan = self.plan([_f(rel, new)], disk={rel: old})
+
+        self._stub_xdev()
+        ex = rx.Executor(self.game, plan, pack_paths=[pack], data_dir=self.data,
+                         manifest_sha=MSHA)
+        rep = ex.run([])
+
+        self.assertEqual(rep["result"], "ok", "跨卷不能导致执行失败")
+        self.assertEqual(_read(self.g(rel)), new, "新内容要真的落盘")
+        self.assertTrue(self.xdev_hits, "打桩必须被触发，否则这条测试什么也没验")
+
+        # 旧文件按原相对路径待在隔离区，能找回
+        q = os.path.join(ex.quarantine, rel.replace("/", os.sep))
+        self.assertEqual(_read(q), old, "旧文件要进隔离区（不是被删掉）")
+
+    def test_rollback_across_volume(self):
+        """跨卷撤销：隔离区原件要能搬回游戏目录。"""
+        rel = MOD_ROOT + "/data/global/excel/skill.txt"
+        old, new = b"OLD" * 200, b"NEW" * 200
+        _write(self.g(rel), old)
+        pack = os.path.join(self.packs, "p.zip")
+        _make_pack(pack, {rel: new})
+        plan = self.plan([_f(rel, new)], disk={rel: old})
+
+        self._stub_xdev()
+        ex = rx.Executor(self.game, plan, pack_paths=[pack], data_dir=self.data,
+                         manifest_sha=MSHA)
+        ex.run([])
+        ok, failed = ex._rollback()
+
+        self.assertEqual(failed, [], "撤销不许有失败项")
+        self.assertEqual(ok, 1)
+        self.assertEqual(_read(self.g(rel)), old, "撤销后必须回到原内容")
+
+    def test_disabled_rename_across_volume(self):
+        """跨卷改名（禁用插件 .dll → 无扩展名）不能失败。
+
+        禁用段的目标与源都在游戏目录内，本该同盘；但玩家可能把
+        「某个插件目录」做成链接/挂载到别的盘，所以这步也走 _move。
+        """
+        rel_dll = PLUG + "/x.dll"
+        rel_off = PLUG + "/x"
+        data = b"DLL"
+        _write(self.g(rel_dll), data)
+        # `disabled` 段是 `{path: 禁用态路径, dll: 启用态路径}`，不是单条路径。
+        # ★ 走「改名」那支的条件（读 remote_plan 的判定确认过）：
+        #   ① 磁盘上 `.dll` 在、禁用态那份不在
+        #   ② 清单 **files 里登记的是禁用态 path**（不是 .dll），
+        #      且它的 size/sha256 与磁盘上 `.dll` 的**内容一致**
+        #      —— 含义是「禁用态该有的内容」与现有 .dll 完全一样，改个名就够
+        #   ③ 计划认为 `.dll` 已存在（disk 带上它，否则预检判「计划过期」）
+        plan = self.plan([_f(rel_off, data)], disk={rel_dll: data},
+                         disabled=[{"path": rel_off, "dll": rel_dll}])
+
+        self._stub_xdev()
+        ex = rx.Executor(self.game, plan, pack_paths=[], data_dir=self.data,
+                         manifest_sha=MSHA)
+        rep = ex.run([])
+
+        self.assertEqual(rep["result"], "ok")
+        self.assertFalse(os.path.isfile(self.g(rel_dll)), "启用态文件应已改名")
+        self.assertEqual(_read(self.g(rel_off)), data, "禁用态文件要在")
+
+    def test_dir_candidate_across_volume(self):
+        """跨卷搬整个目录（目录类删除候选）：整棵树进隔离区，能整棵搬回。"""
+        rel_d = PLUG + "/d2rloader/logs"
+        for i in range(3):
+            _write(self.g("%s/log%d.txt" % (rel_d, i)), (b"L%d\n" % i) * 30)
+        n0 = sum(len(fs) for _r, _d, fs in os.walk(self.g(rel_d)))
+        # `residue` 参数是 `{路径: 字节数}` 映射
+        plan = self.plan([], residue={rel_d: 1000})
+
+        self._stub_xdev()
+        ex = rx.Executor(self.game, plan, pack_paths=[], data_dir=self.data,
+                         manifest_sha=MSHA)
+        rep = ex.run([rel_d])
+
+        self.assertEqual(rep["result"], "ok")
+        self.assertFalse(os.path.isdir(self.g(rel_d)), "原目录应已移走")
+        q = os.path.join(ex.quarantine, rel_d.replace("/", os.sep))
+        nq = sum(len(fs) for _r, _d, fs in os.walk(q))
+        self.assertEqual(nq, n0, "隔离区里要整棵树在（%d/%d）" % (nq, n0))
+
+        ok, failed = ex._rollback()
+        self.assertEqual(failed, [])
+        self.assertEqual(
+            sum(len(fs) for _r, _d, fs in os.walk(self.g(rel_d))), n0,
+            "撤销后整棵树搬得回来")
+
+    def test_move_only_falls_back_on_xdev(self):
+        """`_move` 只兜跨卷。别的 OSError（被占用/权限）必须原样抛。
+
+        如果连「文件被占用」也用复制绕过，会把真实错误掩盖成成功 ——
+        比如 dll 被游戏进程占着时，复制出来的文件是坏的，而调用方以为写好了。
+        """
+        src = os.path.join(self.tmp, "a.txt")
+        dst = os.path.join(self.tmp, "b.txt")
+        _write(src, b"x")
+
+        def busy(src_, dst_, *a, **kw):
+            e = OSError(13, "拒绝访问")
+            e.winerror = 32                       # ERROR_SHARING_VIOLATION
+            raise e
+
+        rx.os.replace = busy
+        with self.assertRaises(OSError):
+            rx._move(src, dst)
+        self.assertTrue(os.path.isfile(src), "失败时源文件不能被删")
+        self.assertFalse(os.path.exists(dst), "失败时不该留下半份目标")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

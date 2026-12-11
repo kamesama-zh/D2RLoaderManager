@@ -152,6 +152,55 @@ def _ensure_parent(path):
         os.makedirs(parent, exist_ok=True)
 
 
+def _is_xdev(e):
+    """这个 OSError 是不是「跨卷」？"""
+    return getattr(e, "winerror", None) == 17 or e.errno == 18   # EXDEV
+
+
+def _move(src, dst):
+    """把 src 搬到 dst，**跨卷也能用**。返回 True 表示走了复制兜底。
+
+    ## 为什么必须封这一层
+
+    `os.replace` 在 Windows 上跨卷直接失败：
+
+        OSError: [WinError 17] 系统无法将文件移到不同的磁盘驱动器
+
+    而 D3 决策的默认布局是「数据目录在 C:（APPDATA）、游戏目录在 D:/H:」——
+    **staging 与游戏目录天然跨卷**。所以主链上最常走的那一步必然撞上它。
+
+    症状不是「慢一点」，而是**整个对齐功能不可用**：`_commit_file` 抛
+    `ExecError("写入 X 失败：系统无法将文件移到不同的磁盘驱动器")`。
+    2026-12-12 体检用 `tools/_e2e_cross_volume.py` 真机复现。
+    在此之前所有测试与演练都跑在「同盘」环境，一次都没暴露 —— 因为本机
+    数据目录被指到了 `H:\\gamess\\Diablo3.3\\D2RLoader管理器`，与游戏同盘。
+
+    ## 只兜跨卷
+
+    文件被占用 / 权限不足 / 目标是目录，都不该用复制来"绕过" —— 那会把
+    真实错误掩盖成"成功"。所以这里只认 WinError 17 / errno 18，其余原样抛。
+
+    ## 删源失败必须抛
+
+    留着两份会让人以为搬成功了，实际目标目录多出一个影子文件，
+    下次对齐又被当成「清单外多余文件」列出来。
+    """
+    try:
+        os.replace(src, dst)
+        return False
+    except OSError as e:
+        if not _is_xdev(e):
+            raise
+        if os.path.isdir(src):
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+            shutil.rmtree(src)
+        else:
+            _ensure_parent(dst)
+            shutil.copy2(src, dst)
+            os.remove(src)
+        return True
+
+
 # --------------------------------------------------------------------------
 # 包索引：从 zip 里只取计划需要的条目
 # --------------------------------------------------------------------------
@@ -606,12 +655,12 @@ class Executor(object):
             q = self._quarantine_move(target, rel)
             before["quarantine"] = q
         try:
-            os.replace(src, target)
+            _move(src, target)
         except OSError as e:
             # 搬走的原件必须搬回来（否则玩家丢了这个文件还没写新的）
             if before and before.get("quarantine"):
                 try:
-                    os.replace(before["quarantine"], target)
+                    _move(before["quarantine"], target)
                 except OSError:
                     pass
             raise ExecError("写入 %s 失败：%s" % (rel, e))
@@ -639,14 +688,9 @@ class Executor(object):
                 n += 1
             dest = "%s.%d" % (dest, n)
         try:
-            os.replace(abs_path, dest)
-        except OSError:
-            # 跨卷 / 被占用 → 退回「复制 + 删源」，失败就抛（不能静默丢原件）
-            try:
-                shutil.copy2(abs_path, dest)
-                os.remove(abs_path)
-            except OSError as e:
-                raise ExecError("隔离 %s 失败（无法搬移原件）：%s" % (rel, e))
+            _move(abs_path, dest)
+        except OSError as e:
+            raise ExecError("隔离 %s 失败（无法搬移原件）：%s" % (rel, e))
         return dest
 
     # ---- rollback ----
@@ -676,13 +720,13 @@ class Executor(object):
                 os.remove(target)
             if before and before.get("quarantine"):
                 _ensure_parent(target)
-                os.replace(before["quarantine"], target)
+                _move(before["quarantine"], target)
             return
         if op == "rename":
             target = rec["target"]
             src = rec["source"]
             if os.path.isfile(target) and not os.path.isfile(src):
-                os.replace(target, src)
+                _move(target, src)
             return
         if op == "delete":
             q = rec.get("quarantine")
@@ -699,15 +743,10 @@ class Executor(object):
                                 % (rec.get("path"), q or "未记录路径"))
             _ensure_parent(target)
             try:
-                if os.path.isdir(q):
-                    try:
-                        os.replace(q, target)
-                    except OSError:
-                        # Windows 上跨卷搬目录不支持 → 复制 + 删源
-                        shutil.copytree(q, target, dirs_exist_ok=True)
-                        shutil.rmtree(q)
-                else:
-                    os.replace(q, target)
+                # 文件与目录走同一个 _move：跨卷时都退回「复制 + 删源」。
+                # 原来这里是手写的 isdir 分支，且**只有目录那支有兜底**，
+                # 文件那支直接 os.replace —— 跨卷撤销单个文件必失败。
+                _move(q, target)
             except OSError as e:
                 raise ExecError("撤回 %s 失败（原件仍在隔离区 %s）：%s"
                                 % (rec.get("path"), q, e))
@@ -771,7 +810,7 @@ class Executor(object):
                 else:
                     _ensure_parent(dst)
                     try:
-                        os.replace(src, dst)
+                        _move(src, dst)
                     except OSError as e:
                         raise ExecError("改名 %s → %s 失败：%s"
                                         % (act["target"], act["path"], e))
@@ -826,13 +865,9 @@ class Executor(object):
                         n2 += 1
                     q = "%s.%d" % (q, n2)
                 try:
-                    os.replace(target, q)
-                except OSError:
-                    try:
-                        shutil.copytree(target, q, dirs_exist_ok=True)
-                        shutil.rmtree(target)
-                    except OSError as e:
-                        raise ExecError("隔离目录 %s 失败：%s" % (cand["path"], e))
+                    _move(target, q)
+                except OSError as e:
+                    raise ExecError("隔离目录 %s 失败：%s" % (cand["path"], e))
                 self.undo.append({"op": "delete", "path": cand["path"],
                                   "target": target, "quarantine": q})
                 self._note(op="delete", path=cand["path"], kind="dir",
