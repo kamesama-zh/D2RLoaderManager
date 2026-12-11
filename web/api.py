@@ -9004,6 +9004,9 @@ REMOTE_PROGRESS_MAX = 10
 _REMOTE_PROGRESS = {}
 _REMOTE_CANCEL = {}
 _REMOTE_PROGRESS_LOCK = threading.Lock()
+# 同一时刻只允许一个对齐在执行。游戏目录只有一个，两个 Executor 同时写
+# 会让 staging / 隔离区 / 报告全部交错，回滚互相覆盖 —— 见 execute 端点注释。
+_REMOTE_RUN_LOCK = threading.Lock()
 
 
 def _remote_progress_new(token, plan):
@@ -9084,6 +9087,32 @@ def remote_execute(req: RemoteExecReq):
     """
     _running_guard("对齐游戏文件")
 
+    # ★ 同一时刻只允许一个对齐在跑（2026-12-12 体检补）。
+    #   不加这把锁时，双击「开始对齐」或两个标签页同时点，就会有两个
+    #   Executor 同时写同一个游戏目录 —— 两个 staging、两个隔离区、
+    #   两份报告，写同一个文件的顺序无法预料，回滚也会互相踩。
+    #   用**非阻塞**获取：后来者立刻收到 409，而不是排队等（排队会让玩家
+    #   以为没反应又点一次）。锁在 finally 释放，任何异常路径都放。
+    if not _REMOTE_RUN_LOCK.acquire(blocking=False):
+        with _REMOTE_PROGRESS_LOCK:
+            cur = next((r for r in _REMOTE_PROGRESS.values()
+                        if r.get("phase") not in (None, "done")), None)
+        raise HTTPException(
+            409, "已经有一个对齐在跑（%s）。等它跑完再点，或先点「停下」。" %
+                 ((cur or {}).get("txid") or "进行中"))
+    try:
+        return _remote_execute_body(req)
+    finally:
+        # ★ 必须在这里放：body 里有 7 个 raise 出口（清单坏、计划过期、
+        #   没包、游戏在跑……），漏放一个就把对齐入口永久卡死。
+        try:
+            _REMOTE_RUN_LOCK.release()
+        except RuntimeError:
+            pass
+
+
+def _remote_execute_body(req):
+    """`/api/remote/execute` 的主体。拆出来只为了「加锁 / 放锁」能写干净。"""
     token = (req.token or "").strip()
     want_sha = (req.planSha256 or "").strip()
 

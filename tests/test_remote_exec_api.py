@@ -279,6 +279,54 @@ class RemoteExecApiTest(unittest.TestCase):
         r = self.client.get("/api/remote/report/..%2F..%2Fetc")
         self.assertIn(r.status_code, (400, 404))
 
+    def test_concurrent_execute_is_409(self):
+        """已经有一个对齐在跑时，第二次请求必须立刻 409，不能排队、不能并行。
+
+        为什么必须是 409 而不是等：游戏目录只有一个，两个 Executor 同时写会
+        让 staging / 隔离区 / 报告全部交错，回滚互相覆盖 —— 而且玩家看到
+        「没反应」会再点一次，越等越糟。所以是非阻塞获取 + 立刻拒。
+
+        这里用「人为占住锁」模拟「另一个对齐正在跑」，不必真起两个请求：
+        锁本身是端点唯一的并发闸门，占住它等价于有人在跑。
+        """
+        acquired = api_mod._REMOTE_RUN_LOCK.acquire(blocking=False)
+        self.assertTrue(acquired, "测试开始时锁应是空闲的")
+        try:
+            r = self.client.post("/api/remote/execute",
+                                 json={"planSha256": "", "delete": [],
+                                       "token": "t-conc"})
+            self.assertEqual(r.status_code, 409, r.text)
+            self.assertIn("已经有一个对齐在跑", r.text)
+        finally:
+            api_mod._REMOTE_RUN_LOCK.release()
+
+        # 锁放掉之后必须能正常进入（否则一次 409 就把入口永久卡死）
+        r2 = self.client.post("/api/remote/execute",
+                              json={"planSha256": "", "delete": [], "token": "t-conc2"})
+        self.assertNotEqual(r2.status_code, 409, "放锁后不该再判并发")
+
+    def test_lock_released_on_error_path(self):
+        """body 里抛 400 的路径也必须把锁放掉。
+
+        body 有 7 个 raise 出口（清单坏 / 计划过期 / 没包 / 游戏在跑…），
+        任何一个漏放锁，对齐入口就永久卡死，只能重启程序。
+        这里用「清单路径不存在」造一个必然 400 的请求。
+        """
+        self.assertTrue(api_mod._REMOTE_RUN_LOCK.acquire(blocking=False))
+        api_mod._REMOTE_RUN_LOCK.release()
+        # 直接调 body：让它抛，然后确认锁是空闲的
+        orig = api_mod._remote_manifest_path
+        api_mod._remote_manifest_path = lambda: os.path.join(self.tmp, "nope.json")
+        try:
+            r = self.client.post("/api/remote/execute",
+                                 json={"planSha256": "", "delete": [], "token": "t-err"})
+            self.assertGreaterEqual(r.status_code, 400)
+        finally:
+            api_mod._remote_manifest_path = orig
+        self.assertTrue(api_mod._REMOTE_RUN_LOCK.acquire(blocking=False),
+                        "错误路径之后锁必须已释放")
+        api_mod._REMOTE_RUN_LOCK.release()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
