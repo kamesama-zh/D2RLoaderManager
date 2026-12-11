@@ -50,7 +50,6 @@ import json
 import os
 import tempfile
 
-from . import fsutil
 from . import paths as app_paths
 from . import remote_manifest as rm
 
@@ -737,7 +736,3 @@ def _write_json(path, doc):
         raise
     return path
 
-
-def sha256_of(path):
-    """给调用方用的便捷封装（绝对路径 → hex）。读不到返回 None。"""
-    return fsutil.sha256_file(path)
