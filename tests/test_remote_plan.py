@@ -344,6 +344,24 @@ class ConfigTest(unittest.TestCase):
         self.assertIn("不覆盖", item["reason"])
         self.assertEqual(plan["counts"]["write"], 0)
 
+    def test_if_missing_edited_file_is_not_rewritten(self):
+        """玩家改过的配置**不能被对齐冲掉** —— T7 一执行就是真事故。
+
+        判据必须锚在「文件是否存在」，不能锚在「内容是否相符」：
+        逐字节比对对被改过的配置必然判「内容不符」→ 产出写动作 → 执行层照做
+        → 每次对齐都把玩家调过的参数重置成默认值，而清单里写的是「存在即保留」。
+        这条在 T5 只出计划时看不出来（不写盘），必须在这里钉住。
+        """
+        rel = MOD_ROOT + "/d2rloader/config/auto.toml"
+        doc = _manifest([_f(rel, size=100, sha=SHA_A)], if_missing=[rel])
+        plan = _plan(doc, _disk(rel, size=100, sha=SHA_B), game=self.dir)
+        self.assertEqual(plan["counts"]["write"], 0)
+        self.assertEqual(plan["segments"]["baseline"], [])
+        self.assertEqual(plan["segments"]["delta"], [])
+        self.assertEqual(plan["config"]["preservedEdits"], [rel])
+        self.assertEqual(plan["counts"]["editsPreserved"], 1)
+        self.assertTrue(plan["clean"], "玩家改过配置不等于机器需要对齐")
+
     def test_if_missing_missing_file_is_written(self):
         rel = MOD_ROOT + "/d2rloader/config/auto.toml"
         doc = _manifest([_f(rel)], if_missing=[rel])
@@ -372,6 +390,27 @@ class ConfigTest(unittest.TestCase):
         plan = _plan(doc, _disk("D2RCore.dll"), game=self.dir)
         self.assertEqual(plan["config"]["ensure"][0]["op"], "ok")
         self.assertTrue(plan["clean"])
+
+    def test_ensure_path_is_never_whole_file_rewritten(self):
+        """根级 `d2rloader.toml` 属于玩家：切模组改了 `default_mod` ≠ 「要整文件覆盖」。
+
+        这台文件的实况：9,329 字节、装着全部 `[d2rcore.*]` 规则，而启动器切模组
+        只改 `default_mod` 一个键。若按「sha256 不符 → 写」处理，玩家一点「切换模组」，
+        下次对齐就把整份文件换成包里的默认值 —— 玩家调过的核心规则全部归零，
+        且界面上看不出发生了什么（清单说「配置已就位」）。
+        """
+        rel = "d2rloader/config/d2rloader.toml"
+        self._write_toml('[d2rcore.game_rules]\nx = 1\n\n[d2rloader]\n'
+                         'default_mod = "SomeOtherMod"\n')
+        doc = _manifest([_f(rel, size=100, sha=SHA_A)],
+                        ensure=[{"path": rel, "table": "d2rloader",
+                                 "key": "default_mod", "value": MOD}])
+        plan = _plan(doc, _disk(rel, size=100, sha=SHA_B), game=self.dir)
+        self.assertEqual(plan["counts"]["write"], 0,
+                         "整文件覆盖会把玩家改过的 [d2rcore.*] 全部归零")
+        self.assertEqual(plan["config"]["ensure"][0]["op"], "set")
+        self.assertIn(rel, plan["config"]["preservedEdits"])
+        self.assertFalse(plan["clean"], "default_mod 还要校准，所以不算已对齐")
 
     def test_ensure_unreadable_treated_as_need_fix(self):
         rel = "d2rloader/config/d2rloader.toml"

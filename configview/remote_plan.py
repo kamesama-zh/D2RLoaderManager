@@ -332,8 +332,9 @@ def _residue_candidates(residue_files):
         out.append({
             "path": key, "kind": "dir", "group": GROUP_RESIDUE,
             "bytes": slot["bytes"], "files": slot["files"],
-            "reason": "运行时日志目录（%d 个文件 / %.1f MB），清单刻意不收："
-                      "日志每跑一次游戏就变" % (slot["files"], slot["bytes"] / 1048576.0),
+            # 说明列不再重复「N 个文件 / M MB」——那两样界面在大小列里自己拼，
+            # 说明列只回答「这是什么、为什么在候选里」。
+            "reason": "运行时日志，每跑一次游戏就变；清单刻意不收",
         })
     out.sort(key=lambda x: x["path"].casefold())
     for item in files:
@@ -380,14 +381,52 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     warnings = []
 
     # ---- 基线 / 增量：写哪些文件 ----
+    #
+    # ★ 两类配置文件：**存在就一个字节都不写**。
+    #
+    #  ① `configPolicy.ifMissing`：玩家可编辑的插件配置，存在即保留；
+    #  ② `configPolicy.ensure` 的 path：根级 `d2rloader/config/d2rloader.toml`。
+    #     它不在 `ifMissing` 里（那边是「整文件缺失才写」的语义），但同样**属于玩家**：
+    #     9,329 字节里装着全部 `[d2rcore.*]` 规则，而启动器切模组只改其中
+    #     `default_mod` 一个键 —— 玩家一点「切换模组」，这份文件的 sha256 就与清单
+    #     不符，若按「内容不符 → 写」处理，下次对齐会**把整份文件换成包里的默认值**，
+    #     玩家调过的核心规则全部归零。这类文件只能由 `ensure` 按键校准，不能整文件覆盖。
+    #
+    # 判据必须锚在「文件是否存在」，不能锚在「内容是否相符」：逐字节比对对被改过的
+    # 配置**必然**判「内容不符」→ 产出写动作 → 执行层照做 → 每次对齐都重置玩家参数，
+    # 而清单里写的是「存在即保留」。T5 只出计划时看不出来（不写盘），T7 一执行就是真事故。
+    preserve_keys = set()
+    _policy = doc.get("configPolicy") or {}
+    if isinstance(_policy, dict):
+        for x in _policy.get("ifMissing") or []:
+            try:
+                preserve_keys.add(rm.norm_key(rm.validate_rel(x)))
+            except (rm.ManifestPathError, TypeError):
+                continue          # 非法项由 _config_section 抛错，这里不重复报
+        for item in _policy.get("ensure") or []:
+            if not isinstance(item, dict) or not item.get("path"):
+                continue          # 同上，交给 _config_section 报
+            try:
+                preserve_keys.add(rm.norm_key(rm.validate_rel(item["path"])))
+            except (rm.ManifestPathError, TypeError):
+                continue
+
     pending_write = {}          # key -> action（供 disabled 段改写）
     baseline, delta_seg = [], []
     up_to_date = 0
     bytes_to_write = 0
+    edits_preserved = []        # 被保留的玩家改动（配置类）
 
     for key, f in files.items():
         d = disk_files.get(key)
         reason = None
+        if key in preserve_keys and d is not None:
+            # 玩家自己的配置：内容与清单不同正是常态，不是「需要对齐」
+            up_to_date += 1
+            if (with_hash and f["sha256"] and d["sha256"]
+                    and d["sha256"] != f["sha256"]):
+                edits_preserved.append(f["path"])
+            continue
         if d is None:
             reason = "缺失"
         elif d["size"] != f["size"]:
@@ -510,6 +549,9 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
 
     # ---- 配置 ----
     config = _config_section(doc, disk_files, game_dir)
+    # 被「存在即保留」放过的玩家改动：界面要能说清「这些我没动」，
+    # 否则玩家改完配置再对齐，看到「配置 116 项全部已就位」会以为是覆盖了旧值
+    config["preservedEdits"] = sorted(edits_preserved, key=str.casefold)
 
     # ---- 警告 ----
     errors = list(disk.get("errors") or [])
@@ -576,6 +618,7 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
             "disabled": len(disabled_seg),
             "bytesToWrite": bytes_to_write,
             "avoidedDownloadBytes": avoided,
+            "editsPreserved": len(edits_preserved),
             "candidates": len(kept),
             "declared": len([c for c in kept if c["group"] == GROUP_DECLARED]),
             "residue": len([c for c in kept if c["group"] == GROUP_RESIDUE]),
