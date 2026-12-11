@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>E2E · 整合包页（对齐）</title></head>
+<body>
+<div id="out">running</div>
+<iframe id="f" src="/player.html" style="width:1400px;height:900px;border:0"></iframe>
+<script>
+// 整合包页（对齐）E2E 挂具（2026-12-12，T12）。
+//
+// 为什么单独一个挂具、而不是塞进 `_e2e_player.html`：
+//   这一页要跑**两种清单**（「需要对齐」与「已是最新」），两种结论条文案、
+//   按钮态、候选行数都不同。塞进玩家段就只能跑一种，另一种分支永远没人测。
+//   单独一个薄挂具（只做对齐页）跑两遍，比给玩家段加一个 mode 参数干净。
+//
+// 输出与另两个挂具同款：`RESULT||k=v||k2=v2`，由 e2e_ui.py 的 parse_dom 解析。
+//
+// ★ 这里**绝不点**「开始对齐」：沙盒里没有安装包，点了也只会拿到 400；
+//   而真执行一次要解包 1.88 GB —— 那是 tools/_e2e_fresh_install.py 的活。
+//   本挂具只证明「界面把计划渲染对了、勾选与按钮态对得上」。
+const log = [];
+const push = (k, v) => { log.push(k + "=" + v); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const out = document.getElementById("out");
+function done() {
+  out.textContent = "RESULT||" + log.join("||");
+}
+
+(async function () {
+  let w, d;
+  try {
+    const fr = document.getElementById("f");
+    for (let i = 0; i < 100; i++) {
+      w = fr.contentWindow;
+      d = fr.contentDocument;
+      if (w && w.PD && d && d.getElementById("pd-seed")) break;
+      await sleep(120);
+    }
+    if (!w || !w.PD) { push("EXCEPTION", "PD 未就绪（player.js 加载失败？）"); return done(); }
+
+    // 导航项必须在（玩家找不到入口等于功能不存在）
+    push("al_nav", d.querySelectorAll('.pd-nav[data-page="align"]').length);
+    push("al_nav_txt",
+      ((d.querySelector('.pd-nav[data-page="align"]') || {}).textContent || "").trim());
+
+    // 直接带 force 重算：上一次跑的 30 秒计划缓存会串味（两种清单要各自算一次）
+    try {
+      await w.PD.goPage("align");
+      await w.PD.loadAlign(true);
+    } catch (e) {
+      push("EXCEPTION", "loadAlign 抛错：" + String((e && e.message) || e).slice(0, 200));
+      return done();
+    }
+
+    // 等结论条出现（沙盒只有几十个文件，正常情况下 1 秒内就绪）
+    const body = d.getElementById("pd-align-body");
+    let state = "none";
+    for (let i = 0; i < 120; i++) {
+      if (body && body.querySelector(".pd-al-sum")) { state = "ready"; break; }
+      if (body && body.querySelector(".pd-skel")) state = "loading";
+      else if (body && body.querySelector(".pd-err, .pd-empty")) state = "other";
+      await sleep(250);
+    }
+    push("al_state", state);
+    if (state !== "ready") {
+      push("al_body_txt", (body ? body.innerText : "").replace(/\s+/g, " ").slice(0, 240));
+      return done();
+    }
+
+    // ---- ① 结论条：文案必须与后端 plan.clean 一致 ----
+    const sum = body.querySelector(".pd-al-sum");
+    const t1 = sum.querySelector(".t1");
+    const t2 = sum.querySelector(".t2");
+    push("al_cls", (sum.className || "").replace("pd-al-sum", "").trim() || "(无)");
+    push("al_t1", (t1 ? t1.textContent : "").trim());
+    push("al_t2", (t2 ? t2.textContent : "").replace(/\s+/g, " ").slice(0, 200));
+    // t1/t2 必须各占一行（2026-12-12 修过一次：两个 span 没给 display:block）
+    if (t1 && t2) {
+      push("al_stacked",
+        t2.getBoundingClientRect().top >= t1.getBoundingClientRect().bottom - 2 ? 1 : 0);
+    }
+    push("al_overflow", body.scrollWidth > body.clientWidth + 1 ? 1 : 0);
+
+    // ---- ② 后端口径：同一份计划，DOM 与 API 要对得上 ----
+    const plan = await (await fetch("/api/remote/plan?mode=hash&refresh=1",
+      {cache: "no-store"})).json();
+    push("al_api_clean", plan.clean === true ? 1 : 0);
+    push("al_api_write", (plan.counts || {}).write);
+    push("al_api_disabled", (plan.counts || {}).disabled);
+    push("al_api_cand", (plan.counts || {}).candidates);
+    push("al_api_groups", (plan.deleteGroups || []).length);
+    push("al_api_pack_found", (plan.pack || {}).found ? 1 : 0);
+    const decl = (plan.deleteGroups || []).filter(g => g.key === "declared")[0];
+    push("al_api_declared_sel", decl && decl.defaultSelected ? 1 : 0);
+
+    // ---- ③ 段与候选行 ----
+    push("al_segs", body.querySelectorAll(".pd-al-seg").length);
+    push("al_seg_keys", Array.prototype.map.call(
+      body.querySelectorAll(".pd-al-seg"), s => s.dataset.seg).join(","));
+    push("al_rows", body.querySelectorAll(".pd-al-row.sel").length);
+    // 候选行三列：说明列不该是空的（那意味着又被文件数之类占掉了）
+    const r0 = body.querySelector(".pd-al-row.sel");
+    push("al_row0", r0 ? JSON.stringify({
+      p: (r0.querySelector(".p") || {}).textContent || "",
+      why: (r0.querySelector(".why") || {}).textContent || "",
+      sz: (r0.querySelector(".sz") || {}).textContent || ""
+    }) : "");
+
+    // ---- ④ 勾选：点一行 → 计数条必须跟着变，再点回去 ----
+    push("al_selnum0", (d.getElementById("pd-al-selnum") || {}).textContent || "");
+    if (r0) {
+      r0.click();
+      await sleep(160);
+      push("al_selnum1", (d.getElementById("pd-al-selnum") || {}).textContent || "");
+      push("al_on1", body.querySelectorAll(".pd-al-row.sel.on").length);
+      r0.click();
+      await sleep(160);
+      push("al_selnum2", (d.getElementById("pd-al-selnum") || {}).textContent || "");
+      push("al_on2", body.querySelectorAll(".pd-al-row.sel.on").length);
+    }
+
+    // ---- ⑤ 两个按钮：主操作按钮只在「需要对齐」时出现 ----
+    const go = d.getElementById("pd-al-go");
+    const re = d.getElementById("pd-al-recheck");
+    push("al_go_exists", go ? 1 : 0);
+    push("al_go_disabled", go && go.disabled ? 1 : 0);
+    push("al_go_txt", go ? (go.textContent || "").trim() : "");
+    push("al_recheck_exists", re ? 1 : 0);
+    push("al_recheck_disabled", re && re.disabled ? 1 : 0);
+
+    // ---- ⑥ 上次对齐记录段（懒加载：没点开前不该有请求）----
+    const hist = body.querySelector('.pd-al-seg[data-seg="hist"]');
+    push("al_hist_seg", hist ? 1 : 0);
+    push("al_hist_loaded_before", (d.getElementById("pd-al-hist") || {}).dataset
+      ? (((d.getElementById("pd-al-hist") || {}).dataset.loaded) || "") : "");
+  } catch (e) {
+    push("EXCEPTION", String((e && e.stack) || e).slice(0, 300));
+  } finally {
+    try { if (w && w.PD && w.PD._pollTimer) clearInterval(w.PD._pollTimer); } catch (e) {}
+    try { if (w && w.PD && w.PD.alStopPoll) w.PD.alStopPoll(); } catch (e) {}
+    done();
+  }
+})();
+</script>
+</body>
+</html>

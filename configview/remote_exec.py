@@ -847,7 +847,21 @@ class Executor(object):
                 continue
             rel = item["path"]
             src = staged.get(rp.rm.norm_key(rel))
-            if not src:
+            if not src or not os.path.isfile(src):
+                # ★ 2026-12-12 全新机演练挖出的坑：清单把同一个配置同时列进了
+                #   `files` 与 `configPolicy.ifMissing`。基线段用 `os.replace`
+                #   把解包出来的源文件**搬走**了，这里再去 staging 取就是空的。
+                #   判据层（remote_plan._config_section）已把这种条目降级成 keep，
+                #   正常走不到这里；但清单可能是别处生成的旧/坏版本，执行器不能崩：
+                #   目标已在磁盘上 = 这条已经由基线段落好了，如实记一句就跳过。
+                target = _abs_join(self.game_dir, rel)
+                if os.path.isfile(target):
+                    self.warnings.append({
+                        "code": "config-skipped-covered",
+                        "path": rel,
+                        "message": "该配置与清单 files 同路径，已由基线段落盘，跳过补写",
+                    })
+                    continue
                 raise ExecError("内部错误：缺失的配置 %s 没有解到 staging" % rel)
             rec = self._commit_file(rel, src, require_absent=False)
             rec["segment"] = "config"

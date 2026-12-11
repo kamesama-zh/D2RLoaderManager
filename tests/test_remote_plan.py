@@ -363,10 +363,26 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(plan["clean"], "玩家改过配置不等于机器需要对齐")
 
     def test_if_missing_missing_file_is_written(self):
+        """缺失的配置仍然会写 —— 但由**基线**写，配置段不再重复发一次写动作。
+
+        ★ 2026-12-12 改：原来这里断言 `config.ifMissing[0].op == "write"`，等于把
+        「同一个文件写两遍」写成了规格。清单的不变量是「ifMissing 必须在 files 里」
+        （见 test_remote_manifest），于是这条路径**必然**同时被两段写：
+        基线段 `os.replace` 把解包源搬走后，配置段再取就是 FileNotFoundError。
+        全新机演练实测 116 条 100% 重叠 → 第一次安装必定失败；旧机永远踩不到。
+        """
         rel = MOD_ROOT + "/d2rloader/config/auto.toml"
         doc = _manifest([_f(rel)], if_missing=[rel])
         plan = _plan(doc, {}, game=self.dir)
-        self.assertEqual(plan["config"]["ifMissing"][0]["op"], "write")
+        item = plan["config"]["ifMissing"][0]
+        self.assertEqual(item["op"], "keep")
+        self.assertIn("基线段写入", item["reason"])
+        # 文件还是要落的：一次，走基线
+        self.assertEqual(plan["counts"]["write"], 1)
+        self.assertEqual([x["path"] for x in plan["segments"]["baseline"]], [rel])
+        # 计划要说清为什么不再单独补，否则下次改的人会以为这是漏写
+        self.assertTrue([w for w in plan["warnings"]
+                         if w.get("code") == "config-also-in-files"])
 
     def test_ensure_reports_current_value_and_set(self):
         rel = "d2rloader/config/d2rloader.toml"

@@ -33,7 +33,9 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import zipfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2311,8 +2313,9 @@ def main():
             # 2026-11-01：新增「常用配置」与「导出/导入配置」两个页面 → 6 个
             # 2026-11-21：再增「仓库与存货」（四插件分页/存货的只读体检页）→ 7 个
             # 2026-12-10：再增「过滤器」（ESR 选择过滤器移植，独立页）→ 8 个
-            _pc("八页容器（启动/过滤器/模组/插件/配置/仓库与存货/常用配置/导出导入）",
-                res3.get("pages_n") == "8", res3.get("pages_n", ""))
+            # 2026-12-12：再增「整合包」（对齐页，T7）→ 9 个
+            _pc("九页容器（启动/过滤器/模组/整合包/插件/配置/仓库与存货/常用配置/导出导入）",
+                res3.get("pages_n") == "9", res3.get("pages_n", ""))
             _pc("顶栏模组下拉存在", res3.get("modpick_exists") == "1")
             _pc("顶栏模组下拉选项数=2（Alpha/Beta）",
                 res3.get("modpick_opts") == "2", res3.get("modpick_opts", ""))
@@ -2519,8 +2522,12 @@ def main():
             # ---- ⑤ 过滤器页（ESR「选择过滤器」移植，2026-12-10）----
             _pc("侧栏有「过滤器」导航项", res3.get("nav_filters") == "1",
                 res3.get("nav_filters_pos", ""))
-            _pc("过滤器导航在「启动」与「模组」之间",
-                res3.get("nav_filters_pos") == "home,filters,mods,plugins,config,stash,fav",
+            # 2026-12-12：中间插了「整合包」（对齐页）——这是一个**会写游戏目录**的
+            #   页面，位置刻意放在「模组」之后、「插件」之前：玩家先选模组、再对齐、
+            #   最后看插件，与真实操作顺序一致。断言写成完整序列，位置变了就红。
+            _pc("导航顺序与预期一致（启动/过滤器/模组/整合包/插件/配置/仓库与存货/常用配置）",
+                res3.get("nav_filters_pos")
+                == "home,filters,mods,align,plugins,config,stash,fav",
                 res3.get("nav_filters_pos", ""))
             _pc("过滤器是独立页（#pd-filters 存在）",
                 res3.get("lf_page_exists") == "1")
@@ -2627,6 +2634,207 @@ def main():
             _pc("★ 坏文件那条的「移除」按钮也可点（清理坏文件的手段）",
                 res3.get("lf_remove_enabled_for_broken") == "1",
                 res3.get("lf_remove_enabled_for_broken", ""))
+
+        # ---------- 第 4 段：整合包页（对齐） 2026-12-12 · T12 ----------
+        #
+        # ★ 为什么必须造**合成清单**：沙盒换的是 DATA_DIR 与游戏目录，**不换清单**。
+        #   `_remote_manifest_path()` 只认 `bundle_dir()/release/manifest.json`，
+        #   源码态下就是仓库里那份真清单（8000 多条，描述的是真游戏目录）。
+        #   拿它对假游戏目录算计划 → 8,079 条写动作：慢、数字没有任何意义，
+        #   而且「跑绿了」什么都证明不了 —— 这正是本项目一贯要避免的假绿。
+        #
+        #   合成清单只描述沙盒里**真实存在**的文件（用生产扫描器扫出来的，
+        #   不手抄），再刻意加两处偏差：
+        #     · `manifest-need.json`：多一条磁盘上不存在的文件 → 恰好 1 条写动作
+        #     · 两个候选夹具：一个在 `deleted` 里（声明删除）、一个纯清单外
+        #   于是两种情况各是一组确定的小数字，断言才有意义。
+        #
+        # ★ 这里**绝不点**「开始对齐」：沙盒没有安装包，点了只会拿到 400；
+        #   真执行一次要解包 1.88 GB —— 那是 tools/_e2e_fresh_install.py 的活。
+        print("\n=== [4/4] 整合包页（对齐：结论条 / 候选勾选 / 按钮态）")
+        _orig_amp = api._remote_manifest_path
+        try:
+            from configview import remote_manifest as _rm_al
+            from configview import remote_plan as _rp_al
+
+            agame = os.path.abspath(str(api.state.settings.get("game_dir") or ""))
+            _pc("沙盒游戏目录已生效（对齐用的是临时目录，不是玩家真目录）",
+                bool(agame) and os.path.normcase(agame).startswith(
+                    os.path.normcase(os.path.abspath(sb["tmp"]))), agame)
+
+            # 两个候选夹具：先落盘，再扫 —— 扫描结果里要把它们剔出 files
+            _w(os.path.join(agame, "Mods", "Alpha", "data", "declared-gone.txt"),
+               "declared\n")
+            _w(os.path.join(agame, "Mods", "Alpha", "data", "mine-own.txt"), "mine\n")
+            _k_dec = _rm_al.norm_key("Mods/Alpha/data/declared-gone.txt")
+            _k_own = _rm_al.norm_key("Mods/Alpha/data/mine-own.txt")
+            _scan = _rp_al.scan_disk(agame, _rm_al.managed_roots("Alpha"),
+                                     with_hash=True)
+            _files = [{"path": v["path"], "size": v["size"], "sha256": v["sha256"]}
+                      for k, v in (_scan.get("managed") or {}).items()
+                      if k not in (_k_dec, _k_own)]
+            adir = os.path.join(sb["tmp"], "align")
+            os.makedirs(adir, exist_ok=True)
+
+            def _mk_manifest(name, extra):
+                doc = {
+                    "formatVersion": _rm_al.MANIFEST_FORMAT,
+                    "patchVersion": "e2e-align",
+                    "esrVersion": "3.3.04",
+                    "mod": {"name": "Alpha", "root": "Mods/Alpha"},
+                    "files": _files + extra,
+                    "delta": {"changed": [], "added": []},
+                    "configPolicy": {"ifMissing": [], "ensure": []},
+                    "disabled": [],
+                    "deleted": ["Mods/Alpha/data/declared-gone.txt"],
+                }
+                p = os.path.join(adir, name)
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(doc, f, ensure_ascii=False, indent=1)
+                return p
+
+            m_need = _mk_manifest("manifest-need.json", [
+                {"path": "Mods/Alpha/data/align-missing.txt",
+                 "size": 11, "sha256": "0" * 64}])
+            m_clean = _mk_manifest("manifest-clean.json", [])
+            print("  · 合成清单：%d 条文件；need 版多 1 条缺失" % len(_files))
+
+            runs = {}
+            # ★ 按钮态有两个方向，都要测，而且第二个方向必须**打桩**才稳定：
+            #   `find_pack_parts()` 的第二、三条来源是数据目录的 `release/` 与 `packs/`，
+            #   本机真的有一份 595 MB 的包 → `pack.found=true` → 按钮理应是可点的。
+            #   想测「没有包 → 按钮禁用」就不能靠「这台机器碰巧没包」——
+            #   那是个会随环境变的断言（换台机器就红/绿互换）。
+            #   所以只把**查找器**换成「找不到包」，模拟一台没下过包的机器。
+            _orig_fpp = api.remote_exec_mod.find_pack_parts
+            _no_pack = lambda *a, **k: ([], None, "e2e：这台机器还没下过包")   # noqa: E731
+            for _tag, _mp, _stub in (("need", m_need, False),
+                                     ("need-nopack", m_need, True),
+                                     ("clean", m_clean, False)):
+                api._remote_manifest_path = (lambda p=_mp: p)
+                api.remote_exec_mod.find_pack_parts = _no_pack if _stub else _orig_fpp
+                # 30 秒计划缓存会串味：第二份清单必须重算，不能吃第一份的缓存
+                try:
+                    api._remote_plan_cache.clear()
+                except Exception:                    # noqa: BLE001
+                    pass
+                _res = {}
+                try:
+                    _dom = run_e2e(f"http://127.0.0.1:{port}/_e2e_align.html")
+                    _res = parse_dom(_dom) or {}
+                except subprocess.TimeoutExpired:
+                    _res = {}
+                runs[_tag] = _res
+                for _k in sorted(_res):
+                    print(f"  [{_tag}] {_k} = {str(_res[_k])[:110]}")
+            api.remote_exec_mod.find_pack_parts = _orig_fpp
+
+            rn = runs.get("need", {})
+            rnp = runs.get("need-nopack", {})
+            rc = runs.get("clean", {})
+            _pc("整合包页渲染出结论条（need 版）", rn.get("al_state") == "ready",
+                rn.get("al_state", "") + " " + (rn.get("al_body_txt") or ""))
+            _pc("导航里有「整合包」入口",
+                rn.get("al_nav") == "1" and "整合包" in (rn.get("al_nav_txt") or ""),
+                rn.get("al_nav_txt", ""))
+            _pc("★ 结论条与 plan.clean 一致（need：说「需要处理」）",
+                "需要处理" in (rn.get("al_t1") or "")
+                and rn.get("al_api_clean") == "0",
+                f"t1={rn.get('al_t1')} clean={rn.get('al_api_clean')}")
+            _pc("结论条 t1/t2 各占一行（不是挤在同一行）",
+                rn.get("al_stacked") == "1", rn.get("al_stacked", ""))
+            _pc("整合包页无横向溢出", rn.get("al_overflow") == "0",
+                rn.get("al_overflow", ""))
+            # 需要写、且本机有包 → 主操作按钮必须在，而且**可点**
+            _pc("有安装包时「开始对齐」可点（本机 release/ 真有包）",
+                rn.get("al_go_exists") == "1"
+                and rn.get("al_go_disabled") == "0"
+                and rn.get("al_api_pack_found") == "1",
+                f"exists={rn.get('al_go_exists')} disabled={rn.get('al_go_disabled')}"
+                f" pack={rn.get('al_api_pack_found')}")
+            # 需要写、但没有包 → 按钮必须在，但是**禁用的**，且结论条要说清原因
+            _pc("★ 没有安装包时「开始对齐」是禁用的（不给点了拿 400 的按钮）",
+                rnp.get("al_go_exists") == "1"
+                and rnp.get("al_go_disabled") == "1"
+                and rnp.get("al_api_pack_found") == "0",
+                f"exists={rnp.get('al_go_exists')}"
+                f" disabled={rnp.get('al_go_disabled')}"
+                f" pack={rnp.get('al_api_pack_found')}")
+            _pc("没有安装包时结论条说明了「先把它放到 release/ 下」",
+                "没有安装包" in (rnp.get("al_t2") or ""),
+                (rnp.get("al_t2") or "")[:120])
+            _pc("「重新检查」可点（与游戏在跑无关）",
+                rn.get("al_recheck_exists") == "1"
+                and rn.get("al_recheck_disabled") == "0",
+                f"{rn.get('al_recheck_exists')}/{rn.get('al_recheck_disabled')}")
+            # 候选行数必须等于后端给的候选数（前端不另算一套判据）
+            _pc("候选行数 = 后端 deleteCandidates 条数",
+                str(rn.get("al_rows")) == str(rn.get("al_api_cand")),
+                f"{rn.get('al_rows')} vs {rn.get('al_api_cand')}")
+            try:
+                _row0 = json.loads(rn.get("al_row0") or "{}")
+            except ValueError:
+                _row0 = {}
+            _pc("候选行三列都有内容（说明列没被文件数占掉）",
+                bool(_row0.get("p")) and bool(_row0.get("why"))
+                and bool(_row0.get("sz")), rn.get("al_row0", ""))
+            _pc("★ 勾选一行 → 计数条变「已勾 1 项」",
+                (rn.get("al_selnum1") or "").startswith("已勾 1 项")
+                and rn.get("al_on1") == "1",
+                f"{rn.get('al_selnum1')} on={rn.get('al_on1')}")
+            _pc("再点一次回到「都不勾」",
+                (rn.get("al_selnum2") or "") == "都不勾"
+                and rn.get("al_on2") == "0",
+                f"{rn.get('al_selnum2')} on={rn.get('al_on2')}")
+            _pc("「上次对齐记录」段在，且未点开前不请求",
+                rn.get("al_hist_seg") == "1"
+                and not (rn.get("al_hist_loaded_before") or ""),
+                f"seg={rn.get('al_hist_seg')} loaded={rn.get('al_hist_loaded_before')!r}")
+
+            _pc("clean 版结论条说「已是最新」",
+                "已是最新" in (rc.get("al_t1") or "")
+                and rc.get("al_api_clean") == "1",
+                f"t1={rc.get('al_t1')} clean={rc.get('al_api_clean')}")
+            _pc("★ 无需对齐时**没有**主操作按钮（不给假按钮点）",
+                rc.get("al_go_exists") == "0", rc.get("al_go_exists", ""))
+            _pc("clean 版仍有 2 项候选（声明删除 + 清单外）",
+                str(rc.get("al_api_cand")) == "2", rc.get("al_api_cand", ""))
+            _pc("声明组默认勾选（D4：只有发布方声明的默认勾）",
+                rc.get("al_api_declared_sel") == "1",
+                rc.get("al_api_declared_sel", ""))
+
+            # ---- 执行守卫：需要写但没包 → 400，且一个字节都不许动 ----
+            #   ★ 必须同时把查找器打桩成「没有包」：本机 release/ 里有真包，
+            #     不打桩的话这次 POST 会**真的开始写**沙盒（虽然无害，但那就不是
+            #     在测守卫了，而是在测执行器）。
+            api._remote_manifest_path = (lambda: m_need)
+            api.remote_exec_mod.find_pack_parts = _no_pack
+            _req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/remote/execute",
+                data=json.dumps({"planSha256": ""}).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(_req, timeout=25) as _r:
+                    _code, _body = _r.status, _r.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as _e:
+                _code, _body = _e.code, _e.read().decode("utf-8", "replace")
+            _pc("★ 需要写但没有安装包 → 执行被拒（400）并说清原因",
+                _code == 400 and "包" in _body, f"{_code} {_body[:140]}")
+            _pc("被拒后磁盘上什么都没写",
+                not os.path.exists(os.path.join(
+                    agame, "Mods", "Alpha", "data", "align-missing.txt")))
+        except Exception as _e:                      # noqa: BLE001
+            bad.append(f"[align] 第 4 段异常：{_e}")
+        finally:
+            api._remote_manifest_path = _orig_amp
+            try:
+                api.remote_exec_mod.find_pack_parts = _orig_fpp
+            except NameError:                     # 早退（异常在打桩前）时没有这个变量
+                pass
+            try:
+                api._remote_plan_cache.clear()
+            except Exception:                        # noqa: BLE001
+                pass
 
         print(f"\n共断言 {len(res) + n_pc} 项；硬性断言失败 {len(bad)} 项")
         for b in bad:

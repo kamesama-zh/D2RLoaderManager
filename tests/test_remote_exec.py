@@ -536,5 +536,52 @@ class ReportTest(_Base):
         self.assertIsNone(rx.load_report(self.data, "nope"))
 
 
+class ConfigOverlapTest(_Base):
+    """同一个配置既在 `files` 又在 `configPolicy.ifMissing` 里的执行行为。
+
+    场景来自 2026-12-12 的全新机演练：真实发布清单里 116 条 `ifMissing`
+    与 `files` **100% 重叠**，于是 `_run_writes` 用 `os.replace` 把解包出来的
+    源文件搬走之后，`_run_config` 再去 staging 取同一个 key —— 源文件已经不在，
+    `FileNotFoundError`，整次安装回滚。旧机永远踩不到（文件已在，`op` 是 keep），
+    所以 T7 上线两个月都没暴露；第一次装的人一定失败。
+    """
+
+    def test_plan_does_not_double_write_overlap(self):
+        """判据层：重叠的条目降级成 keep，写动作只留基线段那一条。"""
+        cfg = MOD_ROOT + "/d2rloader/config/auto.toml"
+        data = b"x = 1\n"
+        plan = self.plan([_f(cfg, data)], if_missing=[cfg])
+        self.assertEqual(plan["counts"]["write"], 1, "同一个文件只能有一条写动作")
+        item = plan["config"]["ifMissing"][0]
+        self.assertEqual(item["op"], "keep")
+        self.assertIn("基线段写入", item["reason"])
+
+    def test_executor_skips_when_source_already_moved(self):
+        """执行层兜底：清单是别处生成的（ifMissing 仍标 write）也不能崩。
+
+        判据层已经把这种条目降级，正常走不到这里；但清单可能来自旧版本
+        或第三方脚本，执行器必须能装完，而不是把玩家卡在回滚里。
+        """
+        cfg = MOD_ROOT + "/d2rloader/config/auto.toml"
+        data = b"x = 1\n"
+        plan = self.plan([_f(cfg, data)], if_missing=[])
+        plan["config"]["ifMissing"] = [
+            {"path": cfg, "exists": False, "op": "write", "reason": "缺失（写默认值）"}]
+
+        pack = _make_pack(os.path.join(self.packs, "p.zip"), {cfg: data})
+        ex = rx.Executor(self.game, plan, pack_paths=[pack], data_dir=self.data,
+                         manifest_sha=MSHA)
+        rep = ex.run(selected_candidates=[])
+
+        self.assertEqual(rep["result"], "ok")
+        self.assertEqual(rep["counts"]["write"], 1, "文件由基线段落盘，一次")
+        self.assertEqual(rep["counts"]["config"], 0, "配置段不该再写第二遍")
+        self.assertTrue([w for w in rep["warnings"]
+                         if w.get("code") == "config-skipped-covered"],
+                        "跳过要留痕，否则报告里看不出少写了一项")
+        with open(self.g(cfg), "rb") as f:
+            self.assertEqual(f.read(), data)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

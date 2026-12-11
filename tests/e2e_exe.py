@@ -1153,6 +1153,64 @@ def main():
     else:
         check(True, "[11] 本机无全局 d2rloader.toml，跳过声明视图断言")
 
+    # ---- [12] 整合包页（对齐）在打包态可用（2026-12-12 · T12）----
+    #
+    # 打包态要证明三件事，**单测与源码态 E2E 都证明不了**：
+    #   ① `release/manifest.json` 真的被 spec 收进了 exe —— 漏了就是 400「找不到清单」，
+    #      而源码态永远看不到这个问题（源码态它就在仓库里）；
+    #   ② `configview/remote_exec.py` 与新增的 5 个端点没被 PyInstaller 漏掉；
+    #   ③ 玩家页随包（`player.html` 里有 `#pd-align`）。
+    #
+    # ★ 用 `mode=size`：这一条只验「打包完整、能算出计划」，不验 sha256 算法
+    #   （那个在单测与全新机演练里逐条比过 8,079 次）。8,000 个文件算哈希要白等十几秒。
+    # ★ 绝不在这里真执行对齐：那是 1.88 GB 的写操作，属于全新机演练。
+    try:
+        pl = json.loads(get(port, "/api/remote/plan?mode=size&refresh=1", timeout=180))
+    except Exception as e:                       # noqa: BLE001
+        pl = {"__error__": str(e)[:200]}
+    check("__error__" not in pl,
+          "[12] 打包态能生成对齐计划（说明 release/manifest.json 已随包）%s"
+          % ("" if "__error__" not in pl else "—— " + pl["__error__"]))
+    if "__error__" not in pl:
+        segs = sorted((pl.get("segments") or {}).keys())
+        check(segs == ["baseline", "delta", "disabled"],
+              "[12] 三段动作齐备（%s）" % ",".join(segs))
+        _c = pl.get("counts") or {}
+        check(isinstance(_c.get("files"), int) and _c["files"] > 0,
+              "[12] 计划里受管条目数 > 0（%s 条）" % _c.get("files"))
+        _g = pl.get("deleteGroups") or []
+        check(len(_g) == 3 and all("defaultSelected" in x and "count" in x for x in _g),
+              "[12] 三组删除候选都带 defaultSelected/count（%d 组）" % len(_g))
+        check(isinstance(pl.get("clean"), bool),
+              "[12] 计划带 clean 结论（clean=%s）" % pl.get("clean"))
+        check(isinstance((pl.get("pack") or {}).get("found"), bool),
+              "[12] 计划带「本地有没有安装包」标记（found=%s）"
+              % (pl.get("pack") or {}).get("found"))
+
+    # 报告列表（读 state/reports/）—— 新装机器应当是空列表而不是 500
+    try:
+        rp_doc = json.loads(get(port, "/api/remote/reports?limit=5", timeout=20))
+        check(rp_doc.get("ok") is True and isinstance(rp_doc.get("items"), list),
+              "[12] 对齐记录端点可用（%d 条历史）" % len(rp_doc.get("items") or []))
+    except Exception as e:                       # noqa: BLE001
+        check(False, "[12] 对齐记录端点异常：%s" % str(e)[:160])
+
+    # 前端整合包页随包（spec 里 web/static 收录生效）
+    try:
+        _ph = get(port, "/player.html", timeout=20)
+        check('id="pd-align"' in _ph and 'data-page="align"' in _ph,
+              "[12] 打包态玩家页里有整合包页（#pd-align + 导航项）")
+    except Exception as e:                       # noqa: BLE001
+        check(False, "[12] 读 player.html 失败：%s" % str(e)[:160])
+
+    # ★ 执行闸门②「计划过期」：传一个假的清单指纹 → 409，且**什么都不写**。
+    #   这条比「传空 sha」安全：空 sha 会跳过闸门直接开写，那是全新机演练的活。
+    _code, _body = post_status(port, "/api/remote/execute",
+                               {"planSha256": "0" * 64}, timeout=30)
+    check(_code == 409 and "计划" in _body,
+          "[12] ★ 打包态执行端点的「计划过期」闸门生效（%s %s）"
+          % (_code, _body[:100]))
+
     stop(proc2)
 
     print(f"\n{len(PASS)}/{len(PASS) + len(FAIL)} passed")

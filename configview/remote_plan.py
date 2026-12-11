@@ -221,20 +221,45 @@ def _deleted_specs(doc):
     return out
 
 
-def _config_section(doc, disk_files, game_dir):
+def _config_section(doc, disk_files, game_dir, file_keys=None):
     """配置段：哪些「只在缺失时写」，哪个键必须校准。
 
     `ifMissing` 存在的文件**不动** —— 那是玩家调过的参数，覆盖等于每次对齐都重置。
     `ensure` 只报告「当前值 vs 期望值」，不在这里改（改属 T7）。
+
+    `file_keys`：清单 `files` 的归一化路径集合。同一条路径若**也在 files 里**，
+    这里一律降级成 `keep`（不发写动作）——原因是一个只在全新机出现的死锁：
+
+        `_run_writes` 用 `os.replace(staging/x, game/x)` 把解包出来的文件**搬走**，
+        staging 里就没有它了；配置段再去 staging 取同一个 key，源文件已不存在，
+        `os.replace` 抛 FileNotFoundError → 整次安装回滚。
+
+    旧机永远踩不到（文件已在，`op` 是 `keep`），所以这条 bug 从 T7 上线到
+    2026-12-12 的全新机演练才第一次暴露。发布清单里 116 条 `ifMissing`
+    与 `files` **100% 重叠**，即「第一次装的人一定装不上」。
     """
     policy = doc.get("configPolicy") or {}
     if not isinstance(policy, dict):
         raise PlanError("清单的 configPolicy 不是对象")
 
+    file_keys = file_keys or set()
     if_missing = []
     for p in policy.get("ifMissing") or []:
         rel = rm.validate_rel(p)
-        exists = rm.norm_key(rel) in disk_files
+        key = rm.norm_key(rel)
+        exists = key in disk_files
+        if key in file_keys:
+            if_missing.append({
+                "path": rel,
+                "exists": exists,
+                # ★ 不发写动作：这条路径由基线段按文件规则负责（缺失就写、
+                #   玩家改过就保留）。这里再发一次就是同一个文件写两遍。
+                "op": "keep",
+                "reason": ("随包发布（与清单 files 同路径）；已存在，玩家可能改过，不覆盖"
+                           if exists else
+                           "随包发布（与清单 files 同路径）；缺失时由基线段写入，不单独补"),
+            })
+            continue
         if_missing.append({
             "path": rel,
             "exists": exists,
@@ -548,7 +573,8 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     groups = _summarize_groups(kept)
 
     # ---- 配置 ----
-    config = _config_section(doc, disk_files, game_dir)
+    # 传 `files` 的 key 集合：与 files 重叠的 ifMissing 条目降级为 keep（见 _config_section）
+    config = _config_section(doc, disk_files, game_dir, set(files))
     # 被「存在即保留」放过的玩家改动：界面要能说清「这些我没动」，
     # 否则玩家改完配置再对齐，看到「配置 116 项全部已就位」会以为是覆盖了旧值
     config["preservedEdits"] = sorted(edits_preserved, key=str.casefold)
@@ -575,6 +601,25 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
                 "path": spec["dll"],
                 "message": "同一插件的启用态与禁用态文件同时存在，插件实际是启用的",
             })
+    # 清单把同一个配置既列进 files 又列进 configPolicy.ifMissing：按 files 处理。
+    # 这不是「提示一下」的小事 —— 不听这条就会在全新机装到一半 FileNotFoundError
+    # （2026-12-12 实测：116 条 100% 重叠）。所以放进警告，让发布方看得见。
+    _overlap_n = 0
+    for _p in (doc.get("configPolicy") or {}).get("ifMissing") or []:
+        try:
+            if rm.norm_key(rm.validate_rel(_p)) in files:
+                _overlap_n += 1
+        except Exception:                  # noqa: BLE001  非法路径另有校验报错
+            continue
+    if _overlap_n:
+        warnings.append({
+            "code": "config-also-in-files",
+            "message": "清单里有 %d 个配置同时出现在 files 与 configPolicy.ifMissing 中"
+                       "（这是清单的正常形态：配置必须有文件条目，包里才收得到源）。"
+                       "计划按 files 处理、不再单独补写，否则全新安装会把同一个文件写"
+                       "两遍：基线段用 os.replace 把解包源文件搬走后，配置段再去取就会"
+                       "FileNotFoundError。" % _overlap_n,
+        })
     if mode == "size":
         warnings.append({
             "code": "size-only",
