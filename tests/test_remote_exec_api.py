@@ -217,6 +217,47 @@ class RemoteExecApiTest(unittest.TestCase):
         self.assertIn("delete-skipped", codes)
         self.assertIsNotNone(self._read("D2RCore.dll"), "非候选路径绝不能被删")
 
+    def test_delete_dir_candidate_keeps_original_layout(self):
+        """勾选一条目录候选（日志目录）→ 整棵树进隔离区，路径按原样摆。
+
+        玩家「找回」完全依赖这个布局：界面只说「原件在 state/quarantine/ 下，
+        按原来的路径摆好，需要找回时直接去那里拿」。布局错了玩家就找不到。
+        这条是 T12 报告里「未覆盖：删除候选一项未勾」第 4 条，2026-12-12 补上。
+        """
+        logs = MOD_ROOT + "/d2rloader/logs"
+        for rel, data in ((logs + "/run.log", b"L1"),
+                          (logs + "/sub/deep.log", b"L2")):
+            p = self.g(rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(data)
+
+        plan = self.client.get("/api/remote/plan").json()
+        dirs = [c for c in plan["deleteCandidates"] if c["kind"] == "dir"]
+        self.assertEqual(len(dirs), 1, plan["deleteCandidates"])
+        self.assertEqual(dirs[0]["path"], logs)
+        self.assertEqual(dirs[0]["files"], 2, "两个日志折叠成一条候选")
+        self.assertFalse(dirs[0]["defaultSelected"], "运行时日志默认不勾")
+
+        sha = plan["manifest"]["sha256"]
+        r = self.client.post("/api/remote/execute",
+                             json={"planSha256": sha, "delete": [logs]})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["counts"]["delete"], 1)
+        self.assertFalse(os.path.exists(self.g(logs)), "整棵目录搬走，不留空壳")
+        q = os.path.join(body["quarantine"], *logs.split("/"))
+        self.assertTrue(os.path.isfile(os.path.join(q, "run.log")))
+        self.assertTrue(os.path.isfile(os.path.join(q, "sub", "deep.log")),
+                        "子目录里的文件也要一起进隔离区")
+
+        # 报告逐条可查：玩家拿报告去隔离区对号
+        rep = self.client.get("/api/remote/report/%s" % body["txid"]).json()["report"]
+        acts = [a for a in rep["actions"] if a["op"] == "delete"]
+        self.assertEqual(len(acts), 1)
+        self.assertEqual(acts[0]["kind"], "dir")
+        self.assertEqual(acts[0]["quarantine"], q)
+
     # -- 取消 --------------------------------------------------------------
     def test_cancel_unknown_token_is_idempotent(self):
         r = self.client.post("/api/remote/execute/cancel", json={"token": "nope"})

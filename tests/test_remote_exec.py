@@ -455,6 +455,104 @@ class DeleteGuardTest(_Base):
                          "候选默认不勾 → 一个都不许动")
 
 
+class DeleteDirTest(_Base):
+    """目录类候选：删得掉，也要**撤得回**，撤不回必须报出来。
+
+    为什么单列一类：日志目录在判据层被折叠成**一条** `kind=dir` 候选
+    （旧机实测：`…/d2rloader/logs` 121 个文件 / 75.7 MB），但执行层搬的是
+    **一整棵树**，走的是和单文件候选完全不同的分支。判据「一条」↔ 执行「一棵树」
+    之间，最容易漏的就是撤回 —— 单文件那条 `os.replace(q, target)` 对目录不成立
+    （`os.path.isfile(dir)` 是 False），于是「搬走了、撤不回、还不报错」。
+
+    这三条是 D4（删除候选）在 T12 里唯一没跑过的路径，2026-12-12 补上。
+    """
+
+    LOGS = MOD_ROOT + "/d2rloader/logs"
+
+    def _make_logs(self):
+        _write(self.g(self.LOGS + "/a.log"), b"AAA")
+        _write(self.g(self.LOGS + "/sub/b.log"), b"BBB")
+
+    def _plan_with_logs(self, **kw):
+        return self.plan([], disk={},
+                         residue={self.LOGS + "/a.log": 3,
+                                  self.LOGS + "/sub/b.log": 3}, **kw)
+
+    def test_same_dir_candidates_fold_into_one(self):
+        """同一日志目录下的文件折叠成一条目录候选（不是每文件一条）。"""
+        self._make_logs()
+        plan = self._plan_with_logs()
+        cands = plan["deleteCandidates"]
+        self.assertEqual(len(cands), 1, "同一日志目录要折叠成一条")
+        self.assertEqual(cands[0]["kind"], "dir")
+        self.assertEqual(cands[0]["path"], self.LOGS)
+        self.assertEqual(cands[0]["files"], 2)
+        self.assertEqual(cands[0]["defaultSelected"], False,
+                         "运行时日志属玩家自己的东西，默认不勾")
+
+    def test_dir_candidate_moves_whole_tree_to_quarantine(self):
+        """勾选目录候选 → 整棵树进隔离区，游戏目录里不留空壳。"""
+        self._make_logs()
+        plan = self._plan_with_logs()
+        pack = os.path.join(self.packs, "empty.zip")
+        _make_pack(pack, {})
+        report = rx.Executor(self.game, plan, pack_paths=[pack],
+                             data_dir=self.data, manifest_sha=MSHA).run(
+            selected_candidates=[self.LOGS])
+
+        self.assertEqual(report["counts"]["delete"], 1)
+        self.assertIsNone(_read(self.g(self.LOGS + "/a.log")))
+        self.assertFalse(os.path.exists(self.g(self.LOGS)),
+                         "整棵目录都要搬走，不能只剩空壳")
+        q = os.path.join(report["quarantine"], *self.LOGS.split("/"))
+        self.assertTrue(os.path.isfile(os.path.join(q, "a.log")))
+        self.assertTrue(os.path.isfile(os.path.join(q, "sub", "b.log")),
+                        "子目录里的文件也要一起进隔离区")
+
+    def test_dir_candidate_is_restored_when_later_step_fails(self):
+        """删掉目录后**后续步骤失败** → 回滚必须把整棵树搬回来。
+
+        这是 D4 的核心一条：delete 不是最后一步（后面还有配置段），
+        任意一条配置失败都会触发回滚。此时目录若不搬回，玩家丢了日志目录，
+        而报告却显示「撤销成功」—— 比直接报错更糟：玩家不会去隔离区找。
+        """
+        self._make_logs()
+        miss = MOD_ROOT + "/d2rloader/config/need-default.toml"
+        plan = self._plan_with_logs(if_missing=[miss])
+        # 包里**不含**这个配置 → 配置段必然抛错 → 触发回滚
+        pack = os.path.join(self.packs, "empty.zip")
+        _make_pack(pack, {})
+
+        with self.assertRaises(rx.ExecError):
+            rx.Executor(self.game, plan, pack_paths=[pack],
+                        data_dir=self.data, manifest_sha=MSHA).run(
+                selected_candidates=[self.LOGS])
+
+        self.assertEqual(_read(self.g(self.LOGS + "/a.log")), b"AAA",
+                         "回滚必须把目录搬回原位")
+        self.assertEqual(_read(self.g(self.LOGS + "/sub/b.log")), b"BBB")
+
+    def test_rollback_reports_failure_when_quarantine_is_gone(self):
+        """隔离区里的原件也没了（杀软清过 / 玩家手删）→ 必须进 failed。
+
+        人工构造这条故障：`_rollback` 的契约是「撤不回来就得报出来」，
+        报告里的「撤销成功」不能覆盖一个实际没撤回的动作。
+        """
+        pack = os.path.join(self.packs, "empty.zip")
+        _make_pack(pack, {})
+        ex = rx.Executor(self.game, self.plan([], disk={}), pack_paths=[pack],
+                         data_dir=self.data, manifest_sha=MSHA)
+        ex.undo.append({
+            "op": "delete", "path": "gone/a.log",
+            "target": self.g("gone/a.log"),
+            "quarantine": os.path.join(self.data, "state", "quarantine", "nope"),
+        })
+        ok, failed = ex._rollback()
+        self.assertEqual(ok, 0, "没撤回的动作不许算成功")
+        self.assertEqual(len(failed), 1)
+        self.assertIn("找不到", failed[0][1])
+
+
 # ==========================================================================
 # 配置写入（纯文本函数）
 # ==========================================================================

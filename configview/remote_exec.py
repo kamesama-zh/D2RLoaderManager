@@ -687,9 +687,30 @@ class Executor(object):
         if op == "delete":
             q = rec.get("quarantine")
             target = rec["target"]
-            if q and os.path.isfile(q):
-                _ensure_parent(target)
-                os.replace(q, target)
+            # ★ 2026-12-12（D4 验证）：这里原来只写 `os.path.isfile(q)`，
+            #   于是**目录类候选**（日志目录被折叠成一条 kind=dir，实测 121 个
+            #   文件 / 75.7 MB）搬走之后永远撤不回来：isfile(目录) 是 False，
+            #   分支直接 return，而 _rollback 把它算成「撤销成功」。
+            #   玩家丢了日志目录、报告却显示已撤回 —— 比直接报错更糟。
+            #   两条修正：①按「存在」判、目录走整棵树搬回；②搬不回来必须抛，
+            #   让 _rollback 记进 failed，报告不许说「撤销成功」。
+            if not q or not os.path.exists(q):
+                raise ExecError("隔离区里找不到 %s 的原件（%s），无法撤回"
+                                % (rec.get("path"), q or "未记录路径"))
+            _ensure_parent(target)
+            try:
+                if os.path.isdir(q):
+                    try:
+                        os.replace(q, target)
+                    except OSError:
+                        # Windows 上跨卷搬目录不支持 → 复制 + 删源
+                        shutil.copytree(q, target, dirs_exist_ok=True)
+                        shutil.rmtree(q)
+                else:
+                    os.replace(q, target)
+            except OSError as e:
+                raise ExecError("撤回 %s 失败（原件仍在隔离区 %s）：%s"
+                                % (rec.get("path"), q, e))
             return
         if op == "config":
             path = rec["target"]
