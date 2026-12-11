@@ -5687,6 +5687,502 @@
         '</div><div class="pd-card-body">' + rows + '</div></div>'};
     },
 
+    // ==================== 整合包页（对齐：T5 计划 + T7 执行）====================
+    //
+    // 这一页的职责很少：**把计划说人话，把执行权交给玩家**。
+    // 计划本身是后端算的（`/api/remote/plan`），这里只做四件事：
+    //   ① 一句话结论（要不要对齐）+ 唯一主操作按钮；
+    //   ② 五段明细，每段可折叠（要写什么 / 可选清理 / 你的改动 / 提醒 / 记录）；
+    //   ③ 勾选（候选默认按后端给的 `defaultSelected`，D4 决策）；
+    //   ④ 执行时轮询进度，失败把中文原因原样显示 —— 不翻译、不美化。
+    //
+    // 注意：不在这里做任何「推断」：要写什么完全来自 `plan.segments`，
+    //   候选来自 `plan.deleteCandidates`。前端多算一遍就是两套判据，迟早分叉。
+
+    /** 字节数转人话（1024 进制，与项目其它页面一致）。 */
+    _alBytes: function (n) {
+      n = n || 0;
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return Math.round(n / 1024) + " KB";
+      if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+      return (n / 1073741824).toFixed(2) + " GB";
+    },
+
+    /** 本页的勾选状态：`path -> true`。切换页面会重建，所以存在实例上。 */
+    _alSel: null,
+    _alOpen: null,
+    _alPollTimer: 0,
+    _alToken: "",
+
+    loadAlign: async function (force) {
+      var host = document.getElementById("pd-align-body");
+      if (!host) return;
+      if (!this._alSel) this._alSel = {};
+      if (!this._alOpen) this._alOpen = {write: false, cand: true, warn: false, hist: false};
+      host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i><i></i></div>';
+      var plan = null, err = "";
+      try {
+        plan = await Api.get("/api/remote/plan" + q({refresh: force ? 1 : 0}));
+      } catch (e) {
+        err = errText(e);
+      }
+      if (!plan) {
+        host.innerHTML = '<div class="pd-al-sum warn">' +
+          '<span class="ic">' + this.icon("alert") + '</span>' +
+          '<span class="txt"><span class="t1">还读不到整合包清单</span>' +
+          '<span class="t2">' + esc(err) + '</span></span></div>';
+        return;
+      }
+      this._alPlan = plan;
+      host.innerHTML = this.alignHtml(plan);
+      this.updateAlignCount(plan);
+      // 勾选计数要跟着重建刷新一次（否则换页回来显示「都不勾」而实际还勾着）
+      this.alSelNum();
+    },
+
+    /** 侧栏红点：有必须做的动作时显示条数；「可选清理」不算必须。 */
+    updateAlignCount: function (plan) {
+      var el = document.getElementById("pd-align-cnt");
+      if (!el) return;
+      var c = (plan && plan.counts) || {};
+      var n = (c.write || 0) + (c.disabled || 0)
+        + ((plan && plan.config && plan.config.ensure)
+            ? plan.config.ensure.filter(function (x) { return x.op === "set"; }).length : 0)
+        + ((plan && plan.config && plan.config.ifMissing)
+            ? plan.config.ifMissing.filter(function (x) { return x.op === "write"; }).length : 0);
+      if (n > 0) { el.textContent = n; el.style.display = ""; }
+      else { el.style.display = "none"; }
+    },
+
+    /** 一个简单的小图标集：只画本页用到的，避免引外层依赖。 */
+    icon: function (name) {
+      var p = {
+        ok: '<path d="M20 6L9 17l-5-5"/>',
+        alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>',
+        down: '<path d="M12 5v14M5 12l7 7 7-7"/>',
+        caret: '<path d="M9 6l6 6-6 6"/>',
+      }[name] || "";
+      return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" ' +
+        'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+        'stroke-linejoin="round">' + p + '</svg>';
+    },
+
+    /** 整页 HTML。五段：结论 / 要写什么 / 可选清理 / 你的改动 / 提醒 / 记录。 */
+    alignHtml: function (plan) {
+      var self = this;
+      var c = plan.counts || {};
+      var m = plan.manifest || {};
+      var cfg = plan.config || {};
+      var nCfgWrite = (cfg.ifMissing || []).filter(function (x) { return x.op === "write"; }).length;
+      var nCfgSet = (cfg.ensure || []).filter(function (x) { return x.op === "set"; }).length;
+      var needWrite = (c.write || 0) + (c.disabled || 0) + nCfgWrite + nCfgSet;
+      var needPack = (c.write || 0) + nCfgWrite > 0;
+      var packOk = !needPack || (plan.pack && plan.pack.found);
+      var running = !!plan.running;
+
+      // ---- ① 结论 ----
+      var cls = plan.clean ? "ok" : "warn";
+      var t1 = plan.clean ? "已是最新，不用对齐"
+        : ("有 " + needWrite + " 项需要处理");
+      var t2;
+      if (plan.clean) {
+        t2 = "清单 " + esc(m.patchVersion || "?") + " · " + (c.files || 0) +
+          " 个文件全部就位" +
+          (c.candidates ? ("；另有 " + c.candidates + " 项可选清理（" +
+            esc(self._alBytes(c.candidateBytes)) + "），不勾也行") : "");
+      } else {
+        var bits = [];
+        if (c.write) bits.push("补 " + c.write + " 个文件");
+        if (c.disabled) bits.push("校正 " + c.disabled + " 个插件的启停");
+        if (nCfgWrite) bits.push("补 " + nCfgWrite + " 份缺失配置");
+        if (nCfgSet) bits.push("校准 " + nCfgSet + " 个设置项");
+        t2 = bits.join("、") +
+          (c.bytesToWrite ? ("；要写入 " + esc(self._alBytes(c.bytesToWrite))) : "") +
+          "。清单 " + esc(m.patchVersion || "?") + " · " + (c.files || 0) + " 个文件";
+        if (!packOk) {
+          t2 += "。⚠ 本地没有安装包，先把它放到 release/ 下再对齐";
+        }
+      }
+      var btn = "";
+      if (!plan.clean) {
+        btn = '<button class="pd-btn primary" id="pd-al-go"' +
+          (running ? " disabled" : (packOk ? "" : " disabled")) + '>' +
+          '开始对齐</button>';
+      }
+      btn += '<button class="pd-btn sm ghost" id="pd-al-recheck"' +
+        (running ? " disabled" : "") + '>重新检查</button>';
+
+      var html = '<div class="pd-al-sum ' + cls + '">' +
+        '<span class="ic">' + self.icon(plan.clean ? "ok" : "alert") + '</span>' +
+        '<span class="txt"><span class="t1">' + esc(t1) + '</span>' +
+        '<span class="t2">' + esc(t2) + '</span></span>' +
+        '<span class="acts">' + btn + '</span></div>';
+
+      // 游戏在跑：写盘会被占用，直接拦在这一层（后端也会拦，双保险）
+      if (running) {
+        html += '<div class="pd-banner">检测到游戏正在运行 —— 对齐要写文件，' +
+          '请先退出游戏。关闭游戏后点「重新检查」。</div>';
+      }
+
+      // ---- ② 要写什么（只读）----
+      var rows = [];
+      [["baseline", "补齐官方文件", "官方基线里磁盘缺失或内容不对的"],
+       ["delta", "写入改版改动", "改版新增或改过的文件（含关闭的插件）"],
+       ["disabled", "校正插件启停", "该关的插件必须是禁用态；已关的不会重复动"]
+      ].forEach(function (pair) {
+        var seg = (plan.segments || {})[pair[0]] || [];
+        if (!seg.length) return;
+        rows.push(self.alSegHtml(pair[0], pair[1], pair[2], seg));
+      });
+      if (nCfgWrite) {
+        var cf = (cfg.ifMissing || []).filter(function (x) { return x.op === "write"; });
+        rows.push(self.alSegHtml("cfg", "补缺失的配置文件",
+                                 "这些是你还没有的配置，写入包里的默认值",
+                                 cf.map(function (x) {
+                                   return {path: x.path, reason: x.reason};
+                                 })));
+      }
+      if (nCfgSet) {
+        var ce = (cfg.ensure || []).filter(function (x) { return x.op === "set"; });
+        rows.push(self.alSegHtml("ensure", "校准设置项",
+                                 "只改这一行，你的其它参数和注释都不动",
+                                 ce.map(function (x) {
+                                   return {path: x.path,
+                                           reason: "「" + (x.table || "") + "」的 " +
+                                                   (x.key || "") + "：" +
+                                                   (x.current == null ? "（没有）" : x.current) +
+                                                   " → " + x.value};
+                                 })));
+      }
+      if (rows.length) {
+        html += '<div class="pd-al-seg' + (self._alOpen.write ? " open" : "") +
+          '" data-seg="write"><div class="hd" onclick="PD.alToggle(this)">' +
+          '<span class="caret">' + self.icon("caret") + '</span>' +
+          '<span class="nm">要写什么<small>下面这些是必须做的，做完整体校验</small></span>' +
+          '<span class="num">' + needWrite + ' 项</span></div>' +
+          '<div class="bd">' + rows.join("") + '</div></div>';
+      }
+
+      // ---- ③ 可选清理 ----
+      var cands = plan.deleteCandidates || [];
+      if (cands.length) {
+        html += self.alCandHtml(plan, cands);
+      }
+
+      // ---- ④ 你的改动（被保留的配置）----
+      var kept = cfg.preservedEdits || [];
+      if (kept.length) {
+        html += self.alSegHtml("kept", "你的改动（已保留）",
+                               "这些配置你改过，对齐时 <b>一个字节都不会动</b>",
+                               kept.map(function (p) {
+                                 return {path: p, reason: "存在即保留"};
+                               }), false);
+      }
+
+      // ---- ⑤ 提醒 ----
+      var warns = plan.warnings || [];
+      if (warns.length) {
+        html += '<div class="pd-al-seg' + (self._alOpen.warn ? " open" : "") +
+          '" data-seg="warn"><div class="hd" onclick="PD.alToggle(this)">' +
+          '<span class="caret">' + self.icon("caret") + '</span>' +
+          '<span class="nm">提醒<small>不影响对齐，但值得看一眼</small></span>' +
+          '<span class="num">' + warns.length + ' 条</span></div>' +
+          '<div class="bd"><div class="pd-al-rows">' +
+          warns.map(function (w) {
+            return '<div class="pd-al-row"><span class="p">' +
+              esc(w.path || "") + '</span><span class="why" title="' +
+              esc(w.message || "") + '">' + esc(w.message || "") + '</span></div>';
+          }).join("") + '</div></div></div>';
+      }
+
+      // ---- ⑥ 上次对齐记录 ----
+      html += '<div class="pd-al-seg' + (self._alOpen.hist ? " open" : "") +
+        '" data-seg="hist"><div class="hd" onclick="PD.alToggle(this);PD.alLoadHist(this)">' +
+        '<span class="caret">' + self.icon("caret") + '</span>' +
+        '<span class="nm">上次对齐记录<small>点开看每次改了什么、原件在哪</small></span>' +
+        '<span class="num" id="pd-al-hist-num"></span></div>' +
+        '<div class="bd"><div id="pd-al-hist"><div class="pd-al-more">' +
+        '点开这一段时读取…</div></div></div></div>';
+
+      html += '<div class="pd-hint-line" style="margin-top:12px">' +
+        '被覆盖或移走的文件都放在数据目录的 <span class="mono">state/quarantine/</span> 下，' +
+        '按原来的路径摆好 —— 需要找回时直接去那里拿。</div>';
+      return html;
+    },
+
+    /** 一段（可折叠）的 HTML。`rows` 是 `[{path, reason}]`。 */
+    alSegHtml: function (key, title, hint, rows, showMore) {
+      var open = this._alOpen[key] ? " open" : "";
+      var LIMIT = 200;
+      var shown = rows.slice(0, LIMIT);
+      var body = shown.map(function (r) {
+        return '<div class="pd-al-row"><span class="p">' + esc(r.path) + '</span>' +
+          '<span class="why" title="' + esc(r.reason || "") + '">' +
+          esc(r.reason || "") + '</span></div>';
+      }).join("");
+      if (rows.length > LIMIT) {
+        body += '<div class="pd-al-more">还有 ' + (rows.length - LIMIT) +
+          ' 项没列出来（这里的明细只给人看个大概，执行按完整计划走）</div>';
+      }
+      return '<div class="pd-al-seg' + open + '" data-seg="' + key + '">' +
+        '<div class="hd" onclick="PD.alToggle(this)">' +
+        '<span class="caret">' + this.icon("caret") + '</span>' +
+        '<span class="nm">' + esc(title) + '<small>' + hint + '</small></span>' +
+        '<span class="num">' + rows.length + ' 项</span></div>' +
+        '<div class="bd"><div class="pd-al-rows">' + body + '</div></div></div>';
+    },
+
+    /** 可选清理：按组折叠 + 逐项勾选（D4：只有「发布方声明删除」默认勾）。 */
+    alCandHtml: function (plan, cands) {
+      var self = this;
+      var groups = plan.deleteGroups || [];
+      var head = '<div class="hd" onclick="PD.alToggle(this)">' +
+        '<span class="caret">' + self.icon("caret") + '</span>' +
+        '<span class="nm">可选清理<small>不勾就不动；勾了也只是移走（能找回）</small></span>' +
+        '<span class="num" id="pd-al-selnum"></span></div>';
+      var body = groups.filter(function (g) { return g.count > 0; }).map(function (g) {
+        var items = cands.filter(function (c) { return c.group === g.key; });
+        var on = items.filter(function (c) { return self._alSel[self._k(c.path)]; }).length;
+        var rows = items.slice(0, 200).map(function (c) {
+          var k = self._k(c.path);
+          var checked = !!self._alSel[k];
+          // 大小列：目录类候选是「121 个文件 / 75.7 MB」——文件数只在这一列出现。
+          // 之前把它塞进说明列，说明列就被占了，玩家反而看不到「这是什么」。
+          var sz = (c.files > 1 ? (c.files + " 个文件 / ") : "") +
+            (c.bytes ? self._alBytes(c.bytes) : "");
+          return '<div class="pd-al-row sel' + (checked ? " on" : "") + '"' +
+            ' data-k="' + esc(k) + '" data-path="' + esc(c.path) + '"' +
+            ' onclick="PD.alSel(this)">' +
+            '<span class="box">✓</span>' +
+            '<span class="p">' + esc(c.path) + '</span>' +
+            // 不再重复分组名：这一行本来就长在「备份 / 副本 / 日志」那一段里
+            '<span class="why" title="' + esc(c.reason || "") + '">' +
+            esc(c.reason || "") + '</span>' +
+            '<span class="sz">' + esc(sz) + '</span>' +
+            '</div>';
+        }).join("");
+        return '<div style="border-top:1px solid var(--line)">' +
+          '<div class="pd-al-row" style="background:var(--bg2);font-weight:700">' +
+          '<span class="p" style="font-family:var(--font)">' + esc(g.label) + '</span>' +
+          '<span class="why" style="max-width:56%;white-space:normal">' +
+          esc(g.hint || "") + '</span>' +
+          '<span class="sz">' + g.count + ' 项 / ' + esc(self._alBytes(g.bytes)) + '</span>' +
+          '</div>' + rows +
+          (items.length > 200 ? '<div class="pd-al-more">只列出前 200 项；执行会按勾选处理全部</div>' : '') +
+          '</div>';
+      }).join("");
+      return '<div class="pd-al-seg' + (this._alOpen.cand ? " open" : "") +
+        '" data-seg="cand">' + head + '<div class="bd">' + body + '</div></div>';
+    },
+
+    /** 勾选的键：后端按 `norm_key`（casefold + NFC）比较，这里只做「原样当键」。 */
+    _k: function (p) {
+      return String(p == null ? "" : p);
+    },
+
+    alToggle: function (hd) {
+      var seg = hd.parentNode;
+      var key = seg.dataset.seg;
+      seg.classList.toggle("open");
+      if (key) this._alOpen[key] = seg.classList.contains("open");
+    },
+
+    alSel: function (row) {
+      var k = row.dataset.k;
+      if (this._alSel[k]) delete this._alSel[k];
+      else this._alSel[k] = true;
+      row.classList.toggle("on", !!this._alSel[k]);
+      this.alSelNum();
+    },
+
+    alSelNum: function () {
+      var el = document.getElementById("pd-al-selnum");
+      if (!el) return;
+      var plan = this._alPlan || {};
+      var n = Object.keys(this._alSel || {}).length;
+      var bytes = 0;
+      (plan.deleteCandidates || []).forEach(function (c) {
+        if (this._alSel && this._alSel[c.path]) bytes += (c.bytes || 0);
+      }, this);
+      el.textContent = n ? ("已勾 " + n + " 项 / " + this._alBytes(bytes)) : "都不勾";
+    },
+
+    alLoadHist: function () {
+      var self = this;
+      var box = document.getElementById("pd-al-hist");
+      if (!box || box.dataset.loaded) return;
+      box.dataset.loaded = "1";
+      Api.get("/api/remote/reports?limit=10").then(function (r) {
+        var items = (r && r.items) || [];
+        var num = document.getElementById("pd-al-hist-num");
+        if (num) num.textContent = items.length ? (items.length + " 次") : "";
+        if (!items.length) {
+          box.innerHTML = '<div class="pd-al-more">还没有对齐记录 —— ' +
+            '这一页执行过一次之后这里会有。</div>';
+          return;
+        }
+        box.innerHTML = '<div class="pd-al-hist">' + items.map(function (it) {
+          var cls = it.result === "ok" ? "" :
+            (it.result === "partial" ? " part" : " bad");
+          var label = it.result === "ok" ? "成功" :
+            (it.result === "partial" ? "已取消" : "已回滚");
+          var c = it.counts || {};
+          return '<div class="it" data-txid="' + esc(it.txid) + '"' +
+            ' onclick="PD.alOpenReport(this.dataset.txid)">' +
+            '<span class="res' + cls + '">' + label + '</span>' +
+            '<span class="when">' + esc(it.at || "") + '</span>' +
+            '<span class="what">写 ' + (c.write || 0) + ' · 删 ' + (c.delete || 0) +
+            ' · 配置 ' + (c.config || 0) +
+            (it.elapsedSec != null ? (" · " + it.elapsedSec + " 秒") : "") + '</span>' +
+            '</div>';
+        }).join("") + '</div>';
+      }).catch(function (e) {
+        box.innerHTML = '<div class="pd-al-more">读不到记录：' + esc(errText(e)) + '</div>';
+      });
+    },
+
+    alOpenReport: function (txid) {
+      var self = this;
+      Api.get("/api/remote/report/" + encodeURIComponent(txid)).then(function (r) {
+        var rep = (r && r.report) || {};
+        var acts = rep.actions || [];
+        var q = rep.quarantine || "";
+        var lines = [];
+        acts.slice(0, 60).forEach(function (a) {
+          var op = {write: "写入", rename: "改名", quarantine: "隔离",
+                    delete: "移走", config: "改设置"}[a.op] || a.op;
+          var extra = a.op === "config"
+            ? ("：" + a.key + " " + (a.before == null ? "（无）" : a.before) +
+               " → " + a.after)
+            : "";
+          lines.push(op + "  " + a.path + extra);
+        });
+        if (acts.length > 60) lines.push("……另有 " + (acts.length - 60) + " 条");
+        var txt = "对齐记录 " + txid + "\n" +
+          "结果：" + (rep.result || "") + "    耗时：" + (rep.elapsedSec || 0) + " 秒\n" +
+          (rep.error ? ("原因：" + rep.error + "\n") : "") +
+          "原件（被覆盖/移走的）在：\n" + q + "\n\n" + lines.join("\n");
+        // 用新窗口展示纯文本：报告是给人逐条核对的，弹 toast 看不完
+        var w = window.open("", "_blank");
+        if (w) {
+          w.document.title = "对齐记录 " + txid;
+          var pre = w.document.createElement("pre");
+          pre.style.cssText = "white-space:pre-wrap;font:12.5px/1.65 Consolas,monospace;padding:18px";
+          pre.textContent = txt;
+          w.document.body.appendChild(pre);
+        } else {
+          self.toast("浏览器拦了新窗口；记录文件在 state/reports/" + txid + ".json", "warn", 8000);
+        }
+      }).catch(function (e) {
+        self.toast("读不到这份记录：" + errText(e), "err");
+      });
+    },
+
+    /** 执行：后端跑事务，这里轮询进度。失败把中文原因原样显示。 */
+    alExecute: async function () {
+      var self = this;
+      var plan = this._alPlan;
+      if (!plan) return;
+      var sel = Object.keys(this._alSel || {});
+      // 默认勾选的那一组也要带上（`defaultSelected` 由后端给，前端不硬编码组名）
+      (plan.deleteCandidates || []).forEach(function (c) {
+        if (c.defaultSelected && sel.indexOf(c.path) < 0) sel.push(c.path);
+      });
+      var c = plan.counts || {};
+      var msg = "将对齐 " + ((c.write || 0) + (c.disabled || 0)) + " 项";
+      if (sel.length) msg += "，并移走 " + sel.length + " 项多余文件";
+      msg += "。\n\n被覆盖或移走的文件都会留在数据目录的 state/quarantine/ 下，可以找回。" +
+        "\n对齐过程中请不要关闭本程序。\n\n继续？";
+      if (!window.confirm(msg)) return;
+
+      var token = "al-" + Date.now().toString(36) + "-" +
+        Math.random().toString(36).slice(2, 8);
+      this._alToken = token;
+      var host = document.getElementById("pd-align-body");
+      var prog = document.createElement("div");
+      prog.className = "pd-al-prog";
+      prog.id = "pd-al-prog";
+      prog.innerHTML = '<div class="ln"><span id="pd-al-phase">准备中…</span>' +
+        '<span class="now" id="pd-al-now"></span></div>' +
+        '<div class="bar"><i id="pd-al-bar"></i></div>';
+      if (host) host.insertBefore(prog, host.firstChild.nextSibling);
+
+      this.alPoll(token);
+      try {
+        var r = await Api.post("/api/remote/execute", {
+          planSha256: (plan.manifest || {}).sha256 || "",
+          delete: sel, token: token,
+        });
+        this.alStopPoll();
+        this._alSel = {};
+        var cc = r.counts || {};
+        this.toast("对齐完成：写 " + (cc.write || 0) + " · 删 " + (cc.delete || 0) +
+                   " · 配置 " + (cc.config || 0), "ok", 6000);
+        await this.loadAlign(true);
+        this.alLoadHistForce();
+      } catch (e) {
+        this.alStopPoll();
+        var d = errText(e);
+        var p = document.getElementById("pd-al-prog");
+        if (p) {
+          p.classList.add("err");
+          var ph = document.getElementById("pd-al-phase");
+          if (ph) ph.textContent = "没做成：" + d;
+        }
+        this.toast("对齐失败：" + d, "err", 9000);
+        // 失败必须刷新：后端已经回滚，界面上原来那份计划可能与现状不符
+        await this.loadAlign(true);
+      }
+    },
+
+    alPoll: function (token) {
+      var self = this;
+      var tick = async function () {
+        var d = null;
+        try {
+          d = (await Api.get("/api/remote/execute/progress?token=" +
+                             encodeURIComponent(token))).task;
+        } catch (e) { d = null; }
+        if (d) {
+          var ph = document.getElementById("pd-al-phase");
+          var nm = {preflight: "检查环境…", extract: "解出安装包…",
+                    write: "写入游戏目录…", working: "处理中…", done: "完成"}[d.phase] || d.phase;
+          if (ph) ph.textContent = ph2(d, nm);
+          var now = document.getElementById("pd-al-now");
+          if (now) now.textContent = d.path ? d.path : (d.txid ? ("事务 " + d.txid) : "");
+          var bar = document.getElementById("pd-al-bar");
+          if (bar && d.total) {
+            var pct = Math.max(2, Math.min(100, Math.round(d.done * 100 / d.total)));
+            bar.style.width = pct + "%";
+          }
+          if (d.ok === false && d.error && ph) {
+            var box = document.getElementById("pd-al-prog");
+            if (box) box.classList.add("err");
+          }
+        }
+        function ph2(x, name) {
+          if (x.total) return name + "  " + x.done + "/" + x.total;
+          return name;
+        }
+      };
+      tick();
+      this.alStopPoll();
+      this._alPollTimer = setInterval(tick, 500);
+    },
+
+    alStopPoll: function () {
+      if (this._alPollTimer) {
+        clearInterval(this._alPollTimer);
+        this._alPollTimer = 0;
+      }
+    },
+
+    alLoadHistForce: function () {
+      var box = document.getElementById("pd-al-hist");
+      if (box) { box.dataset.loaded = ""; }
+      if (this._alOpen.hist) this.alLoadHist();
+    },
+
     // ==================== 导航 / 皮肤 / 初始化 ====================
     /** 切到某一页（供侧栏按钮调用，导航项高亮按页面归属决定）。 */
     goPage: function (page) {
@@ -5710,6 +6206,7 @@
       if (page === "home") this.loadHome();
       if (page === "filters") this.loadFilters();
       if (page === "mods") this.loadMods();
+      if (page === "align") this.loadAlign();
       if (page === "plugins") this.loadPlugins();
       if (page === "config") this.loadConfig();
       if (page === "stash") this.loadStash();
@@ -5817,12 +6314,23 @@
       // 支持 #mods / #plugins / #config / #filters 直达（书签 & 无头 DOM 验证用）
       var hp = (location.hash || "").replace("#", "");
       if (hp && hp !== "home" &&
-          ["mods", "plugins", "config", "filters"].indexOf(hp) >= 0) {
+          ["mods", "plugins", "config", "filters", "align"].indexOf(hp) >= 0) {
         var btn = document.querySelector('.pd-nav[data-page="' + hp + '"]');
         if (btn) btn.click();
       }
       // 「把 zip 拖到 exe 上」那种启动：结果在这里报给玩家（取一次就清）
       this.checkPackFlash();
+      // ★ 整合包页的按钮是**动态渲染**的（每次重新出计划都整页重建），
+      //   所以不能 bind 在节点上 —— 用委托，绑在 document 上一次性生效。
+      //   放在 init 里而不是 loadAlign 里：切页会重建 DOM，重复绑定会变成
+      //   「点一次执行两次」（本项目踩过同类坑）。
+      document.addEventListener("click", function (ev) {
+        var t = ev.target;
+        if (!t || !t.closest) return;
+        if (t.closest("#pd-al-go")) { ev.preventDefault(); self.alExecute(); return; }
+        if (t.closest("#pd-al-recheck")) { ev.preventDefault(); self.loadAlign(true); return; }
+      });
+      this.alSelNum();
     },
   };
 
@@ -5830,6 +6338,9 @@
   //   重建后新节点的 scrollTop 天然是 0 —— 玩家拨个开关、加删一行，列表就跳回
   //   第一条。统一用 keepScroll 包一层，位置原样放回去。
   //   （页面切换不在此列：goPage 会先把内容区滚回顶部，这里抓到的就是 0。）
+  // ★ keepScroll 包一层：这几个入口会整页重建，不包就会「拨一下跳回顶部」。
+  //   注意列表里**没有** `loadAlign` —— 那个页面每次进来都要重新出计划，
+  //   滚动位置由它自己保留没意义（计划可能整段变了）。
   ["loadHome", "loadMods", "loadPlugins", "loadFav", "loadSync", "loadFilters"].forEach(function (name) {
     var orig = PD[name];
     if (typeof orig !== "function") return;

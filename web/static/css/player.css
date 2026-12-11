@@ -1219,3 +1219,149 @@ body.pd-dragging::after {
   background: var(--bg2);
 }
 .pd-lf-ops .pd-btn { margin-left: 0; }
+
+/* ====================================================================
+   整合包页（对齐 / T5+T7）
+   --------------------------------------------------------------------
+   版式是「五段竖向堆叠 + 一段一行」：
+     ① 结论条  ② 要写什么（只读）  ③ 可选清理（可勾选）
+     ④ 你的改动（被保留的配置）  ⑤ 上次对齐记录
+   为什么不做成左右两栏：这一页的判断成本全在「要不要点执行」，
+   把结论与执行按钮放在同一条视线上，比塞满信息更重要。
+   所有颜色走 CSS 变量 —— 四套皮肤（focus/minimal/warm/glass）自动跟随。
+   ==================================================================== */
+
+/* 结论条：一句话说清要不要对齐，右侧是唯一的主操作 */
+.pd-al-sum {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 16px 18px; margin-bottom: 14px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--card); box-shadow: var(--shadow);
+}
+.pd-al-sum .ic {
+  width: 38px; height: 38px; flex: none; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg2); color: var(--text2);
+}
+.pd-al-sum.ok .ic { background: var(--ok-soft); color: var(--ok); }
+.pd-al-sum.warn .ic { background: var(--warn-soft); color: var(--warn); }
+.pd-al-sum .txt { flex: 1 1 260px; min-width: 0; }
+/* t1 / t2 必须是块级：都是 <span>，不给 display:block 时 margin-top 不生效，
+   一句结论会和后面那串统计挤在同一行（截图里就是这么发现的）。 */
+.pd-al-sum .t1 {
+  display: block; font-size: 15.5px; font-weight: 700; color: var(--text);
+}
+.pd-al-sum .t2 {
+  display: block; font-size: 12.5px; color: var(--text2);
+  margin-top: 3px; line-height: 1.55;
+}
+.pd-al-sum .acts { display: flex; align-items: center; gap: 8px; flex: none; }
+.pd-al-sum .acts .pd-btn { margin-left: 0; }
+
+/* 段面板：一行一段，标题右侧放计数与字节数 */
+.pd-al-seg {
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--card); margin-bottom: 10px; overflow: hidden;
+}
+.pd-al-seg > .hd {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 16px; cursor: pointer; user-select: none;
+}
+.pd-al-seg > .hd:hover { background: var(--bg2); }
+.pd-al-seg > .hd .caret {
+  color: var(--text2); transition: transform .16s ease; flex: none;
+  display: flex; align-items: center;
+}
+.pd-al-seg.open > .hd .caret { transform: rotate(90deg); }
+.pd-al-seg > .hd .nm { font-size: 13.5px; font-weight: 700; color: var(--text); }
+.pd-al-seg > .hd .nm small {
+  display: block; font-weight: 500; font-size: 12px; color: var(--text2);
+  margin-top: 2px;
+}
+.pd-al-seg > .hd .num {
+  margin-left: auto; font-size: 12.5px; color: var(--text2);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.pd-al-seg > .hd .chk { flex: none; display: flex; align-items: center; }
+.pd-al-seg > .bd { display: none; border-top: 1px solid var(--line); }
+.pd-al-seg.open > .bd { display: block; }
+
+/* 明细表：路径用等宽字，原因右对齐截断（长原因看 title） */
+.pd-al-rows { max-height: 320px; overflow: auto; }
+.pd-al-row {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 7px 16px; font-size: 12.5px;
+  border-bottom: 1px solid var(--line);
+}
+.pd-al-row:last-child { border-bottom: 0; }
+.pd-al-row:hover { background: var(--bg2); }
+.pd-al-row .p {
+  font-family: var(--mono); color: var(--text); word-break: break-all;
+  flex: 1 1 auto; min-width: 0;
+}
+.pd-al-row .why {
+  color: var(--text2); flex: 0 0 auto; max-width: 42%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pd-al-row .sz {
+  color: var(--text2); font-variant-numeric: tabular-nums;
+  flex: 0 0 auto; margin-left: auto; white-space: nowrap;
+}
+.pd-al-more { padding: 9px 16px; font-size: 12px; color: var(--text2); }
+.pd-al-more .pd-btn { margin-left: 0; }
+
+/* 勾选行（候选）：整行可点，勾上才删 */
+.pd-al-row.sel { cursor: pointer; }
+.pd-al-row.sel .box {
+  flex: none; width: 15px; height: 15px; border-radius: 4px;
+  border: 1px solid var(--line); background: var(--bg);
+  display: flex; align-items: center; justify-content: center;
+  color: transparent; font-size: 11px; line-height: 1;
+}
+.pd-al-row.sel.on .box {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+}
+
+/* 进度条：解包 / 落盘两阶段共用一条；失败转红 */
+.pd-al-prog {
+  margin: 12px 0 0; padding: 12px 16px;
+  border: 1px solid var(--accent-line); border-radius: var(--radius-btn);
+  background: var(--accent-soft);
+}
+.pd-al-prog.err { border-color: var(--danger); background: var(--danger-soft); }
+.pd-al-prog .ln {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 12.5px; font-weight: 600; color: var(--text);
+}
+.pd-al-prog .ln .now {
+  margin-left: auto; font-family: var(--mono); font-size: 11.5px;
+  color: var(--text2); max-width: 46%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.pd-al-prog .bar {
+  height: 6px; border-radius: 999px; background: var(--bg);
+  margin-top: 9px; overflow: hidden;
+}
+.pd-al-prog .bar i {
+  display: block; height: 100%; width: 0; background: var(--accent);
+  transition: width .2s ease;
+}
+.pd-al-prog.err .bar i { background: var(--danger); }
+
+/* 上次对齐记录：一行一次，点开看报告 */
+.pd-al-hist { display: flex; flex-direction: column; }
+.pd-al-hist .it {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 16px; font-size: 12.5px; cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.pd-al-hist .it:last-child { border-bottom: 0; }
+.pd-al-hist .it:hover { background: var(--bg2); }
+.pd-al-hist .it .res {
+  flex: none; font-weight: 700; font-size: 11.5px; padding: 1px 8px;
+  border-radius: 999px; background: var(--ok-soft); color: var(--ok);
+}
+.pd-al-hist .it .res.bad { background: var(--danger-soft); color: var(--danger); }
+.pd-al-hist .it .res.part { background: var(--warn-soft); color: var(--warn); }
+.pd-al-hist .it .when { color: var(--text2); font-variant-numeric: tabular-nums; }
+.pd-al-hist .it .what { margin-left: auto; color: var(--text2); }

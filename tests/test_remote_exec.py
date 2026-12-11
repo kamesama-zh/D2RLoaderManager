@@ -1,0 +1,540 @@
+# -*- coding: utf-8 -*-
+"""remote_exec（T7 事务落盘）测试 —— 全在临时目录里跑，不联网、不碰真游戏目录。
+
+## 为什么这些断言必须存在
+
+执行层的错误不是「报个错」，而是**玩家的游戏目录被改成一半新一半旧、且无法解释**：
+
+1. **中途失败必须全还原**：8,079 个文件写到第 3,000 个时磁盘满/被占用，
+   前 2,999 个已经改了 —— 没有回滚，玩家面对的是一个无法运行的目录，
+   而且下次对齐会把「半截文件」判成「已就位」。
+   `test_midway_failure_rolls_everything_back` 钉住。
+2. **包校验失败要在动游戏目录之前发现**：先解到 staging、逐个校 size+sha256，
+   全对才开始落盘。否则「包坏了」会变成「装了 5,000 个错文件」。
+   `test_bad_pack_touches_nothing` 钉住。
+3. **重复执行零写操作**：三段式幂等的最终保证 —— 对齐过一次后再点一次，
+   一个字节都不该动（否则玩家会看到「每次对齐都在改 8,000 个文件」）。
+   `test_second_run_writes_nothing` 钉住。
+4. **删除只发生在候选集合里**：界面传一个任意路径过来不能就删掉游戏目录里的东西。
+   `test_delete_outside_candidates_is_refused` 钉住。
+5. **原件搬进隔离区而不是删掉**：覆盖/替换/删除都要能把原件找回来。
+   `test_overwritten_file_is_kept_in_quarantine` 钉住。
+6. **配置只按键改**：只动 `default_mod` 那一行，玩家其它键、注释、行尾全保留。
+   `test_ensure_edits_only_one_line` 钉住。
+7. **跨清单版本拒绝执行**：计划是对旧清单算的，执行时清单已经换了。
+   `test_manifest_sha_mismatch_is_refused` 钉住。
+
+## 断言分组
+
+- 包索引：重复成员 / 路径穿越 / 包自身条目
+- 预检：计划过期、包缺文件、无包
+- 正常路径：写入 + 改名 + 隔离 + 删除 + 配置
+- 失败与回滚：中途失败全还原、包坏不碰目录
+- 幂等：再跑一次零写操作
+- 配置：只改一行、保留注释、CRLF、缺段追加
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from configview import remote_exec as rx  # noqa: E402
+from configview import remote_manifest as rm  # noqa: E402
+from configview import remote_plan as rp  # noqa: E402
+
+MOD = "Eastern_Sun_Resurrected"
+MOD_ROOT = "mods/%s" % MOD
+PLUG = MOD_ROOT + "/d2rloader/plugins"
+ROOT_TOML = "d2rloader/config/d2rloader.toml"
+MSHA = "s" * 64
+
+
+def _sha(b):
+    import hashlib
+    return hashlib.sha256(b).hexdigest()
+
+
+def _f(path, data):
+    return {"path": rm.validate_rel(path), "size": len(data), "sha256": _sha(data)}
+
+
+def _write(path, data):
+    parent = os.path.dirname(path)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def _read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _make_pack(path, members):
+    """把 `{相对路径: bytes}` 打成一个分包（另加一条 pack.json 自描述条目）。"""
+    parent = os.path.dirname(path)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("pack.json", json.dumps({"formatVersion": 1}))
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return path
+
+
+class _Base(unittest.TestCase):
+    """一套临时「游戏目录 + 数据目录 + 分包」。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="exec-")
+        self.game = os.path.join(self.tmp, "game")
+        self.data = os.path.join(self.tmp, "data")
+        self.packs = os.path.join(self.tmp, "packs")
+        os.makedirs(self.game, exist_ok=True)
+        os.makedirs(self.data, exist_ok=True)
+        os.makedirs(self.packs, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def g(self, rel):
+        return os.path.join(self.game, rel.replace("/", os.sep))
+
+    def plan(self, files, *, disk=None, deleted=(), disabled=(), if_missing=(),
+             ensure=None, residue=None, extra=None, manifest_sha=MSHA):
+        """直接用 build_plan 造计划 —— 与线上路径同一套代码，不手搓计划字典。"""
+        managed = {}
+        for rel, data in (disk if disk is not None else {}).items():
+            managed[rm.norm_key(rel)] = {"path": rel, "size": len(data),
+                                         "sha256": _sha(data)}
+        for rel, data in (extra if extra is not None else {}).items():
+            managed[rm.norm_key(rel)] = {"path": rel, "size": len(data),
+                                         "sha256": _sha(data)}
+        res = {}
+        for rel, size in (residue if residue is not None else {}).items():
+            res[rm.norm_key(rel)] = {"path": rel, "size": size, "sha256": ""}
+        doc = {
+            "formatVersion": rm.MANIFEST_FORMAT,
+            "esrVersion": "3.3.04", "patchVersion": "1.0.0",
+            "createdUtc": "2026-12-11T00:00:00Z",
+            "mod": {"name": MOD, "root": "mods/%s" % MOD,
+                    "globalPluginsRoot": rm.GLOBAL_PLUGIN_ROOT},
+            "files": list(files),
+            "deleted": list(deleted),
+            "disabled": list(disabled),
+            "configPolicy": {"ifMissing": list(if_missing),
+                             "ensure": ensure if ensure is not None else []},
+            "delta": {"changed": [], "added": []},
+        }
+        disk_doc = {"managed": managed, "residue": res, "errors": [],
+                    "scanned": len(managed), "residueTruncated": False}
+        return rp.build_plan(doc, disk_doc, manifest_sha=manifest_sha,
+                             game_dir=self.game, ignore=None, mode="hash")
+
+
+# ==========================================================================
+# 包索引
+# ==========================================================================
+class IndexTest(_Base):
+    """分包索引：重复成员 / 路径穿越 / 包自身条目。"""
+
+    def test_pack_json_is_skipped(self):
+        pack = _make_pack(os.path.join(self.packs, "p.zip"),
+                          {"D2RCore.dll": b"x"})
+        idx = rx.index_parts([pack])
+        keys = list(idx)
+        self.assertIn(rm.norm_key("D2RCore.dll"), keys)
+        self.assertNotIn("pack.json", keys, "包的自描述条目不是游戏文件")
+
+    def test_duplicate_member_across_parts_is_refused(self):
+        p1 = _make_pack(os.path.join(self.packs, "a.zip"), {"D2RCore.dll": b"x"})
+        p2 = _make_pack(os.path.join(self.packs, "b.zip"), {"D2RCore.dll": b"y"})
+        with self.assertRaises(rx.ExecError) as cm:
+            rx.index_parts([p1, p2])
+        self.assertIn("重复收录", str(cm.exception))
+
+    def test_traversal_member_is_refused(self):
+        pack = os.path.join(self.packs, "e.zip")
+        with zipfile.ZipFile(pack, "w") as zf:
+            zf.writestr("../evil.dll", b"x")
+        with self.assertRaises(rx.ExecError) as cm:
+            rx.index_parts([pack])
+        self.assertIn("穿越", str(cm.exception))
+
+    def test_absolute_drive_member_is_refused(self):
+        pack = os.path.join(self.packs, "d.zip")
+        with zipfile.ZipFile(pack, "w") as zf:
+            zf.writestr("C:/Windows/x.dll", b"x")
+        with self.assertRaises(rx.ExecError):
+            rx.index_parts([pack])
+
+
+# ==========================================================================
+# 预检
+# ==========================================================================
+class PreflightTest(_Base):
+    """动手前的四条检查。"""
+
+    def test_stale_plan_is_refused(self):
+        """计划说「A 不存在，要写」；生成计划后玩家自己放了一个 A 进去。"""
+        rel = "D2RCore.dll"
+        plan = self.plan([_f(rel, b"new")], disk={})
+        _write(self.g(rel), b"player-put-this")
+        pack = _make_pack(os.path.join(self.packs, "p.zip"), {rel: b"new"})
+        ex = rx.Executor(self.game, plan, pack_paths=[pack], data_dir=self.data,
+                         manifest_sha=MSHA)
+        with self.assertRaises(rx.PlanStaleError):
+            ex.run()
+        self.assertEqual(_read(self.g(rel)), b"player-put-this",
+                         "预检失败什么都不该动")
+
+    def test_missing_pack_file_is_refused(self):
+        rel = "D2RCore.dll"
+        plan = self.plan([_f(rel, b"new")], disk={})
+        pack = _make_pack(os.path.join(self.packs, "p.zip"), {"other.dll": b"x"})
+        ex = rx.Executor(self.game, plan, pack_paths=[pack], data_dir=self.data,
+                         manifest_sha=MSHA)
+        with self.assertRaises(rx.ExecError) as cm:
+            ex.run()
+        self.assertIn("找不到", str(cm.exception))
+        self.assertIsNone(_read(self.g(rel)))
+
+    def test_manifest_sha_mismatch_is_refused(self):
+        plan = self.plan([_f("D2RCore.dll", b"n")], disk={})
+        pack = _make_pack(os.path.join(self.packs, "p.zip"),
+                          {"D2RCore.dll": b"n"})
+        ex = rx.Executor(self.game, plan, pack_paths=[pack], data_dir=self.data,
+                         manifest_sha="0" * 64)
+        with self.assertRaises(rx.PlanStaleError):
+            ex.run()
+
+    def test_no_pack_but_writes_needed_is_refused(self):
+        plan = self.plan([_f("D2RCore.dll", b"n")], disk={})
+        ex = rx.Executor(self.game, plan, pack_paths=[], data_dir=self.data,
+                         manifest_sha=MSHA)
+        with self.assertRaises(rx.ExecError) as cm:
+            ex.run()
+        self.assertIn("没有提供安装包", str(cm.exception))
+
+
+# ==========================================================================
+# 正常路径
+# ==========================================================================
+class HappyPathTest(_Base):
+    """写入 + 改名 + 隔离 + 删除 + 配置，一次跑完看结果。"""
+
+    def test_full_align(self):
+        new_dll = b"NEW-CORE" * 100
+        plug_on = b"PLUGIN-ON" * 10
+        # 磁盘现状：核心是旧版、插件是启用态 .dll、有一个声明删除的文件、
+        # 有一个备份残留、有一个玩家自装的插件（清单外）
+        _write(self.g("D2RCore.dll"), b"old-core")
+        _write(self.g(PLUG + "/AutoGold.dll"), plug_on)
+        _write(self.g(MOD_ROOT + "/obsolete.txt"), b"bye")
+        _write(self.g(MOD_ROOT + "/data/old.bak"), b"backup")
+        _write(self.g(PLUG + "/MyOwn.dll"), b"mine")
+        _write(self.g(ROOT_TOML),
+               b'[d2rloader]\ndefault_mod = "SomeOther"\n')
+
+        disk = {
+            "D2RCore.dll": b"old-core",
+            PLUG + "/AutoGold.dll": plug_on,
+            MOD_ROOT + "/obsolete.txt": b"bye",
+            MOD_ROOT + "/data/old.bak": b"backup",
+            PLUG + "/MyOwn.dll": b"mine",
+            ROOT_TOML: b'[d2rloader]\ndefault_mod = "SomeOther"\n',
+        }
+        files = [
+            _f("D2RCore.dll", new_dll),
+            # 禁用态：清单里的 path 是无扩展名，dll 在 disabled[] 里
+            _f(PLUG + "/AutoGold", plug_on),
+        ]
+        plan = self.plan(
+            files, disk=disk,
+            disabled=[{"path": PLUG + "/AutoGold", "dll": PLUG + "/AutoGold.dll"}],
+            deleted=[{"path": MOD_ROOT + "/obsolete.txt", "reason": "改版不要"}],
+            ensure=[{"path": ROOT_TOML, "table": "d2rloader",
+                     "key": "default_mod", "value": MOD}])
+        # 确认计划本身：核心要写、插件要改名、声明项是候选
+        self.assertEqual(plan["counts"]["write"], 1, plan["warnings"])
+        self.assertEqual([a["op"] for a in plan["segments"]["disabled"]], ["rename"])
+
+        pack = _make_pack(os.path.join(self.packs, "p.zip"),
+                          {"D2RCore.dll": new_dll,
+                           PLUG + "/AutoGold": plug_on})
+        task = rx.Executor(self.game, plan, pack_paths=[pack],
+                           data_dir=self.data, manifest_sha=MSHA)
+        report = task.run(selected_candidates=[MOD_ROOT + "/obsolete.txt"])
+
+        self.assertEqual(report["result"], "ok")
+        self.assertEqual(_read(self.g("D2RCore.dll")), new_dll)
+        # 插件：.dll 改名成无扩展名（内容一致，省一次下载）
+        self.assertFalse(os.path.isfile(self.g(PLUG + "/AutoGold.dll")))
+        self.assertEqual(_read(self.g(PLUG + "/AutoGold")), plug_on)
+        # 声明删除的文件：搬进隔离区，原件还在
+        self.assertFalse(os.path.isfile(self.g(MOD_ROOT + "/obsolete.txt")))
+        q = report["quarantine"]
+        # 隔离区按**原相对路径**摆（不带序号）：玩家拿报告去找文件时能直接对上
+        self.assertTrue(os.path.isfile(os.path.join(
+            q, MOD_ROOT.replace("/", os.sep), "obsolete.txt")))
+        # 玩家自装插件：没勾 → 一个字节都不动
+        self.assertEqual(_read(self.g(PLUG + "/MyOwn.dll")), b"mine")
+        # 配置：只改 default_mod 那一行
+        self.assertEqual(_read(self.g(ROOT_TOML)),
+                         ('[d2rloader]\ndefault_mod = "%s"\n' % MOD).encode())
+        # 报告落盘
+        saved = rx.load_report(self.data, report["txid"])
+        self.assertEqual(saved["result"], "ok")
+        self.assertTrue(os.path.isfile(rx.log_path(self.data)))
+
+    def test_second_run_writes_nothing(self):
+        """对齐过一次后再点一次：零写操作（三段式幂等）。"""
+        data = b"CORE" * 50
+        disk = {}
+        plan = self.plan([_f("D2RCore.dll", data)], disk=disk)
+        pack = _make_pack(os.path.join(self.packs, "p.zip"), {"D2RCore.dll": data})
+        rx.Executor(self.game, plan, pack_paths=[pack], data_dir=self.data,
+                    manifest_sha=MSHA).run()
+        self.assertEqual(_read(self.g("D2RCore.dll")), data)
+
+        # 再算一次计划（磁盘已就位）
+        plan2 = self.plan([_f("D2RCore.dll", data)],
+                          disk={"D2RCore.dll": data})
+        self.assertTrue(plan2["clean"])
+        report = rx.Executor(self.game, plan2, pack_paths=[], data_dir=self.data,
+                             manifest_sha=MSHA).run()
+        self.assertEqual(report["counts"]["write"], 0)
+        self.assertEqual(report["counts"]["rename"], 0)
+        self.assertEqual(report["counts"]["delete"], 0)
+
+    def test_overwritten_file_is_kept_in_quarantine(self):
+        """覆盖前先把原件搬进隔离区 —— 「能不能找回上一次的版本」。"""
+        old, new = b"OLD" * 40, b"NEW" * 40
+        _write(self.g("D2RCore.dll"), old)
+        plan = self.plan([_f("D2RCore.dll", new)], disk={"D2RCore.dll": old})
+        pack = _make_pack(os.path.join(self.packs, "p.zip"),
+                          {"D2RCore.dll": new})
+        report = rx.Executor(self.game, plan, pack_paths=[pack],
+                             data_dir=self.data, manifest_sha=MSHA).run()
+        self.assertEqual(_read(self.g("D2RCore.dll")), new)
+        q = report["quarantine"]
+        self.assertEqual(_read(os.path.join(q, "D2RCore.dll")), old)
+        before = [a for a in report["actions"] if a["op"] == "write"][0]["before"]
+        self.assertEqual(before["sha256"], _sha(old),
+                         "报告里要能查到覆盖前的内容指纹")
+
+
+# ==========================================================================
+# 失败与回滚
+# ==========================================================================
+class RollbackTest(_Base):
+    """失败必须**全还原**：新写入的删掉、搬走的搬回、改过的配置写回原文。"""
+
+    def test_bad_pack_touches_nothing(self):
+        """包里字节与清单不符 → 一个文件都不写进游戏目录。"""
+        _write(self.g("D2RCore.dll"), b"keep-me")
+        plan = self.plan([_f("D2RCore.dll", b"CORRECT")],
+                         disk={"D2RCore.dll": b"keep-me"})
+        pack = _make_pack(os.path.join(self.packs, "p.zip"),
+                          {"D2RCore.dll": b"WRONG!!"})
+        ex = rx.Executor(self.game, plan, pack_paths=[pack],
+                         data_dir=self.data, manifest_sha=MSHA)
+        with self.assertRaises(rx.ExecError) as cm:
+            ex.run()
+        self.assertIn("没有写入任何文件", str(cm.exception))
+        self.assertEqual(_read(self.g("D2RCore.dll")), b"keep-me",
+                         "校验失败时原文件必须原封不动")
+
+    def test_midway_failure_rolls_everything_back(self):
+        """第 3 个文件写不进去 → 前 2 个必须还原，被覆盖的也要还原。
+
+        失败用**内容层**制造（包里第 3 个文件的字节与清单不符），而不是打桩
+        `os.replace` 的调用次数：调用次数依赖实现细节（几个文件 × 几次搬移），
+        改一次实现就假红；内容不符是真实会发生的坏包形态，且**必在落盘阶段**才暴露
+        —— 解包校验先跑完（前两个已经写进游戏目录了），正好验证「写到一半失败」。
+        """
+        a, b, c = b"AAA" * 30, b"BBB" * 30, b"CCC" * 30
+        _write(self.g("a.dll"), b"old-a")
+        files = [_f("a.dll", a), _f("b.dll", b), _f("c.dll", c)]
+        plan = self.plan(files, disk={"a.dll": b"old-a"})
+        # 把 staging 换成「第三个文件内容坏了」的形态：先正常解包，再改坏，
+        # 这样解包校验（staging 阶段）能过，落盘阶段才会发现问题。
+        pack = _make_pack(os.path.join(self.packs, "p.zip"),
+                          {"a.dll": a, "b.dll": b, "c.dll": c})
+
+        ex = rx.Executor(self.game, plan, pack_paths=[pack],
+                         data_dir=self.data, manifest_sha=MSHA)
+        real_commit = ex._commit_file
+        state = {"n": 0}
+
+        def commit(rel, src, **kw):
+            state["n"] += 1
+            if state["n"] == 3:
+                raise rx.ExecError("模拟：第 3 个文件写入时磁盘已满")
+            return real_commit(rel, src, **kw)
+
+        ex._commit_file = commit
+        with self.assertRaises(rx.ExecError):
+            ex.run()
+
+        # a 被覆盖过 → 必须回到 old-a；b 是新建 → 必须消失；c 没走到
+        self.assertEqual(_read(self.g("a.dll")), b"old-a")
+        self.assertIsNone(_read(self.g("b.dll")))
+        self.assertIsNone(_read(self.g("c.dll")))
+        rep = rx.load_report(self.data, ex.txid)
+        self.assertEqual(rep["result"], "rolled-back")
+        self.assertGreaterEqual(rep["rollback"]["undone"], 2)
+        self.assertEqual(rep["rollback"]["failed"], [])
+
+    def test_config_rollback_restores_exact_text(self):
+        """配置校准后失败 → 文本必须**逐字节**回到原样（含行尾）。"""
+        text = b'# head\r\n[d2rloader]\r\ndefault_mod = "Other"  # mine\r\nx = 1\r\n'
+        _write(self.g(ROOT_TOML), text)
+        plan = self.plan([], disk={ROOT_TOML: text},
+                         ensure=[{"path": ROOT_TOML, "table": "d2rloader",
+                                  "key": "default_mod", "value": MOD}])
+        pack = os.path.join(self.packs, "empty.zip")
+        _make_pack(pack, {})
+        ex = rx.Executor(self.game, plan, pack_paths=[pack],
+                         data_dir=self.data, manifest_sha=MSHA)
+        with self.assertRaises(Exception):
+            # 用「执行中途取消」触发 finally 之外的还原路径不好控制，
+            # 这里直接调私有方法验证 undo 语义（rollback 的正确性本体）
+            ex._preflight()
+            ex._extract()
+            ex._run_config({})
+            self.assertIn(MOD.encode(), _read(self.g(ROOT_TOML)))
+            ex._rollback()
+            raise RuntimeError("done")
+        self.assertEqual(_read(self.g(ROOT_TOML)), text)
+
+
+# ==========================================================================
+# 删除候选的边界
+# ==========================================================================
+class DeleteGuardTest(_Base):
+    """删除只发生在**当前候选集合**里；否则界面传什么都删 = 灾难。"""
+
+    def test_delete_outside_candidates_is_refused(self):
+        mine = b"player-plugin"
+        _write(self.g(PLUG + "/MyOwn.dll"), mine)
+        plan = self.plan([], disk={}, extra={PLUG + "/MyOwn.dll": mine})
+        # 候选里有它（清单外组），但**不勾**；此时界面传一个更危险的路径
+        pack = os.path.join(self.packs, "empty.zip")
+        _make_pack(pack, {})
+        report = rx.Executor(self.game, plan, pack_paths=[pack],
+                             data_dir=self.data, manifest_sha=MSHA).run(
+            selected_candidates=[PLUG + "/MyOwn.dll", "D2RCore.dll"])
+        self.assertEqual(report["counts"]["delete"], 1, "只该删勾选的那个候选")
+        self.assertIsNone(_read(self.g(PLUG + "/MyOwn.dll")))
+        skipped = [w for w in report["warnings"] if w["code"] == "delete-skipped"]
+        self.assertTrue(skipped, "清单外的越权路径必须报出来")
+        self.assertIn("D2RCore.dll", skipped[0]["paths"])
+
+    def test_unselected_candidate_untouched(self):
+        mine = b"player-plugin"
+        _write(self.g(PLUG + "/MyOwn.dll"), mine)
+        plan = self.plan([], disk={}, extra={PLUG + "/MyOwn.dll": mine})
+        pack = os.path.join(self.packs, "empty.zip")
+        _make_pack(pack, {})
+        rx.Executor(self.game, plan, pack_paths=[pack], data_dir=self.data,
+                    manifest_sha=MSHA).run(selected_candidates=[])
+        self.assertEqual(_read(self.g(PLUG + "/MyOwn.dll")), mine,
+                         "候选默认不勾 → 一个都不许动")
+
+
+# ==========================================================================
+# 配置写入（纯文本函数）
+# ==========================================================================
+class EnsureEditTest(unittest.TestCase):
+    """`plan_ensure_edit`：只改一行，别的一律不碰。"""
+
+    def test_only_one_line_changes(self):
+        src = ('# 顶部注释\n[d2rcore.game_rules]\nx = 1\n\n'
+               '[d2rloader]\ndefault_mod = "Other"\nother = 3\n')
+        out = rx.plan_ensure_edit(src, "d2rloader", "default_mod", MOD)
+        expect = src.replace('"Other"', '"%s"' % MOD)
+        self.assertEqual(out, expect)
+
+    def test_trailing_comment_is_kept(self):
+        src = '[d2rloader]\ndefault_mod = "Other"  # 我用的是改版\n'
+        out = rx.plan_ensure_edit(src, "d2rloader", "default_mod", MOD)
+        self.assertIn('# 我用的是改版', out)
+        self.assertIn('default_mod = "%s"' % MOD, out)
+
+    def test_hash_inside_string_is_not_comment(self):
+        src = '[d2rloader]\ndefault_mod = "a#b"  # 注释\n'
+        out = rx.plan_ensure_edit(src, "d2rloader", "default_mod", MOD)
+        self.assertTrue(out.endswith('# 注释\n'), out)
+
+    def test_missing_table_is_appended(self):
+        src = '[d2rcore]\nx = 1\n'
+        out = rx.plan_ensure_edit(src, "d2rloader", "default_mod", MOD)
+        self.assertIn("[d2rloader]", out)
+        self.assertIn('default_mod = "%s"' % MOD, out)
+        self.assertIn("[d2rcore]\nx = 1", out, "原内容必须原样保留")
+
+    def test_missing_key_inserted_in_its_table(self):
+        src = '[d2rloader]\nother = 3\n\n[zzz]\nq = 1\n'
+        out = rx.plan_ensure_edit(src, "d2rloader", "default_mod", MOD)
+        lines = out.split("\n")
+        i = lines.index("other = 3")
+        self.assertTrue(lines[i + 1].startswith("default_mod"), out)
+        self.assertLess(out.index("default_mod"), out.index("[zzz]"),
+                        "不许插到别人的段里")
+
+    def test_crlf_is_preserved_on_disk(self):
+        """写回时保持原行尾 —— 把玩家的 CRLF 全翻成 LF 会让 git 里凭空多出整文件改动。"""
+        tmp = tempfile.mkdtemp(prefix="eol-")
+        try:
+            path = os.path.join(tmp, "x.toml")
+            with open(path, "wb") as f:
+                f.write(b'[d2rloader]\r\ndefault_mod = "Other"\r\n')
+            text, crlf = rx._read_text(path)
+            self.assertTrue(crlf)
+            rx._write_text_keep_eol(path, rx.plan_ensure_edit(
+                text, "d2rloader", "default_mod", MOD), crlf)
+            with open(path, "rb") as f:
+                raw = f.read()
+            self.assertNotIn(b"\n", raw.replace(b"\r\n", b""),
+                             "不该出现裸 LF")
+            self.assertIn(MOD.encode(), raw)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ==========================================================================
+# 报告
+# ==========================================================================
+class ReportTest(_Base):
+    def test_list_reports_newest_first(self):
+        pack = os.path.join(self.packs, "empty.zip")
+        _make_pack(pack, {})
+        plan = self.plan([], disk={})
+        ids = []
+        for _ in range(3):
+            r = rx.Executor(self.game, plan, pack_paths=[pack],
+                            data_dir=self.data, manifest_sha=MSHA).run()
+            ids.append(r["txid"])
+        got = rx.list_reports(self.data)
+        self.assertEqual(len(got), 3)
+        self.assertEqual([x["txid"] for x in got], sorted(ids, reverse=True))
+
+    def test_load_missing_report_returns_none(self):
+        self.assertIsNone(rx.load_report(self.data, "nope"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -76,6 +76,7 @@ from configview import player_options  # noqa: E402
 from configview import plugin_rules  # noqa: E402
 from configview import remote_manifest as remote_manifest_mod  # noqa: E402
 from configview import remote_plan as remote_plan_mod  # noqa: E402
+from configview import remote_exec as remote_exec_mod  # noqa: E402
 from configview import scopes as scope_mod  # noqa: E402
 from configview import stash_edit  # noqa: E402
 from configview import stash_overview  # noqa: E402
@@ -960,6 +961,29 @@ class RemoteIgnoreReq(BaseModel):
     """
     action: str = "keep"
     paths: list = []
+
+
+class RemoteExecReq(BaseModel):
+    """执行对齐（T7）的请求。
+
+    `planSha256`：**必传**，是生成计划时那份清单的指纹（`plan.manifest.sha256`）。
+    执行端会拿它与磁盘上当前清单比对 —— 不等说明计划过期（发布方换了清单），
+    必须刷新后重来，否则会用旧计划去写新版本的文件。
+
+    `delete`：勾选的删除候选（相对游戏根的路径）。执行端会**再次核对**
+    每个路径是否仍在当前计划的候选集合里，不在就跳过并报出来。
+
+    `token`：进度查询用的标识（与 hub 下载同款）。前端生成，轮询
+    `/api/remote/execute/progress?token=`。
+    """
+    planSha256: str = ""
+    delete: list = []
+    token: str = ""
+
+
+class RemoteCancelReq(BaseModel):
+    """取消一个正在进行的对齐（与 `HubCancelReq` 同款，分开定义是为了不改既有契约）。"""
+    token: str = ""
 
 
 class SettingsReq(BaseModel):
@@ -8902,6 +8926,19 @@ def remote_plan_get(mode: str = "hash", refresh: int = 0):
     plan["running"] = bool(gameproc.which_game_process())
     plan["manifestPath"] = manifest_path
     plan["ignorePath"] = remote_plan_mod.ignore_path(DATA_DIR)
+    # 本地安装包：界面据此决定「对齐」按钮能不能点（不需要写文件时不必有包）
+    try:
+        parts, pack_doc, _why = remote_exec_mod.find_pack_parts(manifest_path)
+    except remote_exec_mod.ExecError as e:
+        parts, pack_doc = [], None
+        plan["packError"] = str(e)
+    plan["pack"] = {
+        "found": bool(parts),
+        "parts": [os.path.basename(p) for p in parts],
+        "partCount": (pack_doc or {}).get("partCount"),
+        "patchVersion": (pack_doc or {}).get("patchVersion") or "",
+        "totalPackedBytes": (pack_doc or {}).get("totalPackedBytes"),
+    }
     _remote_plan_cache[key] = {"at": now, "plan": plan}
     return plan
 
@@ -8950,6 +8987,217 @@ def remote_ignore_post(req: RemoteIgnoreReq):
         raise HTTPException(400, "路径不合法：%s" % e)
     except remote_plan_mod.PlanError as e:
         raise HTTPException(400, str(e))
+
+
+# ==================== 远程对齐：执行（T7）====================
+#
+# 执行是**唯一会改游戏目录**的一步，所以端点的职责被压到最小：
+# ① 三道闸门（游戏在跑 / 计划过期 / 计划格式）→ ② 调 `remote_exec` 跑事务
+# → ③ 清计划缓存（执行后现状已变）。
+#
+# ⚠️ 进度上报：执行要写 8,000 个文件、本机实测解包 + 落盘约 1-2 分钟。
+#   端点用**同步 `def`**（FastAPI 丢线程池），进度记录放模块级字典，
+#   前端每 500ms 轮询一次 —— 与 hub 下载完全是同一套机制（见 `HUB_PROGRESS`）。
+#   写成 `async def` 会占住事件循环，进度端点根本得不到响应（P4c 实测踩到过）。
+
+REMOTE_PROGRESS_MAX = 10
+_REMOTE_PROGRESS = {}
+_REMOTE_CANCEL = {}
+_REMOTE_PROGRESS_LOCK = threading.Lock()
+
+
+def _remote_progress_new(token, plan):
+    with _REMOTE_PROGRESS_LOCK:
+        rec = {
+            "token": token, "phase": "starting", "done": 0,
+            "total": int(((plan.get("counts") or {}).get("write") or 0)
+                         + len((plan.get("config") or {}).get("ifMissing") or [])),
+            "writeTotal": int((plan.get("counts") or {}).get("write") or 0),
+            "path": "", "ok": None, "error": "", "txid": "",
+            "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "cancelRequested": False,
+        }
+        _REMOTE_PROGRESS[token] = rec
+        _REMOTE_CANCEL[token] = threading.Event()
+        while len(_REMOTE_PROGRESS) > REMOTE_PROGRESS_MAX:
+            old = next(iter(_REMOTE_PROGRESS))
+            if old == token:
+                break
+            _REMOTE_PROGRESS.pop(old, None)
+            _REMOTE_CANCEL.pop(old, None)
+    return rec
+
+
+def _remote_progress_update(token, **kw):
+    if not token:
+        return
+    with _REMOTE_PROGRESS_LOCK:
+        rec = _REMOTE_PROGRESS.get(token)
+        if rec is not None:
+            rec.update(kw)
+
+
+@app.get("/api/remote/execute/progress")
+def remote_execute_progress(token: str = ""):
+    """查执行进度（前端每 ~500ms 一次）。`token` 空 → 返回全部。"""
+    with _REMOTE_PROGRESS_LOCK:
+        if token:
+            rec = _REMOTE_PROGRESS.get(token)
+            return {"ok": True, "task": dict(rec) if rec else None}
+        return {"ok": True, "tasks": [dict(v) for v in _REMOTE_PROGRESS.values()]}
+
+
+@app.post("/api/remote/execute/cancel")
+def remote_execute_cancel(req: RemoteCancelReq):
+    """请求取消正在进行的对齐。
+
+    只是**置一个标志位** —— 真正停下发生在执行器的下一个检查点
+    （动作之间 / 解包成员之间），所以这个端点瞬间返回。
+    取消后已完成的动作**不撤销**（报告里 `result=partial`），下次对齐会把剩下的补齐
+    —— 三段式是幂等的，这比「取消时再花两分钟回滚」对玩家更可接受。
+    """
+    token = (req.token or "").strip()
+    if not token:
+        return {"ok": True, "cancelled": False}
+    with _REMOTE_PROGRESS_LOCK:
+        rec = _REMOTE_PROGRESS.get(token)
+        ev = _REMOTE_CANCEL.get(token)
+        if rec is not None:
+            rec["cancelRequested"] = True
+        if ev is not None:
+            ev.set()
+            return {"ok": True, "cancelled": True}
+    return {"ok": True, "cancelled": False,
+            "message": "任务已结束或还没开始，没有可取消的动作"}
+
+
+@app.post("/api/remote/execute")
+def remote_execute(req: RemoteExecReq):
+    """按当前计划执行对齐。**这是唯一会改游戏目录的端点。**
+
+    三道闸门（顺序即「先拦代价小的」）：
+
+    1. **游戏在跑** → 409。dll/exe 被占用时写会写坏文件，这是本项目一贯的闸门；
+    2. **计划过期** → 409。`planSha256` 与磁盘上当前清单不一致 = 发布方换了清单，
+       用旧计划写新文件是「版本混装」，比不写更糟；
+    3. **计划里没有清单指纹** → 400（内部不一致，宁可拒绝）。
+    """
+    _running_guard("对齐游戏文件")
+
+    token = (req.token or "").strip()
+    want_sha = (req.planSha256 or "").strip()
+
+    game = _remote_game_dir()
+    manifest_path = _remote_manifest_path()
+    try:
+        doc, sha = remote_plan_mod.manifest_fingerprint(manifest_path)
+    except remote_plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
+
+    if want_sha and want_sha != sha:
+        raise HTTPException(
+            409, "对齐计划已过期：计划对应的清单（%s…）与当前清单（%s…）不是同一份。"
+                 "请刷新后重试。" % (want_sha[:12], sha[:12]))
+
+    # 重新算一次计划（不读缓存）。理由：执行必须基于**此刻**的磁盘现状，
+    # 30 秒缓存里的计划可能已经把玩家刚放进去的文件当成「不存在」。
+    mod_name = (doc.get("mod") or {}).get("name") or ""
+    if not mod_name:
+        raise HTTPException(400, "清单里没有 mod.name，无法确定受管子树")
+    try:
+        disk = remote_plan_mod.scan_disk(
+            game, remote_manifest_mod.managed_roots(mod_name), with_hash=True)
+        plan = remote_plan_mod.build_plan(
+            doc, disk, manifest_sha=sha, game_dir=game,
+            ignore=remote_plan_mod.load_ignore(
+                remote_plan_mod.ignore_path(DATA_DIR)),
+            mode="hash", manifest_file=manifest_path)
+    except remote_manifest_mod.ManifestPathError as e:
+        raise HTTPException(400, "清单里的路径不合法：%s" % e)
+    except remote_plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
+
+    try:
+        parts, _pack_doc, why = remote_exec_mod.find_pack_parts(manifest_path)
+    except remote_exec_mod.ExecError as e:
+        raise HTTPException(400, str(e))
+
+    need_write = bool((plan.get("counts") or {}).get("write")) \
+        or bool([x for x in (plan.get("config") or {}).get("ifMissing") or []
+                 if x.get("op") == "write"])
+    if need_write and not parts:
+        raise HTTPException(400, why)
+
+    rec = _remote_progress_new(token, plan)
+    cancel_ev = _REMOTE_CANCEL.get(token)
+
+    def _on_progress(**kw):
+        # 只上报能直接显示的字段：phase / done / total / path
+        _remote_progress_update(token, phase=kw.get("phase") or "working",
+                                done=int(kw.get("done") or 0),
+                                total=kw.get("total"), path=kw.get("path") or "")
+
+    ex = remote_exec_mod.Executor(
+        game, plan, pack_paths=parts, data_dir=DATA_DIR,
+        on_progress=_on_progress, manifest_sha=sha)
+
+    # 取消：把 UI 的取消请求接到执行器的检查点上
+    def _watch_cancel():
+        if cancel_ev is not None and cancel_ev.wait():
+            ex.cancel()
+
+    _remote_progress_update(token, txid=ex.txid, phase="preflight")
+    watcher = threading.Thread(target=_watch_cancel, name="remote-cancel", daemon=True)
+    watcher.start()
+    try:
+        report = ex.run(selected_candidates=req.delete or [])
+    except remote_exec_mod.GameRunningError as e:
+        _remote_progress_update(token, ok=False, error=str(e), phase="done")
+        raise HTTPException(409, str(e))
+    except remote_exec_mod.PlanStaleError as e:
+        _remote_progress_update(token, ok=False, error=str(e), phase="done")
+        raise HTTPException(409, str(e))
+    except remote_exec_mod.ExecCancelled as e:
+        _remote_progress_update(token, ok=True, error=str(e), phase="done",
+                                cancelled=True)
+        _remote_plan_cache.clear()
+        return {"ok": True, "cancelled": True, "txid": ex.txid,
+                "message": str(e)}
+    except remote_exec_mod.ExecError as e:
+        _remote_progress_update(token, ok=False, error=str(e), phase="done")
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        _remote_progress_update(token, ok=False, error=str(e), phase="done")
+        raise HTTPException(500, "对齐失败（已回滚）：%s" % e)
+    finally:
+        _remote_plan_cache.clear()      # 执行后现状已变，旧计划不能再用
+        with _REMOTE_PROGRESS_LOCK:
+            _REMOTE_CANCEL.pop(token, None)
+
+    _remote_progress_update(token, ok=True, phase="done", done=rec.get("total") or 0)
+    return {"ok": True, "txid": report["txid"], "result": report["result"],
+            "counts": report.get("counts") or {},
+            "warnings": report.get("warnings") or [],
+            "quarantine": report.get("quarantine") or "",
+            "elapsedSec": report.get("elapsedSec")}
+
+
+@app.get("/api/remote/reports")
+def remote_reports(limit: int = 20):
+    """最近几次对齐的记录（新的在前）。「上次对齐到底改了什么」。"""
+    limit = max(1, min(int(limit or 20), 100))
+    return {"ok": True, "items": remote_exec_mod.list_reports(DATA_DIR, limit)}
+
+
+@app.get("/api/remote/report/{txid}")
+def remote_report_get(txid: str):
+    """一份完整报告（逐条动作的 before/after）。"""
+    if not txid or "/" in txid or "\\" in txid or ".." in txid:
+        raise HTTPException(400, "txid 不合法")
+    doc = remote_exec_mod.load_report(DATA_DIR, txid)
+    if doc is None:
+        raise HTTPException(404, "找不到这份对齐记录：%s" % txid)
+    return {"ok": True, "report": doc}
 
 
 # ==================== 翻译 WebSocket ====================
