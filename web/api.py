@@ -64,6 +64,7 @@ from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
 from configview import pack_purpose  # noqa: E402  T3 包级用途分类器
 from configview import hub_batch  # noqa: E402  T10 批量勾选闭包/冲突预检
+from configview import manifest_signature  # noqa: E402  T11 清单签名验签
 from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
 from configview import lootfilters  # noqa: E402
@@ -9198,6 +9199,15 @@ def _build_plan_now(game, manifest_path, doc, sha, mode,
     plan["running"] = bool(gameproc.which_game_process())
     plan["manifestPath"] = manifest_path
     plan["ignorePath"] = remote_plan_mod.ignore_path(DATA_DIR)
+    # ★ T11：清单签名状态随计划带出（ok / invalid / unsigned / no-key）。
+    #   invalid 由**执行端点**硬拒 —— 计划只展示，不在这里拦（size 快速版
+    #   没必要因为签名问题整页报错；但执行是唯一会写盘的路径，必须在那拦）。
+    try:
+        plan["signature"] = manifest_signature.check_manifest_signature(
+            manifest_path, data_dir=DATA_DIR)
+    except Exception:                    # noqa: BLE001  签名状态不算致命路径
+        plan["signature"] = {"state": "unsigned", "sigFile": "",
+                             "note": "验签组件异常（按未签名处理）"}
     if mode == "size":
         plan["degraded"] = True
         plan["degradedReason"] = "快速模式：只比了文件大小，还没逐文件校验内容"
@@ -9413,6 +9423,17 @@ def _remote_execute_body(req):
         raise HTTPException(
             409, "对齐计划已过期：计划对应的清单（%s…）与当前清单（%s…）不是同一份。"
                  "请刷新后重试。" % (want_sha[:12], sha[:12]))
+
+    # ★ T11：清单带签名但验签失败 → **拒绝执行**（验收 ①：篡改清单被拒并
+    #   拒绝应用）。没有 .sig 或没配公钥不拦 —— 那是"未签名"，规格明确
+    #   要求照常可用；只有「签名对不上内容」才走到这里。
+    sig = manifest_signature.check_manifest_signature(manifest_path,
+                                                      data_dir=DATA_DIR)
+    if sig.get("state") == "invalid":
+        raise HTTPException(
+            409, "清单签名验证失败：%s —— 拒绝应用。"
+                 "清单可能被改动过；如果你是作者，请重新签名后再发布。"
+                 % (sig.get("note") or ""))
 
     # 重新算一次计划（不读缓存）。理由：执行必须基于**此刻**的磁盘现状，
     # 30 秒缓存里的计划可能已经把玩家刚放进去的文件当成「不存在」。

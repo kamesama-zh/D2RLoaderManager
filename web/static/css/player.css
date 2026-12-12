@@ -1393,3 +1393,10 @@ body.pd-dragging::after {
 .pd-al-hist .it .res.part { background: var(--warn-soft); color: var(--warn); }
 .pd-al-hist .it .when { color: var(--text2); font-variant-numeric: tabular-nums; }
 .pd-al-hist .it .what { margin-left: auto; color: var(--text2); }
+
+/* T11：清单未签名的小字提示 —— 低对比度说明行，不抢结论的视觉 */
+.pd-al-note {
+  font-size: 12px;
+  color: var(--text2);
+  padding: 4px 12px 8px;
+}

@@ -5865,6 +5865,18 @@
       var cls = plan.clean ? "ok" : "warn";
       var t1 = plan.clean ? "已是最新，不用对齐"
         : ("有 " + needWrite + " 项需要处理");
+      // T11 清单签名：ok 静默（绿√不添噪）；invalid/unsigned 给一条小字 ——
+      // invalid 时执行端点会硬拒，这里提前说清，玩家不用点完才知道。
+      var sigLine = "";
+      var sig = plan.signature || {};
+      if (sig.state === "invalid") {
+        cls = "warn";
+        sigLine = '<div class="pd-banner">⚠ 清单签名验证失败 —— 可能被改动过，' +
+          '对齐会被拒绝执行。' + esc(sig.note || "") + '</div>';
+      } else if (sig.state === "unsigned" || sig.state === "no-key") {
+        sigLine = '<div class="pd-al-note dim">清单未签名（作者没有附带签名文件，' +
+          '或本机未配置公钥）—— 可以正常使用</div>';
+      }
       var t2;
       if (plan.clean) {
         t2 = "清单 " + esc(m.patchVersion || "?") + " · " + (c.files || 0) +
@@ -5904,7 +5916,7 @@
         '<span class="ic">' + self.icon(plan.clean ? "ok" : "alert") + '</span>' +
         '<span class="txt"><span class="t1">' + esc(t1) + '</span>' +
         '<span class="t2">' + esc(t2) + '</span></span>' +
-        '<span class="acts">' + btn + '</span></div>';
+        '<span class="acts">' + btn + '</span></div>' + sigLine;
 
       // 游戏在跑：写盘会被占用，直接拦在这一层（后端也会拦，双保险）
       if (running) {
