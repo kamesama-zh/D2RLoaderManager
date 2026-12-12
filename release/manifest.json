@@ -2,7 +2,7 @@
  "formatVersion": 2,
  "esrVersion": "3.3.04",
  "patchVersion": "3.3.04",
- "createdUtc": "2026-12-12T21:18:06Z",
+ "createdUtc": "2026-12-12T22:00:06Z",
  "generatedBy": "tools/build_manifest.py",
  "mod": {
   "name": "Eastern_Sun_Resurrected",
@@ -40420,8 +40420,8 @@
   },
   {
    "path": "mods/Eastern_Sun_Resurrected/LootFilters/sources.json",
-   "size": 1711,
-   "sha256": "98876f1fe44722fc7f3780a2b1431cc9846b630eb4d0bdc9f136405fc3c040fb"
+   "size": 2605,
+   "sha256": "1097044cdafd86a7e1876a15a82c609f32dd3b50df31bd0a68275b2b2b5703ca"
   },
   {
    "path": "mods/Eastern_Sun_Resurrected/LootFilters/sully.json",

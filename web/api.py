@@ -95,6 +95,7 @@ from configview import stash_overview  # noqa: E402
 from configview import statepack  # noqa: E402
 from configview import versioning  # noqa: E402
 from configview import client_update as client_upd  # noqa: E402  客户端自身升级
+from configview import diagnostics  # noqa: E402  玩家诊断包（日志+崩溃，脱敏）
 from configview.plugin_manager import (  # noqa: E402
     DEFAULT_BACKUP_DIRNAME, PluginConflictError, PluginLockedError,
     PluginManager, author_split,
@@ -3282,6 +3283,67 @@ def _find_exe():
         except OSError:
             continue
     return ""
+
+
+# ==================== 玩家诊断包（2026-12-13） ====================
+# 与 `export-pack`（配置包，双向）刻意分开：诊断包是**单向证据包**，
+# 结构、脱敏规则、体积上限完全不同，混在一起任一侧调策略都会污染另一侧。
+# 逻辑全在 `configview/diagnostics.py`（纯函数、可单测），这里只做路径拼装。
+
+class DiagReq(BaseModel):
+    """两个端点共用：勾选哪些分组 + 单文件保留尾部多少 KB。"""
+    include: list = []          # 留空 = 全选
+    tail_kb: int = 200
+
+
+def _diag_paths():
+    """(游戏目录, 主 mod 名, 存档目录, 数据目录) —— 脱敏要用前三个做替换源。"""
+    game = state.game_root() or ""
+    mod = ""
+    saves = ""
+    try:
+        mod = plugin_manager.read_default_mod(_global_d2rloader_toml(game)) or ""
+    except Exception:                       # noqa: BLE001
+        mod = ""
+    try:
+        cands = _lf_mod_candidates(game) if game else []
+        if cands:
+            _shipped, lf_dir, _sel = _lf_paths(game, cands[0])
+            # 存档目录 = 玩家过滤器目录的上两级（Saved Games\...\mods\<mod>）
+            saves = os.path.dirname(os.path.dirname(lf_dir)) if lf_dir else ""
+    except Exception:                       # noqa: BLE001
+        saves = ""
+    return game, mod, saves, DATA_DIR
+
+
+@app.post("/api/player/diagnostics/scan")
+def diagnostics_scan(req: Optional[DiagReq] = None):
+    """只扫描，不打包：界面据此显示「将包含什么、多大」。"""
+    game, mod, _saves, _data = _diag_paths()
+    if not game or not os.path.isdir(game):
+        return {"ok": False, "reason": "还没有配置游戏目录",
+                "items": [], "totalBytes": 0, "skipped": []}
+    kb = max(32, min(2048, int(getattr(req, "tail_kb", 200) or 200)))
+    return diagnostics.scan(game, mod, tail_kb=kb)
+
+
+@app.post("/api/player/diagnostics/export")
+def diagnostics_export(req: Optional[DiagReq] = None):
+    """生成诊断包 zip（<数据目录>\\诊断\\诊断包-<时间戳>.zip）。"""
+    game, mod, saves, data = _diag_paths()
+    if not game or not os.path.isdir(game):
+        raise HTTPException(400, "还没有配置游戏目录，无法收集日志")
+    kb = max(32, min(2048, int(getattr(req, "tail_kb", 200) or 200)))
+    include = list(getattr(req, "include", None) or [])
+    out_dir = os.path.join(data, "诊断")
+    try:
+        res = diagnostics.export(
+            game, mod, out_dir, include=include, tail_kb=kb,
+            app_version=_read_app_version() or "",
+            save_dir=saves, data_dir=data)
+    except OSError as e:
+        raise HTTPException(500, "打包失败：%s" % e)
+    return res
 
 
 @app.post("/api/export-pack")

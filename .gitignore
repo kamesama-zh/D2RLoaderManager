@@ -10,6 +10,9 @@ build_fresh/
 build_onedir/
 dist/
 dist_onedir/
+# 2026-12-13：exe 正在运行时无法覆盖 dist/ 里的同名文件（Windows 文件锁），
+# 于是打包到 dist_new/ 再替换。它同样是构建产物，不入库。
+dist_new/
 .tmp_old/
 
 # ---- 本地数据、密钥、缓存（切勿入库）----

@@ -3414,7 +3414,80 @@
         '</div></div></div>' +
         '<div class="pd-hint-line" style="margin-top:12px">' +
         '包里的 <span class="pd-mono">d2rloader/config</span> 会落到<b>游戏目录</b>，' +
-        '其余落到本启动器的数据目录 —— 两边路径规则不同，程序已经替你分好了。</div>';
+        '其余落到本启动器的数据目录 —— 两边路径规则不同，程序已经替你分好了。</div>' +
+        // ★ 2026-12-13（设计审查需求 1）：诊断包。**不改导出/导入**（你说的「保留原样」），
+        //   只在下面多一张卡 —— 崩溃时玩家只需要「勾一下、生成、把 zip 发给我们」。
+        '<div class="pd-card" style="margin-top:14px"><div class="pd-card-head">' +
+        '<div class="pd-card-title">诊断包（给开发者）</div>' +
+        '<div class="pd-card-desc">游戏崩了、卡了、某个功能不对？把日志和崩溃报告打成一份' +
+        '发给我们 —— 不用你会看日志</div>' +
+        '</div><div class="pd-card-body" id="pd-diag-body">' +
+        '<div class="pd-skel"><i></i><i></i><i></i></div></div></div>';
+      this.loadDiagnostics();
+    },
+
+    /** 诊断包：先扫描（只读）拿到各组体积，再按勾选打包。 */
+    loadDiagnostics: async function () {
+      var host = document.getElementById("pd-diag-body");
+      if (!host) return;
+      var d = null;
+      try { d = await Api.post("/api/player/diagnostics/scan", {}); } catch (e) {}
+      if (!d || !d.ok) {
+        host.innerHTML = '<div class="pd-empty">' +
+          esc((d && d.reason) || "读不到日志目录") +
+          '<br>这不影响游戏，缺日志时也可以只勾「环境信息」。</div>';
+        return;
+      }
+      var rows = (d.items || []).map(function (it) {
+        var head = (it.group === "plugins")
+          ? it.label + "（" + it.count + " 个）" : it.label;
+        var tail = (it.group === "env")
+          ? "自动生成，不含路径"
+          : (Math.round((it.bytes || 0) / 1024) + " KB");
+        // 没找到文件的组不预勾（勾了也是空包，玩家会以为坏了）
+        var on = it.group === "env" ? true : (it.count > 0);
+        return '<label class="pd-pkitem"><input type="checkbox" data-diag="' +
+          esc(it.group) + '"' + (on ? " checked" : "") + '><span class="pk-txt">' +
+          '<span class="pk-t">' + esc(head) + '</span>' +
+          '<span class="pk-p mono">' + esc(tail) + '</span></span></label>';
+      }).join("");
+      var total = Math.round((d.totalBytes || 0) / 1024);
+      host.innerHTML = '<div class="pd-pklist">' + rows + '</div>' +
+        '<div class="pd-hint-line">预计 ' + total + ' KB · 已自动替换用户名与绝对路径' +
+        '（密钥只写「是否已配置」，不写值）</div>' +
+        '<button class="pd-btn primary" style="width:100%;margin-top:10px" ' +
+        'onclick="PD.makeDiagnostics(this)">生成诊断包</button>' +
+        '<div id="pd-diag-out" style="margin-top:10px"></div>';
+    },
+
+    makeDiagnostics: async function (btn) {
+      var parts = [];
+      document.querySelectorAll("[data-diag]").forEach(function (el) {
+        if (el.checked) parts.push(el.dataset.diag);
+      });
+      if (!parts.length) { this.toast("至少勾一样", "warn"); return; }
+      btn.disabled = true; btn.textContent = "正在打包…";
+      try {
+        var r = await Api.post("/api/player/diagnostics/export", {include: parts});
+        var kb = Math.round((r.bytes || 0) / 1024);
+        var notes = (r.notes || []).slice(0, 8).map(function (n) {
+          return '<div class="pd-hint-line" style="color:var(--text2)">· ' +
+            esc(n) + '</div>';
+        }).join("");
+        document.getElementById("pd-diag-out").innerHTML =
+          '<div class="pd-hint-line">已生成 <b>' + esc(r.zipName || "") + '</b>（' +
+          (kb > 1024 ? (Math.round(kb / 1024) + " MB") : (kb + " KB")) +
+          '，' + (r.entries || 0) + ' 个条目）—— 把这个文件发给我们即可</div>' +
+          notes +
+          '<button class="pd-btn sm" style="margin-top:8px" ' +
+          'onclick="PD.revealPack(this)" data-path="' + esc(r.zipPath) +
+          '">打开文件夹</button>';
+        this.toast("诊断包已生成", "ok");
+      } catch (e) {
+        this.toast("生成失败：" + errText(e), "err");
+      } finally {
+        btn.disabled = false; btn.textContent = "生成诊断包";
+      }
     },
 
     exportPack: async function (btn) {
@@ -6909,10 +6982,10 @@
       //   只是静默失败，不会在界面上留下任何错误痕迹。
       var _self = this;
       setTimeout(function () { _self.checkClientUpdate(false); }, 2500);
-      // 支持 #mods / #plugins / #config / #filters 直达（书签 & 无头 DOM 验证用）
+      // 支持 #mods / #plugins / #config / #filters / #sync 直达（书签 & 无头 DOM 验证用）
       var hp = (location.hash || "").replace("#", "");
       if (hp && hp !== "home" &&
-          ["mods", "plugins", "config", "filters", "align"].indexOf(hp) >= 0) {
+          ["mods", "plugins", "config", "filters", "align", "sync"].indexOf(hp) >= 0) {
         var btn = document.querySelector('.pd-nav[data-page="' + hp + '"]');
         if (btn) btn.click();
       }
