@@ -8836,11 +8836,17 @@ async def datadir_reset():
 # 计划本身是纯函数产物（`configview/remote_plan.py`），端点只做三件事：
 # ① 找到清单与游戏目录；② 扫盘（最慢的一步）；③ 叠上保留记忆。
 #
-# ⚠️ 为什么要短缓存：8,079 个文件逐个算 sha256，本机实测 12.4 秒。
-#   每次进页面都等一次，用户会以为卡死。给 30 秒短缓存 + `refresh=1` 强制重算；
+# ⚠️ 为什么要缓存：8,033 个文件逐个算 sha256，本机实测 6.4 秒。
+#   每次进页面都等一次，用户会以为卡死（2026-12-12 玩家实测：整合包页
+#   点开长时间空白，就是这个）。给 5 分钟缓存 + `refresh=1` 强制重算；
 #   T7 执行完会调 `_remote_plan_cache.clear()`，避免拿执行前的计划当现状。
+#
+#   TTL 从 30 秒放宽到 5 分钟的理由：计划描述的是「游戏目录 vs 清单」的
+#   一致性状态，**执行/游戏运行之外没有东西会改它**（我们自己的写路径
+#   全部走 clear()）；玩家切页回来 30 秒前扫过的结果仍然可信。
+#   30 秒 TTL 下，玩家每次回页面几乎必然重扫 6 秒 —— 缓存等于没有。
 
-REMOTE_PLAN_TTL = 30.0
+REMOTE_PLAN_TTL = 300.0
 _remote_plan_cache = {}
 
 
@@ -8875,14 +8881,23 @@ def _remote_game_dir():
 
 
 @app.get("/api/remote/plan")
-def remote_plan_get(mode: str = "hash", refresh: int = 0):
+def remote_plan_get(mode: str = "auto", refresh: int = 0):
     """生成对齐计划（只读）。
 
-    `mode`：`hash`（默认，逐文件比对 sha256）/ `size`（只比大小，快但会漏
-    「size 相同内容被改」的一整批文件，响应里会带 `size-only` 警告）。
-    `refresh=1`：跳过 30 秒缓存。
+    `mode`：
+    - `auto`（默认）：**先 size 后 hash**。缓存里没有就先用 size 模式
+      （只比大小，<1 秒）立刻返回，同时后台起线程算 hash 精确版 ——
+      算完写进缓存，玩家下次进页面（或点「重新检查」）就是精确结果。
+      响应带 `degraded: true` 与 `degradedReason`，界面提示「正在精确校验」。
+      6 秒的空白 → 不到 1 秒出结果，精度差一分钟内补齐。
+    - `hash`：逐文件比对 sha256（6.4 秒）。玩家点「重新检查」用这个。
+    - `size`：只比大小。显式请求时直接用（不触发后台刷新）。
+
+    `refresh=1`：跳过缓存。
     """
-    mode = "size" if str(mode).lower() == "size" else "hash"
+    mode = str(mode).lower()
+    if mode not in ("auto", "hash", "size"):
+        mode = "auto"
     game = _remote_game_dir()
     manifest_path = _remote_manifest_path()
 
@@ -8891,7 +8906,7 @@ def remote_plan_get(mode: str = "hash", refresh: int = 0):
     except remote_plan_mod.PlanError as e:
         raise HTTPException(400, str(e))
 
-    key = (game.casefold(), mode, sha)
+    key = (game.casefold(), "hash", sha)          # 缓存按最终精度（hash）存
     now = time.time()
     if not refresh:
         hit = _remote_plan_cache.get(key)
@@ -8901,6 +8916,39 @@ def remote_plan_get(mode: str = "hash", refresh: int = 0):
             out["cachedAgeSec"] = round(now - hit["at"], 1)
             return out
 
+    if mode == "size":
+        plan = _build_plan_now(game, manifest_path, doc, sha, "size")
+        return plan
+
+    if mode == "auto":
+        # hash 精确版还没有（或已过期）→ 先给 size 快速版，同时后台补 hash。
+        # ★ 快速版**也写缓存**（独立键）：不写的话玩家每次进页面都重扫 size
+        #   （实测 0.8-1.3 秒）—— 上一版就栽在这，第二次请求 cached=False。
+        qkey = (game.casefold(), "size", sha)
+        qhit = _remote_plan_cache.get(qkey)
+        if qhit and now - qhit["at"] < REMOTE_PLAN_TTL and not refresh:
+            out = dict(qhit["plan"])
+            out["cached"] = True
+            out["cachedAgeSec"] = round(now - qhit["at"], 1)
+            # 缓存命中的快速版：后台 hash 多半还在算/还没被触发过 ——
+            # 再补一次后台刷新（幂等，算完会覆盖 hash 缓存）。
+            threading.Thread(
+                target=_refresh_plan_hash_bg, daemon=True,
+                args=(game, manifest_path, doc, sha)).start()
+            return out
+        quick = _build_plan_now(game, manifest_path, doc, sha, "size")
+        _remote_plan_cache[qkey] = {"at": time.time(), "plan": quick}
+        threading.Thread(
+            target=_refresh_plan_hash_bg, daemon=True,
+            args=(game, manifest_path, doc, sha)).start()
+        return quick
+
+    plan = _build_plan_now(game, manifest_path, doc, sha, "hash")
+    return plan
+
+
+def _build_plan_now(game, manifest_path, doc, sha, mode):
+    """扫盘 + 建计划 + 填端点级字段 + 写缓存。plan 端点与后台刷新共用。"""
     mod_name = (doc.get("mod") or {}).get("name") or ""
     if not mod_name:
         raise HTTPException(400, "清单里没有 mod.name，无法确定受管子树")
@@ -8926,6 +8974,9 @@ def remote_plan_get(mode: str = "hash", refresh: int = 0):
     plan["running"] = bool(gameproc.which_game_process())
     plan["manifestPath"] = manifest_path
     plan["ignorePath"] = remote_plan_mod.ignore_path(DATA_DIR)
+    if mode == "size":
+        plan["degraded"] = True
+        plan["degradedReason"] = "快速模式：只比了文件大小，还没逐文件校验内容"
     # 本地安装包：界面据此决定「对齐」按钮能不能点（不需要写文件时不必有包）
     try:
         parts, pack_doc, _why = remote_exec_mod.find_pack_parts(manifest_path)
@@ -8939,8 +8990,19 @@ def remote_plan_get(mode: str = "hash", refresh: int = 0):
         "patchVersion": (pack_doc or {}).get("patchVersion") or "",
         "totalPackedBytes": (pack_doc or {}).get("totalPackedBytes"),
     }
-    _remote_plan_cache[key] = {"at": now, "plan": plan}
+    if mode == "hash":
+        _remote_plan_cache[(game.casefold(), "hash", sha)] = {
+            "at": time.time(), "plan": plan}
     return plan
+
+
+def _refresh_plan_hash_bg(game, manifest_path, doc, sha):
+    """后台把 hash 精确版算出来写进缓存。任何失败都静默 ——
+    玩家最多下次手动「重新检查」，不该因为后台线程崩掉而受影响。"""
+    try:
+        _build_plan_now(game, manifest_path, doc, sha, "hash")
+    except Exception:                       # noqa: BLE001  后台任务不许冒泡
+        pass
 
 
 @app.get("/api/remote/ignore")

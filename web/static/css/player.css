@@ -374,6 +374,12 @@ html[data-skin="glass"] .pd-top { background: rgba(13,17,30,.22); }
 }
 .pd-skel i:first-child { width: 55%; height: 15px; }
 .pd-skel i:nth-child(3) { width: 80%; }
+/* 骨架屏下面的说明文字：等 6 秒时让玩家知道「在干什么、要多久」，
+   而不是看着三根跳动的灰条猜页面是不是死了。 */
+.pd-skel-hint {
+  padding: 0 18px; font-size: 12.5px; color: var(--text2);
+  animation: pdPulse 1.2s ease infinite;
+}
 @keyframes pdPulse { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
 .pd-banner {
   display: flex; align-items: center; gap: 10px; padding: 10px 16px;
@@ -1257,6 +1263,12 @@ body.pd-dragging::after {
 }
 .pd-al-sum .acts { display: flex; align-items: center; gap: 8px; flex: none; }
 .pd-al-sum .acts .pd-btn { margin-left: 0; }
+/* 窄屏：结论条从「图标 | 文字 | 按钮」一行变成纵向堆叠，
+   按钮占满一行更好点（flex-wrap 已允许换行，这里控制换行后的形态）。 */
+@media (max-width: 720px) {
+  .pd-al-sum { padding: 14px 16px; gap: 10px; }
+  .pd-al-sum .acts { flex: 1 1 100%; justify-content: flex-end; }
+}
 
 /* 段面板：一行一段，标题右侧放计数与字节数 */
 .pd-al-seg {
@@ -1290,7 +1302,7 @@ body.pd-dragging::after {
 .pd-al-rows { max-height: 320px; overflow: auto; }
 .pd-al-row {
   display: flex; align-items: baseline; gap: 10px;
-  padding: 7px 16px; font-size: 12.5px;
+  padding: 7px 16px; font-size: 12.5px; line-height: 1.5;
   border-bottom: 1px solid var(--line);
 }
 .pd-al-row:last-child { border-bottom: 0; }
@@ -1300,12 +1312,17 @@ body.pd-dragging::after {
   flex: 1 1 auto; min-width: 0;
 }
 .pd-al-row .why {
-  color: var(--text2); flex: 0 0 auto; max-width: 42%;
+  color: var(--text2); flex: 0 1 auto; max-width: 42%; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pd-al-row .sz {
   color: var(--text2); font-variant-numeric: tabular-nums;
-  flex: 0 0 auto; margin-left: auto; white-space: nowrap;
+  flex: none; white-space: nowrap;
+}
+/* 窄屏：说明列让位给路径与大小（这两列才是玩家判断的依据）。
+   说明文字在 why 属性里悬停可见，不会丢。 */
+@media (max-width: 900px) {
+  .pd-al-row .why { max-width: 30%; }
 }
 .pd-al-more { padding: 9px 16px; font-size: 12px; color: var(--text2); }
 .pd-al-more .pd-btn { margin-left: 0; }

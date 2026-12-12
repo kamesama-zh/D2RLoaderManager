@@ -5719,7 +5719,10 @@
       if (!host) return;
       if (!this._alSel) this._alSel = {};
       if (!this._alOpen) this._alOpen = {write: false, cand: true, warn: false, hist: false};
-      host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i><i></i></div>';
+      // 骨架屏要**说清在等什么**：冷缓存时后端要逐文件校验 8,033 个文件（约 6 秒），
+      // 只给三根跳动的小条，玩家会以为页面死了（2026-12-12 玩家实测反馈）。
+      host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>' +
+        '<div class="pd-skel-hint">正在把游戏目录和清单对一遍（首次约 6 秒，之后走缓存）…</div>';
       var plan = null, err = "";
       try {
         plan = await Api.get("/api/remote/plan" + q({refresh: force ? 1 : 0}));
@@ -5738,6 +5741,13 @@
       this.updateAlignCount(plan);
       // 勾选计数要跟着重建刷新一次（否则换页回来显示「都不勾」而实际还勾着）
       this.alSelNum();
+      // 快速模式（size）的结果已经上了屏：后台正在算 hash 精确版，
+      // 算完写缓存，下次进来就是精确的。这里明说「结果可能有出入」，别让
+      // 玩家把快速结果当成最终答案。
+      if (plan.degraded) {
+        this.toast("快速结果已出（只比了文件大小）。内容级校验正在后台进行，" +
+                   "约半分钟后点「重新检查」可看精确结果", "ok", 8000);
+      }
     },
 
     /** 侧栏红点：有必须做的动作时显示条数；「可选清理」不算必须。 */

@@ -39,6 +39,15 @@
       </span>
       <div><b>D2R 启动器</b><small>玩家模式</small></div>
     </div>
+    <!-- 整合包：与发出去的清单对账（缺失补齐 / 内容不符重写 / 禁用态强制 / 可选清理）。
+         独立一页，因为它是唯一会**写游戏目录**的地方，必须让人看清要改什么再动手。
+         排在「启动」上面：装完整合包 → 先对齐 → 再启动，这是游玩流程的第一步
+         （2026-12-12 用户反馈：选择整合包是流程起点，不该排在启动后面）。 -->
+    <button class="pd-nav" data-page="align" title="把游戏目录和整合包清单对一遍：缺的补上、该关的插件关掉、可选清理残留">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v6h-6"/><path d="M4 17v-4h6"/><path d="M6.1 9a7 7 0 0 1 11.3-2.6L20 9"/><path d="M17.9 15a7 7 0 0 1-11.3 2.6L4 15"/></svg>
+      整合包
+      <span class="pd-nav-cnt" id="pd-align-cnt" style="display:none"></span>
+    </button>
     <button class="pd-nav on" data-page="home">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
       启动
@@ -52,13 +61,6 @@
     <button class="pd-nav" data-page="mods">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4"/><path d="M12 11v10"/></svg>
       模组
-    </button>
-    <!-- 整合包：与发出去的清单对账（缺失补齐 / 内容不符重写 / 禁用态强制 / 可选清理）。
-         独立一页，因为它是唯一会**写游戏目录**的地方，必须让人看清要改什么再动手。 -->
-    <button class="pd-nav" data-page="align" title="把游戏目录和整合包清单对一遍：缺的补上、该关的插件关掉、可选清理残留">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v6h-6"/><path d="M4 17v-4h6"/><path d="M6.1 9a7 7 0 0 1 11.3-2.6L20 9"/><path d="M17.9 15a7 7 0 0 1-11.3 2.6L4 15"/></svg>
-      整合包
-      <span class="pd-nav-cnt" id="pd-align-cnt" style="display:none"></span>
     </button>
     <button class="pd-nav" data-page="plugins">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
