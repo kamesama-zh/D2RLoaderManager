@@ -220,13 +220,15 @@ def migrate_data_dir(src_dir, dst_dir, move=False, dry_run=False):
         d = os.path.join(dst, p["name"])
         try:
             if move:
+                # `_remove_any` 而不是 rmtree/remove：目标里可能有只读文件，
+                # 裸 rmtree 会 PermissionError（实测），把一次正常的迁移拦住。
                 if os.path.exists(d):
-                    shutil.rmtree(d) if os.path.isdir(d) else os.remove(d)
+                    _remove_any(d)
                 shutil.move(s, d)
             else:
                 if os.path.isdir(s):
                     if os.path.exists(d):
-                        shutil.rmtree(d)
+                        _remove_any(d)
                     shutil.copytree(s, d)
                 else:
                     shutil.copy2(s, d)
@@ -320,6 +322,41 @@ def migrate_data_dir(src_dir, dst_dir, move=False, dry_run=False):
             "total_human": _human_size(moved_bytes)}
 
 
+def _remove_any(path):
+    """删文件或目录，**能过只读属性**。
+
+    `shutil.rmtree` 在 Windows 上遇到只读文件会抛 `PermissionError`
+    （实测：`os.remove` 删 `chmod 0444` 的文件必失败）。
+    而这份数据里什么都有：玩家自己设成只读的 `settings.json`、
+    同步盘标记只读的文件、从 U 盘拷进来的存档 —— 一个只读文件就足以
+    让整个撤销/覆盖失败，然后停在半途。
+
+    所以先清只读位再删。删不掉就抛（**不能静默跳过**：跳过会留下
+    「新旧混在一起」的目录，比直接失败更糟）。
+    """
+    if not os.path.exists(path):
+        return
+
+    def _onerr(func, p, _exc):
+        # rmtree 的回调：清掉只读位后重试一次
+        try:
+            os.chmod(p, 0o700)
+            func(p)
+        except OSError:
+            pass                      # 真正的失败由下面重新检测
+
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, onerror=_onerr)
+    else:
+        try:
+            os.remove(path)
+        except PermissionError:
+            os.chmod(path, 0o700)
+            os.remove(path)
+    if os.path.exists(path):
+        raise OSError("删不掉：%s（可能是只读或被占用）" % path)
+
+
 def unmigrate(old_kept_dir):
     """撤销：把`*.migrated-*` 目录搬回原位并清掉指针。
 
@@ -344,26 +381,76 @@ def unmigrate(old_kept_dir):
         n, size = _dir_stats(s)
         plan.append({"name": name, "files": n, "bytes": size,
                      "dst_exists": os.path.exists(d)})
+    # ★ 覆盖目标前先把目标已有的同名项**挪开**（不直接删）。
+    #   原来这里 `shutil.rmtree(d)` 直接删 —— 一旦复制或校验在后面失败，
+    #   目标里的原件已经没了，玩家两头都不保（新位置残缺、旧位置被改名保留
+    #   但目标那份是唯一的当前数据）。违反本模块自己定的「绝不直接删」。
+    #   现在改成：先 rename 成 `.undo-<戳>`，全部校验通过后再随 src 一起收掉；
+    #   中途失败就把它改名回去。
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    parked = []          # [(原路径, 挪开后的路径)]
     try:
         for p in plan:
             s = os.path.join(src, p["name"])
             d = os.path.join(dst, p["name"])
+            if os.path.exists(d):
+                park = "%s.undo-%s" % (d, stamp)
+                i = 1
+                while os.path.exists(park):
+                    park = "%s.undo-%s(%d)" % (d, stamp, i)
+                    i += 1
+                os.rename(d, park)
+                parked.append((d, park))
             if os.path.isdir(s):
-                if os.path.exists(d):
-                    shutil.rmtree(d)
                 shutil.copytree(s, d)
             else:
                 shutil.copy2(s, d)
     except (OSError, shutil.Error) as e:
-        return {"ok": False, "error": "恢复失败：%s" % e, "moved": []}
+        # 回滚：把挪开的原件放回去，删掉刚复制进来的半成品
+        for p in plan:
+            d = os.path.join(dst, p["name"])
+            s = os.path.join(src, p["name"])
+            if os.path.exists(d):
+                try:
+                    _remove_any(d)
+                except OSError:
+                    pass
+        for d, park in parked:
+            try:
+                os.rename(park, d)
+            except OSError:
+                pass
+        return {"ok": False,
+                "error": "恢复失败：%s（已把挪开的原件放回去，当前数据目录未变）" % e,
+                "moved": []}
     diffs = []
     for p in plan:
         n2, size2 = _dir_stats(os.path.join(dst, p["name"]))
         if (n2, size2) != (p["files"], p["bytes"]):
             diffs.append("%s 不一致" % p["name"])
     if diffs:
-        return {"ok": False, "error": "恢复后校验不一致：%s" % "；".join(diffs),
+        # 校验不过 → 同样把原件放回去，不让玩家停在残缺状态
+        for p in plan:
+            d = os.path.join(dst, p["name"])
+            if os.path.exists(d):
+                try:
+                    _remove_any(d)
+                except OSError:
+                    pass
+        for d, park in parked:
+            try:
+                os.rename(park, d)
+            except OSError:
+                pass
+        return {"ok": False, "error": "恢复后校验不一致：%s（已放回原件）"
+                % "；".join(diffs),
                 "moved": [p["name"] for p in plan]}
+    # 全部通过：清掉挪开的旧副本
+    for _d, park in parked:
+        try:
+            _remove_any(park)
+        except OSError:
+            pass                  # 删不掉就留着，不算失败（玩家可手动清）
     _self.write_pointer(None)
     return {"ok": True, "restored": [p["name"] for p in plan],
             "note": "数据已搬回 %s，指针已清除。确认无误后可以手动删掉%s"

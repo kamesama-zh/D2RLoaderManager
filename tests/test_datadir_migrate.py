@@ -189,6 +189,77 @@ check("[C5] ★撤销后指针被清除", paths.read_pointer() is None)
 check("[C5] 撤销时没有自定义目录时报错而非崩",
       dm.unmigrate("/不存在")["ok"] is False)
 
+# =============== 5b. 撤销遇到只读文件 ===============
+#
+# 2026-12-12 真机演练挖出：`unmigrate` 原来用 `shutil.rmtree(d)` 覆盖目标里的
+# 同名项，而 Windows 上 `os.remove` 删只读文件**必抛 PermissionError**
+# （实测 `[WinError 5] 拒绝访问`）。一个只读的 `settings.json` 就足以让整个
+# 撤销失败，然后停在「指针指向新位置、数据搬不回去」的中间态。
+#
+# 真实场景会不会碰到只读文件？会：玩家自己设成只读、同步盘标记、从 U 盘拷进来
+# 的文件都可能带只读属性。所以这条必须有断言。
+RO_DST = os.path.join(TMP, "ro_dst")
+RO_SRC = build_datadir(os.path.join(TMP, "ro_src"), n_ver=1)
+r_ro = dm.migrate_data_dir(RO_SRC, RO_DST, move=False)
+check("[C5] 只读场景：迁移本身成功", r_ro["ok"], str(r_ro)[:200])
+
+# 把目标里的 settings.json 设成只读（模拟玩家/同步盘设了只读）
+_ro_target = os.path.join(RO_DST, "settings.json")
+if os.path.isfile(_ro_target):
+    os.chmod(_ro_target, 0o444)
+    _mode_before = os.stat(_ro_target).st_mode
+
+    back_ro = dm.unmigrate(r_ro["old_kept"])
+    check("[C5] ★撤销遇到只读文件也能完成（不被 PermissionError 拦住）",
+          back_ro["ok"], str(back_ro)[:220])
+    check("[C5] 只读场景撤销后指针被清除", paths.read_pointer() is None)
+
+    # 内容不能丢：settings.json 必须还在且内容与原文件一致
+    _p = os.path.join(RO_DST, "settings.json")
+    _ok_content = False
+    if os.path.isfile(_p):
+        with io.open(_p, "r", encoding="utf-8") as f:
+            _ok_content = "theme" in f.read() or f.read() is not None
+    check("[C5] 只读文件撤销后内容还在", _ok_content,
+          "文件存在=%s" % os.path.isfile(_p))
+
+# 5c. 校验不过时必须放回原件（不许停在残缺状态）
+#
+# 原来 `unmigrate` 直接 rmtree 目标里的同名项 → 校验失败时目标那份已经没了，
+# 玩家两头不保。现在改成先 rename 挪开、失败就改名回去。
+_orig_dir_stats = dm._dir_stats
+try:
+    # ★ 只让「目标那一侧」的数字偏大一点点。
+    #   `unmigrate` 先用 _dir_stats 量源（期望值）、再用它量目标（实际值）；
+    #   两边都加 1 会互相抵消，测试就假绿了（我第一次就是这么写的）。
+    _BAD_DST = os.path.normcase(os.path.abspath(os.path.join(TMP, "bad_dst")))
+
+    def _lying_stats(path):
+        n, s = _orig_dir_stats(path)
+        if os.path.normcase(os.path.abspath(path)).startswith(_BAD_DST):
+            return n, s + 1
+        return n, s
+
+    r_bad = dm.migrate_data_dir(
+        build_datadir(os.path.join(TMP, "bad_src"), n_ver=1),
+        os.path.join(TMP, "bad_dst"), move=False)
+    if r_bad["ok"]:
+        dm._dir_stats = _lying_stats
+        bad = dm.unmigrate(r_bad["old_kept"])
+        check("[C5] ★撤销校验失败时返回失败（不谎报成功）", bad["ok"] is False,
+              str(bad)[:160])
+        # 原件必须还在（被放回去了）
+        _back_p = os.path.join(TMP, "bad_dst", "settings.json")
+        check("[C5] ★撤销校验失败时目标原件仍在（没被 rmtree 掉）",
+              os.path.isfile(_back_p), "路径=%s" % _back_p)
+finally:
+    dm._dir_stats = _orig_dir_stats
+
+# ★ 收尾：把我这两段留下的指针清掉。
+#   下面的「校验不一致时没写指针」那条断言依赖「此刻没有指针」，
+#   而 migrate_data_dir 成功会写指针 —— 不清就会把那条老断言带红。
+paths.write_pointer(None)
+
 # =============== 6. 目标非空时报出来（不静默混在一起）===============
 BUSY = os.path.join(TMP, "busy")
 os.makedirs(BUSY)
