@@ -308,6 +308,24 @@ try:
           str(st11.get("mains")))
     check("迁移后 last_deploy 一起带过去",
           st11.get("last_deploy") == "20260101-0000", str(st11.get("last_deploy")))
+
+    # ---------- 12. prune_empty_backups 不传 main_name 也不许 NameError ----------
+    # ★ 2026-12-12 真 bug：函数体裸用 data_dir，但签名里没有 → 不传 main_name
+    #   的调用一律 NameError。deploy()/restore_all() 内部都传了 main 所以没暴露，
+    #   但 API 直接调（main_name 省略）就会 500。
+    try:
+        n12 = modwall.prune_empty_backups(game, None, data)
+        check("[C12] prune_empty_backups(main_name=None, data_dir) 正常返回", True)
+    except NameError as e:
+        check("[C12] prune_empty_backups(main_name=None, data_dir) 正常返回",
+              False, "NameError: %s" % e)
+    try:
+        n12b = modwall.prune_empty_backups(game, None)
+        check("[C12] 连 data_dir 都不传也不炸（返回 0，不动任何文件）",
+              n12b == 0, str(n12b))
+    except NameError as e:
+        check("[C12] 连 data_dir 都不传也不炸（返回 0，不动任何文件）",
+              False, "NameError: %s" % e)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

@@ -786,7 +786,7 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
     #   删掉），再清掉本次还原搬空后剩下的空壳 —— 只留账本还引用的备份。
     report["pruned_stale"] = prune_stale_backups(data_dir, game_dir, main)
     if any(a.get("type") in ("restore", "delete") for a in done):
-        report["pruned_dirs"] = prune_empty_backups(game_dir, main)
+        report["pruned_dirs"] = prune_empty_backups(game_dir, main, data_dir)
     return report
 
 
@@ -825,12 +825,19 @@ def prune_stale_backups(data_dir, game_dir, main_name=None):
     return removed
 
 
-def prune_empty_backups(game_dir, main_name=None):
+def prune_empty_backups(game_dir, main_name=None, data_dir=None):
     """★ 2026-11-22（用户要求：部署/还原后不留垃圾）：把备份根目录下**已经空了**
     的时间戳目录删掉 —— 还原/取消部署时备份文件是 `os.replace` **搬回**主 mod
     的（不是复制），搬走之后留下的只有一层层空目录。自底向上尝试 `os.rmdir`，
-    非空目录自动失败忽略 —— 只删真正空的，绝不碰有文件的备份。"""
+    非空目录自动失败忽略 —— 只删真正空的，绝不碰有文件的备份。
+
+    `data_dir`：不传 `main_name` 时用它读账本拿当前主 mod。**必须传**，
+    否则会 `NameError`（2026-12-12 修：原来这里裸用 `data_dir` 但签名里没有，
+    不传 main_name 的调用一律抛 NameError）。
+    """
     if not main_name:
+        if not data_dir:
+            return 0                  # 既没主 mod 也没数据目录 → 无从判断，不动
         st = load_state(data_dir)
         main_name = st.get("main") or ""
     if not main_name or not game_dir:
@@ -896,7 +903,7 @@ def restore_all(data_dir, game_dir, main_name=None):
     # ★ 还原 = 备份文件已搬回主 mod（os.replace 移动），成功的那批时间戳
     #   目录只剩空壳 —— 清掉，不留废目录。
     out["pruned_stale"] = prune_stale_backups(data_dir, game_dir, main)
-    out["pruned_dirs"] = prune_empty_backups(game_dir, main)
+    out["pruned_dirs"] = prune_empty_backups(game_dir, main, data_dir)
     out["ok"] = not out["failed"]
     return out
 
