@@ -5987,7 +5987,15 @@
       }
 
       // ---- ⑤ 提醒 ----
-      var warns = plan.warnings || [];
+      // ★ 2026-12-12（玩家截图反馈）：后端警告分两类来源 ——
+      //   `audience: "player"` 是这台机器上真需要注意的（扫描失败、两份都在…）；
+      //   `audience: "author"` 是**发布方诊断**（清单写法、尺寸模式口径），
+      //   跟玩家的现状无关，直接摊出来只会让人对着 FileNotFoundError 发愣。
+      //   玩家模式只显示 player 级；没标 audience 的按 author 处理（保守：
+      //   宁可少显示一条技术提示，也不要吓到玩家）。
+      var warns = (plan.warnings || []).filter(function (w) {
+        return (w.audience || "author") === "player";
+      });
       if (warns.length) {
         html += '<div class="pd-al-seg' + (self._alOpen.warn ? " open" : "") +
           '" data-seg="warn"><div class="hd" onclick="PD.alToggle(this)">' +

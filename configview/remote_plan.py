@@ -563,7 +563,7 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
         if have_d is None and have_p is None:
             # 两份都没有：`path` 属于 files，基线段已经会写它；这里只提示
             warnings.append({
-                "code": "disabled-missing",
+                "code": "disabled-missing", "audience": "author",
                 "path": spec["path"],
                 "message": "该插件应有的禁用态文件与 .dll 都不在磁盘上；"
                            "基线段会补回禁用态文件，不需要额外动作",
@@ -597,7 +597,7 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
         if have_p is None and pkey not in pending_write and want is not None:
             # 兜底：清单里若没这条 path（不该发生），至少别让它悄悄少一个文件
             warnings.append({
-                "code": "disabled-write-missing",
+                "code": "disabled-write-missing", "audience": "author",
                 "path": spec["path"],
                 "message": "清单 files 里没有该禁用态文件，无法自动补齐",
             })
@@ -675,22 +675,23 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     # ---- 警告 ----
     errors = list(disk.get("errors") or [])
     for rel, why in errors[:MAX_REPORTED_ERRORS]:
-        warnings.append({"code": "scan", "path": rel, "message": why})
+        warnings.append({"code": "scan", "audience": "player",
+                         "path": rel, "message": why})
     if len(errors) > MAX_REPORTED_ERRORS:
         warnings.append({
-            "code": "scan-truncated",
+            "code": "scan-truncated", "audience": "player",
             "message": "另有 %d 个文件扫描失败未列出" % (len(errors) - MAX_REPORTED_ERRORS),
         })
     if disk.get("residueTruncated"):
         warnings.append({
-            "code": "residue-truncated",
+            "code": "residue-truncated", "audience": "player",
             "message": "残留文件超过 %d 个，候选只列出前 %d 个；建议先整理目录"
                        % (MAX_RESIDUE_CANDIDATES, MAX_RESIDUE_CANDIDATES),
         })
     for spec in _disabled_specs(doc):
         if spec["bothPresent"]:
             warnings.append({
-                "code": "both-present",
+                "code": "both-present", "audience": "player",
                 "path": spec["dll"],
                 "message": "同一插件的启用态与禁用态文件同时存在，插件实际是启用的",
             })
@@ -707,6 +708,11 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     if _overlap_n:
         warnings.append({
             "code": "config-also-in-files",
+            # ★ 2026-12-12（玩家截图反馈）：这条只对**发布方**有意义 ——
+            #   它讲的是"清单怎么写才不自伤"（全新机装不上），与玩家这台机器
+            #   的现状无关。以前直接摊在「提醒」区，玩家看到一堆 FileNotFoundError
+            #   之类的技术话，既看不懂也不知道要不要处理。
+            "audience": "author",
             "message": "清单里有 %d 个配置同时出现在 files 与 configPolicy.ifMissing 中"
                        "（这是清单的正常形态：配置必须有文件条目，包里才收得到源）。"
                        "计划按 files 处理、不再单独补写，否则全新安装会把同一个文件写"
@@ -716,6 +722,8 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     if mode == "size":
         warnings.append({
             "code": "size-only",
+            # 同样是发布方诊断口径：玩家在「快速结果」提示里已经看到更好的说法
+            "audience": "author",
             "message": "本次只比大小、没算哈希：大小相同但内容被改过的文件会被判为「已就位」",
         })
 
