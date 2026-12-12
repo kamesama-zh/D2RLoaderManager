@@ -1,38 +1,31 @@
 # -*- coding: utf-8 -*-
-"""模组页（2026-10-25）：**数据覆盖型 mod** 的管理 + 「合并部署」。
+"""模组源包（`mods-src/`）的扫描 + 导入。
 
-## 为什么要有这一层（与插件线的分工）
+## 2026-12-12：合并部署已下线（T16）
 
-- **插件线**（`plugin_library`）管 D2RLoader 插件：DLL / patch / toml —— 改游戏**运行时行为**，
-  装进**当前作用范围**的 `d2rloader/` 下。
-- **模组线**（本模块）管**数据 mod**：`data/` 或 `<名字>.mpq/data/` 里的 txt/json/贴图 ——
-  改游戏**内容**。
+这个模块原来还有一整套「合并部署」：把多个源 mod 按顺序叠成一个独立产物
+`<游戏目录>/Mods/管理器合并mod/`（D2RMM 那套模型）。**已确认下线**，原因：
 
-关键约束（实测我们自己的启动链路）：D2RLoader 一次只加载**一个** mod（`-mod <名字>`，
-启动页那个模组下拉是单选框）。所以「多个 mod 同时生效」必须靠**先合并成一个产物 mod**，
-再由现有启动链路用 `-mod <产物名>` 加载它 —— 这就是 D2RMM 的模型，也是本模块存在的理由。
+- 那套能力（`deploy` / `build_plan` / `restore_last`）**至今零引用** ——
+  没有 API 端点、没有前端调用，59 项单测全过但从未接线；
+- 在用的方案是 `modwall.py` 的「从 mod 就地叠加」：不生成产物，
+  直接改主 mod 自己的文件并把原件备份到 `Mods/_launcher_backups/`；
+- 两套并存时，同一个包可能被两边各管一份、各自记账，玩家分不清该用哪个。
 
-## 产物形态
+保留的部分（都还在用）：
+- `scan_mods()` —— 列 `mods-src/` 里每个包的形态（data / packed / d2rloader）
+- `import_upload()` + `_extract()` —— 把拖进来的 zip/7z/rar 落地成 `mods-src/<名字>/`
+- `stale_keys()` / `prune_stale()` —— 清理指向已不存在源的残留记录（T16-a）
+- `src_root` / `ensure_src` / `state_path` / `load_state` / `save_state`
 
-```
-<游戏目录>/Mods/<产物名>/
-├── <产物名>.mpq/data/…    ← 各源 mod 的 data 树按**顺序叠加**（越靠后覆盖越强）
-└── d2rloader/…            ← 各源 mod 自带的 d2rloader 树（config / patches / plugins）
-```
+要「多个包同时生效」请用 `modwall.py`：勾选多个从 mod → 部署 → 它按顺序叠加，
+原文件全部进备份，可一键全部还原。
 
-**不写 MPQ 二进制**：D2R 原生支持"目录形式的 mpq"（`xxx.mpq/data/...` 就是普通文件夹），
-所以这里只做文件叠加，不碰 MPQ 编码 —— 这也是唯一不会把用户的包写坏的做法。
+## 历史（保留说明，避免以后重复踩坑）
 
-## 状态与源文件分离
-
-`<数据目录>/mods-page.json` 存：顺序 / 启用 / 分节 / 各 mod 参数 / 产物名。
-**参数与状态都不写进 mod 源目录** —— 升级 mod（覆盖文件）不会丢用户的调参与启用状态。
-
-## 部署可回滚
-
-每次部署前把**将被覆盖/删除**的文件复制到 `<数据目录>/backups/mods-deploy/<时间戳>/`，
-并写一份清单（`mods-deploy.json`：每个文件来自哪个 mod、哪些是本次新建的）。
-`restore()` 据此把上一次部署撤掉。
+D2RLoader 一次只加载**一个** mod（`-mod <名字>`），所以「多个 mod 同时生效」
+理论上需要合并成一个产物。但实测玩家真正需要的是「在现有主 mod 上改几个文件」，
+`modwall` 的就地叠加已经覆盖了这个诉求，且不需要额外产物、不需要重新选 mod。
 """
 import json
 import os
@@ -41,14 +34,9 @@ import time
 
 SRC_DIRNAME = "mods-src"
 STATE_NAME = "mods-page.json"
-DEPLOY_NAME = "mods-deploy.json"
+DEPLOY_NAME = "mods-deploy.json"      # 只读（旧的部署记录，供界面说明历史）
 BACKUP_SUBDIR = os.path.join("backups", "mods-deploy")
 DEFAULT_OUTPUT = "管理器合并mod"
-
-# 产物里的两个根
-ROOT_MPQ = "mpq"            # <产物>.mpq/data/…
-ROOT_D2RL = "d2rloader"     # d2rloader/{config,patches,plugins}
-D2RL_SUBS = ("config", "patches", "plugins")   # logs 不合并（各 mod 自己的运行日志）
 
 
 # ---------------------------------------------------------------------------
@@ -197,15 +185,8 @@ def _mod_json_field(path, field):
 
 
 # ---------------------------------------------------------------------------
-# 合并计划（部署的**纯计算**部分，可单测、也用于「预览」）
+# 状态对账（T16-a：清掉指向已不存在源的残留记录）
 # ---------------------------------------------------------------------------
-def _iter_tree(root):
-    for base, _dirs, files in os.walk(root):
-        for fn in files:
-            full = os.path.join(base, fn)
-            yield os.path.relpath(full, root).replace("\\", "/"), full
-
-
 def order_of(state, mods):
     """有效顺序：状态里的顺序 → 补上新出现的（放最后）→ 去掉已不存在的。"""
     names = [m["name"] for m in mods]
@@ -257,347 +238,6 @@ def prune_stale(state, mods):
     return n
 
 
-def build_plan(data_dir, state=None):
-    """算出「这次部署会写哪些文件、谁覆盖谁」。**不碰磁盘**。
-
-    返回 `{files:[{root,rel,mod,src}], conflicts:[{root,rel,winner,losers}], skipped:[…], order:[…]}`。
-    """
-    st = state if state is not None else load_state(data_dir)
-    mods = scan_mods(data_dir)
-    by_name = {m["name"]: m for m in mods}
-    order = order_of(st, mods)
-    enabled = st.get("enabled") or {}
-
-    # ★ T16-a：主 mod 名出现在源包集合里 → **硬拒**，不参与合并。
-    #   真实风险：产物里会多一份主 mod 的完整数据（7000+ 文件、几 GB），
-    #   而且两边的同名文件会互相覆盖，玩家完全看不出发生了什么。
-    #
-    #   `main` 优先取本页状态的（老版本会写），否则从 `modwall.json` 借 ——
-    #   实测 `mods-page.json` 里**没有** `main` 字段，而真正的主 mod 在
-    #   `modwall.json` 里。不借的话这条防护永远不会触发。
-    main_name = (st.get("main") or "").strip()
-    if not main_name:
-        try:
-            mw_path = os.path.join(data_dir, "modwall.json")
-            if os.path.isfile(mw_path):
-                with open(mw_path, "r", encoding="utf-8") as f:
-                    main_name = str((json.load(f) or {}).get("main") or "").strip()
-        except (OSError, ValueError):
-            main_name = ""
-    main_blocked = bool(main_name and main_name in by_name)
-
-    winners = {}
-    chain = {}
-    skipped = []
-    for name in order:
-        if not enabled.get(name):
-            continue
-        # ★ T16-a：主 mod 自己不许当源包（见上面 main_blocked 的说明）
-        if main_blocked and name == main_name:
-            skipped.append({"mod": name,
-                            "why": "这是**主 mod 自己**，不能当源包合并 —— "
-                                   "否则产物里会多一份主 mod 的完整数据"})
-            continue
-        m = by_name[name]
-        if m["packed"] and not m["data_root"]:
-            # 只有一个打包好的 .mpq 文件：解包要 MPQ 写入能力，v1 明确不做
-            skipped.append({"mod": name,
-                            "why": "包内是打包的 .mpq 文件（不是目录），"
-                                   "当前版本不解包；请解压成 data/ 目录形式"})
-            continue
-        if m["data_root"]:
-            for rel, full in _iter_tree(m["data_root"]):
-                k = (ROOT_MPQ, rel)
-                chain.setdefault(k, []).append(name)
-                winners[k] = {"root": ROOT_MPQ, "rel": rel, "mod": name, "src": full}
-        if m["has_d2rloader"]:
-            for sub in D2RL_SUBS:
-                d = os.path.join(m["path"], "d2rloader", sub)
-                if not os.path.isdir(d):
-                    continue
-                for rel, full in _iter_tree(d):
-                    k = (ROOT_D2RL, "%s/%s" % (sub, rel))
-                    chain.setdefault(k, []).append(name)
-                    winners[k] = {"root": ROOT_D2RL, "rel": "%s/%s" % (sub, rel),
-                                  "mod": name, "src": full}
-        if not m["kinds"]:
-            skipped.append({"mod": name,
-                            "why": "目录里既没有 data/，也没有 d2rloader/"})
-
-    conflicts = []
-    for k, who in chain.items():
-        if len(who) > 1:
-            conflicts.append({
-                "root": k[0], "rel": k[1],
-                "winner": who[-1],          # 越靠后越晚写 → 覆盖前面的
-                "losers": who[:-1],
-                # 数据类（txt/json）覆盖会丢别的 mod 的改动 → 界面标红
-                "mergable": not _looks_resource(k[1]),
-            })
-    return {"files": list(winners.values()), "conflicts": conflicts,
-            "skipped": skipped, "order": order, "enabled": enabled}
-
-
-def _looks_resource(rel):
-    """是不是"不可合并的资源"（贴图/音频/视频）。
-
-    判据只用于**提示分级**（资源覆盖是正常的：D2RMM 里 `copyFile` 就是干这个的），
-    绝不会因此拒绝部署。
-    """
-    low = rel.lower()
-    return low.endswith((".dc6", ".dcc", ".cof", ".wav", ".mp3", ".webm", ".bik",
-                         ".png", ".jpg", ".jpeg", ".tga", ".pal", ".pl2"))
-
-
-# ---------------------------------------------------------------------------
-# 部署 / 还原
-# ---------------------------------------------------------------------------
-def out_dir(game_dir, output):
-    return os.path.join(game_dir, "Mods", output)
-
-
-def _dest_of(game_dir, output, root, rel):
-    """产物的落点。
-
-    - `ROOT_MPQ`：`<产物>/<产物>.mpq/data/<rel>` —— `rel` 是相对**源 data 根**的，
-      所以这里必须补回 `data/` 这一层（第一次实现漏了，产物落到了 `<产物>.mpq/global/…`）。
-    - `ROOT_D2RL`：`<产物>/d2rloader/<rel>`（rel 已带 config|patches|plugins 前缀）。
-    """
-    base = out_dir(game_dir, output)
-    if root == ROOT_MPQ:
-        base = os.path.join(base, output + ".mpq", "data")
-    else:
-        base = os.path.join(base, "d2rloader")
-    return os.path.join(base, *rel.split("/"))
-
-
-def _manifest_path(data_dir):
-    return os.path.join(data_dir, DEPLOY_NAME)
-
-
-def read_manifest(data_dir):
-    p = _manifest_path(data_dir)
-    if not os.path.isfile(p):
-        return {}
-    try:
-        with open(p, "r", encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def deploy(data_dir, game_dir, dry_run=False):
-    """按「启用 + 顺序」把源 mod 叠加进 `<游戏>/Mods/<产物名>/`。
-
-    - `dry_run=True` 只算不写（页面上的「预览」）。
-    - 覆盖前把旧文件备份到 `backups/mods-deploy/<时间戳>/`；
-    - 上次部署写过、这次不再需要的文件 → 移进备份并删除（**只动自己写过的**，
-      清单外的东西一律不碰）。
-    """
-    st = load_state(data_dir)
-    output = (st.get("output") or DEFAULT_OUTPUT).strip() or DEFAULT_OUTPUT
-    plan = build_plan(data_dir, st)
-    if not game_dir:
-        return {"ok": False, "error": "尚未配置游戏目录"}
-    if not plan["files"]:
-        return {"ok": False, "error": "没有可部署的 mod（先在左侧勾选一个）",
-                "conflicts": plan["conflicts"], "skipped": plan["skipped"]}
-
-    prev = read_manifest(data_dir)
-    prev_files = {(x.get("root"), x.get("rel")) for x in (prev.get("files") or [])
-                  if isinstance(x, dict)}
-    new_files = {(f["root"], f["rel"]) for f in plan["files"]}
-    stale = sorted(prev_files - new_files)
-
-    if dry_run:
-        will_write = 0
-        for f in plan["files"]:
-            if not _same_file(f["src"], _dest_of(game_dir, output, f["root"], f["rel"])):
-                will_write += 1
-        return {"ok": True, "dry_run": True, "output": output,
-                "target": out_dir(game_dir, output),
-                "total": len(plan["files"]), "will_write": will_write,
-                "will_remove": len(stale),
-                "conflicts": plan["conflicts"], "skipped": plan["skipped"],
-                "order": plan["order"]}
-
-    ts = time.strftime("%Y%m%d-%H%M%S")
-    bdir = _unique_backup_dir(data_dir, ts)
-    written = 0
-    backed = 0
-    removed = 0
-    errors = []
-    removed_items = []
-
-    def _backup(dest, root, rel):
-        nonlocal backed
-        if not os.path.isfile(dest):
-            return
-        d = os.path.join(bdir, root, *rel.split("/"))
-        os.makedirs(os.path.dirname(d), exist_ok=True)
-        shutil.copy2(dest, d)
-        backed += 1
-
-    try:
-        for f in plan["files"]:
-            dest = _dest_of(game_dir, output, f["root"], f["rel"])
-            if _same_file(f["src"], dest):
-                continue
-            try:
-                _backup(dest, f["root"], f["rel"])
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                shutil.copy2(f["src"], dest)
-                written += 1
-            except OSError as ex:
-                errors.append("%s：%s" % (f["rel"], ex))
-        # 上次写过、这次不再需要的 → 备份后删掉（清单外的文件一律不碰）
-        for root, rel in stale:
-            dest = _dest_of(game_dir, output, root, rel)
-            if not os.path.isfile(dest):
-                continue
-            try:
-                _backup(dest, root, rel)
-                os.remove(dest)
-                removed += 1
-                # 记下来：还原时要把它搬回来（原来只备份不记，备份等于白留）
-                removed_items.append({"root": root, "rel": rel})
-            except OSError as ex:
-                errors.append("清理 %s：%s" % (rel, ex))
-    except OSError as ex:
-        return {"ok": False, "error": "写产物失败：%s" % ex, "errors": errors}
-
-    manifest = {
-        "at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "output": output,
-        "target": out_dir(game_dir, output),
-        "backup": bdir if backed else "",
-        "mods": [m for m in plan["order"] if (st.get("enabled") or {}).get(m)],
-        "files": [{"root": f["root"], "rel": f["rel"], "mod": f["mod"]}
-                  for f in plan["files"]],
-        # 本次清理掉（已备份）的文件 —— 还原时也要搬回来
-        "removed": removed_items,
-        # 本次新建的文件（还原时要删掉它们）
-        "created": [x["rel"] for x in (plan["files"]) if x["root"] == ROOT_MPQ
-                    and (ROOT_MPQ, x["rel"]) not in prev_files],
-    }
-    # ★★ 2026-10-25（写完才发现）：`scopes.discover()` 只把
-    #   `<游戏>/Mods/<名字>/d2rloader` 存在的目录当成一个作用范围 ——
-    #   产物如果只有 `<名字>.mpq/data`（源 mod 都没有 d2rloader 树），
-    #   部署会"成功但启动页的模组下拉里选不到它"。所以这里**总是**建一个
-    #   空的 `d2rloader/`（D2RLoader 侧无副作用，我们这边才认得出）。
-    try:
-        os.makedirs(os.path.join(out_dir(game_dir, output), "d2rloader"),
-                    exist_ok=True)
-    except OSError as ex:
-        errors.append("建 d2rloader 目录失败：%s" % ex)
-    try:
-        with open(_manifest_path(data_dir), "w", encoding="utf-8") as fp:
-            json.dump(manifest, fp, ensure_ascii=False, indent=1)
-    except OSError as ex:
-        errors.append("清单写不进去：%s" % ex)
-
-    return {"ok": True, "output": output, "target": manifest["target"],
-            "written": written, "removed": removed, "backed_up": backed,
-            "total": len(plan["files"]), "errors": errors,
-            "conflicts": plan["conflicts"], "skipped": plan["skipped"],
-            "at": manifest["at"], "backup": manifest["backup"]}
-
-
-def _unique_backup_dir(data_dir, ts):
-    """`backups/mods-deploy/<时间戳>`，**同一秒内多次部署也不共用**。
-
-    原来直接用秒级时间戳当目录名：同一秒内连点两次部署（或"部署→改一下→再部署"
-    很快）会落到同一个目录，两份报告指向同一处，还原时还会把**更早那次**的备份
-    当成这次的搬回去。实测在单测里表现为"还原偶发拿到旧内容"。
-    """
-    base = os.path.join(data_dir, BACKUP_SUBDIR)
-    d = os.path.join(base, ts)
-    n = 2
-    while os.path.exists(d):
-        d = os.path.join(base, "%s-%d" % (ts, n))
-        n += 1
-    return d
-
-
-def restore_last(data_dir, game_dir):
-    """撤掉上一次部署：把备份的文件搬回去，删掉那次新建的文件。
-
-    ★ 2026-11-21（单测抓到）：原来只遍历 `files`（这次**写**过的），
-      备份里"这次**删掉**的文件"永远没人搬回来 —— 备份白留，玩家点「还原」
-      会得到残缺结果。现在 `files ∪ removed` 一起还原。
-    """
-    man = read_manifest(data_dir)
-    if not man:
-        return {"ok": False, "error": "没有可还原的部署记录"}
-    output = man.get("output") or DEFAULT_OUTPUT
-    bdir = man.get("backup") or ""
-    restored = 0
-    deleted = 0
-    errors = []
-    items = [x for x in (man.get("files") or []) if isinstance(x, dict)]
-    seen = {(x.get("root"), x.get("rel")) for x in items}
-    for x in (man.get("removed") or []):
-        if not isinstance(x, dict):
-            continue
-        k = (x.get("root"), x.get("rel"))
-        if k in seen:
-            continue
-        seen.add(k)
-        items.append(x)
-    for f in items:
-        root, rel = f.get("root"), f.get("rel")
-        if not root or not rel:
-            continue
-        dest = _dest_of(game_dir, output, root, rel)
-        src = os.path.join(bdir, root, *rel.split("/")) if bdir else ""
-        try:
-            if src and os.path.isfile(src):
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                shutil.copy2(src, dest)
-                restored += 1
-            elif rel in (man.get("created") or []) and os.path.isfile(dest):
-                os.remove(dest)         # 那次新建的，备份里没有 → 删掉
-                deleted += 1
-        except OSError as ex:
-            errors.append("%s：%s" % (rel, ex))
-    # 还原后把清单作废，避免重复还原
-    try:
-        os.remove(_manifest_path(data_dir))
-    except OSError:
-        pass
-    return {"ok": True, "restored": restored, "deleted": deleted,
-            "errors": errors, "output": output}
-
-
-def _same_file(a, b):
-    """判"内容没变"。
-
-    ★ 2026-10-25（单测抓到的真 bug）：第一版用「大小相同 + mtime 差 < 2s」，
-    于是两个**等长且同一秒写入**的不同文件被判成没变 —— 部署**静默不更新**
-    （实测：换顺序后产物内容停在旧的那个 mod 上）。
-    现在：大小不同 → 立刻不同；大小相同 → 逐字节比（等长的歧义情况才付出 I/O）。
-    """
-    try:
-        sa, sb = os.stat(a), os.stat(b)
-    except OSError:
-        return False
-    if sa.st_size != sb.st_size:
-        return False
-    try:
-        with open(a, "rb") as fa, open(b, "rb") as fb:
-            while True:
-                ca = fa.read(262144)
-                cb = fb.read(262144)
-                if ca != cb:
-                    return False
-                if not ca:
-                    return True
-    except OSError:
-        return False
-
-
-# ---------------------------------------------------------------------------
 # 拖拽导入（2026-10-25）
 # ---------------------------------------------------------------------------
 #: 我们能解的压缩包。`.rar` 靠**外部** 7-Zip / WinRAR（纯 Python 没有可靠实现）。

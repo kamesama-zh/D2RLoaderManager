@@ -9410,28 +9410,36 @@ async def client_log(req: dict):
 
 
 # ==================== 模组页（2026-10-25）====================
-# 数据覆盖型 mod 的管理 + 「合并部署」：见 configview/mods_page.py 顶部的长注释。
+# 数据覆盖型 mod 的源包管理与导入：见 configview/mods_page.py 顶部的长注释。
+# ★ 2026-12-12（T16）：合并部署（deploy/build_plan/restore_last）已下线 ——
+#   那套能力零引用，玩家真正需要的是 modwall 的「从 mod 就地叠加」。
 # ⚠ 必须写在末尾 `app.mount("/")` **之前** —— 那个兜底挂载会把后加的路由吞掉
 #   （项目血泪线里记过：给 app 加测试路由踩过同一坑）。
 class ModsPageStateReq(BaseModel):
     state: dict
 
 
-class ModsPageDeployReq(BaseModel):
-    dry_run: bool = False
-
-
 @app.get("/api/mods-page")
 def mods_page_list():
-    """模组页首屏：源清单 + 页面状态 + 上一次部署记录。"""
+    """模组页首屏：源清单 + 页面状态 + 上一次部署记录（历史，只读）。"""
     mods_page.ensure_src(DATA_DIR)
     st = mods_page.load_state(DATA_DIR)
     mods = mods_page.scan_mods(DATA_DIR)
+    # 上一次部署记录：那套部署已下线，这里只读展示历史（文件仍在，供界面说明
+    # 「以前合并部署过，备份在 backups/mods-deploy/」）。读不到就给空 dict。
+    last = {}
+    try:
+        mp_ = os.path.join(DATA_DIR, mods_page.DEPLOY_NAME)
+        if os.path.isfile(mp_):
+            with open(mp_, "r", encoding="utf-8") as f:
+                last = json.load(f) or {}
+    except (OSError, ValueError):
+        last = {}
     return {
         "src_dir": mods_page.src_root(DATA_DIR),
         "mods": mods,
         "state": st,
-        "last": mods_page.read_manifest(DATA_DIR),
+        "last": last,
         "game_dir": state.game_root() or "",
         # ★ T16-a：指向已不存在源的残留记录（真机实测 9 项全是这种）
         "stale": mods_page.stale_keys(st, mods),
