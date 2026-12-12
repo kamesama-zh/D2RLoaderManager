@@ -274,6 +274,15 @@ const Library = {
       <!-- ★ 2026-10-15（P4c）：Hub 下载进度条。**必须放在 #lib-list 之外** ——
            render() 每次整体重写 #lib-list，放里面会被下载中途的一次重画抹掉。 -->
       <div id="lib-hub-progress"></div>
+      <!-- ★ T10：批量勾选栏。同样放 #lib-list 之外（理由同上）；
+           在线卡片上的复选框由 render() 按本栏状态回填。 -->
+      <div class="unc-box" id="lib-bulk-bar" hidden>
+        <span class="lbl">已勾 <b id="lib-bulk-count">0</b> 个在线插件</span>
+        <button class="btn sm primary" id="lib-bulk-go"
+                onclick="Library.bulkInstall()">批量安装…</button>
+        <button class="btn sm" onclick="Library.bulkClear()">清空勾选</button>
+        <span class="dim" id="lib-bulk-hint">勾选会自动补依赖并预检同名冲突，安装前弹确认</span>
+      </div>
         <div class="scroll-area">
         <div class="plugin-notices" id="lib-notices">${this.renderNotices()}</div>
         <div id="lib-list"></div>
@@ -638,6 +647,122 @@ const Library = {
   },
 
   /** 从 Hub 装一个条目进库（默认只入库、不启用 —— 启用由用户勾选决定）。 */
+  // ---------- T10：批量勾选 ----------
+  //
+  // _bulkSet 是**唯一状态源**：勾选栏的计数、卡片上复选框的回填都从它读。
+  // 放在实例上而不是 DOM —— render() 会整体重写 #lib-list，DOM 状态留不住。
+
+  bulkToggle(slug, on) {
+    if (!slug) return;
+    if (!this._bulkSet) this._bulkSet = new Set();
+    if (on) this._bulkSet.add(slug); else this._bulkSet.delete(slug);
+    this.bulkSyncBar();
+  },
+
+  bulkClear() {
+    this._bulkSet = new Set();
+    this.bulkSyncBar();
+    document.querySelectorAll(".lib-bulk-chk").forEach(function (c) {
+      c.checked = false;
+    });
+  },
+
+  bulkSyncBar() {
+    const bar = document.getElementById("lib-bulk-bar");
+    if (!bar) return;
+    const n = this._bulkSet ? this._bulkSet.size : 0;
+    bar.hidden = n === 0;
+    const cnt = document.getElementById("lib-bulk-count");
+    if (cnt) cnt.textContent = String(n);
+  },
+
+  /** 批量安装：先预检（闭包顺序 + 同名冲突），确认后逐个装。 */
+  async bulkInstall() {
+    const slugs = Array.from(this._bulkSet || []);
+    if (!slugs.length) { toast("先在列表里勾选要装的插件", "warn"); return; }
+    let plan = null;
+    try {
+      plan = await this.post("/api/hub/batch-plan", {slugs});
+    } catch (e) { toast("预检失败：" + errText(e), "error"); return; }
+    if (!plan || !plan.ok) { toast("预检失败", "error"); return; }
+
+    // —— 确认弹窗：预检结果逐条摆出来（D2：提示一次，不静默）——
+    const lines = [];
+    if (plan.autoAdded && plan.autoAdded.length) {
+      lines.push("<b>自动补上的依赖包</b>（你勾的插件需要它们）：<br>" +
+        plan.autoAdded.map(s => "· " + esc2(this._bulkName(s))).join("<br>"));
+    }
+    if (plan.alreadyInstalled && plan.alreadyInstalled.length) {
+      lines.push("库里已装（将跳过）：" +
+        plan.alreadyInstalled.map(s => esc2(this._bulkName(s.slug))).join("、"));
+    }
+    if (plan.missingDeps && plan.missingDeps.length) {
+      lines.push("<b>⚠ 找不到的依赖</b>：" +
+        plan.missingDeps.map(m =>
+          esc2(this._bulkName(m.slug)) + " 缺 " +
+          esc2((m.needs || []).join("、"))).join("；"));
+    }
+    if (plan.conflicts && plan.conflicts.length) {
+      lines.push("<b>⚠ 同名冲突</b>（装上会先停用这些启用中的插件）：<br>" +
+        plan.conflicts.map(c =>
+          "· " + esc2(c.stem) + " ← " +
+          (c.against || []).map(a => esc2(a.lib_name || a.pkg_dir)).join("、"))
+          .join("<br>"));
+    }
+    const head = "将按顺序安装 " + plan.order.length + " 个插件：\n" +
+      plan.order.map(s => "· " + esc2(this._bulkName(s))).join("<br>");
+    const body = head + (lines.length ? "<br><br>" + lines.join("<br><br>") : "") +
+      "<br><br>安装默认<b>只入库不启用</b>，装完在列表里勾选才生效。继续？";
+    if (!await confirmDialog("批量安装（" + plan.order.length + " 个）", body)) return;
+
+    // —— 执行：逐个装（第一个先启动进度通道，后续沿用同一 token 的界面），
+    //    部分成功如实报。progress 只能跟一个 slug，批量就展示第 N/M 形态。
+    const total = plan.order.length;
+    const done = [], failed = [];
+    const label0 = "批量 0/" + total;
+    let r0 = null;
+    for (let i = 0; i < total; i++) {
+      const slug = plan.order[i];
+      // 每个 slug 独立进度：label 带 i/total，进度条自动复用同一容器
+      const r = await this.hubInstallWithProgress(
+        slug, "new", false, null,
+        "批量 " + (i + 1) + "/" + total + " · " + this._bulkName(slug))
+        .catch(e => ({ok: false, failed: [{error: errText(e)}]}));
+      if (r && r.cancelled) {
+        // 取消：前面已装的保留（如实报），剩下的不装
+        for (let j = i + 1; j < total; j++) {
+          failed.push({slug: plan.order[j], error: "已取消（未尝试）"});
+        }
+        r0 = r;
+        break;
+      }
+      if (r && r.ok) {
+        done.push({slug, added: (r.added || []).map(a => a.lib_name),
+                   version: (r.release || {}).version});
+      } else {
+        failed.push({slug, error: ((r && r.failed || [{}])[0].error) || "未知原因"});
+      }
+    }
+    this._bulkSet = new Set();
+    this.bulkSyncBar();
+    await this.load();
+    if (!done.length && !failed.length) { toast("什么都没装", "warn"); return; }
+    if (failed.length) {
+      toast(`批量完成：成功 ${done.length} · 失败 ${failed.length}` +
+            (failed[0] ? `（${esc2(this._bulkName(failed[0].slug))}：${failed[0].error}）` : ""),
+            done.length ? "warn" : "error", 9000);
+    } else {
+      toast(`批量完成：成功 ${done.length} 个（只入库未启用，勾上才生效）`, "ok", 6000);
+    }
+    void r0; void label0;
+  },
+
+  _bulkName(slug) {
+    const it = ((this._hub && this._hub.items) || [])
+      .find(x => x.slug === slug);
+    return (it && it.name) || slug;
+  },
+
   async installFromHub(key) {
     const it = ((this._hub && this._hub.items) || []).find(x => x.key === key);
     if (!it || !it.slug) return;
@@ -1478,6 +1603,13 @@ const Library = {
             ${this.hubZhHtml(it.name)}
             ${this.statusChip(it)}
             <span class="lib-meta src" title="来自 Hub，还没下载到本地">在线</span>
+            <label class="chk sm" title="勾选后与其他勾选项一起批量安装（自动补依赖、预检同名冲突）"
+                   onclick="event.stopPropagation()">
+              <input type="checkbox" class="lib-bulk-chk" data-slug="${esc2(it.slug || "")}"
+                ${this._bulkSet && this._bulkSet.has(it.slug) ? "checked" : ""}
+                onchange="Library.bulkToggle('${esc2(it.slug || "")}', this.checked)">
+              批量
+            </label>
             <button class="btn primary sm" title="下载并入库（默认不启用，勾上才生效）"
                     onclick="Library.installFromHub('${esc2(it.key)}')">安装</button>
           </div>
