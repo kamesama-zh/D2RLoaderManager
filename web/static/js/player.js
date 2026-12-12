@@ -5893,7 +5893,14 @@
           (c.bytesToWrite ? ("；要写入 " + esc(self._alBytes(c.bytesToWrite))) : "") +
           "。清单 " + esc(m.patchVersion || "?") + " · " + (c.files || 0) + " 个文件";
         if (!packOk) {
-          t2 += "。⚠ 本地没有安装包，先把它放到 release/ 下再对齐";
+          // 给真实落点（绝对路径），不再只说「release/」——那是发布方的工作目录，
+          // 玩家照做放对了自己那份也不生效。后端在 pack.whereToPut 里给首选路径。
+          var putAt = (plan.pack && plan.pack.whereToPut) || "";
+          t2 += "。⚠ 本地没有安装包 —— 把 " +
+            (plan.pack && plan.pack.partCount
+              ? ("这 " + plan.pack.partCount + " 个分片") : "安装包和 pack.json") +
+            (putAt ? ("放到 " + putAt + " 里") : "放到数据目录的 packs\\ 里") +
+            "，再点「重新检查」";
         }
       }
       var btn = "";

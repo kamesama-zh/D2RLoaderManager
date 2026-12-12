@@ -9224,6 +9224,22 @@ def _build_plan_now(game, manifest_path, doc, sha, mode,
         "patchVersion": (pack_doc or {}).get("patchVersion") or "",
         "totalPackedBytes": (pack_doc or {}).get("totalPackedBytes"),
     }
+    # ★ 找不到包时，**告诉玩家该放到哪**（绝对路径）。
+    #   原来界面只说「先把它放到 release/ 下」—— 那是**发布方视角**的工作目录，
+    #   玩家照做放对了自己的 release/ 也不会生效（find_pack_parts 先看清单同目录、
+    #   再看数据目录的 release/、最后 packs/）。手册里已经吐槽过这句是"给作者看的"，
+    #   现在把真实落点直接给出来，玩家不用猜、也不用翻手册。
+    if not plan["pack"]["found"]:
+        cands = []
+        try:
+            mdir = os.path.dirname(os.path.abspath(manifest_path))
+            cands.append(mdir)
+        except (OSError, ValueError):
+            pass
+        for sub in ("release", "packs"):
+            cands.append(os.path.join(DATA_DIR, sub))
+        plan["pack"]["whereToPut"] = cands[0] if cands else ""
+        plan["pack"]["whereCandidates"] = cands
     if mode == "hash":
         _remote_plan_cache[(game.casefold(), "hash", sha)] = {
             "at": time.time(), "plan": plan}
