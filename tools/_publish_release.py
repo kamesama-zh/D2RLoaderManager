@@ -237,6 +237,12 @@ def _assets(pack, rel):
             ap = os.path.join(rel, str(p.get("file") or "").replace("/", os.sep))
             if nm and os.path.isfile(ap):
                 out.append((nm, ap, str(p.get("sha256") or "").lower()))
+    # 清单本身也要挂上来：`pack.json` 只记了它的 sha256 与字节数，
+    # 客户端做对齐时需要这份文件本体（2 MB）。少了它，"包里有什么"说得清，
+    # "该写哪些"算不了。
+    mj = os.path.join(rel, "manifest.json")
+    if os.path.isfile(mj):
+        out.append(("manifest.json", mj, sha256_of(mj).lower()))
     # 客户端升级：说明文件 + exe 本体。两个都**可选** —— 老的发布流程
     # 不带它们也照常能发（只是玩家收不到客户端升级）。
     cj = os.path.join(rel, "client.json")

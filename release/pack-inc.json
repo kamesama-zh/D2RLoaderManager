@@ -6,11 +6,11 @@
  "esrVersion": "3.3.04",
  "patchVersion": "3.3.04",
  "only": "since",
- "createdUtc": "2026-12-12T22:00:06Z",
+ "createdUtc": "2026-12-12T22:04:51Z",
  "manifest": {
   "file": "manifest.json",
   "bytes": 2092389,
-  "sha256": "64371a382fb7134293425da40c5d04ef8074051be2f762f4665efd6affb0005b",
+  "sha256": "2d7cc5b24cd76db9ab26354af83071059a39a8b760d5bbee1cfe6c66231b2033",
   "entries": 8079
  },
  "notes": "包内 pack.json 是本压缩包的自描述条目，不在清单里，解压时必须跳过；其余条目路径即清单 path（相对游戏根）；分包总数见同目录 pack.json",
@@ -23,17 +23,17 @@
  "parts": [
   {
    "file": "pack-modpack-inc-3.3.04.zip",
-   "bytes": 1747050,
-   "sha256": "622a16e6c6cc17f840a319f49afdf15768ceb2568b26fbf0865e443c36cd31e8",
+   "bytes": 1746733,
+   "sha256": "f473aec883f4534878147eeec94c1969751e61d7d5744a7b869db75f3bcff23a",
    "entries": 50,
-   "uncompressedBytes": 31847248,
+   "uncompressedBytes": 31846691,
    "index": 1
   }
  ],
  "partCount": 1,
  "totalEntries": 50,
- "totalBytes": 31847248,
- "totalPackedBytes": 1747050,
+ "totalBytes": 31846691,
+ "totalPackedBytes": 1746733,
  "excluded": [],
  "buildSeconds": 0.2,
  "entryList": [
