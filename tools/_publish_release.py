@@ -289,6 +289,8 @@ def main(argv):
     ap.add_argument("--name", default="")
     ap.add_argument("--notes", default="", help="发布说明 md 路径")
     ap.add_argument("--publish", action="store_true", help="传完把草稿转公开")
+    ap.add_argument("--patch-only", action="store_true",
+                    help="只发增量：跳过整包 pack.json 与整包分片（整包沿用上一版）")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--status", action="store_true", help="只查已传情况")
     a = ap.parse_args(argv)
@@ -313,8 +315,20 @@ def main(argv):
     #   玩家手册第一节要求 `packs\` 里同时有这两个文件，而 pack.json 只有
     #   949 字节 —— 只传 595 MB 的 zip 的话，玩家拿到手还是不知道该怎么放。
     #   分片按 parts[] 全传（当前 partCount=1，将来拆包不用改脚本）。
+    # ★ 2026-12-13 `--patch-only`：只发增量（整包沿用上一版发布）。
+    #   必须**保留** client.json 与 exe —— `releases/latest` 上缺 client.json 的话，
+    #   所有玩家的升级检查都会报「远端没有 client.json」（这条踩过）。
+    #   跳过的只有 pack.json 与整包分片：它大（596 MB），且内容与上一版一致。
+    skip_names = set()
+    if a.patch_only:
+        skip_names.add("pack.json")
+        for p in (pack.get("parts") or []):
+            skip_names.add(os.path.basename(str(p.get("file") or "")))
+
     wanted = []
     for nm, ap, sha in _assets(pack, rel):
+        if nm.casefold() in {x.casefold() for x in skip_names}:
+            continue
         # 元组顺序是 (path, name, size, sha)；下面 upload/check_asset 都按这个解包
         wanted.append((ap, nm, os.path.getsize(ap), sha))
 
