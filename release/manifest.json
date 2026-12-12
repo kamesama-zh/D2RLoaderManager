@@ -1,8 +1,8 @@
 {
  "formatVersion": 2,
  "esrVersion": "3.3.04",
- "patchVersion": "3.3.04",
- "createdUtc": "2026-12-12T22:04:51Z",
+ "patchVersion": "3.3.04.1",
+ "createdUtc": "2026-12-12T22:56:09Z",
  "generatedBy": "tools/build_manifest.py",
  "mod": {
   "name": "Eastern_Sun_Resurrected",
@@ -13,8 +13,8 @@
   "D2RCore.dll",
   "D2RLoader.exe",
   "d2rloader.mpq",
-  "d2rloader/config/d2rloader.toml",
   "d2rloader/plugins",
+  "d2rloader/config",
   "mods/Eastern_Sun_Resurrected"
  ],
  "exclude": {
@@ -49,9 +49,179 @@
    "sha256": "1959530ab7cb578575b28f3ceba7aa8b157bb1d55c7fc487bb368d756ce52726"
   },
   {
+   "path": "d2rloader/config/always-show-sockets.toml",
+   "size": 951,
+   "sha256": "0a8a9e3d6b1214802a8259d20089aaf16a1f471719228d06ca54addb88a93fba"
+  },
+  {
+   "path": "d2rloader/config/attack-speed-uncap.toml",
+   "size": 410,
+   "sha256": "58b0751dca967959da6ffd577060200b21a8b330e0dca9111db5fa233e8abc99"
+  },
+  {
+   "path": "d2rloader/config/auto-belt-refill.toml",
+   "size": 4130,
+   "sha256": "625c82e395caf71b9bc9cec9655b1a66e18791e6337d066e9c2fb51b46367879"
+  },
+  {
+   "path": "d2rloader/config/buff-list-text.toml",
+   "size": 39363,
+   "sha256": "0e90c45d16fadadd6c37cb4ef1a4fc4e21424c1deff90db6dc1bbd2fb04ebcf5"
+  },
+  {
+   "path": "d2rloader/config/bulk-currency-deposit.toml",
+   "size": 1531,
+   "sha256": "49825488dbc8da5e648af09fd00568a49a85f08dff7ad30793cb7f7b4b5a6370"
+  },
+  {
+   "path": "d2rloader/config/cabbycodes.toml",
+   "size": 12398,
+   "sha256": "7b4e5c793f00a04bd2cc83ac5b5772936a2d62946c2ba5141c90380f68bfe91b"
+  },
+  {
+   "path": "d2rloader/config/chain-hook.toml",
+   "size": 28,
+   "sha256": "b7653998c30684c0eddf211be948e5bb8f9d45fabf4b916891f221399e0e00e0"
+  },
+  {
+   "path": "d2rloader/config/controller-qol-skills/67f1f2841ed4e82a.catalog.toml",
+   "size": 10980,
+   "sha256": "c96615cfa5f7a5c0870e4c69b336642d40c9a0e164032c655287a197abd8b21d"
+  },
+  {
+   "path": "d2rloader/config/controller-qol-skills/67f1f2841ed4e82a.overrides.toml",
+   "size": 29418,
+   "sha256": "1f638043a7abb96193b8019866f782f92c12514d46f15f566429e476969283aa"
+  },
+  {
+   "path": "d2rloader/config/controller-qol-updates.toml",
+   "size": 3911,
+   "sha256": "fad8441c31ba08baf0d83f6548827551cdd2499e5bd8b2aca37b881ccfc1b028"
+  },
+  {
+   "path": "d2rloader/config/d2rl-stash-quick-pages.toml",
+   "size": 2706,
+   "sha256": "75476fb68917465c929bdfaa7a3fcceed7fdfba2e42f9f4a1373d5a86e60e79c"
+  },
+  {
    "path": "d2rloader/config/d2rloader.toml",
-   "size": 9258,
-   "sha256": "b496fc2d7d0865d7add29f3b89430f3cf90afbf65bac779671141169fe2443f9"
+   "size": 9329,
+   "sha256": "66e3ace7533199b158e22eb10a8f7e5c3c344683b7fbf2103e84a84070e0b13a"
+  },
+  {
+   "path": "d2rloader/config/gold-pet.toml",
+   "size": 10811,
+   "sha256": "47812817ec336deebc4a2800a9a7d42d7ba4200b926355b7de0f1f303222ec84"
+  },
+  {
+   "path": "d2rloader/config/input-bindings.toml",
+   "size": 8982,
+   "sha256": "32020ab0903d088df1501bc429f49c5471e5fdf82d10bb96acc286856d6047a1"
+  },
+  {
+   "path": "d2rloader/config/inventory-slots.toml",
+   "size": 1299,
+   "sha256": "3f0fe2b1a8df20068a67b6fd8ed497fb92f746ec8a4ff2a997dc5d36f7e30872"
+  },
+  {
+   "path": "d2rloader/config/ltbl.toml",
+   "size": 1360,
+   "sha256": "2c0afe878af9548dc8d5be32c86d64ce962024bd1977102cc83cb8fb31a2d121"
+  },
+  {
+   "path": "d2rloader/config/monster-death-portal.toml",
+   "size": 2909,
+   "sha256": "8ef0c90967e33222c6a51bc9557059420944175e8f77310687b83ad4dcf01af0"
+  },
+  {
+   "path": "d2rloader/config/native-sort.toml",
+   "size": 2897,
+   "sha256": "09742b9ac1b14e0e44bc3eb5fb9b75e5d60b912c5d718ab5fbd9580dbe888d5a"
+  },
+  {
+   "path": "d2rloader/config/orb-values.toml",
+   "size": 455,
+   "sha256": "0440da6b792106fd26332be4c01407795c034f292bcdd651ebadba38a7b8f827"
+  },
+  {
+   "path": "d2rloader/config/pyre-perf.toml",
+   "size": 27,
+   "sha256": "87a872b52c332f7aaa77af49e5f30e470ca608ae4e2e00da9e5f11f8410f93ec"
+  },
+  {
+   "path": "d2rloader/config/quickcast-over-hud.toml",
+   "size": 535,
+   "sha256": "7c1ab7438f71ed000efbb261b1e69d388fa4f8f5f3fc7cc898c5ab2f789ab4ec"
+  },
+  {
+   "path": "d2rloader/config/quyen19492-item-sorting.toml",
+   "size": 34772,
+   "sha256": "1250be6f434f1032a3417c6a9f4d657c90ec0b8d016e25d89ef28e38d5182479"
+  },
+  {
+   "path": "d2rloader/config/ruffneckk-bulk-currency-deposit.toml",
+   "size": 8860,
+   "sha256": "3c6f409a09a76686736ce9fff1ef11a32cdd17155706ad94332fd6d210804899"
+  },
+  {
+   "path": "d2rloader/config/ruffneckk-burn-damage-fix.toml",
+   "size": 458,
+   "sha256": "17624e097e5c78497c43ac1b4a0d1c9f741371a9d0eb2a578dd229dbb77db34b"
+  },
+  {
+   "path": "d2rloader/config/ruffneckk-floating-damage.toml",
+   "size": 4643,
+   "sha256": "a0d5a927aa83afc754a983366ac488c68d0b51a3d7e534cc6ff472d4ccd6f9c9"
+  },
+  {
+   "path": "d2rloader/config/ruffneckk-mapsense.toml",
+   "size": 3718,
+   "sha256": "41820175c717d4b34b23554c1bdf84a5b873ddd7fb1de52a0ded64e8cc3ac841"
+  },
+  {
+   "path": "d2rloader/config/ruffneckk-mass-identify.toml",
+   "size": 1690,
+   "sha256": "8f61fd5e8230bcf82f2f479bba67cf45cd6fbd40338befe9d241612e69069ec9"
+  },
+  {
+   "path": "d2rloader/config/ruffneckk-remote-stash.toml",
+   "size": 2900,
+   "sha256": "d689d4f57a44cc2cb546d1575b9b570d0f562f030dfe80f2d23120859dae1ac4"
+  },
+  {
+   "path": "d2rloader/config/ruffneckk-vendor-stock-refresh.toml",
+   "size": 617,
+   "sha256": "418c724262faa5a6f821941b6003738c943292367f40a952697b82ef87d685b8"
+  },
+  {
+   "path": "d2rloader/config/shared-stash-page-text.toml",
+   "size": 41691,
+   "sha256": "4154b300f5e012d2bae7196e305d08ed597f48cbc443a3efdbaa4c3b2a6ebbad"
+  },
+  {
+   "path": "d2rloader/config/stash-page-grid.toml",
+   "size": 6881,
+   "sha256": "ba6de0e5ae1693b8a606ee175f9c56180c8a9e998a3cc070b898e8350005e32d"
+  },
+  {
+   "path": "d2rloader/config/stash-tab-dropdown.toml",
+   "size": 3602,
+   "sha256": "ed5308c4a4ff93aba128c13c0796611b96c7db90c9f6f6ef4d978cbcd3bd6ea1"
+  },
+  {
+   "path": "d2rloader/config/statbook.toml",
+   "size": 1032,
+   "sha256": "cef555d4603d0fabaa83ed41703983cfa511927a82739ce68a4b90cc079b6112"
+  },
+  {
+   "path": "d2rloader/config/ultrawide.toml",
+   "size": 1795,
+   "sha256": "ab88fd0f501bfe13db094370b3f5c97805f42c2551d7bd1f164a25731d8d14ca"
+  },
+  {
+   "path": "d2rloader/config/xinwang-tooltip-probe.toml",
+   "size": 9561,
+   "sha256": "455d3c94e53872e0351c6662b393e65d318cdf4edeea95e28b6d81f578651caf"
   },
   {
    "path": "d2rloader/plugins/00-d2rl-chain-hook.dll",
@@ -200,8 +370,8 @@
   },
   {
    "path": "d2rloader/plugins/d2rl-gold-pet.mpq/data/global/ui/layouts/gold-pet/InventoryButtonhd.json",
-   "size": 721,
-   "sha256": "7067a0d19621cde3d290b1b181bbb9a87cd2346618ea5952b1a6b8d3236ee470"
+   "size": 720,
+   "sha256": "a0620de161e9e78401642b8e6d94cfbc234aaa7a7f7311c573803bebe138b38f"
   },
   {
    "path": "d2rloader/plugins/d2rl-gold-pet.mpq/data/hd/global/ui/d2rloader/gold-pet/button_mold.lowend.sprite",
@@ -1105,8 +1275,8 @@
   },
   {
    "path": "d2rloader/plugins/d2rl-ruffneckk-mass-identify.mpq/data/global/ui/layouts/ruffneckk-mass-identify/InventoryButtonhd.json",
-   "size": 839,
-   "sha256": "eb9f02b15be988f1a3ef2e42d0c646b64e17216e5d1dd756cee0b0bbac6742b6"
+   "size": 840,
+   "sha256": "e0da3b45d79bd4bba22eb4dddffa43f1b09cfeccbf8da8fc59985954639e1749"
   },
   {
    "path": "d2rloader/plugins/d2rl-ruffneckk-mass-identify.mpq/data/hd/global/ui/d2rloader/ruffneckk-mass-identify/button_mold.lowend.sprite",
@@ -2599,54 +2769,14 @@
    "sha256": "7ab4e7cb385c1f4fb5c3eff0b7af4b022300a41cb2bf47a7c6e8b151bc27f117"
   },
   {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/affixes-web-prefixes.htm",
-   "size": 7604959,
-   "sha256": "a761aeea54ae4e3024a1ebfee48e0823c2fa589e9a11d83351e2db4f1884885d"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/affixes-web-quality_affixes.htm",
-   "size": 849219,
-   "sha256": "ad3b6cb9f72daeba78654a537a5502243d6ed57c71468d538ba46f131dd75922"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/affixes-web-suffixes.htm",
-   "size": 14574281,
-   "sha256": "43df5a7efbb3eaa80a51699c989173c1f875d6d26f0b165edcc17ebb8b9b5eba"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/bases-web-armors.htm",
-   "size": 685133,
-   "sha256": "f833a84ea95935f06250c872d61d5453f8eab3a4267d3e62dc6935e4139c04c7"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/bases-web-weapons.htm",
-   "size": 1380526,
-   "sha256": "b49dd497624291e0f2c52f03e92375ced00917c4a86be837dfb998c55440abec"
-  },
-  {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/campaign-map.txt",
    "size": 90419,
    "sha256": "88e65fd4aabf2b026aefbe03afd415d787f850f36cf949faafba4fa62b104b65"
   },
   {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/class-crafting-web-Eastern%20Sun%20Resurrected%20Cube%20Recipes.html",
-   "size": 555637,
-   "sha256": "6f1efc81488680ed47485af2924b9e05f93ee53e4cbd5b62198a2efb60023fe7"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/cube-recipes-page.html",
-   "size": 555637,
-   "sha256": "6f1efc81488680ed47485af2924b9e05f93ee53e4cbd5b62198a2efb60023fe7"
-  },
-  {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/cube-wiki-data.txt",
    "size": 91910,
    "sha256": "2d647092e1ee3854702271cc82ff5fbc232b67ba5750be435e70ee5de4be87f5"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/endgame-web-endgame_maps.htm",
-   "size": 73169,
-   "sha256": "cab2b38da97386d5ce67b28fe5da97053c63451c790f1c090c7163970c665f21"
   },
   {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/ias-calculator-data.js",
@@ -6199,11 +6329,6 @@
    "sha256": "f59e881abce4faad7008350c7270e3415389869722d2035bddc2f7571b39031b"
   },
   {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/kill-web-kill_ledger.htm",
-   "size": 40660,
-   "sha256": "3370aae16e23deedb53fb2a711c64637d14a56b9ef1f38f1624a89911412a20b"
-  },
-  {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/locale-zhCN-web-armors.htm",
    "size": 685133,
    "sha256": "f833a84ea95935f06250c872d61d5453f8eab3a4267d3e62dc6935e4139c04c7"
@@ -6784,11 +6909,6 @@
    "sha256": "57b157df6aba967429951c468f7f2077a16aec75b82d6479bd745b0a81a08c9f"
   },
   {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/maps-web-en-Eastern%20Sun%20Resurrected%20Maps.html",
-   "size": 45890,
-   "sha256": "03f2042ae8755aee25bf8b5663cfcb1d1ca107421ba1716e99322a2657c10931"
-  },
-  {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/maps-web-zhCN-zhCN_Eastern%20Sun%20Resurrected%20Maps.html",
    "size": 45481,
    "sha256": "34e4f2a54cf5c3960ecddd31b3ea49346f5ea83159e4a0bd53e63d3c85adb3b0"
@@ -6799,29 +6919,9 @@
    "sha256": "03f2042ae8755aee25bf8b5663cfcb1d1ca107421ba1716e99322a2657c10931"
   },
   {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/mastery-web-weapon_mastery.html",
-   "size": 51255,
-   "sha256": "7ef1983a6b13b9487e0c788d69b7b5ebfb5a539e28843bdb7f5382c1aed60184"
-  },
-  {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/README.md",
    "size": 25808,
    "sha256": "68e4d3dcceae2e11302511171a75e7c2556b2a756510e454d6c97e9459c91d4e"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/runes-web-Eastern%20Sun%20Resurrected%20Cube%20Recipes.html",
-   "size": 555637,
-   "sha256": "6f1efc81488680ed47485af2924b9e05f93ee53e4cbd5b62198a2efb60023fe7"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/runes-web-gems.htm",
-   "size": 269383,
-   "sha256": "56e6f359433c9562c870d9aba8b231e86ca425a131111c39f0bebb86d1d01068"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/sets-web-sets.htm",
-   "size": 278472,
-   "sha256": "b8c3b612930efea1921bd91e6fb56a1498351e56ac25bbd456b1428407611e14"
   },
   {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/skills-data.json",
@@ -6829,24 +6929,9 @@
    "sha256": "7fb6a7d4dd96b44049487c41df65e2cb7e1fd49debadab3b3f9f8f2bed38fe6f"
   },
   {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/skills-web-skill_information.htm",
-   "size": 50545,
-   "sha256": "5cdeab2763f128e32565a13390ee9e442db2e931f389b69d78c0f9dd77196515"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/spec-web-en-specializations.htm",
-   "size": 61969,
-   "sha256": "982d570d7b9e1699a7383b9718176134530f4eea949af0ce74db45b543a1c712"
-  },
-  {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/spec-web-zhCN-zhCN_specializations.htm",
    "size": 61245,
    "sha256": "a42cdc64b1db4371e24520cc92142f30176dbcf3515d3942bfbde6f9124d341a"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/special-web-special_crafting_outcomes.htm",
-   "size": 526571,
-   "sha256": "73844fbdce91e46ebfa470150126a3ad8a78fee45c80ef367348e50c9002ae75"
   },
   {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/specializations.htm",
@@ -6857,31 +6942,6 @@
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/THIRD_PARTY_NOTICES.md",
    "size": 5862,
    "sha256": "2bce9797b8baff4531da3412971e08debfed94d23f1e8438e810783a373f748f"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/uniques-web-unique_armors.htm",
-   "size": 488567,
-   "sha256": "a47b84a07e23f8adc829440aadbd11720af0e7d739a1a8db44b5f25cb8daea60"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/uniques-web-unique_mythicals.htm",
-   "size": 80170,
-   "sha256": "8ce1aeec961f804724a5f421bebd6825d522834b4281a412c0a24de58a14ec3a"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/uniques-web-unique_others.htm",
-   "size": 181732,
-   "sha256": "77310c1b61e781fb11f4a1975b1fd012ee6a120134bb5fbaf42459b494b04784"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/uniques-web-unique_weapons.htm",
-   "size": 747773,
-   "sha256": "4ab6844b809d0176c6dbac0f1f7d6b5ea4f020a5c159d3e18c6f0392edae40ea"
-  },
-  {
-   "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/vessel-web-vessel_of_souls.htm",
-   "size": 411588,
-   "sha256": "cceed599b16c7071d878cca9762a45762639ad36dd14d96030b2cc8dac01e581"
   },
   {
    "path": "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/web-base-art.txt",
@@ -40468,6 +40528,40 @@
  ],
  "configPolicy": {
   "ifMissing": [
+   "d2rloader/config/always-show-sockets.toml",
+   "d2rloader/config/attack-speed-uncap.toml",
+   "d2rloader/config/auto-belt-refill.toml",
+   "d2rloader/config/buff-list-text.toml",
+   "d2rloader/config/bulk-currency-deposit.toml",
+   "d2rloader/config/cabbycodes.toml",
+   "d2rloader/config/chain-hook.toml",
+   "d2rloader/config/controller-qol-skills/67f1f2841ed4e82a.catalog.toml",
+   "d2rloader/config/controller-qol-skills/67f1f2841ed4e82a.overrides.toml",
+   "d2rloader/config/controller-qol-updates.toml",
+   "d2rloader/config/d2rl-stash-quick-pages.toml",
+   "d2rloader/config/gold-pet.toml",
+   "d2rloader/config/input-bindings.toml",
+   "d2rloader/config/inventory-slots.toml",
+   "d2rloader/config/ltbl.toml",
+   "d2rloader/config/monster-death-portal.toml",
+   "d2rloader/config/native-sort.toml",
+   "d2rloader/config/orb-values.toml",
+   "d2rloader/config/pyre-perf.toml",
+   "d2rloader/config/quickcast-over-hud.toml",
+   "d2rloader/config/quyen19492-item-sorting.toml",
+   "d2rloader/config/ruffneckk-bulk-currency-deposit.toml",
+   "d2rloader/config/ruffneckk-burn-damage-fix.toml",
+   "d2rloader/config/ruffneckk-floating-damage.toml",
+   "d2rloader/config/ruffneckk-mapsense.toml",
+   "d2rloader/config/ruffneckk-mass-identify.toml",
+   "d2rloader/config/ruffneckk-remote-stash.toml",
+   "d2rloader/config/ruffneckk-vendor-stock-refresh.toml",
+   "d2rloader/config/shared-stash-page-text.toml",
+   "d2rloader/config/stash-page-grid.toml",
+   "d2rloader/config/stash-tab-dropdown.toml",
+   "d2rloader/config/statbook.toml",
+   "d2rloader/config/ultrawide.toml",
+   "d2rloader/config/xinwang-tooltip-probe.toml",
    "mods/Eastern_Sun_Resurrected/d2rloader/config/auto-waypoint.toml",
    "mods/Eastern_Sun_Resurrected/d2rloader/config/celestialrayone.absorb-all-damage.toml",
    "mods/Eastern_Sun_Resurrected/d2rloader/config/celestialrayone.alchemy.toml",
@@ -41356,6 +41450,40 @@
    "mods/Eastern_Sun_Resurrected/LootFilters/sources.json"
   ],
   "added": [
+   "d2rloader/config/always-show-sockets.toml",
+   "d2rloader/config/attack-speed-uncap.toml",
+   "d2rloader/config/auto-belt-refill.toml",
+   "d2rloader/config/buff-list-text.toml",
+   "d2rloader/config/bulk-currency-deposit.toml",
+   "d2rloader/config/cabbycodes.toml",
+   "d2rloader/config/chain-hook.toml",
+   "d2rloader/config/controller-qol-skills/67f1f2841ed4e82a.catalog.toml",
+   "d2rloader/config/controller-qol-skills/67f1f2841ed4e82a.overrides.toml",
+   "d2rloader/config/controller-qol-updates.toml",
+   "d2rloader/config/d2rl-stash-quick-pages.toml",
+   "d2rloader/config/gold-pet.toml",
+   "d2rloader/config/input-bindings.toml",
+   "d2rloader/config/inventory-slots.toml",
+   "d2rloader/config/ltbl.toml",
+   "d2rloader/config/monster-death-portal.toml",
+   "d2rloader/config/native-sort.toml",
+   "d2rloader/config/orb-values.toml",
+   "d2rloader/config/pyre-perf.toml",
+   "d2rloader/config/quickcast-over-hud.toml",
+   "d2rloader/config/quyen19492-item-sorting.toml",
+   "d2rloader/config/ruffneckk-bulk-currency-deposit.toml",
+   "d2rloader/config/ruffneckk-burn-damage-fix.toml",
+   "d2rloader/config/ruffneckk-floating-damage.toml",
+   "d2rloader/config/ruffneckk-mapsense.toml",
+   "d2rloader/config/ruffneckk-mass-identify.toml",
+   "d2rloader/config/ruffneckk-remote-stash.toml",
+   "d2rloader/config/ruffneckk-vendor-stock-refresh.toml",
+   "d2rloader/config/shared-stash-page-text.toml",
+   "d2rloader/config/stash-page-grid.toml",
+   "d2rloader/config/stash-tab-dropdown.toml",
+   "d2rloader/config/statbook.toml",
+   "d2rloader/config/ultrawide.toml",
+   "d2rloader/config/xinwang-tooltip-probe.toml",
    "d2rloader/plugins/00-d2rl-chain-hook.dll",
    "d2rloader/plugins/_disabled-by-goldpet-1.8.0/d2rl-goldpet-toggle.dll",
    "d2rloader/plugins/_disabled-by-goldpet-1.8.0/d2rl-goldpet-toggle.mpq/data/global/ui/layouts/goldpet-toggle/InventoryButtonhd.json",
@@ -41593,16 +41721,8 @@
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/d2rl-charm-inv.mpq/data/hd/global/ui/d2rloader/charm-inv/bzbb.sprite",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/d2rl-esr-wiki-overlay.dll",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/.esr-repo.json",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/affixes-web-prefixes.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/affixes-web-quality_affixes.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/affixes-web-suffixes.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/bases-web-armors.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/bases-web-weapons.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/campaign-map.txt",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/class-crafting-web-Eastern%20Sun%20Resurrected%20Cube%20Recipes.html",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/cube-recipes-page.html",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/cube-wiki-data.txt",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/endgame-web-endgame_maps.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/ias-calculator-data.js",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/ias-calculator.html",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/ias-web-ias-calculator-data.js",
@@ -42313,7 +42433,6 @@
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/images/spec_blacksmith.png",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/images/spec_glow.png",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/images/spec_jeweler.png",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/kill-web-kill_ledger.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/locale-zhCN-web-armors.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/locale-zhCN-web-ascendancies.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/locale-zhCN-web-Eastern%20Sun%20Resurrected%20Cube%20Recipes.html",
@@ -42430,26 +42549,13 @@
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/locales/zhTW/specializations.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/locales/zhTW/ui-strings.txt",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/locales/zhTW/wiki-data.txt",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/maps-web-en-Eastern%20Sun%20Resurrected%20Maps.html",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/maps-web-zhCN-zhCN_Eastern%20Sun%20Resurrected%20Maps.html",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/maps.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/mastery-web-weapon_mastery.html",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/README.md",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/runes-web-Eastern%20Sun%20Resurrected%20Cube%20Recipes.html",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/runes-web-gems.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/sets-web-sets.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/skills-data.json",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/skills-web-skill_information.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/spec-web-en-specializations.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/spec-web-zhCN-zhCN_specializations.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/special-web-special_crafting_outcomes.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/specializations.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/THIRD_PARTY_NOTICES.md",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/uniques-web-unique_armors.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/uniques-web-unique_mythicals.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/uniques-web-unique_others.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/uniques-web-unique_weapons.htm",
-   "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/vessel-web-vessel_of_souls.htm",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/web-base-art.txt",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/web-unique-art.txt",
    "mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/web-word-art.txt",
@@ -42682,10 +42788,10 @@
   "base": 6771,
   "same": 6007,
   "changed": 758,
-  "added": 1314,
+  "added": 1326,
   "removed": 6,
   "disabled": 4,
-  "excluded": 0,
-  "total": 8079
+  "excluded": 7,
+  "total": 8091
  }
 }

@@ -312,7 +312,13 @@ class ManagedRootsTest(unittest.TestCase):
         self.assertIn("D2RCore.dll", roots)
         self.assertIn("D2RLoader.exe", roots)
         self.assertIn("d2rloader.mpq", roots)
-        self.assertIn("d2rloader/config/d2rloader.toml", roots)
+        # 2026-12-13：`d2rloader/config/d2rloader.toml` 不再单列 ——
+        # 整个 `d2rloader/config` 都进扫描根了（只收 .toml），单列会导致
+        # 同一文件被两个根重复命中，扫描器把它记成 scan 错误，
+        # 界面就多出一条玩家看不懂的警告。
+        self.assertIn("d2rloader/config", roots)
+        self.assertNotIn("d2rloader/config/d2rloader.toml", roots,
+                         "别单列该文件，否则与 d2rloader/config 重复命中")
         self.assertIn("d2rloader/plugins", roots)
         self.assertIn("mods/Eastern_Sun_Resurrected", roots)
 
@@ -577,6 +583,47 @@ class RealManifestTest(unittest.TestCase):
         delta = self.doc.get("delta") or {}
         for p in (delta.get("changed") or []) + (delta.get("added") or []):
             self.assertIn(rm.norm_key(p), files, "delta 里的路径必须也在 files 里：%s" % p)
+
+
+class GlobalConfigTest(unittest.TestCase):
+    """全局插件配置（`d2rloader/config`）的收录与排除。
+
+    这条是 2026-12-13 补的：`managed_roots()` 之前只列了 `d2rloader/plugins`，
+    没列 `d2rloader/config` → 磁盘上 30 多个插件 toml 一条都没进清单，
+    玩家缺配置时「补齐官方文件」不会补，配置改动也发不下去。
+
+    但整目录收进来会把运行期状态文件一起扫进去（`imgui.ini` 在拖窗口时变、
+    `*.learned.txt` 在游戏内学词条时变），那会让每次对齐都判「不一致」。
+    所以规则是：该子树**只收 .toml**。
+    """
+
+    def test_root_is_managed(self):
+        roots = rm.managed_roots("TestMod")
+        self.assertIn("d2rloader/config", roots)
+        self.assertIn("d2rloader/plugins", roots)
+
+    def test_toml_kept(self):
+        for p in ("d2rloader/config/chain-hook.toml",
+                  "d2rloader/config/ruffneckk-mapsense.toml",
+                  "d2rloader/config/d2rloader.toml"):
+            self.assertFalse(rm.is_excluded(p), "应保留：%s" % p)
+
+    def test_runtime_state_dropped(self):
+        for p in ("d2rloader/config/imgui.ini",
+                  "d2rloader/config/cabbycodes.imgui.ini",
+                  "d2rloader/config/debugsettings.json",
+                  "d2rloader/config/cheatsettings.json",
+                  "d2rloader/config/d2rl-auto-organize.json",
+                  "d2rloader/config/d2rl-auto-organize.state.txt",
+                  "d2rloader/config/buff-list-text.learned.txt"):
+            self.assertTrue(rm.is_excluded(p), "应排除（运行期会变）：%s" % p)
+
+    def test_other_dirs_unaffected(self):
+        # 规则只在 d2rloader/config 下生效，别误伤别处同扩展名文件
+        for p in ("d2rloader/plugins/x.ini",
+                  "mods/TestMod/d2rloader/config/a.toml",
+                  "d2rloader.mpq/data/x.json"):
+            self.assertFalse(rm.is_excluded(p), "不该被这条规则排除：%s" % p)
 
 
 if __name__ == "__main__":

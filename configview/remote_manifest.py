@@ -36,12 +36,11 @@ import unicodedata
 #: 本模块产出的清单格式版本。官方是 1，改版从 2 起（多出 deleted / disabled / stats）
 MANIFEST_FORMAT = 2
 
-#: 官方清单里被声明过的根级文件。这四个不属于任何 mod 目录，但必须随包更新
+#: 官方清单里被声明过的根级文件。这几个不属于任何 mod 目录，但必须随包更新
 ROOT_FILES = (
     "D2RCore.dll",
     "D2RLoader.exe",
     "d2rloader.mpq",
-    "d2rloader/config/d2rloader.toml",
 )
 
 #: 全局插件目录（D 决策：改动优先放全局层，官方清单这里 0 条，不受其管辖）
@@ -84,6 +83,10 @@ _RUNTIME_SUFFIXES = (".meta",)
 #: 玩家可编辑的配置目录（相对 mod 目录或游戏根）。这些文件**随包发**（首次安装要有默认值），
 #: 但对齐时**不覆盖已存在的文件** —— 否则玩家调过的参数每次对齐都被重置。
 _CONFIG_SUBDIR = "d2rloader/config"
+
+#: 同一个目录，带末尾斜杠 —— 用于前缀匹配（`is_global_config_non_toml`）。
+#: 2026-12-13：该目录已加入 `managed_roots()`，但只收 `.toml`。
+GLOBAL_CONFIG_ROOT = _CONFIG_SUBDIR + "/"
 
 
 class ManifestError(RuntimeError):
@@ -199,14 +202,35 @@ def is_runtime_output(rel_path):
     return False
 
 
+def is_global_config_non_toml(rel_path):
+    """`d2rloader/config/` 下**非 .toml** 的文件一律不进清单。
+
+    为什么按扩展名卡死而不是逐个列黑名单：这个目录是插件们共用的"杂物间"，
+    新插件随时会往里扔新的状态文件。实测同目录下就有：
+    `debugsettings.json`、`imgui.ini`、`cabbycodes.imgui.ini`、
+    `cheatsettings.json`、`d2rl-auto-organize.json`（运行时账本）、
+    `d2rl-auto-organize.state.txt`、`buff-list-text.learned.txt`（已学词条）。
+    它们全都会在游戏运行后被改写 —— 收进清单等于让对齐每次都判定"不一致"。
+    反过来，`.toml` 是配置文件的唯一形态（18 个插件全部如此），白名单安全。
+    """
+    key = norm_key(rel_path)
+    if not key.startswith(GLOBAL_CONFIG_ROOT):
+        return False
+    if key == norm_key("d2rloader/config/d2rloader.toml"):
+        # 根配置也是 .toml，本来就该收 —— 这个分支只为写明"它不是例外"
+        return False
+    return not key.endswith(".toml")
+
+
 def is_excluded(rel_path):
-    """**不进清单**的路径：历史备份/副本 + 运行时日志。
+    """**不进清单**的路径：历史备份/副本 + 运行时日志 + 全局配置里的非 toml。
 
     与 `deleted` 的区别：`deleted` 是「官方有、改版故意不要」的声明，
     这里是「从来就不该被当受管文件」的排除。两者都必须排除，
     但只有前者要出现在「声明删除」候选里。
     """
-    return is_residue(rel_path) or is_runtime_output(rel_path)
+    return (is_residue(rel_path) or is_runtime_output(rel_path)
+            or is_global_config_non_toml(rel_path))
 
 
 def config_if_missing(paths, mod_name):
@@ -313,6 +337,15 @@ def managed_roots(mod_name, extra_roots=()):
     """
     roots = list(ROOT_FILES)
     roots.append(GLOBAL_PLUGIN_ROOT)
+    # ★ 2026-12-13：全局插件配置也要受管。
+    #   之前只列了 `d2rloader/plugins`（插件本体走全局层），却没列
+    #   `d2rloader/config` —— 于是磁盘上 30+ 个插件 toml（ruffneckk-mapsense、
+    #   chain-hook、stash-page-grid…）一条都没进清单：玩家缺这些配置时
+    #   「补齐官方文件」不会补，这些配置的改动也发不下去。
+    #   该子树只收 `.toml`（见 `is_global_config_non_toml`）：同目录下的
+    #   `imgui.ini`、`debugsettings.json`、`*.learned.txt` 都是运行期会变的，
+    #   收进来会让每次对齐都判 hash 不符、反复重写。
+    roots.append(GLOBAL_CONFIG_ROOT.rstrip("/"))
     roots.append("mods/%s" % mod_name)
     for r in extra_roots:
         roots.append(validate_rel(r))
@@ -550,21 +583,30 @@ def build_manifest(official, diff_result, *, mod_name, patch_version,
     """
     files = []
     skipped = 0
+    # ★ 计数器必须与 `files` 同步递增（而不是事后 len(diff_result[...])）：
+    #   被 is_excluded 挡掉的文件不进 files，却仍在 diff_result 里。
+    #   2026-12-13 把 d2rloader/config 加进扫描根后，那里有 7 个运行期文件
+    #   （imgui.ini / *.learned.txt …）被排除 → stats.total(8091) 与
+    #   same+changed+added(8098) 对不上，测试报「清单自相矛盾」。
+    n_same = n_changed = n_added = 0
     for key, d in list(diff_result["same"].items()):
         if is_excluded(d["path"]):
             skipped += 1
             continue
         files.append({"path": d["path"], "size": d["size"], "sha256": d["sha256"]})
+        n_same += 1
     for key, (b, d) in diff_result["changed"].items():
         if is_excluded(d["path"]):
             skipped += 1
             continue
         files.append({"path": d["path"], "size": d["size"], "sha256": d["sha256"]})
+        n_changed += 1
     for key, d in diff_result["added"].items():
         if is_excluded(d["path"]):
             skipped += 1
             continue
         files.append({"path": d["path"], "size": d["size"], "sha256": d["sha256"]})
+        n_added += 1
 
     files.sort(key=lambda x: x["path"].casefold())
 
@@ -623,9 +665,10 @@ def build_manifest(official, diff_result, *, mod_name, patch_version,
         "packs": packs or [],
         "stats": {
             "base": len(official.get("files") or {}),
-            "same": len(diff_result["same"]),
-            "changed": len(diff_result["changed"]),
-            "added": len(diff_result["added"]),
+            # 用上面的计数器（已扣除被排除项），否则 total 与三项之和对不上
+            "same": n_same,
+            "changed": n_changed,
+            "added": n_added,
             "removed": len(diff_result["removed"]),
             "disabled": len(disabled or []),
             "excluded": skipped,
