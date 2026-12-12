@@ -46,14 +46,19 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 REL = os.path.join(ROOT, "release")
 VERSION_FILE = os.path.join(ROOT, "assets", "VERSION")
 #: 发布用的固定资产名（原因见文件头）
 ASSET_NAME = "D2RLoaderManager.exe"
 CLIENT_JSON = "client.json"
 
-#: 仓库坐标（与 configview/client_update.py 的 DEFAULT_REPO 保持一致）
-REPO = "CelestialRayOne/Eastern_Sun_Resurrected"
+#: 仓库坐标：**从客户端模块取**，不在这里写死第二份。
+#: 写死两份的下场是「发布传到 A 仓、升级检查查 B 仓」，客户端永远看不到新版。
+from configview import client_update as _cu  # noqa: E402
+
+REPO = _cu.DEFAULT_REPO
 
 #: 永久直链：资产名固定 → 每个新 Release 自动就是最新，不用发版后回填 URL
 DEFAULT_URL = "https://github.com/%s/releases/latest/download/%s" % (REPO, ASSET_NAME)

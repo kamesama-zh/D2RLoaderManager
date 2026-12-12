@@ -52,8 +52,12 @@ import time
 import urllib.error
 import urllib.request
 
-#: 默认仓库（我们的发布仓）。可用 settings["update_repo"] 覆盖。
-DEFAULT_REPO = "CelestialRayOne/Eastern_Sun_Resurrected"
+#: 默认仓库（启动器自身的发布仓）。可用 settings["update_repo"] 覆盖。
+#: ★ 必须与 `tools/_publish_release.py` 的 OWNER/REPO 一致 —— 那边把 exe 传哪儿，
+#:   这边就要去哪儿查。之前这里写的是 mod 包仓库（CelestialRayOne/...），
+#:   而发布脚本传到 kamesama-zh/D2RLoaderManager，两边不一致的话
+#:   客户端永远查不到新版（表现为「远端没有 client.json」）。有单测钉住这一致性。
+DEFAULT_REPO = "kamesama-zh/D2RLoaderManager"
 #: 版本探测端点（只走 api，不用 github.com）
 API_LATEST = "https://api.github.com/repos/%s/releases/latest"
 USER_AGENT = "D2RLoaderManager-ClientUpdater"

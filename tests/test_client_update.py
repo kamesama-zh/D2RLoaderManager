@@ -65,6 +65,22 @@ check(cu._host_ok(
 check(cu._host_ok("https://github.com.evil.example.com/x.exe") is False,
       "伪装成 github.com 的子域仍拒绝（按 hostname 全等比对，不做后缀匹配）")
 
+# ------------------------------------------------- 3b. 发布仓一致性（真踩过的坑）
+# `tools/_publish_release.py` 把 exe 传到哪个仓，升级检查就必须查哪个仓。
+# 之前前者是 kamesama-zh/D2RLoaderManager、后者写成 CelestialRayOne/...（mod 包仓），
+# 表现是「发版了但所有人永远看不到新版」，而且没有任何报错——最难查的那种。
+_pub = io.open(os.path.join(ROOT, "tools", "_publish_release.py"),
+               encoding="utf-8").read()
+import re as _re  # noqa: E402
+_m = _re.search(r'OWNER,\s*REPO\s*=\s*"([^"]+)",\s*"([^"]+)"', _pub)
+check(_m is not None, "能从发布脚本解析出目标仓库")
+check(_m is not None and cu.DEFAULT_REPO == "%s/%s" % _m.groups(),
+      "升级检查的仓库 == 发布脚本的目标仓库",
+      "升级查 %s，发布传到 %s" % (cu.DEFAULT_REPO,
+                                "%s/%s" % _m.groups() if _m else "?"))
+check(cu.DEFAULT_REPO == "kamesama-zh/D2RLoaderManager",
+      "默认发布仓是启动器自己的仓（不是 mod 包仓）", cu.DEFAULT_REPO)
+
 
 # ---------------------------------------------------------------- 4. 下载与校验
 class _Resp(object):
