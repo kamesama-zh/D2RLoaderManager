@@ -214,6 +214,49 @@ def order_of(state, mods):
     return order
 
 
+def stale_keys(state, mods):
+    """状态里指向**已不存在**的源的键（T16-a）。
+
+    真实数据（2026-12-12）：`mods-page.json` 的 `enabled` 有 9 项，
+    **没有一个**还在 `mods-src` 里 —— 旧包整套换成了新的 11 个，名字全不同。
+    这类残留记录本身不致命（`order_of` 会把它们过滤掉，部署不会崩），但：
+
+    1. 界面上会一直显示一堆「目录不存在」的噪音，玩家以为坏了；
+    2. 其中若有一条恰好叫**主 mod 名**（如 `Eastern_Sun_Resurrected`），
+       一旦该名字真的出现在 `mods-src`，链路 B 会把它当源包叠进产物 ——
+       产物里会多一份主 mod 的完整数据（几千文件、几 GB）；
+    3. 玩家勾了也部署不出东西，只能靠手动改 json 清掉。
+
+    返回 `{"enabled": [...], "order": [...]}`（各自里的事已不存在的名字）。
+    """
+    names = {m["name"] for m in mods}
+    return {
+        "enabled": sorted(n for n in (state.get("enabled") or {})
+                          if n not in names),
+        "order": [n for n in (state.get("order") or []) if n not in names],
+    }
+
+
+def prune_stale(state, mods):
+    """把 `stale_keys` 指出的残留记录清掉（只改状态，不碰磁盘）。返回清掉的条数。"""
+    sk = stale_keys(state, mods)
+    n = 0
+    for name in sk["enabled"]:
+        (state.get("enabled") or {}).pop(name, None)
+        n += 1
+    if sk["order"]:
+        state["order"] = [x for x in (state.get("order") or [])
+                          if x not in sk["order"]]
+        n += len(sk["order"])
+    # sections / collapse 里也可能留着同名 key（界面分节），一并清
+    for key in ("collapse",):
+        d = state.get(key)
+        if isinstance(d, dict):
+            for name in sk["enabled"]:
+                d.pop(name, None)
+    return n
+
+
 def build_plan(data_dir, state=None):
     """算出「这次部署会写哪些文件、谁覆盖谁」。**不碰磁盘**。
 
@@ -225,11 +268,35 @@ def build_plan(data_dir, state=None):
     order = order_of(st, mods)
     enabled = st.get("enabled") or {}
 
+    # ★ T16-a：主 mod 名出现在源包集合里 → **硬拒**，不参与合并。
+    #   真实风险：产物里会多一份主 mod 的完整数据（7000+ 文件、几 GB），
+    #   而且两边的同名文件会互相覆盖，玩家完全看不出发生了什么。
+    #
+    #   `main` 优先取本页状态的（老版本会写），否则从 `modwall.json` 借 ——
+    #   实测 `mods-page.json` 里**没有** `main` 字段，而真正的主 mod 在
+    #   `modwall.json` 里。不借的话这条防护永远不会触发。
+    main_name = (st.get("main") or "").strip()
+    if not main_name:
+        try:
+            mw_path = os.path.join(data_dir, "modwall.json")
+            if os.path.isfile(mw_path):
+                with open(mw_path, "r", encoding="utf-8") as f:
+                    main_name = str((json.load(f) or {}).get("main") or "").strip()
+        except (OSError, ValueError):
+            main_name = ""
+    main_blocked = bool(main_name and main_name in by_name)
+
     winners = {}
     chain = {}
     skipped = []
     for name in order:
         if not enabled.get(name):
+            continue
+        # ★ T16-a：主 mod 自己不许当源包（见上面 main_blocked 的说明）
+        if main_blocked and name == main_name:
+            skipped.append({"mod": name,
+                            "why": "这是**主 mod 自己**，不能当源包合并 —— "
+                                   "否则产物里会多一份主 mod 的完整数据"})
             continue
         m = by_name[name]
         if m["packed"] and not m["data_root"]:

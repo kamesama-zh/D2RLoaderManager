@@ -9425,13 +9425,36 @@ class ModsPageDeployReq(BaseModel):
 def mods_page_list():
     """模组页首屏：源清单 + 页面状态 + 上一次部署记录。"""
     mods_page.ensure_src(DATA_DIR)
+    st = mods_page.load_state(DATA_DIR)
+    mods = mods_page.scan_mods(DATA_DIR)
     return {
         "src_dir": mods_page.src_root(DATA_DIR),
-        "mods": mods_page.scan_mods(DATA_DIR),
-        "state": mods_page.load_state(DATA_DIR),
+        "mods": mods,
+        "state": st,
         "last": mods_page.read_manifest(DATA_DIR),
         "game_dir": state.game_root() or "",
+        # ★ T16-a：指向已不存在源的残留记录（真机实测 9 项全是这种）
+        "stale": mods_page.stale_keys(st, mods),
     }
+
+
+@app.post("/api/mods-page/prune-stale")
+async def mods_page_prune_stale():
+    """清掉 `enabled` / `order` 里指向**已不存在**源的残留记录（T16-a）。
+
+    只改状态，**不碰任何文件** —— 这些名字在 `mods-src` 里已经没有对应目录，
+    根本没有文件可动。真实场景：旧包整套换新（名字全变）后，`enabled` 里
+    还留着 9 个旧名字，界面上一直显示「目录不存在」的噪音。
+    """
+    mods_page.ensure_src(DATA_DIR)
+    st = mods_page.load_state(DATA_DIR)
+    mods = mods_page.scan_mods(DATA_DIR)
+    before = mods_page.stale_keys(st, mods)
+    n = mods_page.prune_stale(st, mods)
+    if n:
+        mods_page.save_state(DATA_DIR, st)
+    return {"ok": True, "removed": n, "before": before,
+            "state": mods_page.load_state(DATA_DIR)}
 
 
 @app.post("/api/mods-page/import")

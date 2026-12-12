@@ -13,6 +13,7 @@
 """
 import atexit
 import io
+import json
 import os
 import shutil
 import sys
@@ -312,6 +313,63 @@ else:
         r9 = mp.import_upload(DATA, RB3, [fake], ["x.rar"])
         check("[rar] 没装解包器时提示可操作（装 7-Zip）",
               "7-Zip" in (r9.get("error") or ""), str(r9)[:160])
+
+# ---------- T16-a：废弃记录与「主 mod 当源包」防护 ----------
+#
+# 2026-12-12 真机实测：`mods-page.json` 的 9 项 enabled **没有一个**还在
+# mods-src（旧包整套换名）。其中 `Eastern_Sun_Resurrected` 是**主 mod 名**——
+# 一旦该名字出现在 mods-src，链路 B 会把它当源包合并进产物，
+# 产物里就多一份主 mod 的完整数据（几千文件、几 GB）。
+DT = tempfile.mkdtemp(prefix="stale_")
+DSRC = mp.src_root(DT)
+for _nm, _fn in (("Eastern_Sun_Resurrected", "a.txt"), ("KeepMod", "b.txt")):
+    _d = os.path.join(DSRC, _nm, "data", "global")
+    os.makedirs(_d, exist_ok=True)
+    with open(os.path.join(_d, _fn), "w", encoding="utf-8") as f:
+        f.write(_nm)
+
+# 1. stale_keys 认出已消失的源
+_st = {"enabled": {"Gone1": True, "KeepMod": True, "Gone2": True},
+       "order": ["Gone1", "KeepMod"]}
+_sk = mp.stale_keys(_st, mp.scan_mods(DT))
+check("[T16a] stale_keys 列出已消失的 enabled",
+      _sk["enabled"] == ["Gone1", "Gone2"], str(_sk))
+check("[T16a] stale_keys 列出已消失的 order",
+      _sk["order"] == ["Gone1"], str(_sk["order"]))
+check("[T16a] 现存的不算 stale",
+      "KeepMod" not in _sk["enabled"], str(_sk["enabled"]))
+
+# 2. prune_stale 只清状态
+_n = mp.prune_stale(_st, mp.scan_mods(DT))
+check("[T16a] prune_stale 清掉全部残留（3 条：2 enabled + 1 order）", _n == 3, str(_n))
+check("[T16a] 清理后 enabled 只剩现存的",
+      list(_st["enabled"]) == ["KeepMod"], str(_st["enabled"]))
+check("[T16a] ★清理不碰磁盘（源目录仍在）",
+      os.path.isdir(os.path.join(DSRC, "KeepMod")))
+
+# 3. 主 mod 名当源包 → 硬拒（main 从 modwall.json 借）
+with open(os.path.join(DT, "modwall.json"), "w", encoding="utf-8") as f:
+    json.dump({"main": "Eastern_Sun_Resurrected"}, f)
+mp.save_state(DT, {"output": "out",
+                   "enabled": {"Eastern_Sun_Resurrected": True, "KeepMod": True},
+                   "order": ["Eastern_Sun_Resurrected", "KeepMod"]})
+_p2 = mp.build_plan(DT)
+_mods2 = {f["mod"] for f in _p2["files"]}
+check("[T16a] ★主 mod 自己不被当源包合并",
+      "Eastern_Sun_Resurrected" not in _mods2, str(_mods2))
+check("[T16a] ★其它源包照常合并",
+      "KeepMod" in _mods2, str(_mods2))
+check("[T16a] skipped 里说清了原因",
+      any("主 mod 自己" in (s.get("why") or "") for s in _p2["skipped"]),
+      str(_p2["skipped"])[:160])
+
+# 4. 状态里自己写了 main 时，优先用它（不依赖 modwall.json）
+mp.save_state(DT, {"main": "KeepMod", "output": "out",
+                   "enabled": {"KeepMod": True}, "order": ["KeepMod"]})
+_p3 = mp.build_plan(DT)
+check("[T16a] ★状态自带 main 时也生效（KeepMod 被排除）",
+      {f["mod"] for f in _p3["files"]} == set(),
+      str({f["mod"] for f in _p3["files"]}))
 
 print("=" * 66)
 bad = 0
