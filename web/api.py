@@ -62,6 +62,7 @@ from configview import gameproc  # noqa: E402
 from configview import hub_client  # noqa: E402
 from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
+from configview import pack_purpose  # noqa: E402  T3 包级用途分类器
 from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
 from configview import lootfilters  # noqa: E402
@@ -7439,6 +7440,26 @@ def _enrich_plan(plan, s):
     plan["installable"] = bool(plan["plugins"] or plan["configs"]
                                or plan["patches"])
     plan["target_scope"] = s.key if s else None
+    # ★ T3：包级用途判定（D2 双轨：标记优先，其次内容）。
+    #   source 可能是临时 zip（文件夹拖入时 _zip_tree 打出来的）或单文件 ——
+    #   单文件（dll/toml/json）不是"包"，不判用途。
+    try:
+        src = plan.get("source") or ""
+        if src.lower().endswith((".zip", ".7z")):
+            page = getattr(s, "key", None) or None
+            if src.lower().endswith(".zip"):
+                r = pack_purpose.classify_from_zip(src, drag_page=page)
+            else:
+                r = None          # 7z 走不了 zipfile；analyze 没解包前判不了
+            if r is not None:
+                plan["purpose"] = r["purpose"]
+                plan["purposeHow"] = r["how"]
+                plan["purposeEvidence"] = r["evidence"]
+                if r.get("conflict"):
+                    plan["purposeConflict"] = r["conflict"]
+                    plan.setdefault("warnings", []).append(r["conflict"])
+    except Exception:                    # noqa: BLE001  用途判定失败不影响导入
+        pass
     return plan
 
 
