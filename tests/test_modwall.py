@@ -309,6 +309,105 @@ try:
     check("迁移后 last_deploy 一起带过去",
           st11.get("last_deploy") == "20260101-0000", str(st11.get("last_deploy")))
 
+    # ---------- 13. T17：直写包（替换主 mod 里插件自己的文件） ----------
+    #
+    # 真实来源：`mods-src\wiki插件图标优化` 顶层是
+    # `Mods\Eastern_Sun_Resurrected\d2rloader\plugins\esr-wiki-overlay\images\`，
+    # 700 张 png，**没有 data\** —— 此前靠手动拷贝。它既进不了链路 A
+    # （data_root_of 返回空），也进不了链路 B（kinds 为空）。
+    game13 = os.path.join(tmp, "game13")
+    main13 = "Eastern_Sun_Resurrected"
+    main13_dir = os.path.join(game13, "Mods", main13)
+    m13root = os.path.join(main13_dir, "%s.mpq" % main13, "data")
+    _w(os.path.join(m13root, "global", "excel", "skills.txt"), "ORIG-13")
+    # 主 mod 里已有一个插件文件（要被直写包替换）
+    plug_rel = ("d2rloader/plugins/esr-wiki-overlay/images/"
+                "background.png")
+    _w(os.path.join(main13_dir, *plug_rel.split("/")), "ORIG-PNG")
+    # 另一个它没管的插件文件（本包不管，但游戏里有）
+    _w(os.path.join(main13_dir, "d2rloader", "plugins", "esr-wiki-overlay",
+                    "images", "spec_glow.png"), "SPEC-GLOW")
+
+    direct_pkg = os.path.join(tmp, "direct_pkg")
+    _w(os.path.join(direct_pkg, "Mods", main13, *plug_rel.split("/")), "NEW-PNG")
+    _w(os.path.join(direct_pkg, "Mods", main13, "d2rloader", "plugins",
+                    "esr-wiki-overlay", "images", "new.png"), "BRAND-NEW")
+
+    # 13a. 识别
+    check("[C13] 直写包被识别（顶层 Mods/<唯一mod>/）",
+          modwall.direct_root_of(direct_pkg) == ("", main13),
+          str(modwall.direct_root_of(direct_pkg)))
+    check("[C13] 普通 data 包不被误判",
+          modwall.direct_root_of(a_dir) == ("", ""),
+          str(modwall.direct_root_of(a_dir)))
+    fs13 = modwall.direct_files(direct_pkg)
+    check("[C13] 直写包 rel 自带 Mods/<mod>/ 前缀",
+          all(r.startswith("Mods/%s/" % main13) for r, _f in fs13), str(fs13[:2]))
+
+    # 13b. 安全校验：目标 mod 名不匹配 → 全拒
+    f_bad, e_bad = modwall.direct_targets(direct_pkg, "SomeOtherMod", main13_dir)
+    check("[C13] ★目标 mod 不匹配 → 一个文件都不写",
+          f_bad == [] and bool(e_bad), str(e_bad)[:100])
+
+    # 13c. 登记为从 mod（以前会被拒：「这个目录里没有 data\」）
+    st13 = modwall.load_state(data)
+    st13["main"] = main13
+    ok13, rec13 = modwall.add_from(st13, direct_pkg, "WikiIcons")
+    check("[C13] ★直写包能登记为从 mod", ok13, str(rec13))
+    rec13["enabled"] = True
+    modwall.save_state(data, st13)      # ★ deploy 从磁盘读状态，必须落盘
+    check("[C13] enrich 认出 direct 形态",
+          modwall.enrich(rec13).get("direct") is True
+          and modwall.enrich(rec13)["file_count"] == 2,
+          str(modwall.enrich(rec13)))
+
+    # 13d. 计划：2 个动作（1 replace + 1 create），落点都在主 mod 内
+    p13 = modwall.plan(st13, game13, main13)
+    check("[C13] ★计划 2 个动作（覆盖 1 + 新增 1）",
+          p13["counts"].get("replace") == 1 and p13["counts"].get("create") == 1,
+          str(p13["counts"]))
+    dests13 = [modwall.dest_path(game13, main13, a["rel"]) for a in p13["actions"]]
+    check("[C13] ★落点全部在主 mod 目录内（不多不少一层 Mods/）",
+          all(os.path.normcase(p).startswith(os.path.normcase(main13_dir))
+              for p in dests13), str(dests13[:2]))
+    check("[C13] ★落点不再套数据根的 data/",
+          all(os.sep + "data" + os.sep not in p for p in dests13),
+          str(dests13[:2]))
+
+    # 13e. 真部署 + 校验 + 还原
+    r13 = modwall.deploy(data, game13, dry_run=False, main_name=main13)
+    check("[C13] ★直写包部署成功（无失败项）",
+          r13.get("ok") is True and not r13.get("failed"), str(r13.get("failed"))[:150])
+    with open(os.path.join(main13_dir, *plug_rel.split("/")), encoding="utf-8") as f:
+        check("[C13] ★被替换的插件文件内容已更新", f.read() == "NEW-PNG")
+    check("[C13] ★新增的插件文件已落地",
+          os.path.isfile(os.path.join(main13_dir, "d2rloader", "plugins",
+                                      "esr-wiki-overlay", "images", "new.png")))
+    check("[C13] 包里没管的文件保持原样",
+          open(os.path.join(main13_dir, "d2rloader", "plugins",
+                            "esr-wiki-overlay", "images", "spec_glow.png"),
+               encoding="utf-8").read() == "SPEC-GLOW")
+    check("[C13] 数据包的文件没被误动",
+          open(os.path.join(m13root, "global", "excel", "skills.txt"),
+               encoding="utf-8").read() == "ORIG-13")
+
+    # 幂等：再部署一次 → 0 个动作
+    r13b = modwall.deploy(data, game13, dry_run=False, main_name=main13)
+    check("[C13] ★重复部署幂等（0 个动作）",
+          (r13b.get("counts") or {}) == {}, str(r13b.get("counts")))
+
+    # 全部还原：被替换的插件文件回到 ORIG-PNG，新增的被删
+    r13c = modwall.restore_all(data, game13, main_name=main13)
+    check("[C13] ★还原成功", r13c.get("ok") is True, str(r13c.get("failed"))[:150])
+    with open(os.path.join(main13_dir, *plug_rel.split("/")), encoding="utf-8") as f:
+        check("[C13] ★被替换的插件文件已还原成原内容", f.read() == "ORIG-PNG")
+    check("[C13] ★新增的插件文件已删除",
+          not os.path.isfile(os.path.join(main13_dir, "d2rloader", "plugins",
+                                          "esr-wiki-overlay", "images", "new.png")))
+    check("[C13] 包里没管的文件仍在",
+          os.path.isfile(os.path.join(main13_dir, "d2rloader", "plugins",
+                                      "esr-wiki-overlay", "images", "spec_glow.png")))
+
     # ---------- 12. prune_empty_backups 不传 main_name 也不许 NameError ----------
     # ★ 2026-12-12 真 bug：函数体裸用 data_dir，但签名里没有 → 不传 main_name
     #   的调用一律 NameError。deploy()/restore_all() 内部都传了 main 所以没暴露，

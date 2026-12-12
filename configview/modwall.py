@@ -146,11 +146,129 @@ def data_root_of(mod_dir):
     return "", ""
 
 
+def direct_targets(mod_dir, main_name, main_dir=None):
+    """直写包的文件落点，**带安全校验**。返回 `(files, errors)`。
+
+    `files = [{rel, src}]`，`rel` 相对**游戏目录**（`Mods/<主mod>/…`）。
+
+    ## 为什么必须校验，而不只是拼路径
+
+    直写包能写到 `Mods/<任意名字>/…`。如果包里写的是**另一个 mod** 的名字
+    （或玩家改过目录名导致对不上），不校验就会把文件写进别的 mod ——
+    那是别人的数据，改坏了没法解释。三条硬规则：
+
+    1. `Mods/` 之后的第一段必须 **== 当前主 mod 名**（大小写不敏感）；
+    2. 落点必须真的在主 mod 目录**之内**（`commonpath` 判，防 `..` 逃逸）；
+    3. 目标目录必须已存在（不替玩家凭空造一个 mod 目录 —— 那多半是包做错了）。
+    """
+    rel_root, target = direct_root_of(mod_dir)
+    if not target:
+        return [], [{"why": "不是直写包（顶层没有唯一的 Mods/<mod>/ 目录）"}]
+    if main_name and target.casefold() != str(main_name).casefold():
+        return [], [{"why": "包的目标 mod 是「%s」，与当前主 mod「%s」不一致，"
+                            "不写（避免改到别的 mod）" % (target, main_name)}]
+    if main_dir and not os.path.isdir(main_dir):
+        return [], [{"why": "主 mod 目录不存在：%s" % main_dir}]
+
+    root_norm = os.path.normcase(os.path.abspath(main_dir)) if main_dir else ""
+    out, errors = [], []
+    for rel, full in direct_files(mod_dir, rel_root):
+        if not root_norm:
+            break
+        # rel 形如 `Mods/<mod>/...` —— 去掉前两段后应落在主 mod 目录内
+        parts = rel.split("/")
+        if len(parts) < 3:
+            errors.append({"rel": rel, "why": "包内路径层级异常"})
+            continue
+        dest = os.path.join(main_dir, *parts[2:])
+        try:
+            if os.path.commonpath([root_norm,
+                                   os.path.normcase(os.path.abspath(dest))]) \
+                    != root_norm:
+                errors.append({"rel": rel, "why": "落点逃出了主 mod 目录"})
+                continue
+        except ValueError:
+            errors.append({"rel": rel, "why": "落点与主 mod 不在同一盘符"})
+            continue
+        out.append({"rel": rel, "src": full, "dest": dest})
+    return out, errors
+
+
 def count_files(root):
     n = 0
     for _base, _dirs, files in os.walk(root):
         n += len(files)
     return n
+
+
+# ---------------------------------------------------------------------------
+# T17：直写包（直接替换主 mod 里插件自己的文件）
+# ---------------------------------------------------------------------------
+#: 直写包的顶层目录名。包内结构 `Mods/<主mod>/<任意层级>` →
+#: 原样映射到 `<游戏目录>/Mods/<主mod>/<任意层级>`。
+DIRECT_TOP = "Mods"
+
+
+def direct_root_of(mod_dir):
+    """识别「直写包」：顶层是 `Mods\\<某mod>\\` 的包。返回 (相对根, 目标 mod 名)。
+
+    ## 这是哪一类包（2026-12-12 用户提出）
+
+    此前是**手动**把 `d2rloader\\plugins\\<插件>\\` 下的图标拷进主 mod —— 不改 `data\\`，
+    而是直接替换**插件自己的文件**（wiki 插件 700 张 png）。这类包既没有 `data\\`
+    也没有 `<名字>.mpq\\data\\`，所以 `data_root_of()` 认不出、链路 A 与 B 都看不见它。
+
+    ## 返回语义
+
+    - `(rel_root, target_mod)`：`rel_root` 是「`Mods\\<target_mod>\\` 之后」的相对前缀
+      （包内若就是 `Mods\\<mod>\\` 本身则返回 `""`）；`target_mod` 是目标 mod 名。
+    - `("", "")`：不是直写包。
+
+    ⚠ 只认**恰好一层** `Mods\\<名字>\\`：更深（`Mods\\A\\B\\`）不猜 —— 那更可能是
+    玩家多套了一层目录，猜错就会把文件写到莫名其妙的地方。
+    """
+    if not mod_dir or not os.path.isdir(mod_dir):
+        return "", ""
+    top = os.path.join(mod_dir, DIRECT_TOP)
+    if not os.path.isdir(top):
+        return "", ""
+    try:
+        names = [n for n in sorted(os.listdir(top))
+                 if os.path.isdir(os.path.join(top, n)) and not n.startswith(".")]
+    except OSError:
+        return "", ""
+    if len(names) != 1:
+        return "", ""           # 0 个或多个 mod → 不知道写谁，不猜
+    return "", names[0]
+
+
+def direct_files(mod_dir, rel_prefix=""):
+    """直写包要写的文件：`(包内相对路径, 绝对路径)`，相对路径**已含 `Mods/<mod>/`**。
+
+    返回的相对路径就是目标相对 `<游戏目录>` 的路径，例如：
+    `Mods/Eastern_Sun_Resurrected/d2rloader/plugins/esr-wiki-overlay/images/x.png`
+
+    这样落点统一为 `os.path.join(game_dir, rel)`，与链路 A 的「相对主 mod data 根」
+    不同 —— 直写包可能写 `d2rloader/` 之外的任何位置（虽然实际只写插件目录），
+    所以这里给的是**相对游戏目录**的完整路径，由调用方做安全校验。
+    """
+    _rel, target = direct_root_of(mod_dir)
+    if not target:
+        return []
+    base = os.path.join(mod_dir, DIRECT_TOP, target)
+    if rel_prefix:
+        base = os.path.join(base, rel_prefix.replace("/", os.sep))
+    if not os.path.isdir(base):
+        return []
+    out = []
+    for r, _ds, fs in os.walk(base):
+        for fn in fs:
+            full = os.path.join(r, fn)
+            # ★ 相对 **包根**（不是 `包根/Mods`）——必须带 `Mods/` 这一段，
+            #   否则落点会变成 `<游戏>/<主mod>/d2rloader/…`（少一层，写错位置）。
+            rel_in_mod = os.path.relpath(full, mod_dir).replace(os.sep, "/")
+            out.append((rel_in_mod, full))
+    return out
 
 
 def iter_tree(root):
@@ -303,17 +421,34 @@ def save_state(data_dir, st):
 # 从 mod 列表
 # ---------------------------------------------------------------------------
 def enrich(entry):
-    """给一条从 mod 记录补上「现在还在不在 / 有多少文件 / data 根在哪」。"""
+    """给一条从 mod 记录补上「现在还在不在 / 有多少文件 / data 根在哪」。
+
+    ★ 2026-12-12（T17）：新增 `direct` 形态 —— 顶层 `Mods\\<某mod>\\` 的包，
+    直接替换主 mod 里插件自己的文件（此前靠手动拷贝）。它没有 `data\\`，
+    以前 `ok` 一定是 False（"这个目录里没有 data\\"），现在识别为可用。
+    """
     out = dict(entry)
     path = out.get("path") or ""
     dr, shape = data_root_of(path)
+    d_target = ""
+    if not dr:
+        _r, d_target = direct_root_of(path)
     out["exists"] = bool(path and os.path.isdir(path))
     out["data_root"] = dr
     out["shape"] = shape
+    out["direct"] = bool(d_target)
+    out["direct_target"] = d_target
+    if d_target:
+        # 直写包：文件数按包内实际要写的算
+        out["file_count"] = len(direct_files(path))
+        out["ok"] = True
+        out["shape"] = "direct"
+        return out
     out["file_count"] = count_files(dr) if dr else 0
     out["ok"] = bool(dr)
     if not out["ok"] and out["exists"]:
-        out["why"] = "这个目录里没有 data\\（也不是 <名字>.mpq\\data\\ 形态）"
+        out["why"] = ("这个目录里没有 data\\（也不是 <名字>.mpq\\data\\ 形态），"
+                      "顶层也不是 Mods\\<mod>\\ 的直写包")
     elif not out["ok"]:
         out["why"] = "目录不存在（可能被移走或删了）"
     return out
@@ -326,13 +461,21 @@ def ordered_from(state):
 
 
 def add_from(state, path, name=None):
-    """登记一个从 mod（按路径引用，**不复制文件**）。返回 (ok, 记录或错误文案)。"""
+    """登记一个从 mod（按路径引用，**不复制文件**）。返回 (ok, 记录或错误文案)。
+
+    ★ 2026-12-12（T17）：两种形态都收 ——
+      · `data/` 或 `<名>.mpq/data/` 的数据覆盖包（原来只收这种）
+      · 顶层 `Mods\\<某mod>\\` 的**直写包**（替换主 mod 里插件自己的文件）
+    """
     p = os.path.abspath(path or "")
     if not os.path.isdir(p):
         return False, "目录不存在：%s" % path
     dr, _shape = data_root_of(p)
     if not dr:
-        return False, "这个目录里没有 data\\（也不是 <名字>.mpq\\data\\ 形态）"
+        _r, d_target = direct_root_of(p)
+        if not d_target:
+            return False, ("这个目录里没有 data\\（也不是 <名字>.mpq\\data\\ 形态），"
+                           "顶层也不是 Mods\\<mod>\\ 的直写包")
     nm = (name or os.path.basename(p.rstrip("\\/")) or "").strip()
     if not nm:
         return False, "无法确定 mod 名字"
@@ -356,13 +499,24 @@ def remove_from(state, name):
 # 计划（纯计算，可单测；不碰磁盘）
 # ---------------------------------------------------------------------------
 def target_map(state):
-    """按顺序叠加所有 enabled 的从 mod，得到 {相对路径: [来源名...]}。"""
+    """按顺序叠加所有 enabled 的从 mod，得到 {相对路径: [来源名...]}。
+
+    两类来源的 `rel` 语义不同（见 `_src_roots`）：
+      · 数据包 → `rel` 相对主 mod 的 data 根（如 `global/excel/x.txt`）
+      · 直写包 → `rel` 相对**游戏目录**，自带 `Mods/<mod>/` 前缀
+    用前缀区分，`plan()` / `deploy()` 据此选落点。
+    """
     chain = {}
     for rec in ordered_from(state):
         if not rec.get("enabled"):
             continue
         info = enrich(rec)
         if not info["ok"]:
+            continue
+        if info.get("direct"):
+            # 直写包：rel 已经是「相对游戏目录」的完整路径
+            for rel, _full in direct_files(info["path"]):
+                chain.setdefault(rel, []).append(info["name"])
             continue
         for rel, _full in iter_tree(info["data_root"]):
             chain.setdefault(rel, []).append(info["name"])
@@ -407,6 +561,32 @@ def conflicts(state):
             "items": items}
 
 
+def _src_roots(state):
+    """{从 mod 名: (kind, 根目录)}；kind 是 `"data"` 或 `"direct"`。
+
+    - `data`：`rel` 相对 **data 根**，落点 `<主mod data 根>/<rel>`
+    - `direct`：`rel` 相对 **包根**，且自带 `Mods/<某mod>/` 前缀，
+      落点 `<游戏目录>/<rel>`（T17 直写包）
+
+    为什么两者用不同的相对基准：数据包只能写主 mod 的 data 树，而直写包
+    要写主 mod 的 `d2rloader/plugins/…`（不在 data 树里）。用「rel 是否以
+    `Mods/` 开头」区分这两类：data 树里的相对路径不会以 `Mods/` 开头
+    （它们是 `global/…`、`hd/…`、`local/…`）。
+    """
+    out = {}
+    for rec in ordered_from(state):
+        if not rec.get("enabled"):
+            continue
+        info = enrich(rec)
+        if not info["ok"]:
+            continue
+        if info.get("direct"):
+            out[info.get("name")] = ("direct", info.get("path") or "")
+        else:
+            out[info.get("name")] = ("data", info["data_root"] or "")
+    return out
+
+
 def _src_dirs(state):
     """{从 mod 名: data 根}，只算一次。
 
@@ -414,12 +594,26 @@ def _src_dirs(state):
     1500 个文件就是 1500 次全树遍历（用户主 mod 4GB，会卡到以为死机）。
     """
     out = {}
-    for rec in ordered_from(state):
-        if not rec.get("enabled"):
-            continue
-        info = enrich(rec)
-        out[info.get("name")] = info["data_root"] if info["ok"] else ""
+    for name, (kind, root) in _src_roots(state).items():
+        out[name] = root if kind == "data" else ""
     return out
+
+
+def _src_path_of(src_roots, mod_name, rel):
+    """按 `rel` 的形态求源文件绝对路径。`rel` 以 `Mods/` 开头 → 直写包。"""
+    kind, root = src_roots.get(mod_name) or ("data", "")
+    if not root:
+        return ""
+    if kind == "direct":
+        return os.path.join(root, rel.replace("/", os.sep))
+    if "Mods/" in rel[:6]:            # 数据包不该出现这种 rel，防御性拒绝
+        return ""
+    return os.path.join(root, rel.replace("/", os.sep))
+
+
+def is_direct_rel(rel):
+    """这条相对路径是不是「相对游戏目录」的直写包路径。"""
+    return rel.replace("\\", "/").startswith("Mods/")
 
 
 def _same_file(src, dest):
@@ -459,7 +653,7 @@ def plan(state, game_dir=None, main_name=None):
     ledger = peek_ledger(state, main)["files"]
     target = target_map(state)
     mroot = data_root_of(main_mod_dir(game_dir, main))[0] if (game_dir and main) else ""
-    src_dirs = _src_dirs(state)
+    src_roots = _src_roots(state)
     actions = []
     warnings = []
 
@@ -476,6 +670,11 @@ def plan(state, game_dir=None, main_name=None):
                              "why": "该 mod 的目录当前不可用，已部署的文件先保持原样"})
 
     def _dest(rel):
+        """落点。直写包的 rel 相对**游戏目录**（自带 `Mods/<mod>/`）；数据包相对 data 根。"""
+        if not game_dir:
+            return ""
+        if is_direct_rel(rel):
+            return os.path.join(game_dir, rel.replace("/", os.sep))
         return os.path.join(mroot, rel.replace("/", os.sep)) if mroot else ""
 
     drifted_base = 0
@@ -484,8 +683,7 @@ def plan(state, game_dir=None, main_name=None):
         want = want_chain[-1]
         cur = ledger.get(rel) or {}
         cur_chain = cur.get("chain") or []
-        droot = src_dirs.get(want) or ""
-        src = os.path.join(droot, rel.replace("/", os.sep)) if droot else ""
+        src = _src_path_of(src_roots, want, rel)
         dest = _dest(rel)
         exists = bool(dest) and os.path.isfile(dest)
         covered = cur_chain[-1:] == [want]
@@ -558,9 +756,18 @@ def plan(state, game_dir=None, main_name=None):
     }
 
 
-def _dest_path(game_dir, main_name, rel):
+def dest_path(game_dir, main_name, rel):
+    """相对 `rel` → 目标绝对路径。两类来源的 `rel` 语义不同（T17）。"""
+    if not game_dir:
+        return ""
+    if is_direct_rel(rel):
+        return os.path.join(game_dir, rel.replace("/", os.sep))
     dr, _shape = data_root_of(main_mod_dir(game_dir, main_name))
     return os.path.join(dr, rel.replace("/", os.sep)) if dr else ""
+
+
+def _dest_path(game_dir, main_name, rel):
+    return dest_path(game_dir, main_name, rel)
 
 
 def _dest_exists(game_dir, main_name, rel):
@@ -572,7 +779,10 @@ def _src_path(rec, rel):
     info = enrich(rec)
     if not info["ok"]:
         return ""
-    p = os.path.join(info["data_root"], rel.replace("/", os.sep))
+    root = info.get("path") if info.get("direct") else info["data_root"]
+    if not root:
+        return ""
+    p = os.path.join(root, rel.replace("/", os.sep))
     return p if os.path.isfile(p) else ""
 
 
@@ -653,7 +863,11 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
         return report
     mdir = main_mod_dir(game_dir, main)
     mroot, _shape = data_root_of(mdir)
-    if not mroot:
+    # ★ T17：直写包只写主 mod 的 `d2rloader/plugins/…`，不需要 data 根。
+    #   有直写包要写时，只要主 mod 目录存在即可（`plan()` 会逐条判 data 包的落点）。
+    if not mroot and not any(
+            enrich(r).get("direct") for r in ordered_from(st)
+            if r.get("enabled")):
         report["error"] = "主 mod 目录不可用（找不到 data 根）：%s" % mdir
         return report
     report["main_dir"] = mdir
@@ -685,7 +899,7 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
     bfiles = os.path.join(bdir, BACKUP_FILES) if bdir else ""
     if bfiles:
         os.makedirs(bfiles, exist_ok=True)
-    src_dirs = _src_dirs(st)
+    src_roots = _src_roots(st)
     done = []
     failed = []
     ent = ledger_of(st, main)
@@ -696,12 +910,14 @@ def deploy(data_dir, game_dir, dry_run=False, main_name=None):
         if a["type"] == "clean":
             ledger.pop(rel, None)
             continue
-        dest = os.path.join(mroot, rel.replace("/", os.sep))
+        # 落点：直写包的 rel 相对游戏目录（自带 `Mods/<mod>/`），数据包相对 data 根
+        dest = (os.path.join(game_dir, rel.replace("/", os.sep))
+                if is_direct_rel(rel)
+                else os.path.join(mroot, rel.replace("/", os.sep)))
         base = (ledger.get(rel) or {}).get("base")
         try:
             if a["type"] in ("replace", "create", "switch"):
-                droot = src_dirs.get(a.get("mod")) or ""
-                src = os.path.join(droot, rel.replace("/", os.sep)) if droot else ""
+                src = _src_path_of(src_roots, a.get("mod"), rel)
                 if not (src and os.path.isfile(src)):
                     failed.append({"rel": rel, "why": "源文件缺失（%s）" % a.get("mod")})
                     continue
@@ -868,12 +1084,15 @@ def restore_all(data_dir, game_dir, main_name=None):
         return out
     mdir = main_mod_dir(game_dir, main)
     mroot, _shape = data_root_of(mdir)
-    if not mroot:
+    # ★ T17：主 mod 没有 data 根但只装了直写包时也要能还原 ——
+    #   前置检查改成「主 mod 目录本身得在」，而不是「data 根得在」。
+    if not os.path.isdir(mdir):
         out["error"] = "主 mod 目录不可用：%s" % mdir
         return out
     ent = ledger_of(st, main)
     for rel, cur in list(ent["files"].items()):
-        dest = os.path.join(mroot, rel.replace("/", os.sep))
+        # 落点：直写包相对游戏目录，数据包相对 data 根（与 deploy/plan 同口径）
+        dest = dest_path(game_dir, main, rel)
         base = (cur or {}).get("base")
         try:
             if base:

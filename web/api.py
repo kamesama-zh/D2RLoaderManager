@@ -4302,6 +4302,33 @@ def _modwall_view():
                "last_deploy": (v or {}).get("last_deploy") or ""}
               for k, v in (st.get(modwall.MAINS_KEY) or {}).items()
               if k and k != main and (v.get("files") or {})]
+
+    # ★ 2026-12-12（T17）：「源包」候选 —— `mods-src` 下**还没登记**的包，
+    #   让玩家在模组页直接勾。带 `kind` 标明形态（data / direct），
+    #   直写包（顶层 Mods/<某mod>/）以前在这里根本出不来，只能手动拷贝。
+    registered = {modwall._norm(x.get("path")) for x in modwall.ordered_from(st)}
+    from_src = []
+    try:
+        src_root = os.path.join(DATA_DIR, "mods-src")
+        if os.path.isdir(src_root):
+            for nm in sorted(os.listdir(src_root), key=str.lower):
+                p = os.path.join(src_root, nm)
+                if not os.path.isdir(p) or modwall._norm(p) in registered:
+                    continue
+                dr, _shape = modwall.data_root_of(p)
+                _r, d_target = (None, "") if dr else modwall.direct_root_of(p)
+                if not dr and not d_target:
+                    continue          # 两种形态都不是 → 不当候选
+                from_src.append({
+                    "name": nm, "path": p,
+                    "kind": "data" if dr else "direct",
+                    "direct_target": d_target,
+                    "file_count": (modwall.count_files(dr) if dr
+                                   else len(modwall.direct_files(p))),
+                })
+    except OSError:
+        from_src = []
+
     return {
         "ok": True, "game_dir": game,
         "mods_dir": modwall.mods_root(game),
@@ -4309,6 +4336,7 @@ def _modwall_view():
         "main": main, "main_info": main_info,
         "from": [modwall.enrich(x) for x in modwall.ordered_from(st)],
         "available": [m for m in mods if m["name"] != main],
+        "from_src": from_src,
         "files_tracked": led["tracked"],
         "files_missing": led["missing"],
         "last_deploy": st.get("last_deploy") or "",

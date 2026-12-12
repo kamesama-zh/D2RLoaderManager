@@ -2885,18 +2885,41 @@
     // ---- 从 mod ----
     openAddFrom: function () {
       var d = this._mw || {};
-      var avail = (d.available || []).filter(function (m) { return m.has_data; });
-      if (!avail.length) {
-        this.toast("Mods 里没有其它可用 mod：把文件夹拖进来，或先把它放进 Mods", "warn");
+      // 两处候选都要列：`available` 是 Mods\ 下现成的 mod；
+      // `from_src` 是 mods-src\ 里还没登记的源包（含 T17 的直写包）。
+      // 直写包必须标明 —— 它会**改写主 mod 里的插件文件**，不是纯数据叠加。
+      var cands = [];
+      ((d.available || [])).forEach(function (m) {
+        if (m.has_data) {
+          cands.push({name: m.name, path: m.path, kind: "data",
+                      files: m.file_count, tag: "Mods 下 · 数据包"});
+        }
+      });
+      ((d.from_src || [])).forEach(function (m) {
+        cands.push({name: m.name, path: m.path, kind: m.kind,
+                    files: m.file_count,
+                    tag: m.kind === "direct"
+                      ? ("源包 · 直写插件（目标 " + (m.direct_target || "?") + "）")
+                      : "源包 · 数据包"});
+      });
+      if (!cands.length) {
+        this.toast("没有可添加的包：把文件夹拖进来，或先放进 mods-src", "warn");
         return;
       }
-      var names = avail.map(function (m, i) {
-        return (i + 1) + ". " + m.name + "（" + m.file_count + " 个文件）";
+      var names = cands.map(function (m, i) {
+        return (i + 1) + ". " + m.name + "（" + (m.files || 0) + " 个文件 · " +
+          m.tag + "）";
       }).join("\n");
-      var v = window.prompt("添加哪个 mod？（输入序号）\n\n" + names, "1");
+      var v = window.prompt("添加哪个？\n\n" + names, "1");
       if (v == null) return;
-      var m = avail[parseInt(v, 10) - 1];
+      var m = cands[parseInt(v, 10) - 1];
       if (!m) { this.toast("序号不对", "warn"); return; }
+      if (m.kind === "direct" &&
+          !window.confirm("「" + m.name + "」是直写包：\n" +
+            "它会替换主 mod 里的插件文件（本次 " + (m.files || 0) + " 个），" +
+            "不是纯数据叠加。\n" +
+            "原文件会先备份到 Mods\\_launcher_backups\\ 下，可全部还原。\n\n" +
+            "继续添加？")) return;
       this.addFrom(m.path);
     },
 
