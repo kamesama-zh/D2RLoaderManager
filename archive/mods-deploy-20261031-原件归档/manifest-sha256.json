@@ -1,0 +1,2844 @@
+{
+ "source": "H:\\D2RLoader管理器\\backups\\mods-deploy\\20261031-235414",
+ "createdAt": "2026-12-12T20:07:25",
+ "fileCount": 567,
+ "totalBytes": 1501501321,
+ "note": "2026-10-31 合并部署时「隐藏头盔」「A5主城美化」覆盖前的原件；这两个源包已不在 mods-src，此为唯一副本。",
+ "files": [
+  {
+   "rel": "mpq/hd/character/player/amazon/animation/combined.animations",
+   "size": 92041336,
+   "sha256": "a16b33dca99a2a87022a7aa6f518c4a9627620614ba64419ff869f355f95ebfc"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/animation/combined.timelines",
+   "size": 205059,
+   "sha256": "bf0e671f5066f794e235c2debee6491ad96be29c40563949f410472566a86abf"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/animation/weapon/combined.animations",
+   "size": 4627388,
+   "sha256": "63c66321489da9b445e5eb98703b3e09117b64c8f177acfd44793954fbfd9d27"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/animation/weapon/combined.timelines",
+   "size": 151607,
+   "sha256": "9d45f6595cafb559c1d8ed4634c920dae30384ffdbc286f0c1effaad63f20ac5"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/head_lod0.model",
+   "size": 12198712,
+   "sha256": "a0ebbe12695875454ed9d94227b0bf5269e35d8bed89d3da73530b0fac8a7ebe"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/head_lod1.model",
+   "size": 9793588,
+   "sha256": "7920e872f364812aac3c0487927d6989ba68cb40fee2d896f5b74201825a0a35"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/head_lod2.model",
+   "size": 8518548,
+   "sha256": "67b938289a7e15e7400a56d7415f01695b652bdf57a7baeed1d4c7ee3a98ab86"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/head_lod3.model",
+   "size": 6698960,
+   "sha256": "11fc468dd0905ec186f9c33e6ddee97870d21f5aa3086451d198a2fd2e4b367b"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/head_lod4.model",
+   "size": 5468604,
+   "sha256": "157a75c4e4b348656d95e7968ab41443ba3e4ff813030311775e68fdc507f8cb"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_hvy_lod0.model",
+   "size": 170512,
+   "sha256": "830d84fe48e58fde7d41a92cbad131d3632d3cf1ce107c414bf720597ac04203"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_hvy_lod1.model",
+   "size": 108176,
+   "sha256": "63f426bdefc63534462d9c7cf612eb3a4835133d13d245bbfd3a2b1fb95d23de"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_hvy_lod2.model",
+   "size": 97488,
+   "sha256": "bccefcb826262f12b11ef1ecee46dfdef9fe144b143f2b8eb5877c5116bc1ef2"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_hvy_lod3.model",
+   "size": 95920,
+   "sha256": "ca254c90a8098cd7096f35268997a092b47f0c7bdbaee7891a53afa1b733aeb7"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_hvy_lod4.model",
+   "size": 95920,
+   "sha256": "0ad706615b39674d500b02b41ed0e9b1a3883531c4324f8730b68e74ef38cb58"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_lit_lod0.model",
+   "size": 144680,
+   "sha256": "2f65b900d23100b48c8ad67c6a5643f3ced666a05daf1e235f00d0babf252b40"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_lit_lod1.model",
+   "size": 90952,
+   "sha256": "2435cd1a5e7f19e51b051997d9e73dd7d4042188aaa9664e400f60148cdbcca2"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_lit_lod2.model",
+   "size": 85800,
+   "sha256": "f1c6cd346fa160160c9ae3969ceae868253676f4fd34c74cdf7d500789674fb4"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_lit_lod3.model",
+   "size": 82824,
+   "sha256": "ba82cde6335b997cdb737d9d4ae82b93a8e77fa35a1a0a6c1880fc02f4508110"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_lit_lod4.model",
+   "size": 82824,
+   "sha256": "c8537f7b3bcef538c7342bc18ad88f47b63540f7a7c4b7a0d72f96fc31feaaad"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_med_lod0.model",
+   "size": 137332,
+   "sha256": "241d3a1e9078792333046f0fb6130fff2416a4e3330c2afdc1cacc0ee2ed916f"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_med_lod1.model",
+   "size": 83444,
+   "sha256": "ea96c6fd2703b6ef462ba81ab6de29690ac6134d9c5415d203eef9463270ca1b"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_med_lod2.model",
+   "size": 81236,
+   "sha256": "044b82ddf8fa8a50d6b75ea1366eb9d6c7c9d6f185e2f2b76a25b0b9543eefe7"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_med_lod3.model",
+   "size": 78548,
+   "sha256": "435a51bfcc6eb84df98f36f704db351005f6f604f791eb78600539366150165d"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/larm_med_lod4.model",
+   "size": 78548,
+   "sha256": "cb6942b88745300c1e9e9157a071daba9c41e55fcad90a6a11fe41d97bcd44bc"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_hvy_lod0.model",
+   "size": 302880,
+   "sha256": "b8715b907c42c09b2b3369349fb6352bd043eda3376abefc86d3bd6696d2aaff"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_hvy_lod1.model",
+   "size": 164960,
+   "sha256": "fa4b445bf4fcceadd92c8ccd3ef10bfd3b3247004fc85cf48a2d1eb88d50d391"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_hvy_lod2.model",
+   "size": 149824,
+   "sha256": "38f96736b0c54d5108619f9f774aa83d67076ec45f515a6f80a017e46fe2c555"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_hvy_lod3.model",
+   "size": 136768,
+   "sha256": "93a0890fe0e6d95a49c18a4a42e7a16488b82a3caa60e7515121cff2d46dcf7c"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_hvy_lod4.model",
+   "size": 136768,
+   "sha256": "3aa23303b41cb4bf79f5d5cb91195ae572a58499ef2c57f470397fbe5ac14436"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_lit_lod0.model",
+   "size": 445832,
+   "sha256": "a0336d0f3da0d3d3f5af7b2ee3478527481991dd7168a4f4be09bc531a215225"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_lit_lod1.model",
+   "size": 182760,
+   "sha256": "d4e0aaded84aabb77b69f50010be873d61f5954ba7f4ac937b4cd3ab91cee106"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_lit_lod2.model",
+   "size": 167112,
+   "sha256": "c347326d389041445728b7286d7f372154afd0357df3cec09d1477c11239c59c"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_lit_lod3.model",
+   "size": 162568,
+   "sha256": "fbb8bc58ef508fbc5860e6022d406d7540b5e16d3dbc60231a2b942cb1852942"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_lit_lod4.model",
+   "size": 162568,
+   "sha256": "67dd861ec12e49801dd06b2be79de0696fcce7fa4f513fd66373540071a0bcdd"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_med_lod0.model",
+   "size": 420080,
+   "sha256": "ff126cbc881128112766f24517f5b1ae5053dfeaf5122a0fbb0ef7f3ebdbb05d"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_med_lod1.model",
+   "size": 185168,
+   "sha256": "3cb1a177987e7ea5e87580ed8eaa772224156c947fe02f7de35302c72c0e1c78"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_med_lod2.model",
+   "size": 176880,
+   "sha256": "b1070d649d043e129a9e058608fa503a2ab6750f2467f65b2a297c6cd1842d65"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_med_lod3.model",
+   "size": 173616,
+   "sha256": "9b4149c166cbd8b770f6cde30e59286ed19b0b86590f808e54b213dd04ac7da8"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/legs_med_lod4.model",
+   "size": 173616,
+   "sha256": "abacccb3ab9bbdd81686bd68d31c5819776f35d6bd6d2d0017cfda9a23d821f4"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_hvy_lod0.model",
+   "size": 170512,
+   "sha256": "05416683dacc67b2d0d634547a2a2c38cf1086616c95e54bdd94b0ce098b3ff0"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_hvy_lod1.model",
+   "size": 108272,
+   "sha256": "6d08faf3e7cd98a4ef48ff83912aa7789ac707a7f48847d95ecf200c44c75ec6"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_hvy_lod2.model",
+   "size": 97840,
+   "sha256": "00b8b4ecfeeacb439457ef97faed5f29ab33d40c269fc03e038b7d93012eeb99"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_hvy_lod3.model",
+   "size": 96464,
+   "sha256": "d5f2e98e62c81a6b70945ca58c861778e89d3b9d35620620a4af1f9ba0cebbec"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_hvy_lod4.model",
+   "size": 96464,
+   "sha256": "a9338616fb86d4dd890331199058f4df01118353495f8098b32561c0f61bc0b9"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_lit_lod0.model",
+   "size": 144724,
+   "sha256": "ca4b2459480c31580c51aacf201c79255819b9a427a622fe9b9b148e16bcf656"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_lit_lod1.model",
+   "size": 90900,
+   "sha256": "7db5cb361ce25eb1dd9bffec4c255f654da9e7216dea508a93f02db79eb9d2f9"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_lit_lod2.model",
+   "size": 84372,
+   "sha256": "43bee3e24bcdd2754869d9e3395eb64bdbeb8f20a11cec67e1ddb319ff55371b"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_lit_lod3.model",
+   "size": 82740,
+   "sha256": "f29aeb3c6384cf2830965fb6112c0807b9610ec43685a66f37258bf57f5f007b"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_lit_lod4.model",
+   "size": 82740,
+   "sha256": "a7945ddcf8560bae22d3b1c091187220faba66f0184ae889ca7d145edbada0c1"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_med_lod0.model",
+   "size": 146820,
+   "sha256": "18c971719722bcb316b49993fb95487c7a2c3592efc570f2442abfa9d14c1a6c"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_med_lod1.model",
+   "size": 92196,
+   "sha256": "ac462df84e839529400d87cdcba1793c04866136922a799310952b98c200bb53"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_med_lod2.model",
+   "size": 86404,
+   "sha256": "7066321932cec57fd931e608cce40991c46c96633b3915dd1b492efa7003a9b2"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_med_lod3.model",
+   "size": 86020,
+   "sha256": "766ebc854d69b3d2fa6a745daa44a0b82f023603519b5d84b5e84a6d0e859a7e"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/rarm_med_lod4.model",
+   "size": 86020,
+   "sha256": "4ae7b1df5cd79cad67ef429a88042ddd997c2611eb78f89c896eaf14a56c1ba3"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/skeleton/amazon.skeleton",
+   "size": 643568,
+   "sha256": "6d31a50d2e25c44e70434b631b34489e4d36d0473bf4310c21362734db894685"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_hvy_lod0.model",
+   "size": 64192,
+   "sha256": "2d1547327b5d53faf8be0a5c04e6aa0300fedfc0c7f1d860181bab19364fbd2a"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_hvy_lod1.model",
+   "size": 54816,
+   "sha256": "26a5498ffd622b3d9891acb43fce92c19e8e79e411eb8ba43bd6c5133cae5457"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_hvy_lod2.model",
+   "size": 48864,
+   "sha256": "a48a60687858639300ea5845aaf61498aa13a27c9f1f6989109dd7639325203f"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_hvy_lod3.model",
+   "size": 47552,
+   "sha256": "cdeccd0bc88dd24a1c4d55683c56938e0ca75f46505299f42594e5cb77db889f"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_hvy_lod4.model",
+   "size": 47552,
+   "sha256": "b858d29e0f71f2a262d7a194fb72194b375779fc99e6c2c84ee5c6690e839e1b"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_lit_lod0.model",
+   "size": 63552,
+   "sha256": "b933fd1c30d28c03690f4b8113be84bdf72b65c163bbca357397d0e8dc70b777"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_lit_lod1.model",
+   "size": 53600,
+   "sha256": "645d6167333567094b34bdbc0c862fd98689b5fc57f9f0bb4b9225d2c3505830"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_lit_lod2.model",
+   "size": 48480,
+   "sha256": "1e583cac7b1490aa4ed193f6583852deb944c4904c10ff96b3943bb62055e164"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_lit_lod3.model",
+   "size": 46816,
+   "sha256": "873a84253ff12327d897cdce6ce4a85baaecc1863bc6639918891a810fad0b98"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_lit_lod4.model",
+   "size": 46816,
+   "sha256": "e6f5a164772a468e6eb513fbff1e75f8cf11c728313a62d3b3d68e76d8fecbf2"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_med_lod0.model",
+   "size": 82660,
+   "sha256": "34d7c3427a50464a58fe71440fd8f14c5edb9e5dc8cc6e4a00a01d4fab51623a"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_med_lod1.model",
+   "size": 59044,
+   "sha256": "71ffc1f9158222d5651eb928d633b8c838f5ba8f82dd38e3138fc8f6d007b386"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_med_lod2.model",
+   "size": 52836,
+   "sha256": "f9bb543a47db50352455261ad41b69a8495f230babb063f486cf65bafcb8a272"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_med_lod3.model",
+   "size": 51780,
+   "sha256": "11e499daba737831f8a0db384da07beb5fd4c5bd141146e791cf8289fac14622"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special1_med_lod4.model",
+   "size": 51780,
+   "sha256": "3fd6a6b4d0622ad2e42ff1bb100f9a7e7ddfab2f4aa93dce5b68f92d798c9b3a"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_hvy_lod0.model",
+   "size": 63668,
+   "sha256": "009ce71262fbdc599bef9ffb8c09faada7edf43c9d14a46821c2e63159d1d532"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_hvy_lod1.model",
+   "size": 54644,
+   "sha256": "30ad3cddb86ae600fe9fc47ab8ce869a7286b0059513a0445bbdde6407745873"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_hvy_lod2.model",
+   "size": 48660,
+   "sha256": "1f31bd0a066032b9256551fcbe742c4804db0c0dac28c544138d019e6206427f"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_hvy_lod3.model",
+   "size": 47348,
+   "sha256": "8894767589478d1961a053a02b8adebff3e51deeeb5a05755bf770ac408198de"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_hvy_lod4.model",
+   "size": 47348,
+   "sha256": "ca9fea47c169af62786734f1982622d2c78db763e55f39d4bfefc7ad72efcfa6"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_lit_lod0.model",
+   "size": 63488,
+   "sha256": "fa8f97a6b07a1f96590f04be6180702484aa1f15679824afb145124875c0b145"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_lit_lod1.model",
+   "size": 51520,
+   "sha256": "3b3e0690766c9198fa38c6398de47262e9fc5cbe9b09d06c7c3f764bbfe5072b"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_lit_lod2.model",
+   "size": 46304,
+   "sha256": "1dbb0ba585b070dff8f26b3ed424ecc3307e74ab466b5c899f8921094ada9613"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_lit_lod3.model",
+   "size": 45376,
+   "sha256": "a92a8dbd22ed1e414d1a043d75f78d539eeae87ce0c5b4b9de1b6b92ab781c43"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_lit_lod4.model",
+   "size": 45376,
+   "sha256": "d6b0685490ea91b6c5ac54950fe57c0f281eb89f0cbee7d0f85adaf96ff3d74a"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_med_lod0.model",
+   "size": 81876,
+   "sha256": "536312b10af8c94f5b97ce6a4b64556eecc35f292d23e4e592b475813ea99d7c"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_med_lod1.model",
+   "size": 56244,
+   "sha256": "6d404c80077986cc783189e0f5526c51c74a1e3ff98588d0b13bff72f08ea0f1"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_med_lod2.model",
+   "size": 49332,
+   "sha256": "c4b6b5ed0ffd7498f4d08676ac1a9f042844723bed887adf35cdc7e916363b62"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_med_lod3.model",
+   "size": 47668,
+   "sha256": "f80a7c49f391a30f060ca7034476ef290b4c90b2eec5aba464cebe5d15a28896"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/special2_med_lod4.model",
+   "size": 47668,
+   "sha256": "03e0133e7b0cb02d0c97c2269ad25c6ef3d0928e64a655c582ddf079bdc9b37e"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_blktights_alb.texture",
+   "size": 1398252,
+   "sha256": "3cfd1ecf0ae649945c32b02a4c8e4a179556f674dd99f39e002024a6759c39d9"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_blktights_orm.texture",
+   "size": 349668,
+   "sha256": "6808c3a3dad8ca750001585caf07f807aead9b2c49ff0ca5d497a8a1066adccf"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_fur_alb.texture",
+   "size": 5592564,
+   "sha256": "af07a533775786a30d1e6de358dcddd5c780e4311a3d543df8261664108bc036"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_fur_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_fur_nrm.texture",
+   "size": 5592564,
+   "sha256": "dc62d9400f1ca17f54f92351e1f962b17434a6aa8bc31ce9f157c2e34e99de31"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_fur_orm.texture",
+   "size": 5592564,
+   "sha256": "4446063d8ee2a142f1581f4c1810997ac1ca21b9eba276ccb6009e4867d7523c"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_fur_sss.texture",
+   "size": 5592564,
+   "sha256": "374c24cb6a8dd3426c77e442a9d2130ce07160fcbc1242e54203d45ae26453f5"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_headress_alb.texture",
+   "size": 5592564,
+   "sha256": "4ee11e5109c91858ac22ffcb5ca80a11c252ac63717797ccf2a6393f3d441390"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_headress_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_headress_nrm.texture",
+   "size": 5592564,
+   "sha256": "504b2d8f59a3309997f12e35687f1828eb7707c3fb6cdbcfb68d4d9b8de23747"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_headress_orm.texture",
+   "size": 5592564,
+   "sha256": "9e38a47e60e34ea2282543a5e3f4c1c476c3bcc9252e5623f019ad77b80120e3"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_headress_sss.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_stockings_alb.texture",
+   "size": 22369788,
+   "sha256": "b17603b940dba567b2fde41c7c3b7375034941bec01a66f54a083f75969d41e5"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_stockings_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_stockings_nrm.texture",
+   "size": 22369788,
+   "sha256": "ac362b00313868d365101af41f068690f55b62df7a9738490d4e3f6b90110507"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_stockings_orm.texture",
+   "size": 22369788,
+   "sha256": "086967f667d830eaa702e9073718c7c5324a954c1e74243628da5aaaa50e8380"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_stockings_sss.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_suit_alb.texture",
+   "size": 22369788,
+   "sha256": "0914b4943c4a147d9a98c9369400862d82c7de1b7b627bf381aa7ab3a2cd1c85"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_suit_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_suit_nrm.texture",
+   "size": 22369788,
+   "sha256": "82b070279d6681c9c08a1937269eb73f534299933da0a62358d587ca6279fdf7"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_suit_orm.texture",
+   "size": 22369788,
+   "sha256": "987643ba3ee9cca2226f0e5f9ef53f9d6159d2ec960b8b360473e0aaa5722b21"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artoriabunny_suit_sss.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_body_alb.texture",
+   "size": 22369788,
+   "sha256": "517294ee356973f8a3354a966dbe38ccbe5eef666f0ee7488e0a7a9d1a1d1c47"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_body_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_body_nrm.texture",
+   "size": 22369788,
+   "sha256": "82eabec085858de811d31889c2e525885576718eae4af1ae8614d8b96c120374"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_body_orm.texture",
+   "size": 22369788,
+   "sha256": "24cf197a97298e7fa5ce08c3f230c9ff772ffc46f985e547ac2e1f7eb11d81dc"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_body_sss.texture",
+   "size": 22369788,
+   "sha256": "48a7e941119c7b6c6ff6698cab132a6f90f193017fc5ea9d64ca519a55396c5e"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_eyes_alb.texture",
+   "size": 22369788,
+   "sha256": "51d6c50e355d936e6738734f5e261661a0a41eb5cfe38b011a1de815f02a0070"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_eyes_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_eyes_nrm.texture",
+   "size": 22369788,
+   "sha256": "742f4538024394240b4700048abdea01808f986e44e7a96b8790ce6e26774bca"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_eyes_orm.texture",
+   "size": 22369788,
+   "sha256": "c1971b4ee2c3c8f254d2d19dabc426ee140c6b672d9ad17d4895e487f87f7caf"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_eyes_sss.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_hair_alb.texture",
+   "size": 5592564,
+   "sha256": "4a5a16586bd28c0a9e38d1943d169f777826b08fe6cde50bf9c2f06d4df4b71c"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_hair_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_hair_nrm.texture",
+   "size": 5592564,
+   "sha256": "2f3e265a1f8f7aa6bf8834c052f8d205a24e6007a2302bfe545b2e4aef2ba699"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_hair_orm.texture",
+   "size": 5592564,
+   "sha256": "339709fd370fb428fa9c638ebb971550f2e3abdc8525266957416e880f26f66c"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_hair_sss.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_head_alb.texture",
+   "size": 22369788,
+   "sha256": "874391c094dd588361901e580b470f03134b6aa452fd1bb292b88b896401ec93"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_head_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_head_nrm.texture",
+   "size": 22369788,
+   "sha256": "06cef89521ed98a25acd6d627def4bc64d61306f8194aff0a7f4e4d59314290b"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_head_orm.texture",
+   "size": 22369788,
+   "sha256": "a04f21a9876f08453200048020feb1f48199532b127091f9bd3edbbdabb5cc5d"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_artorialancer_head_sss.texture",
+   "size": 22369788,
+   "sha256": "5b5c033fc10289c84c5c5ce215ec5863bc30203a811c1eacd2253c54ae80cf28"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyelashes_alb.texture",
+   "size": 1398252,
+   "sha256": "9b60626673afcdd3f13fc9330b823041141da50581aaab507c0d61ce7cad9488"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyelashes_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyelashes_nrm.texture",
+   "size": 108,
+   "sha256": "e24b6396d0fb4429d452426ae6df68f1558cd2e921dae460548d894a89845257"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyelashes_orm.texture",
+   "size": 108,
+   "sha256": "e0f598f1fdf9900f2de8fdc6d9f3022e8be406087c42452057a471cc85c73bfb"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyelashes_sss.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyes_cornea_alb.texture",
+   "size": 22369788,
+   "sha256": "51d6c50e355d936e6738734f5e261661a0a41eb5cfe38b011a1de815f02a0070"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyes_cornea_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyes_cornea_nrm.texture",
+   "size": 108,
+   "sha256": "94993bff40f9f5be4f5686df564ea52a25c76a43639025b4d4a1e732a1f29143"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyes_cornea_orm.texture",
+   "size": 108,
+   "sha256": "e8d26f9cc2033104dd4948c508be95973ad56cf886bf63b523ed5002e6b8daae"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyes_cornea_sss.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyeshadow_alb.texture",
+   "size": 87516,
+   "sha256": "309fb0c0311ff51215f8bc4678a79eb669e332f7ce2d62cb1a5e95b96f0b9324"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyeshadow_mask.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyeshadow_nrm.texture",
+   "size": 108,
+   "sha256": "e24b6396d0fb4429d452426ae6df68f1558cd2e921dae460548d894a89845257"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyeshadow_orm.texture",
+   "size": 108,
+   "sha256": "e0f598f1fdf9900f2de8fdc6d9f3022e8be406087c42452057a471cc85c73bfb"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/textures/artoria_eyeshadow_sss.texture",
+   "size": 108,
+   "sha256": "94d6dd360441683c839a5b1b51125f2936fcbd89c5f653562ce8706e0ddf7f26"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_hvy_lod0.model",
+   "size": 4912880,
+   "sha256": "073553c656d9acfee18a31bc07bb4ff3130fa43b8062653761d85b30532d5fcd"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_hvy_lod1.model",
+   "size": 4438648,
+   "sha256": "078ac70df6327b8b13f78a8f11e6bc25e9ed19a6c280aeac752edea0fad74a4d"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_hvy_lod2.model",
+   "size": 4096228,
+   "sha256": "5d9ab0536d146a4a45cf9e4f08a7ddd38bcdc14cbc3cf88e72963a5cd4eb8618"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_hvy_lod3.model",
+   "size": 3854568,
+   "sha256": "4da4d36c2786121e7e25212eb3316a224bd3c7bc9115950dd484781177520efd"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_hvy_lod4.model",
+   "size": 3688840,
+   "sha256": "8d024b75cca1a77c4cbb5be29b527de4095dbda8fb13b295bc5c2100558bb344"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_lit_lod0.model",
+   "size": 4912832,
+   "sha256": "1ea8e9da8fb66ec92efca6d67080bf15d473053e65970df5636f4f97e749ac24"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_lit_lod1.model",
+   "size": 4438600,
+   "sha256": "25aef25a1efc09e398b7425848ad9a7917c81bac770c6f381eb8dc7108cdb59a"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_lit_lod2.model",
+   "size": 4096180,
+   "sha256": "ebc54118664be7498ee9fec57b6f7d891fb71a25aeac644af20a9a208b740899"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_lit_lod3.model",
+   "size": 3854520,
+   "sha256": "676939904747c4d07a2cd198f8f065a7974d03b54782ea7dc8ac53757cf7e6d9"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_lit_lod4.model",
+   "size": 3688792,
+   "sha256": "a6b295b44a413ccd7080b3e18053ec7f1bb1d395efdaaa97000e615915946cb6"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_med_lod0.model",
+   "size": 4912880,
+   "sha256": "caf7a696cf3859f49b7ff34805734945e6cf30930b77bf441c73c98c0cc6e4bc"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_med_lod1.model",
+   "size": 4438648,
+   "sha256": "91026af2854b50244ac1b2c7591beb0a27de90edd24745a0a422ef3e79f1eff6"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_med_lod2.model",
+   "size": 4096228,
+   "sha256": "aa9acdeff10fc1aacc505466ac32b508195ee5cb0d6593d3505d0eaf8b9a082a"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_med_lod3.model",
+   "size": 3854568,
+   "sha256": "6570fc1b19b2ea018edf0cb77cb6b94fc1f47679bfe455444b915167c3d68e95"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/torso_med_lod4.model",
+   "size": 3688840,
+   "sha256": "600b95d9fbdc180d2275b5887e5269f8af5f5b3f1a92bb56962de0306c11f481"
+  },
+  {
+   "rel": "mpq/hd/character/player/amazon/valkyrie_vfx_lod0.model",
+   "size": 451272,
+   "sha256": "72522b1fb1927d0265cc88b405369d6d54996917852477b9a2df315f9234967e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/animation/combined.animations",
+   "size": 21021644,
+   "sha256": "a653b923ede041ccac712837761b966e0fd711d5a65e88d09a766c84f78defb5"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/animation/combined.timelines",
+   "size": 322518,
+   "sha256": "d668c77d794b44d2a5a70ab5112b191b9628f41075c4470eccea1bdd842778e3"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/animation/weapon/combined.animations",
+   "size": 611856,
+   "sha256": "88edc784277fd4111dddf9d05f55473f2acbb03d5a3cd3ad6d821150346ab5e6"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/animation/weapon/combined.timelines",
+   "size": 86843,
+   "sha256": "f237f95611ae4f6227a73597a84812c5bf664302be64777dd77d101f0bdc2d67"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/head_lod0.model",
+   "size": 2825420,
+   "sha256": "2b22d3f076a239ed06fb21da8599f78a677aa38cb0886a5bc1b05f784b56601e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/head_lod1.model",
+   "size": 2825420,
+   "sha256": "81b0f2fc9ca717d09a634de4a028c97f371eec58ab9726d1d0c577ddbc01c017"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/head_lod2.model",
+   "size": 2825420,
+   "sha256": "e8298db16e66351fcc828fd1bc3cbcc5d18a3e08464ac090e700bb81db280c57"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/head_lod3.model",
+   "size": 2825420,
+   "sha256": "00e1258c076a8389aafa1d60ad0e65661485e1b294c055df06c8d84948dd807b"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/head_lod4.model",
+   "size": 2825420,
+   "sha256": "edc930dac4ea564516279011e84f17d772935f1e717631a2569a73095bcbea55"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_hvy_lod0.model",
+   "size": 109928,
+   "sha256": "c84438abd67efe72b5a8ce64f1316b5b0de0a35166beea12df1986bdebb20702"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_hvy_lod1.model",
+   "size": 64008,
+   "sha256": "5253d729a757bd6f1df332623af8131123c05014814caab62996f6e5806403b7"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_hvy_lod2.model",
+   "size": 55944,
+   "sha256": "d4698bf307e9ad73ddcd109ace03a87102eb05667ccc3dd2e9e6943de4f2867b"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_hvy_lod3.model",
+   "size": 54472,
+   "sha256": "7ecb256742aac89769630ff61726c0ba345fe80c47762d53d5fcef91b1801225"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_hvy_lod4.model",
+   "size": 54472,
+   "sha256": "6aba75c16c36370a0d87fb7ea71ae5420450e756581a2ecbdca64642297937f4"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_lit_lod0.model",
+   "size": 63740,
+   "sha256": "d97e0487cf719bd6f2be8c9c11f46a8c1c0b5449ecfde45ed9b95d6e53f44928"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_lit_lod1.model",
+   "size": 54652,
+   "sha256": "3d33c967a30dd9c5854900ae587007bc5a5c95762165ab887b570364c0b0ac6d"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_lit_lod2.model",
+   "size": 48284,
+   "sha256": "7c158be69451fd24a2fc0f1ac1d7cbed364bd94eea2eeee39ceddf69f873489b"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_lit_lod3.model",
+   "size": 47388,
+   "sha256": "22582c0ad305eb2cd0bc98cd563f7cf6c2247453498d8f196b6c4be55517704a"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_lit_lod4.model",
+   "size": 47388,
+   "sha256": "4df666fc675f578e3e935b0c0db38569145233b0dadf5b39b9a3abd59dbb19f8"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_med_lod0.model",
+   "size": 113320,
+   "sha256": "81dcfce7d63106603e6360dfb6002604ad11eb9ff63d99b3fe8146fce9e65fb4"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_med_lod1.model",
+   "size": 65608,
+   "sha256": "d30902b7766fd8e5db9cce1b1a7485f12b4e774710ec76df80304a3130b99a1e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_med_lod2.model",
+   "size": 55688,
+   "sha256": "d1186d6914dc0ae4e82767193d687cd45d8665584cff1630920461982056c8b9"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_med_lod3.model",
+   "size": 54056,
+   "sha256": "3f16e7e0840b799e3301af1f612d692bac867ec7976eff78fc72fc2e17829277"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/larm_med_lod4.model",
+   "size": 54056,
+   "sha256": "ae395c5bfe83c0cfa29b8823b9f3804b03babfefa0d51b867bc238f9cbe51054"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_hvy_lod0.model",
+   "size": 738492,
+   "sha256": "5f5d761563a4c1b375d420d43ec52f7aae0d68c7d98ea8a1abffcf92be5f1b98"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_hvy_lod1.model",
+   "size": 738492,
+   "sha256": "687659dd593d5e4bcda34d4dd69ce2a663e266297aedbe5c98e2b38c763f09f1"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_hvy_lod2.model",
+   "size": 738492,
+   "sha256": "d044521ea3b470a85f3238593655e54ec5fc00f8883c6fffef5530e306533c45"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_hvy_lod3.model",
+   "size": 738492,
+   "sha256": "f776b95ecb783575a5390f33b1ae0edeeb26a93ed05469fddf636371f88a720a"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_hvy_lod4.model",
+   "size": 738492,
+   "sha256": "31e1092738801fe60e259c562365208fa2868af9d46928f451a0668c31ecc79e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_lit_lod0.model",
+   "size": 738492,
+   "sha256": "5f5d761563a4c1b375d420d43ec52f7aae0d68c7d98ea8a1abffcf92be5f1b98"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_lit_lod1.model",
+   "size": 738492,
+   "sha256": "687659dd593d5e4bcda34d4dd69ce2a663e266297aedbe5c98e2b38c763f09f1"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_lit_lod2.model",
+   "size": 738492,
+   "sha256": "d044521ea3b470a85f3238593655e54ec5fc00f8883c6fffef5530e306533c45"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_lit_lod3.model",
+   "size": 738492,
+   "sha256": "f776b95ecb783575a5390f33b1ae0edeeb26a93ed05469fddf636371f88a720a"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_lit_lod4.model",
+   "size": 738492,
+   "sha256": "31e1092738801fe60e259c562365208fa2868af9d46928f451a0668c31ecc79e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_med_lod0.model",
+   "size": 738492,
+   "sha256": "5f5d761563a4c1b375d420d43ec52f7aae0d68c7d98ea8a1abffcf92be5f1b98"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_med_lod1.model",
+   "size": 738492,
+   "sha256": "687659dd593d5e4bcda34d4dd69ce2a663e266297aedbe5c98e2b38c763f09f1"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_med_lod2.model",
+   "size": 738492,
+   "sha256": "d044521ea3b470a85f3238593655e54ec5fc00f8883c6fffef5530e306533c45"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_med_lod3.model",
+   "size": 738492,
+   "sha256": "f776b95ecb783575a5390f33b1ae0edeeb26a93ed05469fddf636371f88a720a"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/legs_med_lod4.model",
+   "size": 738492,
+   "sha256": "31e1092738801fe60e259c562365208fa2868af9d46928f451a0668c31ecc79e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_hvy_lod0.model",
+   "size": 109928,
+   "sha256": "094351c62538366e2141675bf34f59306872ffc9b5e4c378a0cae915904d423f"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_hvy_lod1.model",
+   "size": 64008,
+   "sha256": "1d8d902bb8eb3df16810680db948220462bc8d334fc5a7e485aabc87bbb1a2b0"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_hvy_lod2.model",
+   "size": 56072,
+   "sha256": "e89b82abe21f34f1de5b2e569d6f65d54403e6c02834e2c5c1926b3b9b1cb93f"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_hvy_lod3.model",
+   "size": 54696,
+   "sha256": "bdc7629cd0b4045b0087c5542e4aabc68593455d42125134187287924e0f4a44"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_hvy_lod4.model",
+   "size": 54696,
+   "sha256": "8b567faadb27522e26a437dd37d1176ec1c690c2b6c0660305aa40c31f0bfb40"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_lit_lod0.model",
+   "size": 50896,
+   "sha256": "3fb4b17d9aca315c5ab24a217196669ddbb5cd15a5d1e0d7b38027a00ebd9c0d"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_lit_lod1.model",
+   "size": 50896,
+   "sha256": "6933b29ad4e40301d0ec862de3910642324cc728bd672c52efc4e658da147378"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_lit_lod2.model",
+   "size": 45552,
+   "sha256": "eb70eba2ce72e0a4a902c2d18270c0f01545573bf225fdd5b781ae7990a7bdff"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_lit_lod3.model",
+   "size": 44752,
+   "sha256": "ef37180603077a1aea691429d8e49002647e5b83070c9891784af6e63275675b"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_lit_lod4.model",
+   "size": 44752,
+   "sha256": "51b07f8ca763a9829cafb5d45f20f46b1080ded074359b0276bcdff74b022a2b"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_med_lod0.model",
+   "size": 113320,
+   "sha256": "c59631c69e6ef673b32c7bbbfe84d198201e446bbb13d95a6f767f80ab411d70"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_med_lod1.model",
+   "size": 65640,
+   "sha256": "f43819187ae645f974ed9550dade3478a2148b9d4bc720c2bcd82045503ce02c"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_med_lod2.model",
+   "size": 56040,
+   "sha256": "9c0d1711c2cc8420a88459ad7ecd722760f509ec3bf857e1d987565241cd3952"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_med_lod3.model",
+   "size": 54120,
+   "sha256": "51f856cbced5f3e3b84a14c907cffea38d6161f318a31b64c22bfb4ce5608afd"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/rarm_med_lod4.model",
+   "size": 54120,
+   "sha256": "df08d892a737231d39bcf93cb0ba6eb48b20b73ced44a731f3013e71a2398418"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/skeleton/paladin.skeleton",
+   "size": 636112,
+   "sha256": "3533b4a8abc8a91629289ff16cfac1efc0d5fa67782576881ad32cf997bdaaa5"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_hvy_lod0.model",
+   "size": 63956,
+   "sha256": "f3ca349ecb4f633e00e2098358b9e8623d676dc244be8adfc6754d9a03eb6416"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_hvy_lod1.model",
+   "size": 50036,
+   "sha256": "4a64b21954fd1f07c92fd0d9fb48be1af8319e54f8df67087c07b723d1534d00"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_hvy_lod2.model",
+   "size": 43988,
+   "sha256": "257e775b5879365c6e0cdc881825ab04e6996f6dbe196c2602d2a80c90246f90"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_hvy_lod3.model",
+   "size": 42100,
+   "sha256": "69ace6ec775b6e2d77ae226886cf18612eb13949676fc937473e7016ebbb0f08"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_hvy_lod4.model",
+   "size": 42100,
+   "sha256": "b6748440801c4526e9f3a5c4ccb206a2f111d8b1d6462f81ca81821a4b1242ec"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_lit_lod0.model",
+   "size": 48052,
+   "sha256": "93d4faa101845b1a0eff446baf4d73744bca118b2f59ae2a0934fd85a977271a"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_lit_lod1.model",
+   "size": 46452,
+   "sha256": "770457a5a0e2f9a59f852f9305ef35ecb7d074da5c65d3bc7d9471d18c6d3b77"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_lit_lod2.model",
+   "size": 42260,
+   "sha256": "db91ae5271012075d8c8a48053ebd088fe280dcd4cd1bd7a33c56e5ec4eca8a0"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_lit_lod3.model",
+   "size": 41236,
+   "sha256": "5ef39b77528d6c0b16e7021a95c8978a723d8c3e8d0222467882ae8ab73cf013"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_lit_lod4.model",
+   "size": 41236,
+   "sha256": "a9433cdc69f5e062554dc797a03b2c745a17c4bb114c2a71a4c40344e39ad9cc"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_med_lod0.model",
+   "size": 66220,
+   "sha256": "e064166fb879691162340c3adcaf1d369f9b42b97b7adb48370c14d17c2659cd"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_med_lod1.model",
+   "size": 50316,
+   "sha256": "4e45d867463af155f7053f97277866931c6f466219ac7b18bed93559fd2fb286"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_med_lod2.model",
+   "size": 43756,
+   "sha256": "3bf3bace2ce5b265a81837c22fc321f1854239483d61d9f34d4111fea5f52dd9"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_med_lod3.model",
+   "size": 42508,
+   "sha256": "d0164eacad09afc0090e631fc1f897106838801abe73e664bad3145d4256bfbe"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special1_med_lod4.model",
+   "size": 42508,
+   "sha256": "6336b87dfbd92cfd82c1dcd42e93ac309d0f6f898520b58900e036f8b7544f68"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_hvy_lod0.model",
+   "size": 59636,
+   "sha256": "bd309426732ea86964caf4cfde137f1d8278af4ba5f792c0cdf66b8f536d8e64"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_hvy_lod1.model",
+   "size": 48692,
+   "sha256": "efebf5a186a71267bbf7139e5d069826e73724da0e2cb3f742638322172b519b"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_hvy_lod2.model",
+   "size": 43060,
+   "sha256": "abeadef2c6ec16efd81ff0a9e70d93fbe32ec786db23104fcb5846fb5f6f95f0"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_hvy_lod3.model",
+   "size": 42036,
+   "sha256": "0f33fa8dbceb6e8442d24a8280f39fcff00f67c22d5bcf6057771dddff44ed3e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_hvy_lod4.model",
+   "size": 42036,
+   "sha256": "82edc9d83dda34ed17fb891bf36736a06bd1701dce9e75574df04b220e29076e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_lit_lod0.model",
+   "size": 48052,
+   "sha256": "75fe59d34bc4e8f416dd00691f56ea30f6e5ad0219fa0bf6ffeb7355c30b8613"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_lit_lod1.model",
+   "size": 46452,
+   "sha256": "df93298cdbf0d366b9c89b42442e83f94c71ab58863762f1e66c8ff76475aacf"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_lit_lod2.model",
+   "size": 41844,
+   "sha256": "6e3aa66316a608b6aecbf1ebaac82d8b8dae23632ada4d908b1b149c66350906"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_lit_lod3.model",
+   "size": 40852,
+   "sha256": "b8f1e60bdaf87088cb22af56086c2435435664d9723c68d929d7e0cdd746e418"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_lit_lod4.model",
+   "size": 40852,
+   "sha256": "0fe3e9b77ce47fe522d80704491bf16a5ffd2ec7ec7e6b6e198e5f9b51cfc47d"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_med_lod0.model",
+   "size": 66220,
+   "sha256": "64f0a28de6756e2516735319526933a7fa1dd1a38107f162abd725190bba49fd"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_med_lod1.model",
+   "size": 50220,
+   "sha256": "0730a282f77a2615c595ca46509b86c172b9562f2d056429b84c290a4b69f7a2"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_med_lod2.model",
+   "size": 43852,
+   "sha256": "72b2737c0fe8ee28687236d95c2f7d6e815dd971b6a98dae54c42e2a2b1552fd"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_med_lod3.model",
+   "size": 42508,
+   "sha256": "2f4d349e61ca88d09a309fcf5181e54c97007a3fd7649a13add3b59ea940ecda"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/special2_med_lod4.model",
+   "size": 42508,
+   "sha256": "98f8ec2aee7617d7a05e2c6882d538397a359fd35b423d6be1190999bb324a6d"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_bodya_alb.texture",
+   "size": 5592564,
+   "sha256": "d3f05826db4a813c7ff14eb9a6e8f55a34f5d7a26de25743611af1975836cff0"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_bodya_mask.texture",
+   "size": 5592564,
+   "sha256": "8baed84b9b47e4add0e60f566fc6f31edaa0c3efe42286acbb8c47988f1b811f"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_bodya_nrm.texture",
+   "size": 5592564,
+   "sha256": "b05ac64a36d5cbd622007eb5f76e31f62ec4433e503b986a012d2654ef4adffd"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_bodya_orm.texture",
+   "size": 5592564,
+   "sha256": "de3480f0de3ea0fc45429c74136757929a96edef7b2cd9d03866234154c6861d"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_bodyb_alb.texture",
+   "size": 5592564,
+   "sha256": "5e490bcbd609fe8478c1fa4a98bb1528c303430388d8387a4206633296b58778"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_bodyb_mask.texture",
+   "size": 5592564,
+   "sha256": "8baed84b9b47e4add0e60f566fc6f31edaa0c3efe42286acbb8c47988f1b811f"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_bodyb_nrm.texture",
+   "size": 5592564,
+   "sha256": "3f97d5ee7daefaa943a4a5520036b8f2b798f00d7973bd754e560ada5a3ed5b1"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_bodyb_orm.texture",
+   "size": 5592564,
+   "sha256": "a6bdfaa2e3706dee6af5dccbea4a534ce34e12346d1e995b97a8d6136bce5472"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_brows_alb.texture",
+   "size": 1398252,
+   "sha256": "26aa06ea814bd33f82029890c941a67f3397f1cd0eb047aa2d6a439faef6ecec"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_brows_mask.texture",
+   "size": 1398252,
+   "sha256": "61435b325edf37b4eb8a465fd4b7b072507b698d6fd1c691109c92f387bbf535"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_brows_nrm.texture",
+   "size": 1398252,
+   "sha256": "8a545ae29d4593617f4a92efd1d87b12e09c1588285ac671bccb78f440c95274"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_brows_orm.texture",
+   "size": 1398252,
+   "sha256": "63a71c7741ec880d567cced7e92a512e736015ed272055cb3d7248f2e47d054c"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_eye_alb.texture",
+   "size": 349668,
+   "sha256": "06466018a2b8bde27a9882662593fde4ffa7b00fce3989bd4a21e3622bd1e1e4"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_eye_mask.texture",
+   "size": 349668,
+   "sha256": "fc3653a759a6e30342fd541ace64d96f568d1741b990ef7a357d9e488a6703ec"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_eye_nrm.texture",
+   "size": 349668,
+   "sha256": "486cf97a80653e67afd764c898351761b92131c0e902cdb454adfcab8c8a85fb"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_eye_orm.texture",
+   "size": 349668,
+   "sha256": "2696caee3f6a6792fe868910122670b9e6133920fc9adaad2d77b54b49e9f8b4"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_hair_alb.texture",
+   "size": 1398252,
+   "sha256": "26aa06ea814bd33f82029890c941a67f3397f1cd0eb047aa2d6a439faef6ecec"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_hair_mask.texture",
+   "size": 1398252,
+   "sha256": "61435b325edf37b4eb8a465fd4b7b072507b698d6fd1c691109c92f387bbf535"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_hair_nrm.texture",
+   "size": 1398252,
+   "sha256": "8a545ae29d4593617f4a92efd1d87b12e09c1588285ac671bccb78f440c95274"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_hair_orm.texture",
+   "size": 1398252,
+   "sha256": "63a71c7741ec880d567cced7e92a512e736015ed272055cb3d7248f2e47d054c"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_head_alb.texture",
+   "size": 5592564,
+   "sha256": "f8ab74081a7eaf137de281d78ac3a5b28e4c62b9fe0bd778cb8d9840b1164225"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_head_mask.texture",
+   "size": 5592564,
+   "sha256": "8baed84b9b47e4add0e60f566fc6f31edaa0c3efe42286acbb8c47988f1b811f"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_head_nrm.texture",
+   "size": 5592564,
+   "sha256": "bb56df30e8e29f0e26f1621bfc1788a02bf587120be18c9c048db7bc2aac4983"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_head_orm.texture",
+   "size": 5592564,
+   "sha256": "d75906de9467288f0b94a6f5016ff9cce67f76a9d17eb487cbe985a4740b093e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_lashes_alb.texture",
+   "size": 5592564,
+   "sha256": "9204be0987831b3567faaa45f579512f2458ec9e69405ae00cecf61c8c0699dc"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_lashes_mask.texture",
+   "size": 5592564,
+   "sha256": "8baed84b9b47e4add0e60f566fc6f31edaa0c3efe42286acbb8c47988f1b811f"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_lashes_nrm.texture",
+   "size": 5592564,
+   "sha256": "3bc165c8764cf20cf08ce30eacd48038a500c0863ee6b30ac1ccb112767b0648"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_lashes_orm.texture",
+   "size": 5592564,
+   "sha256": "d75906de9467288f0b94a6f5016ff9cce67f76a9d17eb487cbe985a4740b093e"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_mouth_alb.texture",
+   "size": 349668,
+   "sha256": "d6bde302eb57484a8ae275277f0ac379c7806fa55735c66cd64e74ae3fe4d1b8"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_mouth_mask.texture",
+   "size": 349668,
+   "sha256": "fc3653a759a6e30342fd541ace64d96f568d1741b990ef7a357d9e488a6703ec"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_mouth_nrm.texture",
+   "size": 349668,
+   "sha256": "ea84e75960b239e6ce0f7f7544a7e1c1885d72b73d255967b1f266fef367289f"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/textures/cloud_mouth_orm.texture",
+   "size": 349668,
+   "sha256": "f3bb95027028be6476fb4be21f7c48d46971b0f10a631656f7bf402a9335bc8f"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_hvy_lod0.model",
+   "size": 908820,
+   "sha256": "1950d92db88f6ef1e06c6a833dbe5ffe0c69fec9e9f36a891488d3f035627dac"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_hvy_lod1.model",
+   "size": 908820,
+   "sha256": "932af60d3e94a9cfdb2de3d8127cfb3ea8c0c44272a0fb654db505fdb4523496"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_hvy_lod2.model",
+   "size": 908820,
+   "sha256": "4772d09ee63cc8493c3a1b3875fd3078fca5cda775dc431c90beb7aa4c1980dd"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_hvy_lod3.model",
+   "size": 908820,
+   "sha256": "6f5a1c022c41479f6fa0b10a4f81e08f5380ce886f0a25c02c9631f65e5582f0"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_hvy_lod4.model",
+   "size": 908820,
+   "sha256": "8cd88b821841b00525ae0011efa157f054dff8f109c637d22b068be27bd72ee4"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_lit_lod0.model",
+   "size": 908820,
+   "sha256": "1950d92db88f6ef1e06c6a833dbe5ffe0c69fec9e9f36a891488d3f035627dac"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_lit_lod1.model",
+   "size": 908820,
+   "sha256": "932af60d3e94a9cfdb2de3d8127cfb3ea8c0c44272a0fb654db505fdb4523496"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_lit_lod2.model",
+   "size": 908820,
+   "sha256": "4772d09ee63cc8493c3a1b3875fd3078fca5cda775dc431c90beb7aa4c1980dd"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_lit_lod3.model",
+   "size": 908820,
+   "sha256": "6f5a1c022c41479f6fa0b10a4f81e08f5380ce886f0a25c02c9631f65e5582f0"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_lit_lod4.model",
+   "size": 908820,
+   "sha256": "8cd88b821841b00525ae0011efa157f054dff8f109c637d22b068be27bd72ee4"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_med_lod0.model",
+   "size": 908820,
+   "sha256": "1950d92db88f6ef1e06c6a833dbe5ffe0c69fec9e9f36a891488d3f035627dac"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_med_lod1.model",
+   "size": 908820,
+   "sha256": "932af60d3e94a9cfdb2de3d8127cfb3ea8c0c44272a0fb654db505fdb4523496"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_med_lod2.model",
+   "size": 908820,
+   "sha256": "4772d09ee63cc8493c3a1b3875fd3078fca5cda775dc431c90beb7aa4c1980dd"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_med_lod3.model",
+   "size": 908820,
+   "sha256": "6f5a1c022c41479f6fa0b10a4f81e08f5380ce886f0a25c02c9631f65e5582f0"
+  },
+  {
+   "rel": "mpq/hd/character/player/paladin/torso_med_lod4.model",
+   "size": 908820,
+   "sha256": "8cd88b821841b00525ae0011efa157f054dff8f109c637d22b068be27bd72ee4"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/head_lod0.model",
+   "size": 859700,
+   "sha256": "b0c1d59f1d3c6749e7f718d8701137a7c96ed4c3f3bd7f4790d8f385556c7aed"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/head_lod1.model",
+   "size": 840680,
+   "sha256": "728f0fd2de564beea7b6e2324803586a397762f995c9c63d7e46d7e1679b9db2"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/head_lod2.model",
+   "size": 836240,
+   "sha256": "629fe9d8334f0688b21b29ed43195807d39c468baa7191df790b43db58ba11c9"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/head_lod3.model",
+   "size": 835800,
+   "sha256": "c3a0fdf6c96a4aea4fc07f90df88068b08ad52175e323e566bb68bd03ab6742f"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/head_lod4.model",
+   "size": 835800,
+   "sha256": "13aaa324d2a983ab0fe92b1a6e65494673152ca70dec20e023e5d2037c4a23bc"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_hvy_lod0.model",
+   "size": 666280,
+   "sha256": "62f039a8dffdfc83712771254aca80f582ffdd4d5e46a11b83224ea69b8439c4"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_hvy_lod1.model",
+   "size": 646140,
+   "sha256": "a333cc37c78035fcaf239077d6b94977af3d0422268053aff0fec625cc0e6015"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_hvy_lod2.model",
+   "size": 631340,
+   "sha256": "6b04b9d6c46b49a1c44ad805453915f9d6c29093274f40cde6610e065da2148d"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_hvy_lod3.model",
+   "size": 628500,
+   "sha256": "8178f8df65171d0a67844b91a099a249dd01e1c45698a0e4e18b49dd41c9cb9a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_hvy_lod4.model",
+   "size": 628500,
+   "sha256": "3215bcda591324bf19a40950aae2a18202a86cc7cff5129d885d83cfb1ea0780"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_lit_lod0.model",
+   "size": 666280,
+   "sha256": "62f039a8dffdfc83712771254aca80f582ffdd4d5e46a11b83224ea69b8439c4"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_lit_lod1.model",
+   "size": 646140,
+   "sha256": "a333cc37c78035fcaf239077d6b94977af3d0422268053aff0fec625cc0e6015"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_lit_lod2.model",
+   "size": 631340,
+   "sha256": "6b04b9d6c46b49a1c44ad805453915f9d6c29093274f40cde6610e065da2148d"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_lit_lod3.model",
+   "size": 628500,
+   "sha256": "8178f8df65171d0a67844b91a099a249dd01e1c45698a0e4e18b49dd41c9cb9a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_lit_lod4.model",
+   "size": 628500,
+   "sha256": "3215bcda591324bf19a40950aae2a18202a86cc7cff5129d885d83cfb1ea0780"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_med_lod0.model",
+   "size": 666280,
+   "sha256": "62f039a8dffdfc83712771254aca80f582ffdd4d5e46a11b83224ea69b8439c4"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_med_lod1.model",
+   "size": 646140,
+   "sha256": "a333cc37c78035fcaf239077d6b94977af3d0422268053aff0fec625cc0e6015"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_med_lod2.model",
+   "size": 631340,
+   "sha256": "6b04b9d6c46b49a1c44ad805453915f9d6c29093274f40cde6610e065da2148d"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_med_lod3.model",
+   "size": 628500,
+   "sha256": "8178f8df65171d0a67844b91a099a249dd01e1c45698a0e4e18b49dd41c9cb9a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/larm_med_lod4.model",
+   "size": 628500,
+   "sha256": "3215bcda591324bf19a40950aae2a18202a86cc7cff5129d885d83cfb1ea0780"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_hvy_lod0.model",
+   "size": 676972,
+   "sha256": "bf76a43e5f267565d091b21d5e9c9a1342e1a9186f04ebde25a2db6c64362376"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_hvy_lod1.model",
+   "size": 660252,
+   "sha256": "1d329529849f52183188ff6139fe28e1ad51ff54db34af89fc6b7d1080743b00"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_hvy_lod2.model",
+   "size": 657492,
+   "sha256": "918a595d092cc767775b60d608a169b4a3e7322dec478f22dabf07000f7a5a99"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_hvy_lod3.model",
+   "size": 657492,
+   "sha256": "276f8ce759e55883aee5fd76eb50de45eaf97bd94430d844d5785fd705c1f535"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_hvy_lod4.model",
+   "size": 657492,
+   "sha256": "e0af74d87af004ac621dea993f20f1f6e2e5c87328f02753c9fe22ef7d6beed1"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_lit_lod0.model",
+   "size": 676972,
+   "sha256": "bf76a43e5f267565d091b21d5e9c9a1342e1a9186f04ebde25a2db6c64362376"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_lit_lod1.model",
+   "size": 660252,
+   "sha256": "1d329529849f52183188ff6139fe28e1ad51ff54db34af89fc6b7d1080743b00"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_lit_lod2.model",
+   "size": 657492,
+   "sha256": "918a595d092cc767775b60d608a169b4a3e7322dec478f22dabf07000f7a5a99"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_lit_lod3.model",
+   "size": 657492,
+   "sha256": "276f8ce759e55883aee5fd76eb50de45eaf97bd94430d844d5785fd705c1f535"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_lit_lod4.model",
+   "size": 657492,
+   "sha256": "e0af74d87af004ac621dea993f20f1f6e2e5c87328f02753c9fe22ef7d6beed1"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_med_lod0.model",
+   "size": 676972,
+   "sha256": "bf76a43e5f267565d091b21d5e9c9a1342e1a9186f04ebde25a2db6c64362376"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_med_lod1.model",
+   "size": 660252,
+   "sha256": "1d329529849f52183188ff6139fe28e1ad51ff54db34af89fc6b7d1080743b00"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_med_lod2.model",
+   "size": 657492,
+   "sha256": "918a595d092cc767775b60d608a169b4a3e7322dec478f22dabf07000f7a5a99"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_med_lod3.model",
+   "size": 657492,
+   "sha256": "276f8ce759e55883aee5fd76eb50de45eaf97bd94430d844d5785fd705c1f535"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/legs_med_lod4.model",
+   "size": 657492,
+   "sha256": "e0af74d87af004ac621dea993f20f1f6e2e5c87328f02753c9fe22ef7d6beed1"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_hvy_lod0.model",
+   "size": 666252,
+   "sha256": "ad8389f1f02344c95c06c76d3a3bde6aaccb08bf1cab6520565bf490c0b9601a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_hvy_lod1.model",
+   "size": 646112,
+   "sha256": "5db6b0459265a79ce79fd2654dce893817022611012d5fccd4d4370cd8f0113f"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_hvy_lod2.model",
+   "size": 631312,
+   "sha256": "78015b9ca11d6d693f34ef3f3b2246ae2d0678be89be7aff3a2325ffa5246421"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_hvy_lod3.model",
+   "size": 628592,
+   "sha256": "6f0f64aa02501bb286ca866ed2178298a0265223574f7facbc17b38cdb993005"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_hvy_lod4.model",
+   "size": 628592,
+   "sha256": "4ed2ee3c494a6303fd4c863812e39d8366918cd87172c3ad7dc3ad5764802bee"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_lit_lod0.model",
+   "size": 666252,
+   "sha256": "ad8389f1f02344c95c06c76d3a3bde6aaccb08bf1cab6520565bf490c0b9601a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_lit_lod1.model",
+   "size": 646112,
+   "sha256": "5db6b0459265a79ce79fd2654dce893817022611012d5fccd4d4370cd8f0113f"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_lit_lod2.model",
+   "size": 631312,
+   "sha256": "78015b9ca11d6d693f34ef3f3b2246ae2d0678be89be7aff3a2325ffa5246421"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_lit_lod3.model",
+   "size": 628592,
+   "sha256": "6f0f64aa02501bb286ca866ed2178298a0265223574f7facbc17b38cdb993005"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_lit_lod4.model",
+   "size": 628592,
+   "sha256": "4ed2ee3c494a6303fd4c863812e39d8366918cd87172c3ad7dc3ad5764802bee"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_med_lod0.model",
+   "size": 666252,
+   "sha256": "ad8389f1f02344c95c06c76d3a3bde6aaccb08bf1cab6520565bf490c0b9601a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_med_lod1.model",
+   "size": 646112,
+   "sha256": "5db6b0459265a79ce79fd2654dce893817022611012d5fccd4d4370cd8f0113f"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_med_lod2.model",
+   "size": 631312,
+   "sha256": "78015b9ca11d6d693f34ef3f3b2246ae2d0678be89be7aff3a2325ffa5246421"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_med_lod3.model",
+   "size": 628592,
+   "sha256": "6f0f64aa02501bb286ca866ed2178298a0265223574f7facbc17b38cdb993005"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/rarm_med_lod4.model",
+   "size": 628592,
+   "sha256": "4ed2ee3c494a6303fd4c863812e39d8366918cd87172c3ad7dc3ad5764802bee"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_hvy_lod0.model",
+   "size": 589152,
+   "sha256": "5ad4e77cc5c48ffd2691b3cb2c2d77f1d0f89bcd3839fdfc4e0219fe87f28b04"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_hvy_lod1.model",
+   "size": 589152,
+   "sha256": "de543eae4ee4ae18ebdf3466276a29d8c93c85ffefe4fcc1f27db8c06f2bc02a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_hvy_lod2.model",
+   "size": 589152,
+   "sha256": "de34e1078066e3c525cb9f50752dae05187df3f4885cc5029b1418e1bf1ba486"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_hvy_lod3.model",
+   "size": 589152,
+   "sha256": "1e0994061645153017b92aca42fe1fcde622970e82d40f9407c8764e4db7ff14"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_hvy_lod4.model",
+   "size": 589152,
+   "sha256": "9f308e6e53918cf1eaa734d2c6ff68c0e44f0857ce47e8a21496152b856557a9"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_lit_lod0.model",
+   "size": 589152,
+   "sha256": "5ad4e77cc5c48ffd2691b3cb2c2d77f1d0f89bcd3839fdfc4e0219fe87f28b04"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_lit_lod1.model",
+   "size": 589152,
+   "sha256": "de543eae4ee4ae18ebdf3466276a29d8c93c85ffefe4fcc1f27db8c06f2bc02a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_lit_lod2.model",
+   "size": 589152,
+   "sha256": "de34e1078066e3c525cb9f50752dae05187df3f4885cc5029b1418e1bf1ba486"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_lit_lod3.model",
+   "size": 589152,
+   "sha256": "1e0994061645153017b92aca42fe1fcde622970e82d40f9407c8764e4db7ff14"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_lit_lod4.model",
+   "size": 589152,
+   "sha256": "9f308e6e53918cf1eaa734d2c6ff68c0e44f0857ce47e8a21496152b856557a9"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_med_lod0.model",
+   "size": 589152,
+   "sha256": "5ad4e77cc5c48ffd2691b3cb2c2d77f1d0f89bcd3839fdfc4e0219fe87f28b04"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_med_lod1.model",
+   "size": 589152,
+   "sha256": "de543eae4ee4ae18ebdf3466276a29d8c93c85ffefe4fcc1f27db8c06f2bc02a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_med_lod2.model",
+   "size": 589152,
+   "sha256": "de34e1078066e3c525cb9f50752dae05187df3f4885cc5029b1418e1bf1ba486"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_med_lod3.model",
+   "size": 589152,
+   "sha256": "1e0994061645153017b92aca42fe1fcde622970e82d40f9407c8764e4db7ff14"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special1_med_lod4.model",
+   "size": 589152,
+   "sha256": "9f308e6e53918cf1eaa734d2c6ff68c0e44f0857ce47e8a21496152b856557a9"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_hvy_lod0.model",
+   "size": 589152,
+   "sha256": "5ad4e77cc5c48ffd2691b3cb2c2d77f1d0f89bcd3839fdfc4e0219fe87f28b04"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_hvy_lod1.model",
+   "size": 589152,
+   "sha256": "de543eae4ee4ae18ebdf3466276a29d8c93c85ffefe4fcc1f27db8c06f2bc02a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_hvy_lod2.model",
+   "size": 589152,
+   "sha256": "de34e1078066e3c525cb9f50752dae05187df3f4885cc5029b1418e1bf1ba486"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_hvy_lod3.model",
+   "size": 589152,
+   "sha256": "1e0994061645153017b92aca42fe1fcde622970e82d40f9407c8764e4db7ff14"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_hvy_lod4.model",
+   "size": 589152,
+   "sha256": "9f308e6e53918cf1eaa734d2c6ff68c0e44f0857ce47e8a21496152b856557a9"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_lit_lod0.model",
+   "size": 589152,
+   "sha256": "5ad4e77cc5c48ffd2691b3cb2c2d77f1d0f89bcd3839fdfc4e0219fe87f28b04"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_lit_lod1.model",
+   "size": 589152,
+   "sha256": "de543eae4ee4ae18ebdf3466276a29d8c93c85ffefe4fcc1f27db8c06f2bc02a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_lit_lod2.model",
+   "size": 589152,
+   "sha256": "de34e1078066e3c525cb9f50752dae05187df3f4885cc5029b1418e1bf1ba486"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_lit_lod3.model",
+   "size": 589152,
+   "sha256": "1e0994061645153017b92aca42fe1fcde622970e82d40f9407c8764e4db7ff14"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_lit_lod4.model",
+   "size": 589152,
+   "sha256": "9f308e6e53918cf1eaa734d2c6ff68c0e44f0857ce47e8a21496152b856557a9"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_med_lod0.model",
+   "size": 589152,
+   "sha256": "5ad4e77cc5c48ffd2691b3cb2c2d77f1d0f89bcd3839fdfc4e0219fe87f28b04"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_med_lod1.model",
+   "size": 589152,
+   "sha256": "de543eae4ee4ae18ebdf3466276a29d8c93c85ffefe4fcc1f27db8c06f2bc02a"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_med_lod2.model",
+   "size": 589152,
+   "sha256": "de34e1078066e3c525cb9f50752dae05187df3f4885cc5029b1418e1bf1ba486"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_med_lod3.model",
+   "size": 589152,
+   "sha256": "1e0994061645153017b92aca42fe1fcde622970e82d40f9407c8764e4db7ff14"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/special2_med_lod4.model",
+   "size": 589152,
+   "sha256": "9f308e6e53918cf1eaa734d2c6ff68c0e44f0857ce47e8a21496152b856557a9"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/body_albedo.texture",
+   "size": 1398204,
+   "sha256": "fad8824cd079115ed9b8829f5eca2d6cc64ac9f3c08d0917fa2b0202ad418160"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/body_normal.texture",
+   "size": 349620,
+   "sha256": "e8ac82f16054434d855064ac687c11f8560a2870aa2a7fedf266135ff11afdc6"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/body_orm.texture",
+   "size": 87468,
+   "sha256": "40eae6cdb6cd20fae3f03751b6ecd9c522a4e3bb635d2d9fdb58b8330c1c7ec8"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/face_albedo.texture",
+   "size": 1398204,
+   "sha256": "519846cc29fc52fe6f567c058b2968360dcc5272518efe19d7331798c05e35d9"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/face_normal.texture",
+   "size": 349620,
+   "sha256": "93d7ae1d91d67c9d661a28895dafb557b30b3816d1683dbdbf5c7ec49ef2cfd1"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/face_orm.texture",
+   "size": 87468,
+   "sha256": "297de5a0b49f33f4943e4a7e1faad3634a8ff20b37d1184fdb9a30aa7446d495"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/hair_albedo.texture",
+   "size": 1398204,
+   "sha256": "88e4b2a168972592bb843b78e94b0841a03d23e563a538be3e67971d267e07a2"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/hair_normal.texture",
+   "size": 349620,
+   "sha256": "924c6aec3e68657e6253ae51c01a4901af68d1fce551bbe9c84582f97c4923f3"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/hair_orm.texture",
+   "size": 87468,
+   "sha256": "ceabd41a1098621aff766899739d6c22f77cc941685bb2b3c93e3766431175eb"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/neutral_mask.texture",
+   "size": 396,
+   "sha256": "a1d4a9b241aaa1adce91f867f40ea33031fa1306c7d14003595e45a15534f53c"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/textures/2b/neutral_thickness.texture",
+   "size": 396,
+   "sha256": "195c5b4c6239a3a131a3b97c3dde76c33265258aae2db06198ab8ed3fb576088"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_hvy_lod0.model",
+   "size": 793620,
+   "sha256": "5a6fa0b32d24897749f84ccce05d1ad6054c95c1b37bfff3d2aa0043cf353454"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_hvy_lod1.model",
+   "size": 793620,
+   "sha256": "19213185aa4809168e7d97c832358a436fe9bb6417b636ac5ee2a72803312400"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_hvy_lod2.model",
+   "size": 793620,
+   "sha256": "cac1108dc02bef706f5153573c70dafac88d74d8de545acae3a1a84c58fea460"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_hvy_lod3.model",
+   "size": 793620,
+   "sha256": "20061651c8cdae5b138a73232a96683d1c0b64b10f59386bee17d5a137f62b9d"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_hvy_lod4.model",
+   "size": 793620,
+   "sha256": "9fef1c2f35716e9dc49e9b146b69ace2ba8154e701a063193fa1fa065d8776b3"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_lit_lod0.model",
+   "size": 793620,
+   "sha256": "5a6fa0b32d24897749f84ccce05d1ad6054c95c1b37bfff3d2aa0043cf353454"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_lit_lod1.model",
+   "size": 793620,
+   "sha256": "19213185aa4809168e7d97c832358a436fe9bb6417b636ac5ee2a72803312400"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_lit_lod2.model",
+   "size": 793620,
+   "sha256": "cac1108dc02bef706f5153573c70dafac88d74d8de545acae3a1a84c58fea460"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_lit_lod3.model",
+   "size": 793620,
+   "sha256": "20061651c8cdae5b138a73232a96683d1c0b64b10f59386bee17d5a137f62b9d"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_lit_lod4.model",
+   "size": 793620,
+   "sha256": "9fef1c2f35716e9dc49e9b146b69ace2ba8154e701a063193fa1fa065d8776b3"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_med_lod0.model",
+   "size": 793620,
+   "sha256": "5a6fa0b32d24897749f84ccce05d1ad6054c95c1b37bfff3d2aa0043cf353454"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_med_lod1.model",
+   "size": 793620,
+   "sha256": "19213185aa4809168e7d97c832358a436fe9bb6417b636ac5ee2a72803312400"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_med_lod2.model",
+   "size": 793620,
+   "sha256": "cac1108dc02bef706f5153573c70dafac88d74d8de545acae3a1a84c58fea460"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_med_lod3.model",
+   "size": 793620,
+   "sha256": "20061651c8cdae5b138a73232a96683d1c0b64b10f59386bee17d5a137f62b9d"
+  },
+  {
+   "rel": "mpq/hd/character/player/sorceress/torso_med_lod4.model",
+   "size": 793620,
+   "sha256": "9fef1c2f35716e9dc49e9b146b69ace2ba8154e701a063193fa1fa065d8776b3"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock.frontend",
+   "size": 37079,
+   "sha256": "49c1538978baefe58fc0a9e6776a11646dc68de17ba77cb59414c4c3c9e1ea0c"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock.json",
+   "size": 47562,
+   "sha256": "9584f96f798bfe5561dd84cb830091298fd0a04dec533fd6870e64538b9b0eee"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/animation/combined.animations",
+   "size": 30740624,
+   "sha256": "265ebcd285507e1ba5f5ff710f7f0a98e4a82ca3ebd8fa998d280781ae669bc7"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/animation/combined.timelines",
+   "size": 586498,
+   "sha256": "39618bf151c6a69f225c90f88715fbbe403aea5caf1e4e2e0e8b333f4e1f4b64"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/animation/weapon/combined.animations",
+   "size": 941588,
+   "sha256": "e5e6e43de6a3a64a5366da358503425bd17796c43fafc6dc009ca15e8e3c0800"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/animation/weapon/combined.timelines",
+   "size": 180003,
+   "sha256": "32e7bb01cb9c9e43d4232a483aaa135105d67ffc496248b0f0fae603de9404ad"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/head_lod0.model",
+   "size": 2256740,
+   "sha256": "b80e399ac12208cbd7cceab5b9c014a4f78e141cf1afd089711728f0742ac9ff"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/head_lod1.model",
+   "size": 2256740,
+   "sha256": "c1dbb9bf9a3bd2321b92c43b3647a75119866a8f948d045b0576a4ecf27c34d7"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/head_lod2.model",
+   "size": 2256740,
+   "sha256": "297edcfedee70ca0d9ca66348d08f4694c0ead93e44199e0e88fb3170c8cde08"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/head_lod3.model",
+   "size": 2256740,
+   "sha256": "329b25f029582a1c52d8c1272aa66ae78b24f6f41bacc65b8373a0ef10382db6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/head_lod4.model",
+   "size": 2256740,
+   "sha256": "6982574beefd542ebaabc39daf4ce56f68cd9b9c9199bdd46dffdf166631d51e"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_hvy_lod0.model",
+   "size": 899768,
+   "sha256": "2dd15b14ac4e6517c8a27a54ee3343f00948debf21ef23de33b9eb93e6414cd6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_hvy_lod1.model",
+   "size": 899768,
+   "sha256": "cd66d8b421184e93838225e74c9f54b3047d9773544a255903f8a736525385a0"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_hvy_lod2.model",
+   "size": 899768,
+   "sha256": "150373db26993e2828401fb4ff57f4d23f782313c4fb194408fbbba0a196e59f"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_hvy_lod3.model",
+   "size": 899768,
+   "sha256": "3c22ed2536f6960259d5ca3e40527cde76a17c5672b5e73176d626aac878d14b"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_hvy_lod4.model",
+   "size": 899768,
+   "sha256": "78236c59606e00f4ec90aea17a4bb4c069a0932ff4d199f56c0adb83f4e07930"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_lit_lod0.model",
+   "size": 899768,
+   "sha256": "2dd15b14ac4e6517c8a27a54ee3343f00948debf21ef23de33b9eb93e6414cd6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_lit_lod1.model",
+   "size": 899768,
+   "sha256": "cd66d8b421184e93838225e74c9f54b3047d9773544a255903f8a736525385a0"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_lit_lod2.model",
+   "size": 899768,
+   "sha256": "150373db26993e2828401fb4ff57f4d23f782313c4fb194408fbbba0a196e59f"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_lit_lod3.model",
+   "size": 899768,
+   "sha256": "3c22ed2536f6960259d5ca3e40527cde76a17c5672b5e73176d626aac878d14b"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_lit_lod4.model",
+   "size": 899768,
+   "sha256": "78236c59606e00f4ec90aea17a4bb4c069a0932ff4d199f56c0adb83f4e07930"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_med_lod0.model",
+   "size": 899768,
+   "sha256": "2dd15b14ac4e6517c8a27a54ee3343f00948debf21ef23de33b9eb93e6414cd6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_med_lod1.model",
+   "size": 899768,
+   "sha256": "cd66d8b421184e93838225e74c9f54b3047d9773544a255903f8a736525385a0"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_med_lod2.model",
+   "size": 899768,
+   "sha256": "150373db26993e2828401fb4ff57f4d23f782313c4fb194408fbbba0a196e59f"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_med_lod3.model",
+   "size": 899768,
+   "sha256": "3c22ed2536f6960259d5ca3e40527cde76a17c5672b5e73176d626aac878d14b"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/larm_med_lod4.model",
+   "size": 899768,
+   "sha256": "78236c59606e00f4ec90aea17a4bb4c069a0932ff4d199f56c0adb83f4e07930"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_hvy_lod0.model",
+   "size": 1083444,
+   "sha256": "c4c97d8d5062645be0a60b7c5cc56f09cba1fd2e5f3aea5441c312d916dcddbd"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_hvy_lod1.model",
+   "size": 1083444,
+   "sha256": "61acdfa54b90db02da453a69c502b807a27aab1d006da33e88abb1ef48d1b31a"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_hvy_lod2.model",
+   "size": 1083444,
+   "sha256": "fc570988ea26c2fd7d7f192d2ecf0ba881b326cdf1f81d2beaa0ce18857c2431"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_hvy_lod3.model",
+   "size": 1083444,
+   "sha256": "3337bd2b3544edb81948079852b37a78549bad3f966fd7d5ff17f1793ae79daf"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_hvy_lod4.model",
+   "size": 1083444,
+   "sha256": "5e46a823ff2c7d47dcce9e7dc7f55c33279f0fd3f249de682fb3de2ad69bb258"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_lit_lod0.model",
+   "size": 1083444,
+   "sha256": "c4c97d8d5062645be0a60b7c5cc56f09cba1fd2e5f3aea5441c312d916dcddbd"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_lit_lod1.model",
+   "size": 1083444,
+   "sha256": "61acdfa54b90db02da453a69c502b807a27aab1d006da33e88abb1ef48d1b31a"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_lit_lod2.model",
+   "size": 1083444,
+   "sha256": "fc570988ea26c2fd7d7f192d2ecf0ba881b326cdf1f81d2beaa0ce18857c2431"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_lit_lod3.model",
+   "size": 1083444,
+   "sha256": "3337bd2b3544edb81948079852b37a78549bad3f966fd7d5ff17f1793ae79daf"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_lit_lod4.model",
+   "size": 1083444,
+   "sha256": "5e46a823ff2c7d47dcce9e7dc7f55c33279f0fd3f249de682fb3de2ad69bb258"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_med_lod0.model",
+   "size": 1083444,
+   "sha256": "c4c97d8d5062645be0a60b7c5cc56f09cba1fd2e5f3aea5441c312d916dcddbd"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_med_lod1.model",
+   "size": 1083444,
+   "sha256": "61acdfa54b90db02da453a69c502b807a27aab1d006da33e88abb1ef48d1b31a"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_med_lod2.model",
+   "size": 1083444,
+   "sha256": "fc570988ea26c2fd7d7f192d2ecf0ba881b326cdf1f81d2beaa0ce18857c2431"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_med_lod3.model",
+   "size": 1083444,
+   "sha256": "3337bd2b3544edb81948079852b37a78549bad3f966fd7d5ff17f1793ae79daf"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/legs_med_lod4.model",
+   "size": 1083444,
+   "sha256": "5e46a823ff2c7d47dcce9e7dc7f55c33279f0fd3f249de682fb3de2ad69bb258"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_hvy_lod0.model",
+   "size": 899832,
+   "sha256": "8cf75bea1b04f85d05ea7c1c14502e129d15432ac274b7565b66226e18087f70"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_hvy_lod1.model",
+   "size": 899832,
+   "sha256": "f1e1eeef5e048100dd627205cbe57faa31da20799f333cb937d315cba741e596"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_hvy_lod2.model",
+   "size": 899832,
+   "sha256": "8d59ce0ee29ddc99ad2abc3922fc9130683b6cc432d88ec1f78493a173e38135"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_hvy_lod3.model",
+   "size": 899832,
+   "sha256": "cd23bc56fa25998f4c74f3844f140f4ee13d13bf5b8d35c2c9390ed9e95c68a6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_hvy_lod4.model",
+   "size": 899832,
+   "sha256": "7804c480c8ec9fdfed1b2655f09df520f9d73cbf5f843076e113b7178cc3575e"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_lit_lod0.model",
+   "size": 899832,
+   "sha256": "8cf75bea1b04f85d05ea7c1c14502e129d15432ac274b7565b66226e18087f70"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_lit_lod1.model",
+   "size": 899832,
+   "sha256": "f1e1eeef5e048100dd627205cbe57faa31da20799f333cb937d315cba741e596"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_lit_lod2.model",
+   "size": 899832,
+   "sha256": "8d59ce0ee29ddc99ad2abc3922fc9130683b6cc432d88ec1f78493a173e38135"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_lit_lod3.model",
+   "size": 899832,
+   "sha256": "cd23bc56fa25998f4c74f3844f140f4ee13d13bf5b8d35c2c9390ed9e95c68a6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_lit_lod4.model",
+   "size": 899832,
+   "sha256": "7804c480c8ec9fdfed1b2655f09df520f9d73cbf5f843076e113b7178cc3575e"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_med_lod0.model",
+   "size": 899832,
+   "sha256": "8cf75bea1b04f85d05ea7c1c14502e129d15432ac274b7565b66226e18087f70"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_med_lod1.model",
+   "size": 899832,
+   "sha256": "f1e1eeef5e048100dd627205cbe57faa31da20799f333cb937d315cba741e596"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_med_lod2.model",
+   "size": 899832,
+   "sha256": "8d59ce0ee29ddc99ad2abc3922fc9130683b6cc432d88ec1f78493a173e38135"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_med_lod3.model",
+   "size": 899832,
+   "sha256": "cd23bc56fa25998f4c74f3844f140f4ee13d13bf5b8d35c2c9390ed9e95c68a6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/rarm_med_lod4.model",
+   "size": 899832,
+   "sha256": "7804c480c8ec9fdfed1b2655f09df520f9d73cbf5f843076e113b7178cc3575e"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/skeleton/warlock.skeleton",
+   "size": 698668,
+   "sha256": "9c13d58971699c4238645c16a66dbe38c2a0ba6f6ea05bd4a431b50fb67970ca"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_hvy_lod0.model",
+   "size": 698872,
+   "sha256": "4bdc6ed22d66cd2cc52429f8c0e6955ea7228d73191ded98ad1062ed137d98ff"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_hvy_lod1.model",
+   "size": 698872,
+   "sha256": "466d1ef0b8cd9f685d576e4afdb7ffcfe0cb58a4103879d4494a3e2c347c0ccb"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_hvy_lod2.model",
+   "size": 698872,
+   "sha256": "77cdec6afdd668fce6fb923bbdbdb66b3d1ebcb7c329503a044d9666cdcfd6a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_hvy_lod3.model",
+   "size": 698872,
+   "sha256": "8e3f52a588392437c8fe32a2b684040cc05e1bc55ec836122192ebacf4e0b360"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_hvy_lod4.model",
+   "size": 698872,
+   "sha256": "2c08ed39242a468d74cc8a93c8681c64b771082dacc2a5b22978096494a42a54"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_lit_lod0.model",
+   "size": 698872,
+   "sha256": "4bdc6ed22d66cd2cc52429f8c0e6955ea7228d73191ded98ad1062ed137d98ff"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_lit_lod1.model",
+   "size": 698872,
+   "sha256": "466d1ef0b8cd9f685d576e4afdb7ffcfe0cb58a4103879d4494a3e2c347c0ccb"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_lit_lod2.model",
+   "size": 698872,
+   "sha256": "77cdec6afdd668fce6fb923bbdbdb66b3d1ebcb7c329503a044d9666cdcfd6a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_lit_lod3.model",
+   "size": 698872,
+   "sha256": "8e3f52a588392437c8fe32a2b684040cc05e1bc55ec836122192ebacf4e0b360"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_lit_lod4.model",
+   "size": 698872,
+   "sha256": "2c08ed39242a468d74cc8a93c8681c64b771082dacc2a5b22978096494a42a54"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_med_lod0.model",
+   "size": 698872,
+   "sha256": "4bdc6ed22d66cd2cc52429f8c0e6955ea7228d73191ded98ad1062ed137d98ff"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_med_lod1.model",
+   "size": 698872,
+   "sha256": "466d1ef0b8cd9f685d576e4afdb7ffcfe0cb58a4103879d4494a3e2c347c0ccb"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_med_lod2.model",
+   "size": 698872,
+   "sha256": "77cdec6afdd668fce6fb923bbdbdb66b3d1ebcb7c329503a044d9666cdcfd6a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_med_lod3.model",
+   "size": 698872,
+   "sha256": "8e3f52a588392437c8fe32a2b684040cc05e1bc55ec836122192ebacf4e0b360"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special1_med_lod4.model",
+   "size": 698872,
+   "sha256": "2c08ed39242a468d74cc8a93c8681c64b771082dacc2a5b22978096494a42a54"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_hvy_lod0.model",
+   "size": 698872,
+   "sha256": "4bdc6ed22d66cd2cc52429f8c0e6955ea7228d73191ded98ad1062ed137d98ff"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_hvy_lod1.model",
+   "size": 698872,
+   "sha256": "466d1ef0b8cd9f685d576e4afdb7ffcfe0cb58a4103879d4494a3e2c347c0ccb"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_hvy_lod2.model",
+   "size": 698872,
+   "sha256": "77cdec6afdd668fce6fb923bbdbdb66b3d1ebcb7c329503a044d9666cdcfd6a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_hvy_lod3.model",
+   "size": 698872,
+   "sha256": "8e3f52a588392437c8fe32a2b684040cc05e1bc55ec836122192ebacf4e0b360"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_hvy_lod4.model",
+   "size": 698872,
+   "sha256": "2c08ed39242a468d74cc8a93c8681c64b771082dacc2a5b22978096494a42a54"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_lit_lod0.model",
+   "size": 698872,
+   "sha256": "4bdc6ed22d66cd2cc52429f8c0e6955ea7228d73191ded98ad1062ed137d98ff"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_lit_lod1.model",
+   "size": 698872,
+   "sha256": "466d1ef0b8cd9f685d576e4afdb7ffcfe0cb58a4103879d4494a3e2c347c0ccb"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_lit_lod2.model",
+   "size": 698872,
+   "sha256": "77cdec6afdd668fce6fb923bbdbdb66b3d1ebcb7c329503a044d9666cdcfd6a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_lit_lod3.model",
+   "size": 698872,
+   "sha256": "8e3f52a588392437c8fe32a2b684040cc05e1bc55ec836122192ebacf4e0b360"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_lit_lod4.model",
+   "size": 698872,
+   "sha256": "2c08ed39242a468d74cc8a93c8681c64b771082dacc2a5b22978096494a42a54"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_med_lod0.model",
+   "size": 698872,
+   "sha256": "4bdc6ed22d66cd2cc52429f8c0e6955ea7228d73191ded98ad1062ed137d98ff"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_med_lod1.model",
+   "size": 698872,
+   "sha256": "466d1ef0b8cd9f685d576e4afdb7ffcfe0cb58a4103879d4494a3e2c347c0ccb"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_med_lod2.model",
+   "size": 698872,
+   "sha256": "77cdec6afdd668fce6fb923bbdbdb66b3d1ebcb7c329503a044d9666cdcfd6a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_med_lod3.model",
+   "size": 698872,
+   "sha256": "8e3f52a588392437c8fe32a2b684040cc05e1bc55ec836122192ebacf4e0b360"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/special2_med_lod4.model",
+   "size": 698872,
+   "sha256": "2c08ed39242a468d74cc8a93c8681c64b771082dacc2a5b22978096494a42a54"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_accs_alb.texture",
+   "size": 22369788,
+   "sha256": "6247be7f6f475a2ffb63f1d517723e9c523fe310b12af036303ae9222db74965"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_accs_nrm.texture",
+   "size": 22369788,
+   "sha256": "81ebbce1c5fe86c44deeb3fe790b8c55d94be61bcfbd4679f96cd50d18bc581c"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_accs_orm.texture",
+   "size": 22369788,
+   "sha256": "6fc26cac0c43816e459ff93e187ae6dfc44d194a5f9af0ccc355e067dc0ec8f9"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_body_alb.texture",
+   "size": 22369788,
+   "sha256": "22866cf035a7a01e2dd44f5cb602cc9fab6d2048ac70e4926e221ac58e71255b"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_body_nrm.texture",
+   "size": 22369788,
+   "sha256": "121219b556de4a500e5d984b59822543ef4fcccf04c281958da3df43ab6fa64e"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_body_orm.texture",
+   "size": 22369788,
+   "sha256": "e64ab776a18d6a25dd9776051b90850239291e7b81aef574812606fa95e60054"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_clothes_alb.texture",
+   "size": 22369716,
+   "sha256": "225941c69abec3035f74bb8cb77b8f093a4e556a6db796c1ce48ebe2052f89e4"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_clothes_nrm.texture",
+   "size": 22369788,
+   "sha256": "37fbf00f19a5f6987f5c8869170b56ad09f5c403771a07ffa18fcc4f971f2032"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_clothes_orm.texture",
+   "size": 22369788,
+   "sha256": "4344f07aaa1a9e7817ac02eb69ef324b65fa2c1a83f58eaed1052338971125cb"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_eyes_alb.texture",
+   "size": 5592564,
+   "sha256": "a5127379f8c9bc7fe6f88359cc22a3a29b2f252310e852b198bf3ab20a0e6da5"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_eyes_nrm.texture",
+   "size": 180,
+   "sha256": "342574ac8e38d9800c149dc81358f89291d88517ad0f3f1039ffebb974284090"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_eyes_orm.texture",
+   "size": 5592564,
+   "sha256": "ae1f1478d5c6f8b0f48a7ba8b7e634c0620551c0c20b74f75ae88c734ecaffea"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_hair_alb.texture",
+   "size": 5592564,
+   "sha256": "4b1cf8e75db6ee258a62797b717bb333b75be2b25f334b2abf2f1dd8be914b6e"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_hair_nrm.texture",
+   "size": 5592564,
+   "sha256": "ab6af9b49fc24c3b412b5ed076a945c49bc0cf2633f8cddd2b21fcefa33cfd5b"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_hair_orm.texture",
+   "size": 5592564,
+   "sha256": "de3b18e16869aee3b64e1797dee7199ce41724b1d45e2d7a766a7260d9d9d243"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_head_alb.texture",
+   "size": 22369788,
+   "sha256": "96cda4fee8e244012109dbdf8d1e204049da5a83762d7e5ce12d9056643b6d80"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_head_nrm.texture",
+   "size": 22369788,
+   "sha256": "e9ca6afc02d20130f3529e7042bca601005f7ec20c072f21f1062439b985e1b4"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_head_orm.texture",
+   "size": 22369788,
+   "sha256": "fb897aff7af1f7ab37d7cc6bf63a97a2609eff4375bd475b4a0eecb6cd262826"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_lashes_alb.texture",
+   "size": 349668,
+   "sha256": "2746d6ee7d0c350a15f43a5fed89d633eacd1b3b552927c52e27682973abd3a6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_lashes_nrm.texture",
+   "size": 180,
+   "sha256": "342574ac8e38d9800c149dc81358f89291d88517ad0f3f1039ffebb974284090"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_lashes_orm.texture",
+   "size": 180,
+   "sha256": "560931a526e38ecfcf37b64488835eb322b05fdd8a3740db909f369c17082977"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_lingerie_alb.texture",
+   "size": 22369788,
+   "sha256": "4dac0ba6ad7f62eca56412068ec9acd9630d28a39a0a369ac69f76616a1b0d40"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_lingerie_nrm.texture",
+   "size": 22369788,
+   "sha256": "a4d7cbe19cd5ecdfd070668180d8576e27acf74a8707aab4054a2c412acc2fbe"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_lingerie_orm.texture",
+   "size": 22369788,
+   "sha256": "548a3a41e10dc091fd708af642b7f4f31c61fbfb1f7e23a3491f1ee2bca042b6"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_neutral_mask.texture",
+   "size": 180,
+   "sha256": "edcd653424a6f6437c15577fb75e502c3742fec63e360f6d8c58b3300899221e"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_neutral_thickness.texture",
+   "size": 180,
+   "sha256": "831e6c97232b1efbc56d20f840e270510822f27dca49a026f95f8fb0fec2f7c5"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_shoes_alb.texture",
+   "size": 22369788,
+   "sha256": "28179e3f3f2ba5a6b85c0f82fdf1074880df6a180b972a1b3733723f6c5afb7c"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_shoes_nrm.texture",
+   "size": 22369788,
+   "sha256": "d5b0e41710dc8da46cf9360fec8d6245f1875f698f9bada74c44a1bb40af704b"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/textures/celestia_shoes_orm.texture",
+   "size": 22369788,
+   "sha256": "13d9432804f426bca7426c7241abacad6e3d6a0f8f8c04d740ea5a36221b1256"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_hvy_lod0.model",
+   "size": 1664308,
+   "sha256": "fc93435c524a56b8ee87bc67c1c10a0ee2a6aa4c810802a8d0acf4104a183117"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_hvy_lod1.model",
+   "size": 1664308,
+   "sha256": "15323576c30e0b0e2a73248b886d6a0bd65b3be63c91fbb5cc4424019ead10a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_hvy_lod2.model",
+   "size": 1664308,
+   "sha256": "3ecc7a9fd35f2856d61c69f66ffac94ef64610dc8fb6947827b79adeb3227a58"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_hvy_lod3.model",
+   "size": 1664308,
+   "sha256": "46e5b82ee13339e409d1a8e9ff5121916d8e195639076c5b0ed54ae02127b0c3"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_hvy_lod4.model",
+   "size": 1664308,
+   "sha256": "e8ee7d5ea793c84c58906c13b7cadd79869777ede5589c983d4e23b34de69406"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_lit_lod0.model",
+   "size": 1664308,
+   "sha256": "fc93435c524a56b8ee87bc67c1c10a0ee2a6aa4c810802a8d0acf4104a183117"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_lit_lod1.model",
+   "size": 1664308,
+   "sha256": "15323576c30e0b0e2a73248b886d6a0bd65b3be63c91fbb5cc4424019ead10a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_lit_lod2.model",
+   "size": 1664308,
+   "sha256": "3ecc7a9fd35f2856d61c69f66ffac94ef64610dc8fb6947827b79adeb3227a58"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_lit_lod3.model",
+   "size": 1664308,
+   "sha256": "46e5b82ee13339e409d1a8e9ff5121916d8e195639076c5b0ed54ae02127b0c3"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_lit_lod4.model",
+   "size": 1664308,
+   "sha256": "e8ee7d5ea793c84c58906c13b7cadd79869777ede5589c983d4e23b34de69406"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_med_lod0.model",
+   "size": 1664308,
+   "sha256": "fc93435c524a56b8ee87bc67c1c10a0ee2a6aa4c810802a8d0acf4104a183117"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_med_lod1.model",
+   "size": 1664308,
+   "sha256": "15323576c30e0b0e2a73248b886d6a0bd65b3be63c91fbb5cc4424019ead10a1"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_med_lod2.model",
+   "size": 1664308,
+   "sha256": "3ecc7a9fd35f2856d61c69f66ffac94ef64610dc8fb6947827b79adeb3227a58"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_med_lod3.model",
+   "size": 1664308,
+   "sha256": "46e5b82ee13339e409d1a8e9ff5121916d8e195639076c5b0ed54ae02127b0c3"
+  },
+  {
+   "rel": "mpq/hd/character/player/warlock/torso_med_lod4.model",
+   "size": 1664308,
+   "sha256": "e8ee7d5ea793c84c58906c13b7cadd79869777ede5589c983d4e23b34de69406"
+  },
+  {
+   "rel": "mpq/hd/items/armor/circlet/circlet.json",
+   "size": 3531,
+   "sha256": "d1e41494c49a74342fb2d8439276c5002ef1487e2cacc5b81f61078fdb25a158"
+  },
+  {
+   "rel": "mpq/hd/items/armor/circlet/coronet.json",
+   "size": 3311,
+   "sha256": "3b3f6ccd2f31f4f9962f38517bb5185be81f68095e6cf3ce8565852fc3d61642"
+  },
+  {
+   "rel": "mpq/hd/items/armor/circlet/diadem.json",
+   "size": 3293,
+   "sha256": "41894a37367a8628aeeb3767a128dc53c28e2755e7e16d40c83de556105cac8f"
+  },
+  {
+   "rel": "mpq/hd/items/armor/circlet/tiara.json",
+   "size": 3280,
+   "sha256": "f8d0cc7f3950d44f050a7e08ee99650582431c3428519a6b0318c0e937d1aed3"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/assault_helmet.json",
+   "size": 2589,
+   "sha256": "597661abfbf9a32ba90e219babc995b0acc166e957b7575f2830ac20e8883845"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/avenger_guard.json",
+   "size": 2356,
+   "sha256": "58094403c338029c30bc6234d0ff2b57342c85bb533ee0165d0983c95eed4aaf"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/bone_helm.json",
+   "size": 3649,
+   "sha256": "dc248ba067a3c232285f4ae2eb6733b2cdc5973229f2955ff4071680237aae64"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/cap_hat.json",
+   "size": 3796,
+   "sha256": "188a377c60150b4b176ad762899524546c156bf2059828624310706d0d8b54fa"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/coif_of_glory.json",
+   "size": 3467,
+   "sha256": "403a660e7dbae62b275f8ce83ddb67563ea5f9b73126752c43d5d52a4fd26cfd"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/colbarbfrenzy_helm.json",
+   "size": 2454,
+   "sha256": "f244a43cc6c97a4e91dd6b36b54f90f87ffcc08a7b1359c28cfbdfba2c03119f"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/colbarbthrow_helm.json",
+   "size": 2159,
+   "sha256": "9ad8f0937d8a72c3efd99f69555f873b18edf0637490fd5281d306be1b1d9bad"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/colossal_summons_great_helm.json",
+   "size": 2511,
+   "sha256": "f6060308c0e2666ea62de380d4f494f2036e4a362b12ed3ccf82ece1fb1a3763"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/crown.json",
+   "size": 3787,
+   "sha256": "9e35624de5125c12034fae88774b11c2a76d9492ef2ae9139d378a774e65c14f"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/crown_of_thieves.json",
+   "size": 3929,
+   "sha256": "031787096e565d09e7bbdceb92c787d0e478bcd3beac982d1c3785aca01e13a3"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/duskdeep.json",
+   "size": 3796,
+   "sha256": "986d97e5dfdda2ef79064bfa87fe7e210472355951db6861825c27194e2ab9de"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/fanged_helm.json",
+   "size": 2513,
+   "sha256": "37764f4bd227c802cbcb3c2a62a5813f9d7dce3be064e04c7d9533d3140b4ed1"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/full_helm.json",
+   "size": 3595,
+   "sha256": "edfceed5d74d52e3f087db3f3a9e11409ad605767439b9a7c312ef5c5de42c07"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/great_helm.json",
+   "size": 3428,
+   "sha256": "9618b4fb0a828e28f03c1cb0cd211063e1f44822f53bd9bb86a094c87180d91d"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/helm.json",
+   "size": 3715,
+   "sha256": "458ce37269347e088f445054e88834dcf1dcf6ff74951122b752c074a87a0abe"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/horazons_countenance.json",
+   "size": 3973,
+   "sha256": "60ce6248d037582b7636a8cbf71ddbdf55cec5a7e69a4c662c9efa1696cea870"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/horned_helm.json",
+   "size": 2548,
+   "sha256": "a6fad5d11aff7cb465ff286a7c0831b84b384123beb6e38c9705447db2b63983"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/jawbone_cap.json",
+   "size": 2536,
+   "sha256": "2fed2da53b16ead63a418d63de000090414bae7b314d02c0aca2c43612dbd088"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/mask.json",
+   "size": 3783,
+   "sha256": "86ab545a442b1f2cd01391a4e433e4bca8498f1e34952a54e75def8da2070578"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/ondals_almighty.json",
+   "size": 3271,
+   "sha256": "4a9bf89bdafbea3d8c68fbf09cf8d950300e86725d8cf2d2e0bf56cff915c7a7"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/rockstopper.json",
+   "size": 3810,
+   "sha256": "71cab29a59f78f7483e8aa8166c395259ef284d0843a561e3684166f1e389059"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/skull_cap.json",
+   "size": 3813,
+   "sha256": "e1f5dd5a87553f000d4ecb7ffe99317f972b6a7e43c233cc25a0d3b3f76b31c3"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/unique_warlock_helm.json",
+   "size": 3954,
+   "sha256": "9d9868c4ac9421844bf21e299be54a9b8e700a64dd8874a8b708f7212a745a2a"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/war_bonnet.json",
+   "size": 3798,
+   "sha256": "a135dfa620527390098d8d0668e57a139a72fe1edc38119d0a734da9137c962e"
+  },
+  {
+   "rel": "mpq/hd/items/armor/helmet/wormskull.json",
+   "size": 3625,
+   "sha256": "2493db619b1925ebef5238336405df820f484af503fa16a0a7af59e496903620"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/crystal_sword.json",
+   "size": 12132,
+   "sha256": "c3e21a80ef5341d36def4a3abf3175ecc691cf6bf477d37d74d583da6142153f"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/griswolds_edge_lod0.model",
+   "size": 146592,
+   "sha256": "f4e5f67f5fa5d905ab205b296fe42416405c650f0dccd2216fbd29ac927d5b02"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/griswolds_edge_lod1.model",
+   "size": 72324,
+   "sha256": "2b7f5c612ca2bb970397704f185dcabdbcec1ecb5f6d49ce4bcabcc4beadc3c1"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/griswolds_edge_lod2.model",
+   "size": 72324,
+   "sha256": "ebe742c8a375611da7a157dafad780d23cb58ab355fb3fe9fccc09f3f40dfd48"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/griswolds_edge_lod3.model",
+   "size": 72324,
+   "sha256": "27dbb71988547138c013b8c9e06066316ff242c1c41a435dca1e7a7e037b2d79"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/griswolds_edge_lod4.model",
+   "size": 72324,
+   "sha256": "41469cbbca1f6ab67b1020fcd7c85b4a9f9825c1848cb49eb8d59e0d123976e4"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/weapon_griswolds_edge_alb.texture",
+   "size": 1398180,
+   "sha256": "6a564a143e72fb36a37492c0f4c2e8130ef09e98da35a5a0a0042364fea197a8"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/weapon_griswolds_edge_mask.texture",
+   "size": 699140,
+   "sha256": "cbb82fc3cca26f49c15cb55c8d7322ee5da037ed43c5e31709dfb89bd1e18607"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/weapon_griswolds_edge_nrm.texture",
+   "size": 1398180,
+   "sha256": "b287433a75c13375673725459e98e0f8810d193cb35018e6216ad68aaa6e6fc5"
+  },
+  {
+   "rel": "mpq/hd/items/weapon/sword/griswolds_edge/weapon_griswolds_edge_orm.texture",
+   "size": 349596,
+   "sha256": "cdee0474f5a07910cf5373c2f4c469d474268fa91f0962709a838c8a56735330"
+  },
+  {
+   "rel": "mpq/hd/texture_desc_cache.json",
+   "size": 22359334,
+   "sha256": "c37365f359622878318e7678689a7bfef971aec607394d397c80671758942e18"
+  }
+ ]
+}
