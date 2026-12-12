@@ -9330,6 +9330,92 @@ def client_update_check(force: bool = False):
     return out
 
 
+# ---------------- 整合包版本：本地对齐到哪一版 / GitHub 上最新是哪一版 ----------------
+# 玩家看到的两句话（2026-12-13 用户要求，对齐 ESR 原版启动器的体验）：
+#   ① 顶栏「模组」版本号旁标出「↑ 新版本」，有新版时 1 秒间闪；点过后只留标记不再闪
+#   ② 整合包页写明「当前对齐 3.3.04 · GitHub 最新 3.3.04.1」
+# 网络失败一律静默（`ok=false` + 空 remote），界面就不显示这一行 ——
+# 离线时玩家不该看到「未知版本」这种噪音。
+
+_PACK_LATEST = {"at": 0.0, "doc": None}
+_PACK_LATEST_TTL = 300          # 5 分钟：整包版本不会一分钟一变，别把 API 打爆
+
+
+def _local_pack_version():
+    """随包清单的 patchVersion（= 这台机器对齐到的版本）。读不到返回空串。"""
+    try:
+        with open(_remote_manifest_path(), "r", encoding="utf-8") as f:
+            doc = json.load(f)
+        return str((doc or {}).get("patchVersion") or "")
+    except Exception:                       # noqa: BLE001
+        return ""
+
+
+def _remote_pack_version():
+    """GitHub 最新 release 的整合包版本。
+
+    先看 `pack-inc.json`（补丁发布只挂它，里面的 `patchVersion` 才是那次发布的版本），
+    再看 `pack.json`（整包发布）。两个都没有 → 空串（老发布流程的 release）。
+    """
+    repo = _client_repo()
+    api = "https://api.github.com/repos/%s/releases/latest" % repo
+    raw = client_upd._get_retry(api, timeout=20)
+    doc = json.loads(raw.decode("utf-8"))
+    if not isinstance(doc, dict):
+        return ""
+    by_name = {}
+    for a in doc.get("assets") or []:
+        if isinstance(a, dict) and a.get("name"):
+            by_name[str(a["name"]).casefold()] = a
+    for name in ("pack-inc.json", "pack.json"):
+        a = by_name.get(name)
+        if not a:
+            continue
+        url = str(a.get("browser_download_url") or "")
+        if not url or not client_upd._host_ok(url):
+            continue
+        try:
+            pack = json.loads(client_upd._get_retry(url, timeout=20)
+                              .decode("utf-8"))
+        except Exception:                   # noqa: BLE001
+            continue
+        ver = str((pack or {}).get("patchVersion") or "").strip()
+        if ver:
+            return ver
+    return ""
+
+
+@app.get("/api/remote/pack-latest")
+def remote_pack_latest(force: bool = False):
+    """本地清单版本 + GitHub 最新整合包版本。
+
+    `hasUpdate` 用客户端同一套 `is_newer` 判定（四段式 年.月.周.序号），
+    避免两处各写一份比较逻辑出现「顶栏说有新版、对齐页说已最新」。
+    """
+    now = time.time()
+    cached = _PACK_LATEST["doc"]
+    if (not force and cached and now - _PACK_LATEST["at"] < _PACK_LATEST_TTL):
+        return cached
+    local = _local_pack_version()
+    remote, err = "", ""
+    try:
+        remote = _remote_pack_version()
+    except Exception as e:                  # noqa: BLE001 离线/限流都算"查不到"
+        err = str(e)
+    ok = bool(remote)
+    doc = {
+        "ok": ok,
+        "local": local,
+        "remote": remote,
+        "hasUpdate": bool(ok and client_upd.is_newer(remote, local)),
+        "error": err,
+        "checkedUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    _PACK_LATEST["at"] = now
+    _PACK_LATEST["doc"] = doc
+    return doc
+
+
 @app.post("/api/client/update-download")
 def client_update_download():
     """下载新客户端 exe 到 `<数据目录>/update/`，写 pending 供下次启动替换。

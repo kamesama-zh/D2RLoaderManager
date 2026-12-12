@@ -1482,3 +1482,32 @@ body.pd-dragging::after {
   white-space: nowrap; min-width: 0; flex: 1 1 auto;
 }
 .pd-bak-row .pd-btn { flex: none; }
+
+/* ==========================================================================
+   2026-12-13 · 版本更新提示（用户要求）
+   顶栏「模组」段有新整合包时：1 秒间隔闪烁；点过之后**只留 ↑ 新版号**，不再闪。
+   为什么是 1s：0.4s 以下会像故障，1.5s 以上容易被漏看；1s 是"注意到但不烦"的档。
+   prefers-reduced-motion 下不闪（改为常亮描边）——动效偏好优先于提示。
+   ========================================================================== */
+@keyframes pd-vb-blink {
+  0%, 100% { border-color: var(--accent-line); background: var(--accent-soft); }
+  50%      { border-color: var(--accent);      background: var(--accent); color: var(--on-accent); }
+}
+.pd-vb-blink { animation: pd-vb-blink 1s ease-in-out infinite; }
+/* 填充相位里 <i> 标签会与底色同色而"消失"（实测截图里看不到「模组」二字），
+   所以让它跟随父级颜色，只降一点不透明度。 */
+.pd-vb-blink i { color: inherit; opacity: .9; }
+.pd-vb-blink .pd-vb-arrow { opacity: 1; }
+/* 已经点过（或缩小动效偏好）：不闪，但保留强调边，提示还在 */
+.pd-vb-blink:hover { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .pd-vb-blink { animation: none; border-color: var(--accent); }
+}
+
+/* 整合包页：当前对齐版本 · GitHub 最新版本 */
+.pd-al-ver {
+  margin: -6px 0 12px; padding: 0 2px;
+  font-size: 12.5px; color: var(--text2);
+}
+.pd-al-ver b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.pd-al-ver b.up { color: var(--accent); }

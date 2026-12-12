@@ -325,6 +325,17 @@
         this.modsInfo = await Api.get("/api/mods");
       } catch (e) { /* 顶栏模组名拿不到就显示占位 */ }
       this.renderTopbar();
+      // ★ 2026-12-13：运行状态变了就重算对齐计划。
+      //   实测问题（07:30 截图）：游戏关掉后顶栏已显示「游戏未运行」，
+      //   整合包页却还挂着「检测到游戏正在运行…请先退出游戏」+ 灰按钮 ——
+      //   因为计划是打开页面那一刻算的。这里在状态翻转时静默重算一次，
+      //   页面上的结论、按钮、告警就都跟上了。
+      var runNow = !!(this.env && (this.env.loader_running || this.env.game_running));
+      var alignOn = !!document.querySelector('#pd-align.on');
+      if (this._runSeen !== undefined && this._runSeen !== runNow && alignOn) {
+        this.loadAlign(true);
+      }
+      this._runSeen = runNow;
       // 版本号读的是 exe 的 PE 版本资源与 modinfo.json，没必要每 4s 轮询；
       // 首次进来 / 刷新 / 换模组后强制取一次即可（见 init 与 changeDefaultMod）。
       if (!this._envInfo) await this.loadEnvInfo();
@@ -368,7 +379,18 @@
       if (e.loader_version) bits.push(["Loader", e.loader_version]);
       var m = e.mod || {};
       var modName = m.name || (this.modsInfo && this.modsInfo.default_mod) || "";
-      if (modName) {
+      // ★ 2026-12-13（用户要求）：整合包有新版本时，这一段的版本号要能看出来。
+      //   规则：1 秒间隔闪烁；点过之后**不再闪**，只留「↑ 新版号」的提示。
+      //   "点过"记在 localStorage（按远端版本号记），下次启动不再骚扰。
+      var pk = this._packLatest || {};
+      var packUp = !!pk.hasUpdate && !!pk.remote;
+      if (packUp) {
+        var seen = "";
+        try { seen = localStorage.getItem("pd-pack-seen") || ""; } catch (err) {}
+        bits.push(["模组", m.found ? ("v" + m.version) : (m.path ? "未标注" : "未找到"),
+                   packUp && seen !== pk.remote ? "blink" : "hint",
+                   packUp ? pk.remote : ""]);
+      } else if (modName) {
         bits.push(["模组", m.found ? ("v" + m.version)
                    : (m.path ? "未标注" : "未找到")]);
       }
@@ -379,7 +401,17 @@
       // 有新版时这一段变成可点的按钮（带 ↑ 与强调色），点它打开升级卡片；
       // 没新版就是普通文本，不制造噪音。
       var cv = e.client_version || "";
+      var self0 = this;
       var html = bits.map(function (b) {
+        if (b[2] === "blink" || b[2] === "hint") {
+          // 可点：点一下 = "我看到了"，停闪并记住（同一版本不再闪）
+          return '<button class="pd-vb pd-vb-up' +
+            (b[2] === "blink" ? " pd-vb-blink" : "") + '" id="pd-ver-pack" ' +
+            'title="整合包有新版本 ' + esc(b[3]) + '（当前 ' + esc(b[1]) +
+            '）—— 点一下不再闪烁">' +
+            '<i>' + esc(b[0]) + '</i>' + esc(b[1]) +
+            '<span class="pd-vb-arrow">↑ ' + esc(b[3]) + '</span></button>';
+        }
         return '<span class="pd-vb"><i>' + esc(b[0]) + '</i>' + esc(b[1]) + '</span>';
       }).join("");
       if (cv) {
@@ -398,6 +430,17 @@
         var self = this;
         upBtn.addEventListener("click", function () { self.showUpdateCard(); });
       }
+      var packBtn = document.getElementById("pd-ver-pack");
+      if (packBtn) {
+        packBtn.addEventListener("click", function () {
+          // 只停闪 + 记住，不跳页：玩家可能只是想"知道了"，别打断他手上的事
+          this.classList.remove("pd-vb-blink");
+          try { localStorage.setItem("pd-pack-seen", self0._packLatest.remote || ""); }
+          catch (err) {}
+          self0.toast("整合包有新版本 " + (self0._packLatest.remote || "") +
+                      "，到「整合包」页点「重新检查」", "info", 6000);
+        });
+      }
       var titles = [];
       if (e.game_dir) titles.push("游戏目录：" + e.game_dir);
       if (m.path) titles.push("版本来源：" + m.path);
@@ -405,6 +448,40 @@
         (this._updateRepo ? "（来源：" + this._updateRepo + "）" : ""));
       host.title = titles.join("\n") || "游戏与模组的版本";
     },
+    /** 整合包页「当前对齐 / GitHub 最新」那一行。查不到就返回空串（不造噪音）。 */
+    packVerLine: function () {
+      var pk = this._packLatest || {};
+      if (!pk.local && !pk.remote) return "";
+      var localTxt = pk.local || "未知";
+      if (!pk.ok) {
+        // 离线/限流：只说本地，不给"未知最新"这种让人焦虑的话
+        return '当前对齐 <b>' + esc(localTxt) + '</b>';
+      }
+      if (pk.hasUpdate) {
+        return '当前对齐 <b>' + esc(localTxt) + '</b> · GitHub 最新 <b class="up">' +
+          esc(pk.remote) + '</b>' +
+          '（去发布页下载新包，放进 release 目录后点「重新检查」）';
+      }
+      return '当前对齐 <b>' + esc(localTxt) + '</b> · 已是最新（GitHub ' +
+        esc(pk.remote) + '）';
+    },
+    renderPackVerLine: function () {
+      var el = document.getElementById("pd-al-ver");
+      if (el) el.innerHTML = this.packVerLine();
+    },
+
+    /** 查「GitHub 上最新整合包版本」。静默失败：查不到就不显示任何版本提示。 */
+    checkPackLatest: async function () {
+      try {
+        var r = await Api.get("/api/remote/pack-latest");
+        this._packLatest = r;
+        this.renderVers();
+        this.renderPackVerLine();
+      } catch (e) {
+        this._packLatest = null;
+      }
+    },
+
     // ==================== 客户端自身升级（2026-12-13）====================
     /** 查有没有新版客户端。**静默失败**：查不到就什么都不发生（不打扰玩家）。 */
     checkClientUpdate: async function (force) {
@@ -6199,7 +6276,12 @@
       var needWrite = (c.write || 0) + (c.disabled || 0) + nCfgWrite + nCfgSet;
       var needPack = (c.write || 0) + nCfgWrite > 0;
       var packOk = !needPack || (plan.pack && plan.pack.found);
-      var running = !!plan.running;
+      // ★ 2026-12-13 修：原先只看 `plan.running`（出计划那一刻的快照）。
+      //   游戏在页面开着的时候被关掉 → 顶部已经显示「游戏未运行」，
+      //   页面上却还挂着「检测到游戏正在运行，关闭后点重新检查」，按钮也是灰的。
+      //   实测截图（07:30）就是这个矛盾。改为**以实时状态为准**，计划值只兜底。
+      var liveRun = !!(self.env && (self.env.loader_running || self.env.game_running));
+      var running = self.env ? liveRun : !!plan.running;
 
       // ---- ① 结论 ----
       var cls = plan.clean ? "ok" : "warn";
@@ -6263,7 +6345,10 @@
         '<span class="ic">' + self.icon(plan.clean ? "ok" : "alert") + '</span>' +
         '<span class="txt"><span class="t1">' + esc(t1) + '</span>' +
         '<span class="t2">' + esc(t2) + '</span></span>' +
-        '<span class="acts">' + btn + '</span></div>' + sigLine;
+        '<span class="acts">' + btn + '</span></div>' +
+        // 当前对齐的版本 vs GitHub 最新（用户要求，对齐 ESR 原版启动器的体验）
+        '<div class="pd-al-ver" id="pd-al-ver">' + self.packVerLine() + '</div>' +
+        sigLine;
 
       // 游戏在跑：写盘会被占用，直接拦在这一层（后端也会拦，双保险）
       if (running) {
@@ -6982,6 +7067,8 @@
       //   只是静默失败，不会在界面上留下任何错误痕迹。
       var _self = this;
       setTimeout(function () { _self.checkClientUpdate(false); }, 2500);
+      // 整合包版本也查一次（同一批网络请求，延迟错开 1 秒，不抢首屏）
+      setTimeout(function () { _self.checkPackLatest(); }, 3500);
       // 支持 #mods / #plugins / #config / #filters / #sync 直达（书签 & 无头 DOM 验证用）
       var hp = (location.hash || "").replace("#", "");
       if (hp && hp !== "home" &&

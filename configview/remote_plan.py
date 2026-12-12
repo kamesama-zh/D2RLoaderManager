@@ -181,6 +181,13 @@ def _scan_residue(game_dir, roots, cap):
                                       game_dir).replace(os.sep, "/")
                 if not rm.is_excluded(rel):
                     continue
+                # ★ 2026-12-13：全局配置目录里的非 toml 是**插件运行期状态**
+                #   （imgui.ini / cheatsettings.json / *.learned.txt /
+                #   d2rl-auto-organize.json …）。它们不越积越大，删了等于把
+                #   玩家的窗口布局、作弊开关、已学词条一起重置 —— 绝不能当
+                #   "可选清理"列出来（实测它们出现在候选里，还带「彻底删」）。
+                if rm.is_global_config_non_toml(rel):
+                    continue
                 # ★ 运行时产物里只有**日志**进候选。`*.meta`（Unity 缓存元数据）
                 #   不进：它们是插件正常工作的缓存，删了下次进游戏整批重下，
                 #   而且 46 条逐个列出来全是噪音（2026-12-12 真机踩过：
@@ -629,6 +636,12 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     extra = []
     for key, d in disk_files.items():
         if key in known:
+            continue
+        # ★ 2026-12-13：全局配置目录里的非 toml 是插件运行期状态
+        #   （imgui.ini / cheatsettings.json / *.learned.txt / d2rl-auto-organize.json…）。
+        #   它们不进清单是对的，但**不能进「可选清理」** —— 删了等于重置玩家的
+        #   窗口布局、作弊开关、已学词条（实测截图里就出现了，还带「彻底删」）。
+        if rm.is_global_config_non_toml(d["path"]):
             continue
         extra.append({
             "path": d["path"], "kind": "file", "group": GROUP_EXTRA,

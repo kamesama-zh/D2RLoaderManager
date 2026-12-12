@@ -784,5 +784,40 @@ def main():
     return 0 if bad == 0 else 1
 
 
+class RuntimeConfigNotCandidateTest(unittest.TestCase):
+    """`d2rloader/config` 里的非 toml **不能**进「可选清理」候选。
+
+    2026-12-13 实测踩到：把该目录纳入扫描根后，残留扫描把
+    `imgui.ini` / `cheatsettings.json` / `*.learned.txt` / `d2rl-auto-organize.json`
+    全都列成了候选，还带「彻底删」开关 —— 删掉等于重置玩家的窗口布局、
+    作弊开关、已学词条。日志可以当候选（越积越大、删了无害），这类状态不行。
+    """
+
+    def test_state_files_are_not_residue(self):
+        import tempfile
+        tmp = tempfile.mkdtemp(prefix="cfgplan-")
+        cfg = os.path.join(tmp, "d2rloader", "config")
+        os.makedirs(cfg, exist_ok=True)
+        for name in ("imgui.ini", "cheatsettings.json",
+                     "buff-list-text.learned.txt", "d2rl-auto-organize.json",
+                     "chain-hook.toml"):
+            with open(os.path.join(cfg, name), "w", encoding="utf-8") as f:
+                f.write("x")
+        # 日志放在 mod 子树下（root 里才有它；根级 d2rloader/logs 不在扫描根内）
+        logs = os.path.join(tmp, "mods", "M", "d2rloader", "logs")
+        os.makedirs(logs, exist_ok=True)
+        with open(os.path.join(logs, "a.log"), "w", encoding="utf-8") as f:
+            f.write("log")
+
+        disk = rp.scan_disk(tmp, rp.rm.managed_roots("M"), with_hash=False)
+        keys = list((disk.get("residue") or {}).keys())
+        for name in ("imgui.ini", "cheatsettings.json",
+                     "buff-list-text.learned.txt", "d2rl-auto-organize.json"):
+            self.assertFalse(any(k.endswith(name) for k in keys),
+                             "运行期状态文件不该进候选：%s" % name)
+        self.assertTrue(any(k.endswith("a.log") for k in keys),
+                        "日志仍然要进候选（可清理）")
+
+
 if __name__ == "__main__":
     sys.exit(main())
