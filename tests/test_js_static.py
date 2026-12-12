@@ -373,6 +373,77 @@ elif _tb_n < 4:
 else:
     ok.append("工具条都带基础类 `.toolbar`（%d 处，含反向对照）" % _tb_n)
 
+# -------- 跨页面函数引用：调了「本页没加载的脚本里定义的函数」--------
+# 实例（2026-12-13 复发）：player.js 调了 app.js 里的 confirmDialog，
+# 而 player.html 只加载 ctxmenu.js + player.js → 点一下就 ReferenceError。
+# 这类错误 node --check 查不出来（语法合法），单测也测不到（那行没被执行）。
+def _defs(src):
+    """本文件里定义的函数名。
+
+    三种形态都要认（第一版只认前两种，把 `var errText = function` 判成"外部"，
+    对 player.js 产生 68 处误报）：
+      1. `function NAME(`           顶层/嵌套函数声明
+      2. `window.NAME =`           显式挂全局
+      3. `var|let|const NAME = function` / `= (…) =>`   函数表达式
+    """
+    names = set(re.findall(r'^\s*function\s+([A-Za-z_$][\w$]*)', src, re.M))
+    names |= set(re.findall(r'^\s*window\.([A-Za-z_$][\w$]*)\s*=', src, re.M))
+    names |= set(re.findall(
+        r'^\s*(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?'
+        r'(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)', src, re.M))
+    # `NAME: function` / `NAME: async function`（对象字面量里的方法，PD.xxx 就这种）
+    names |= set(re.findall(
+        r'^\s{2,}([A-Za-z_$][\w$]*)\s*:\s*(?:async\s+)?function\b', src, re.M))
+    return names
+
+
+def _scripts_of(html_name):
+    """页面实际加载的 js 文件名（按 <script src>）。"""
+    hp = os.path.join(ROOT, "web", "static", html_name)
+    if not os.path.isfile(hp):
+        return []
+    h = io.open(hp, encoding="utf-8", errors="replace").read()
+    return [os.path.basename(m.split("?")[0])
+            for m in re.findall(r'<script[^>]+src="([^"]+)"', h)]
+
+
+_PAGE_JS = {"player.html": "player.js", "index.html": "app.js"}
+_cross_bad = []
+for _html, _main in _PAGE_JS.items():
+    _loaded = _scripts_of(_html)
+    if _main not in _loaded:
+        continue                      # 页面结构变了，跳过（不误报）
+    if "app.js" in _loaded:
+        continue                      # 自己就加载了 app.js，不存在这个问题
+    _avail = set()
+    for _js in _loaded:
+        _fp = os.path.join(JS, _js)
+        if os.path.isfile(_fp):
+            _avail |= _defs(io.open(_fp, encoding="utf-8",
+                                    errors="replace").read())
+    _app_defs = _defs(io.open(os.path.join(JS, "app.js"), encoding="utf-8",
+                              errors="replace").read())
+    _lonely = _app_defs - _avail
+    _src = io.open(os.path.join(JS, _main), encoding="utf-8",
+                   errors="replace").read()
+    # 去掉注释再找调用，避免把注释里提到的函数名当成 bug
+    _code = re.sub(r'/\*[\s\S]*?\*/', '', _src)
+    _code = re.sub(r'^\s*//.*$', '', _code, flags=re.M)
+    for _fn in sorted(_lonely):
+        if re.search(r'(?<![\w$.])' + re.escape(_fn) + r'\s*\(', _code):
+            _cross_bad.append("%s 调了 %s()，但 %s 没有加载 app.js"
+                              % (_main, _fn, _html))
+
+# 反向对照：合成一段调外部函数的代码，守卫必须抓到，否则说明正则失效
+_fake_code = 'if (!await confirmDialog("x", "y")) return;'
+_fake_hit = bool(re.search(r'(?<![\w$.])confirmDialog\s*\(', _fake_code))
+if not _fake_hit:
+    bad.append("★反向对照失败：合成的 confirmDialog 调用没被抓到（守卫失效）")
+elif _cross_bad:
+    bad.append("跨页面函数引用（会 ReferenceError）：" + "；".join(_cross_bad[:5]))
+else:
+    ok.append("没有跨页面函数引用（player.js 不调 app.js 独有函数，含反向对照）")
+
 for line in ok:
     print("  PASS " + line)
 for line in bad:

@@ -4397,9 +4397,16 @@
     },
 
     restoreStashBackup: async function (dir) {
-      if (!await confirmDialog("恢复历史版本",
-        "把 " + dir + " 里备份的配置恢复回原位？<br><br>" +
-        "恢复前的当前版本也会先备份一份 —— 恢复错了同样能撤。")) return;
+      // ⚠ 2026-12-13：这里原来调的是开发者模式的 `confirmDialog()`，
+      //   而 player.html 只加载 ctxmenu.js + player.js（不加载 app.js）——
+      //   那个函数在玩家模式里**不存在**，点一下就是
+      //   `ReferenceError: confirmDialog is not defined`。
+      //   本函数是昨天（stash 备份恢复）加的，当时只测了后端接口、没点这一下。
+      //   临时改成 window.confirm + 去标签（与玩家模式其余 20 处一致）；
+      //   P0-1 会把全站 21 处一起换成 PD.dialog。
+      var plain = ("把 " + dir + " 里备份的配置恢复回原位？\n\n" +
+        "恢复前的当前版本也会先备份一份 —— 恢复错了同样能撤。");
+      if (!window.confirm(plain)) return;
       try {
         var r = await Api.post("/api/player/stash-backups/restore",
                                {backup: dir});
