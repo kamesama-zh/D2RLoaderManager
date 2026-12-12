@@ -70,6 +70,17 @@ _RESIDUE_BAK_NUM = re.compile(r"\.bak\d+$")
 _RUNTIME_DIRS = ("logs",)
 _RUNTIME_PARENT = "d2rloader"
 
+#: Unity HTTP 缓存元数据（`*.meta`）：内容是 ETag + Last-Modified 日期，
+#: 由 UnityWebRequest 的缓存机制在插件拉远端资源时**自动重写**。
+#: 2026-12-12 真机实测：esr-wiki-overlay 的 46 个 `.meta` 里 15 个在玩家进游戏
+#: 后被 Unity 重写（远端 ETag 变了），主体文件 840 个全部原样。
+#: 收进清单的后果与日志相同：对齐重写 → 下次进游戏 Unity 又重写 → 永远打架。
+#: 与日志的区别：`.meta` 在插件目录**到处都是**（挨着它缓存的那个资源文件），
+#: 不集中在某个子目录，所以按**后缀**判，而不是按目录判。
+#: 首次安装仍要有这些文件（进游戏前 Unity 得有个初始 ETag 才不会整批重下）——
+#: 所以它们照常**打包**，只是对齐时**不校验、不重写**（见 is_runtime_output）。
+_RUNTIME_SUFFIXES = (".meta",)
+
 #: 玩家可编辑的配置目录（相对 mod 目录或游戏根）。这些文件**随包发**（首次安装要有默认值），
 #: 但对齐时**不覆盖已存在的文件** —— 否则玩家调过的参数每次对齐都被重置。
 _CONFIG_SUBDIR = "d2rloader/config"
@@ -144,14 +155,42 @@ def is_residue(rel_path):
     return False
 
 
-def is_runtime_output(rel_path):
-    """是否游戏/插件运行时写出来的东西（日志）。
+def is_runtime_log(rel_path):
+    """是否插件/游戏运行时**日志**（`d2rloader` 下的 `logs` 段）。
 
-    判据锚在「`d2rloader` 下的 `logs` 段」而不是「名字里有 logs」：
-    改版目录里确实存在需要随包发的东西落在别的目录，
-    只按名字匹配会把正常文件误排除。
+    与 `is_runtime_output` 的区别：runtime_output 还包括 `*.meta`
+    （Unity HTTP 缓存元数据），而**只有日志**该进「可选清理」候选 ——
+    日志越积越大、删了无所谓；`.meta` 删了下次进游戏整批重下，
+    是插件正常工作的一部分，不该被当成垃圾列出来。
     """
     parts = [p for p in rel_path.replace("\\", "/").strip("/").split("/") if p]
+    for i in range(1, len(parts)):
+        if parts[i].casefold() in _RUNTIME_DIRS \
+                and parts[i - 1].casefold() == _RUNTIME_PARENT:
+            return True
+    return False
+
+
+def is_runtime_output(rel_path):
+    """是否游戏/插件运行时写出来的东西（日志 / Unity HTTP 缓存元数据）。
+
+    两个判据锚点：
+    - 日志锚在「`d2rloader` 下的 `logs` 段」而不是「名字里有 logs」：
+      改版目录里确实存在需要随包发的东西落在别的目录，
+      只按名字匹配会把正常文件误排除。
+    - `*.meta` 按**后缀**判：Unity 的 WebRequest 缓存元数据挨着它缓存的
+      资源文件放（`locale-zhCN-web-armors.htm` 旁边是
+      `locale-zhCN-web-armors.htm.meta`），不集中在某个子目录。
+      Unity 在远端 ETag 变化时自动重写它 —— 收进对齐就是永远打架
+      （2026-12-12 真机实测 15 个被重写、840 个主体文件原样）。
+    """
+    parts = [p for p in rel_path.replace("\\", "/").strip("/").split("/") if p]
+    if not parts:
+        return False
+    name = parts[-1].casefold()
+    for suf in _RUNTIME_SUFFIXES:
+        if name.endswith(suf):
+            return True
     # 从下标 1 起：既命中目录本身 `…/d2rloader/logs`，也命中其下所有文件
     for i in range(1, len(parts)):
         if parts[i].casefold() in _RUNTIME_DIRS \

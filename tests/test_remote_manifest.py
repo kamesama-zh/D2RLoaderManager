@@ -542,9 +542,23 @@ class RealManifestTest(unittest.TestCase):
             self.assertFalse(rm.is_residue(f["path"]), f["path"])
 
     def test_no_runtime_output_in_files(self):
-        """日志/备份一旦进清单，每次对齐都会重写一批会自己变的文件。"""
+        """日志/备份不许进清单；`*.meta`（Unity 缓存元数据）**允许**进。
+
+        2026-12-12 口径更新：`.meta` 是 UnityWebRequest 的 HTTP 缓存元数据
+        （ETag + Last-Modified），首次安装要有初值（否则进游戏整批重下），
+        所以**随包发**；但运行时 Unity 会自动重写它们，所以**对齐不比对**
+        （build_plan 跳过、scan_roots 不收）。原来一刀切「清单不许有
+        runtime 产物」，现在只禁**日志与备份**这两类真正会越积越大的。
+        """
         for f in self.files:
-            self.assertFalse(rm.is_runtime_output(f["path"]), f["path"])
+            self.assertFalse(rm.is_residue(f["path"]) or rm.is_runtime_log(f["path"]),
+                             f["path"])
+        # `.meta` 若在清单里，必须都是插件缓存元数据（不会被 build_plan 比对）
+        for f in self.files:
+            if f["path"].endswith(".meta"):
+                self.assertTrue(rm.is_runtime_output(f["path"]),
+                                "清单里的 .meta 应被识别为运行时产物（对齐跳过）：%s"
+                                % f["path"])
 
     def test_config_policy_self_consistent(self):
         files = {rm.norm_key(f["path"]) for f in self.files}

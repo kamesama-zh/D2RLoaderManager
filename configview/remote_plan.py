@@ -174,8 +174,16 @@ def _scan_residue(game_dir, roots, cap):
             for fn in sorted(filenames):
                 rel = os.path.relpath(os.path.join(dirpath, fn),
                                       game_dir).replace(os.sep, "/")
-                if rm.is_excluded(rel):
-                    _add(os.path.join(dirpath, fn))
+                if not rm.is_excluded(rel):
+                    continue
+                # ★ 运行时产物里只有**日志**进候选。`*.meta`（Unity 缓存元数据）
+                #   不进：它们是插件正常工作的缓存，删了下次进游戏整批重下，
+                #   而且 46 条逐个列出来全是噪音（2026-12-12 真机踩过：
+                #   全列出来 50 项候选，玩家根本没法分辨哪个能删）。
+                #   日志则是「越积越大、删了也无所谓」的真候选。
+                if rm.is_runtime_output(rel) and not rm.is_runtime_log(rel):
+                    continue
+                _add(os.path.join(dirpath, fn))
     return out, truncated
 
 
@@ -331,23 +339,27 @@ def _residue_candidates(residue_files):
     也会让「全选」变成一次删掉上百个文件的批量操作 —— 折叠成一条，
     玩家看到的是「这个目录 121 个日志共 75.7 MB」，判断成本低得多。
     """
-    dirs = {}      # 日志目录 rel -> {files, bytes}
+    dirs = {}      # 运行时产物目录 rel -> {files, bytes}
     files = []
     for item in residue_files:
         path = item["path"]
         if rm.is_runtime_output(path):
-            # 取到 `.../d2rloader/logs` 为止（判据与 is_runtime_output 同源）
+            # ★ `.meta`（Unity HTTP 缓存元数据）不进候选：删了下次进游戏
+            #   整批重下，是插件正常工作的一部分。这里再挡一次是最后一道
+            #   防线 —— _scan_residue 已经不收它们，但旧快照 / 保留记忆 /
+            #   未来改动仍可能把 .meta 塞进 residue。
+            if not rm.is_runtime_log(path):
+                continue
+            # 日志折叠成一条目录（121 个日志 / 75.7 MB 逐条列没法看）
             parts = path.split("/")
-            cut = len(parts) - 1
             for i in range(1, len(parts)):
                 if parts[i].casefold() in rm._RUNTIME_DIRS \
                         and parts[i - 1].casefold() == rm._RUNTIME_PARENT:
-                    cut = i + 1
+                    key = "/".join(parts[:i + 1])
+                    slot = dirs.setdefault(key, {"files": 0, "bytes": 0})
+                    slot["files"] += 1
+                    slot["bytes"] += item["size"]
                     break
-            key = "/".join(parts[:cut])
-            slot = dirs.setdefault(key, {"files": 0, "bytes": 0})
-            slot["files"] += 1
-            slot["bytes"] += item["size"]
             continue
         files.append(item)
 
@@ -441,8 +453,19 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     up_to_date = 0
     bytes_to_write = 0
     edits_preserved = []        # 被保留的玩家改动（配置类）
+    managed_count = 0           # 受管比对范围（清单条目 − 运行时产物）
 
     for key, f in files.items():
+        # ★ 运行时产物（日志 / Unity `*.meta` HTTP 缓存元数据）不参与比对。
+        #   它们在清单里（首次安装要有初值），但**运行时必然被重写**：
+        #   玩家每跑一次游戏日志就变；Unity 在远端 ETag 变化时自动重写
+        #   `.meta`（2026-12-12 真机实测 15/46 被重写、840 个主体文件原样）。
+        #   不跳过的话两条死路：磁盘扫描不含它们（is_excluded）→ 判「缺失」
+        #   → 重写全部；或者判「内容不符」→ 每次对齐都打架。
+        #   注意**不计入 up_to_date**：这 46 条本来就不是「已就位」，是「不归对齐管」。
+        if rm.is_runtime_output(f["path"]):
+            continue
+        managed_count += 1
         d = disk_files.get(key)
         reason = None
         if key in preserve_keys and d is not None:
@@ -655,7 +678,9 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
             SEG_DISABLED: sorted(disabled_seg, key=lambda x: x["path"].casefold()),
         },
         "counts": {
-            "files": len(files),
+            "files": managed_count,
+            "filesInManifest": len(files),
+            "runtimeOutputs": len(files) - managed_count,
             "upToDate": up_to_date,
             "baseline": len(baseline),
             "delta": len(delta_seg),

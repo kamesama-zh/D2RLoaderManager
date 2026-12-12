@@ -293,6 +293,60 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual([g["key"] for g in plan["deleteGroups"]],
                          [rp.GROUP_DECLARED, rp.GROUP_RESIDUE, rp.GROUP_EXTRA])
 
+    # ---- 2026-12-12：Unity `*.meta`（HTTP 缓存元数据）三处口径 ----
+    #
+    # 真机实测：esr-wiki-overlay 的 46 个 .meta 里 15 个在玩家进游戏后被
+    # Unity 重写（远端 ETag 变了），主体文件 840 个全部原样。
+    # 口径：.meta 随包发（首次安装要初值）但对齐不比对、不进清理候选。
+
+    def test_meta_files_not_compared_by_plan(self):
+        """清单里的 .meta 不产生写动作，也不计入 up_to_date / files。"""
+        htm = PLUG + "/esr-wiki-overlay/locale-zhCN-web-armors.htm"
+        meta = htm + ".meta"
+        # 磁盘上没有 .meta（模拟 Unity 还没写过 / 被删了）—— 计划必须当没看见
+        doc = _manifest([_f(htm), _f(meta)])
+        plan = _plan(doc, _disk(htm))           # managed 只放主体文件
+        seg = plan["segments"]
+        self.assertEqual(seg[rp.SEG_BASELINE] + seg[rp.SEG_DELTA], [],
+                         "磁盘上没有 .meta 也不许判「缺失」而重写")
+        self.assertTrue(plan["clean"])
+        self.assertEqual(plan["counts"]["files"], 1,
+                         "分母不含 runtime 产物（46 个 .meta 不算「待比对」）")
+        self.assertEqual(plan["counts"]["runtimeOutputs"], 1)
+        self.assertEqual(plan["counts"]["upToDate"], 1)
+
+    def test_meta_files_are_not_delete_candidates(self):
+        """`.meta` 出现在 residue 里也不进清理候选 —— 删了下次进游戏整批重下。
+
+        真实链路里 _scan_residue 已经不收 .meta；这里是最后一道防线：
+        就算别处把 .meta 塞进了 residue（旧快照 / 保留记忆 / 未来改动），
+        _residue_candidates 也不许把它列成候选。
+        """
+        meta = PLUG + "/esr-wiki-overlay/x.htm.meta"
+        log = MOD_ROOT + "/d2rloader/logs/p.log"
+        bak = MOD_ROOT + "/data/global/excel/x.bak165"
+        disk = {"managed": {}, "errors": [], "scanned": 0,
+                "residue": {
+                    rm.norm_key(meta): {"path": meta, "size": 46, "sha256": ""},
+                    rm.norm_key(log): {"path": log, "size": 100, "sha256": ""},
+                    rm.norm_key(bak): {"path": bak, "size": 50, "sha256": ""},
+                }, "residueTruncated": False}
+        plan = rp.build_plan(_manifest([]), disk, manifest_sha="s" * 64,
+                             game_dir=tempfile.gettempdir())
+        paths = [c["path"] for c in plan["deleteCandidates"]]
+        self.assertNotIn(meta, paths, ".meta 不是垃圾，删了 Unity 会整批重下")
+        # 日志折叠成目录条目；备份逐文件列出
+        self.assertIn(MOD_ROOT + "/d2rloader/logs", paths)
+        self.assertIn(bak, paths)
+
+    def test_meta_files_still_packaged(self):
+        """`.meta` 必须能进清单（首次安装要初值）—— 打包口径不变。"""
+        self.assertTrue(rm.is_runtime_output(PLUG + "/x/x.htm.meta"))
+        self.assertFalse(rm.is_residue(PLUG + "/x/x.htm.meta"),
+                         ".meta 不是备份，打包不能排除它")
+        self.assertFalse(rm.is_runtime_log(PLUG + "/x/x.htm.meta"),
+                         "只有日志才进清理候选；.meta 不是日志")
+
 
 class CleanTest(unittest.TestCase):
     def test_clean_requires_pending_config_too(self):
