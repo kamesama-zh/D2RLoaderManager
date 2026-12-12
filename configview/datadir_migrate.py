@@ -254,6 +254,23 @@ def migrate_data_dir(src_dir, dst_dir, move=False, dry_run=False):
                          "新目录是残缺的可以删掉）：" + "；".join(diffs),
                 "moved": copied, "verified": False, "plan": plan}
 
+    # ---- 2b) 重绑定状态文件里的绝对路径 ----
+    #
+    # 数据搬完了，但记录里还有「按绝对路径引用」的东西（`modwall.json`
+    # 的 `from[].path` 指向 `mods-src/<名字>`，现在还在旧目录里）。
+    # 不改的话：界面一片「目录不存在」，而文件其实都在 —— 2026-12-12
+    # 真实事故，11 个从 mod 全部显示失效。
+    #
+    # 放在这个位置的理由：
+    #   · 校验之后 —— 已确认目标数据完整，改写引用是安全的；
+    #   · 旧目录改名之前 —— 此时旧目录还在，新位置也已就位，
+    #     `rebind_paths` 能拿新位置做「存在性」校验（不存在就不改，宁可报出来）。
+    rebind = {}
+    try:
+        rebind = rebind_paths(dst, src, dst)
+    except Exception as e:                  # noqa: BLE001  重绑定失败不该毁掉迁移
+        rebind = {"_error": str(e)}
+
     # ---- 3) 旧目录改名保留（绝不直接删）★ 必须在**写指针之前** ----
     #
     # ★★ 顺序为什么反过来了（2026-10-18 实测的血泪）：
@@ -319,7 +336,134 @@ def migrate_data_dir(src_dir, dst_dir, move=False, dry_run=False):
             #   界面就会显示「0 MB」—— 用户以为没东西可搬。
             #   不到 1 MB 时直接给 KB，字节数原样带出去。
             "total_mb": round(moved_bytes / 1048576.0, 1),
-            "total_human": _human_size(moved_bytes)}
+            "total_human": _human_size(moved_bytes),
+            # 哪些状态文件里的绝对路径被重绑定了（0 条也带上，让调用方知道查过）
+            "rebound": rebind}
+
+
+#: 迁移后需要**重绑定绝对路径**的状态文件（文件名 → 说明）。
+#:
+#: 为什么必须有这一步：有些数据不是「文件」而是「**按绝对路径引用**别的文件」。
+#: 迁移只搬文件、不改这些引用 → 搬完一切都在新位置，但记录还指着老位置，
+#: 界面上一片「目录不存在（可能被移走或删了）」。
+#:
+#: 2026-12-12 真实事故：迁移 `H:\gamess\Diablo3.3\D2RLoader管理器`
+#: → `H:\D2RLoader管理器` 之后，「模组」页 11 个从 mod 全部显示
+#: 「目录不存在」，但文件其实完好在新的 `mods-src/` 里 —— 只是
+#: `modwall.json` 的 `from[].path` 还是旧绝对路径。
+#:
+#: 只重绑定**确实指向旧数据目录内**的路径。指向游戏目录的（`H:\gamess\Diablo3.3`）
+#: 一个字都不许动 —— 游戏没搬家。
+_REBIND_FILES = {
+    "modwall.json": "从 mod 的绝对路径引用（from[].path）",
+}
+
+
+def rebind_paths(data_dir, old_dir, new_dir, *, dry_run=False):
+    """把状态文件里指向 `old_dir` 的绝对路径改写成 `new_dir`。
+
+    ## 语义边界（很重要）
+
+    只改写**以 `old_dir` 开头**的路径。指向别处的（游戏目录、存档目录、
+    别的盘）一律不动 —— 迁移搬的是数据目录，不是整台机器。
+
+    ## 为什么放在迁移里而不是各模块自己修
+
+    只有 `migrate_data_dir` 同时知道「旧路径」和「新路径」。让 modwall 自己
+    去猜「我这条路径失效了，是不是该换成哪个」，猜错了就是把玩家指向
+    不存在的地方。而且**以后再加按路径引用的状态文件，只需往
+    `_REBIND_FILES` 里加一行**。
+
+    ## 返回
+
+    `{文件名: {"changed": n, "skipped": n, "error": ""}}`
+    没有该文件时不出现在返回值里（不算错）。
+    """
+    import json as _json
+
+    old_dir = os.path.abspath(old_dir)
+    new_dir = os.path.abspath(new_dir)
+    out = {}
+
+    def _walk(obj, hits):
+        """就地遍历 JSON 结构，收集所有以 old_dir 开头的字符串位置。"""
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if isinstance(v, str):
+                    if _is_under(v, old_dir):
+                        hits.append((obj, k, v))
+                else:
+                    _walk(v, hits)
+        elif isinstance(obj, list):
+            for i, v in enumerate(obj):
+                if isinstance(v, str):
+                    if _is_under(v, old_dir):
+                        hits.append((obj, i, v))
+                else:
+                    _walk(v, hits)
+
+    for name in _REBIND_FILES:
+        p = os.path.join(data_dir, name)
+        if not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                doc = _json.load(f)
+        except (OSError, ValueError) as e:
+            out[name] = {"changed": 0, "skipped": 0, "error": "读不出来：%s" % e}
+            continue
+
+        hits = []
+        _walk(doc, hits)
+        changed = 0
+        bad = []
+        for container, key, val in hits:
+            tail = val[len(old_dir):]
+            new_val = new_dir + tail
+            # ★ 只在新位置**真的存在**时才改。否则宁可留着旧值报出来 ——
+            #   改成一个同样不存在的路径只会让排查更难。
+            if not os.path.exists(new_val):
+                bad.append(val)
+                continue
+            container[key] = new_val
+            changed += 1
+
+        if dry_run:
+            out[name] = {"changed": changed, "skipped": len(bad),
+                         "error": "", "dryRun": True}
+            continue
+
+        if changed:
+            tmp = p + ".rebind.tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    _json.dump(doc, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, p)
+            except OSError as e:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                out[name] = {"changed": 0, "skipped": len(hits),
+                             "error": "写回失败：%s" % e}
+                continue
+
+        out[name] = {"changed": changed, "skipped": len(bad),
+                     "error": "",
+                     "skippedExamples": bad[:3]}
+    return out
+
+
+def _is_under(path, root):
+    """`path` 是否在 `root` 目录**之内**（不是 root 本身，也不区分大小写）。"""
+    try:
+        p = os.path.normcase(os.path.abspath(path))
+        r = os.path.normcase(os.path.abspath(root))
+    except (TypeError, ValueError):
+        return False
+    if p == r:
+        return False
+    return p.startswith(r + os.sep)
 
 
 def _remove_any(path):
@@ -451,6 +595,13 @@ def unmigrate(old_kept_dir):
             _remove_any(park)
         except OSError:
             pass                  # 删不掉就留着，不算失败（玩家可手动清）
+    # ★ 反向重绑定：数据搬回原位了，但状态文件里的绝对路径还指向
+    #   迁出去的那个位置（`old_kept` 是备份，不再是"当前位置"）。
+    #   不反向改的话，撤销之后「模组」页照样一片「目录不存在」。
+    try:
+        rebind_paths(dst, src, dst)
+    except Exception:             # noqa: BLE001  重绑定失败不该毁掉撤销
+        pass
     _self.write_pointer(None)
     return {"ok": True, "restored": [p["name"] for p in plan],
             "note": "数据已搬回 %s，指针已清除。确认无误后可以手动删掉%s"

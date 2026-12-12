@@ -14,6 +14,7 @@
 第 7 段用 monkeypatch 把复制数量改少，验证**校验真的会挡住**并拒写指针。
 """
 import io
+import json
 import os
 import shutil
 import sys
@@ -24,6 +25,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from configview import datadir_migrate as dm    # noqa: E402
 from configview import paths                     # noqa: E402
+
+#: 一个「不在数据目录里」的路径代表游戏目录：重绑定时绝不能被改
+GAME_DIR = "H:" + os.sep + os.path.join("gamess", "Diablo3.3")
 
 _results = []
 
@@ -474,6 +478,78 @@ finally:
     gameproc.which_game_process = _real_hit
     api.DATA_DIR = _real_data_dir
     paths.write_pointer(None)
+
+# =============== 8. 迁移时的绝对路径重绑定 ===============
+#
+# 2026-12-12 真实事故：迁完 `H:\gamess\Diablo3.3\D2RLoader管理器`
+# → `H:\D2RLoader管理器` 后，「模组」页 11 个从 mod 全部显示
+# 「目录不存在（可能被移走或删了）」。文件其实完好在新的 mods-src/ 里 ——
+# 只是 `modwall.json` 的 `from[].path` 还是旧绝对路径。
+#
+# 从 mod 是**按绝对路径引用**登记的（不复制文件），所以迁移必须重绑定。
+RB_OLD = os.path.join(TMP, "rb_old")
+RB_NEW = os.path.join(TMP, "rb_new")
+os.makedirs(os.path.join(RB_OLD, "mods-src", "Foo"), exist_ok=True)
+with io.open(os.path.join(RB_OLD, "mods-src", "Foo", "x.txt"), "w",
+             encoding="utf-8") as f:
+    f.write("x")
+os.makedirs(os.path.join(RB_NEW, "mods-src", "Foo"), exist_ok=True)
+with io.open(os.path.join(RB_NEW, "mods-src", "Foo", "x.txt"), "w",
+             encoding="utf-8") as f:
+    f.write("x")
+
+_rb_doc = {
+    "main": {"path": GAME_DIR},                       # 游戏目录：不许动
+    "from": [{"name": "Foo", "enabled": True,
+              "path": os.path.join(RB_OLD, "mods-src", "Foo")},
+             {"name": "Gone", "enabled": False,       # 新位置不存在 → 不许乱改
+              "path": os.path.join(RB_OLD, "mods-src", "Gone")}],
+}
+with io.open(os.path.join(RB_NEW, "modwall.json"), "w", encoding="utf-8") as f:
+    json.dump(_rb_doc, f, ensure_ascii=False, indent=1)
+
+_rb = dm.rebind_paths(RB_NEW, RB_OLD, RB_NEW)
+check("[C5] ★重绑定：有改动", _rb.get("modwall.json", {}).get("changed") == 1,
+      str(_rb))
+with io.open(os.path.join(RB_NEW, "modwall.json"), encoding="utf-8") as f:
+    _rb_after = json.load(f)
+check("[C5] ★从 mod 路径已指向新位置",
+      _rb_after["from"][0]["path"] == os.path.join(RB_NEW, "mods-src", "Foo"),
+      _rb_after["from"][0]["path"])
+check("[C5] ★指向游戏目录的路径一个字都没动",
+      _rb_after["main"]["path"] == GAME_DIR, _rb_after["main"]["path"])
+check("[C5] ★新位置不存在的条目不被瞎改（保持原值并计入 skipped）",
+      _rb_after["from"][1]["path"] == os.path.join(RB_OLD, "mods-src", "Gone")
+      and _rb.get("modwall.json", {}).get("skipped") == 1,
+      str(_rb_after["from"][1]["path"]))
+
+# 重复执行必须幂等（已经是新路径 → changed=0）
+_rb2 = dm.rebind_paths(RB_NEW, RB_OLD, RB_NEW)
+check("[C5] ★重绑定幂等（再跑一次零改动）",
+      _rb2.get("modwall.json", {}).get("changed") == 0, str(_rb2))
+
+# 迁移全流程要带上 rebound 字段
+SRC_RB = build_datadir(os.path.join(TMP, "src_rb"), n_ver=1)
+os.makedirs(os.path.join(SRC_RB, "mods-src", "Bar"), exist_ok=True)
+with io.open(os.path.join(SRC_RB, "mods-src", "Bar", "y.txt"), "w",
+             encoding="utf-8") as f:
+    f.write("y")
+with io.open(os.path.join(SRC_RB, "modwall.json"), "w", encoding="utf-8") as f:
+    json.dump({"from": [{"name": "Bar",
+                         "path": os.path.join(SRC_RB, "mods-src", "Bar")}]},
+              f, ensure_ascii=False, indent=1)
+DST_RB = os.path.join(TMP, "dst_rb")
+_r = dm.migrate_data_dir(SRC_RB, DST_RB, move=False)
+check("[C5] ★迁移返回 rebound 字段", "rebound" in _r, str(list(_r.keys()))[-80:])
+check("[C5] ★迁移全过程自动重绑定了从 mod 路径",
+      _r.get("rebound", {}).get("modwall.json", {}).get("changed") == 1,
+      str(_r.get("rebound")))
+with io.open(os.path.join(DST_RB, "modwall.json"), encoding="utf-8") as f:
+    _m = json.load(f)
+check("[C5] ★迁移后路径指向新数据目录",
+      _m["from"][0]["path"] == os.path.join(DST_RB, "mods-src", "Bar"),
+      _m["from"][0]["path"])
+paths.write_pointer(None)
 
 # =============== 汇总 ===============
 print("=" * 60)
