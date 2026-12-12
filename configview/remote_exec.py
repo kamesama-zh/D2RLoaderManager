@@ -834,12 +834,25 @@ class Executor(object):
                 n += 1
         return n
 
-    def _run_deletes(self, selected):
-        """删候选（**搬到隔离区**，不是 `os.remove`）。"""
+    def _run_deletes(self, selected, purge=()):
+        """删候选（**默认搬到隔离区**，不是 `os.remove`）。
+
+        `purge`：T8 第三选「彻底删除」的路径集合（必须是 `selected` 的子集）。
+        对命中的候选，**先隔离、成功后再删隔离区那份** —— 顺序不能反：
+        直接 `os.remove(原件)` 一旦中途失败就是不可逆的数据丢失，而
+        「先搬走再删拷贝」失败时原件仍在隔离区，报告能如实说「已隔离、未删」。
+        """
         allowed = {}
         for c in self.plan.get("deleteCandidates") or []:
             allowed[rp.rm.norm_key(c["path"])] = c
+        purge_keys = set()
+        for raw in purge or []:
+            try:
+                purge_keys.add(rp.rm.norm_key(rp.rm.validate_rel(raw)))
+            except rp.rm.ManifestPathError:
+                continue                     # 非法路径不进 purge，按普通隔离处理
         n, skipped = 0, []
+        purged, purge_failed = 0, []
         for raw in selected or []:
             self._check_cancel()
             try:
@@ -852,6 +865,7 @@ class Executor(object):
                 # 这条防线的作用：一个坏掉的请求/被改过的界面，不能删掉游戏目录里任意的文件。
                 skipped.append(str(raw))
                 continue
+            want_purge = key in purge_keys
             target = _abs_join(self.game_dir, cand["path"])
             if cand.get("kind") == "dir":
                 if not os.path.isdir(target):
@@ -874,6 +888,15 @@ class Executor(object):
                            group=cand.get("group"), bytes=cand.get("bytes"),
                            files=cand.get("files"), quarantine=q)
                 n += 1
+                # ★ 隔离成功后才是「彻底删」这一步；失败只影响这一步
+                if want_purge:
+                    ok, why = self._purge_quarantined(q)
+                    if ok:
+                        purged += 1
+                        self._note(op="purge", path=cand["path"], kind="dir",
+                                   quarantine=q)
+                    else:
+                        purge_failed.append({"path": cand["path"], "error": why})
                 continue
             if not os.path.isfile(target):
                 skipped.append(cand["path"])
@@ -885,6 +908,14 @@ class Executor(object):
                        group=cand.get("group"), bytes=cand.get("bytes"),
                        quarantine=q)
             n += 1
+            if want_purge:
+                ok, why = self._purge_quarantined(q)
+                if ok:
+                    purged += 1
+                    self._note(op="purge", path=cand["path"], kind="file",
+                               quarantine=q)
+                else:
+                    purge_failed.append({"path": cand["path"], "error": why})
         if skipped:
             self.warnings.append({
                 "code": "delete-skipped",
@@ -892,7 +923,45 @@ class Executor(object):
                            % len(skipped),
                 "paths": skipped[:20],
             })
+        if purged:
+            # ★ 彻底删掉的那几条**撤不回来了** —— 报告必须说清，别让玩家
+            #   以为「点过对齐就一定能回滚」。
+            self.warnings.append({
+                "code": "purged-not-recoverable",
+                "message": "%d 项已按要求**彻底删除**（隔离区里的那份也删了），"
+                           "这几项无法通过撤销找回" % purged,
+            })
+        if purge_failed:
+            self.warnings.append({
+                "code": "purge-failed",
+                "message": "%d 项未能彻底删除（原件仍在隔离区，可以照常找回）：%s"
+                           % (len(purge_failed),
+                              "；".join("%s（%s）" % (x["path"], x["error"])
+                                       for x in purge_failed[:5])),
+            })
+        self.purged_count = purged
         return n
+
+    def _purge_quarantined(self, q):
+        """删掉隔离区里那份（T8 第三选）。返回 `(是否成功, 失败原因)`。
+
+        **只允许删隔离区内的路径**：这是最后一道防线 —— 万一上游传进来的
+        不是隔离区路径（bug / 被改过的请求），这里拒绝执行，绝不误删游戏目录。
+        """
+        try:
+            qa = os.path.abspath(q)
+            qroot = os.path.abspath(self.quarantine)
+            if os.path.commonpath([qa, qroot]) != qroot:
+                return False, "路径不在隔离区内，拒绝删除"
+            if os.path.isdir(qa):
+                shutil.rmtree(qa, ignore_errors=False)
+            elif os.path.isfile(qa):
+                os.remove(qa)
+            else:
+                return False, "隔离区里已经没有这份（可能已被清理）"
+            return True, ""
+        except OSError as e:
+            return False, str(e)
 
     def _run_config(self, staged):
         """按 `ensure` 校准键 + 补齐缺失的 `ifMissing` 文件。"""
@@ -955,7 +1024,7 @@ class Executor(object):
         return n
 
     # ---- 主流程 ----
-    def run(self, selected_candidates=()):
+    def run(self, selected_candidates=(), purge=()):
         started = time.time()
         report = {
             "reportFormatVersion": REPORT_FORMAT,
@@ -991,7 +1060,10 @@ class Executor(object):
             # 禁用段的两形态（改名 / 隔离）合计成同一栏：报告里逐条 `op` 已能区分，
             # 汇总层不必再拆一列出来让人对不上账
             report["counts"]["quarantine"] = n_dis
-            report["counts"]["delete"] = self._run_deletes(selected_candidates)
+            report["counts"]["delete"] = self._run_deletes(
+                selected_candidates, purge=purge)
+            report["counts"]["purged"] = getattr(
+                self, "purged_count", 0)
             report["counts"]["config"] = self._run_config(staged)
             for a in self.actions:
                 if a.get("op") == "write":

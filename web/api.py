@@ -982,11 +982,17 @@ class RemoteExecReq(BaseModel):
     `restore`（T14 强制恢复）：True 时按 restore 口径重算计划（无视存在即
     保留、运行时产物也回清单值）。执行层与普通对齐共用同一套
     staging→校验→落盘→回滚；**前端必须先过二级确认**才允许带这个标志。
+
+    `purge`（T8 第三选「彻底删除」）：勾选的候选**删完不留**（默认只是搬进
+    隔离区）。语义上仍是**先隔离再删** —— 搬进隔离区成功之后才删除隔离区
+    里那份。中途失败时原件还在隔离区，报告如实说「已隔离、未删」，不会
+    出现「删到一半什么都没了」。必须是 `delete` 的子集才生效。
     """
     planSha256: str = ""
     delete: list = []
     token: str = ""
     restore: bool = False
+    purge: list = []
 
 
 class RemoteCancelReq(BaseModel):
@@ -9507,7 +9513,8 @@ def _remote_execute_body(req):
     watcher = threading.Thread(target=_watch_cancel, name="remote-cancel", daemon=True)
     watcher.start()
     try:
-        report = ex.run(selected_candidates=req.delete or [])
+        report = ex.run(selected_candidates=req.delete or [],
+                        purge=req.purge or [])
     except remote_exec_mod.GameRunningError as e:
         _remote_progress_update(token, ok=False, error=str(e), phase="done")
         raise HTTPException(409, str(e))

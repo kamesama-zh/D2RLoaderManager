@@ -6083,7 +6083,9 @@
           // 之前把它塞进说明列，说明列就被占了，玩家反而看不到「这是什么」。
           var sz = (c.files > 1 ? (c.files + " 个文件 / ") : "") +
             (c.bytes ? self._alBytes(c.bytes) : "");
-          return '<div class="pd-al-row sel' + (checked ? " on" : "") + '"' +
+          var purging = !!(self._alPurge && self._alPurge[k]);
+          return '<div class="pd-al-row sel' + (checked ? " on" : "") +
+            (purging ? " purging" : "") + '"' +
             ' data-k="' + esc(k) + '" data-path="' + esc(c.path) + '"' +
             ' onclick="PD.alSel(this)">' +
             '<span class="box">✓</span>' +
@@ -6091,6 +6093,13 @@
             // 不再重复分组名：这一行本来就长在「备份 / 副本 / 日志」那一段里
             '<span class="why" title="' + esc(c.reason || "") + '">' +
             esc(c.reason || "") + '</span>' +
+            // T8 第三选：勾上这一项之后才可以标「彻底删」（默认只是移走）。
+            // 用 label + stopPropagation，避免点它触发整行的勾选切换。
+            '<label class="purge" title="勾上 = 连隔离区里的那份也删掉，事后无法找回' +
+            (checked ? '' : '（先勾选这一项）') + '">' +
+            '<input type="checkbox"' + (purging ? " checked" : "") +
+            (checked ? "" : " disabled") +
+            ' onclick="PD.alPurge(event, this)">彻底删</label>' +
             '<span class="sz">' + esc(sz) + '</span>' +
             '</div>';
         }).join("");
@@ -6125,6 +6134,28 @@
       if (this._alSel[k]) delete this._alSel[k];
       else this._alSel[k] = true;
       row.classList.toggle("on", !!this._alSel[k]);
+      // 取消勾选 → 同时撤掉它的「彻底删」标记（不能留一个勾不上的 purge）
+      if (!this._alSel[k] && this._alPurge) delete this._alPurge[k];
+      var pr = row.querySelector(".purge");
+      if (pr) pr.classList.toggle("on", !!(this._alPurge && this._alPurge[k]));
+      this.alSelNum();
+    },
+
+    /** 切换某一项的「彻底删」（T8 第三选）。只有已勾选的项才能标。 */
+    alPurge: function (ev, box) {
+      ev.stopPropagation();
+      var row = box.closest(".pd-al-row");
+      if (!row) return;
+      var k = row.dataset.k;
+      if (!this._alSel[k]) {          // 没勾选就不能标彻底删
+        box.checked = false;
+        this.toast("先勾选这一项，再选「彻底删」", "warn");
+        return;
+      }
+      if (!this._alPurge) this._alPurge = {};
+      if (box.checked) this._alPurge[k] = true;
+      else delete this._alPurge[k];
+      row.classList.toggle("purging", !!this._alPurge[k]);
       this.alSelNum();
     },
 
@@ -6133,11 +6164,15 @@
       if (!el) return;
       var plan = this._alPlan || {};
       var n = Object.keys(this._alSel || {}).length;
+      var np = Object.keys(this._alPurge || {}).length;
       var bytes = 0;
       (plan.deleteCandidates || []).forEach(function (c) {
         if (this._alSel && this._alSel[c.path]) bytes += (c.bytes || 0);
       }, this);
-      el.textContent = n ? ("已勾 " + n + " 项 / " + this._alBytes(bytes)) : "都不勾";
+      el.textContent = n
+        ? ("已勾 " + n + " 项 / " + this._alBytes(bytes) +
+           (np ? ("（其中 " + np + " 项彻底删）") : ""))
+        : "都不勾";
     },
 
     alLoadHist: function () {
@@ -6240,8 +6275,22 @@
       } else {
         msg = "将对齐 " + ((c.write || 0) + (c.disabled || 0)) + " 项";
         if (sel.length) msg += "，并移走 " + sel.length + " 项多余文件";
-        msg += "。\n\n被覆盖或移走的文件都会留在数据目录的 state/quarantine/ 下，可以找回。" +
-          "\n对齐过程中请不要关闭本程序。\n\n继续？";
+        msg += "。\n\n被覆盖或移走的文件都会留在数据目录的 state/quarantine/ 下，可以找回。";
+        // T8 第三选：把「彻底删」单独说清 —— 它和默认的「移走」后果不同，
+        // 混在一句话里玩家会以为全都能找回。
+        var purgeSel = (this._alPlan.deleteCandidates || [])
+          .filter(function (x) { return this._alPurge && this._alPurge[this._k(x.path)]; },
+                  this);
+        if (purgeSel.length) {
+          var pbytes = purgeSel.reduce(function (s, x) { return s + (x.bytes || 0); }, 0);
+          // ⚠ 这是 window.confirm 的纯文本，不是 HTML —— 不能写 markdown 星号
+          //   （会原样显示成「**事后无法找回**」）。要强调就靠「⚠」与措辞。
+          //   tests/test_js_static.py 的守卫会抓这类问题（本次就是它抓到的）。
+          msg += "\n\n⚠ 其中 " + purgeSel.length + " 项（" +
+            this._alBytes(pbytes) + "）标了「彻底删」：" +
+            "\n连隔离区里的那份也会删掉，事后无法找回。";
+        }
+        msg += "\n对齐过程中请不要关闭本程序。\n\n继续？";
       }
       if (restore) {
         // T14 二级确认第一层：说清后果。第二层在下面输入「恢复」。
@@ -6285,9 +6334,11 @@
         var r = await Api.post("/api/remote/execute", {
           planSha256: (plan.manifest || {}).sha256 || "",
           delete: sel, token: token, restore: restore,
+          purge: Object.keys(this._alPurge || {}),
         });
         this.alStopPoll();
         this._alSel = {};
+        this._alPurge = {};
         var cc = r.counts || {};
         if (restore) {
           this.toast("恢复完成：重写 " + (cc.write || 0) + " 个文件（含运行时缓存 " +
@@ -6427,6 +6478,7 @@
         this.toast("已记下 " + ((r && r.count) || paths.length) +
                    " 项，下次对齐不再列出", "ok", 6000);
         this._alSel = {};
+        this._alPurge = {};
         await this.loadAlign(true);
       } catch (e) {
         this.toast("记下失败：" + errText(e), "err", 6000);
