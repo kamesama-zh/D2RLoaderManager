@@ -94,6 +94,7 @@ from configview import stash_edit  # noqa: E402
 from configview import stash_overview  # noqa: E402
 from configview import statepack  # noqa: E402
 from configview import versioning  # noqa: E402
+from configview import client_update as client_upd  # noqa: E402  客户端自身升级
 from configview.plugin_manager import (  # noqa: E402
     DEFAULT_BACKUP_DIRNAME, PluginConflictError, PluginLockedError,
     PluginManager, author_split,
@@ -4434,6 +4435,10 @@ def player_env():
     info = env_probe.env_summary(game, mod_name)
     info["game_dir_source"] = state.settings.get("game_dir_source") or ""
     info["ui_mode"] = (state.settings or {}).get("ui_mode") or "player"
+    # 2026-12-13：顶栏第四段「客户端」版本。玩家的诉求是「一眼看出
+    # 我装的这个启动器是不是最新」——它跟游戏/Loader/模组那三段是同级的
+    # 事实，所以放在同一个响应里，不为它多开一次请求。
+    info["client_version"] = _read_app_version() or ""
     return info
 
 
@@ -9202,6 +9207,137 @@ def _read_app_version():
     except OSError:
         return None
     return text or None
+
+
+# ==================== 客户端自身版本与升级（2026-12-13） ====================
+# 与「整合包对齐」是两条独立的线：
+#   · 整合包/增量包 = 游戏目录里的 mod 内容（manifest + pack）
+#   · 客户端升级   = 启动器自己的 exe（本段）
+# 两者共用同一条发布通道（GitHub Release），但版本号、校验与落地方式完全不同，
+# 所以端点前缀分开（/api/client/* vs /api/remote/*），别混。
+#
+# ⚠ 下载必须是**同步 def**：FastAPI 会把它丢进线程池，事件循环还能响应
+#   进度轮询。写成 async def 会占住循环，进度条永远停在 0（与 /api/hub/install
+#   同一个坑，那边注释里记过）。
+CLIENT_UPDATE = {
+    "phase": "idle",        # idle | downloading | done | error | cancelled
+    "done": 0, "total": 0,
+    "error": "", "version": "", "path": "", "startedUtc": "",
+}
+_CLIENT_UPDATE_LOCK = threading.Lock()
+_CLIENT_UPDATE_CANCEL = threading.Event()
+
+
+def _client_repo():
+    """发布仓坐标。settings.update_repo 可覆盖（自建/换仓不必改代码）。"""
+    s = state.settings or {}
+    return str(s.get("update_repo") or "").strip() or client_upd.DEFAULT_REPO
+
+
+@app.get("/api/client/version")
+def client_version_info():
+    """当前客户端版本（顶栏显示用）。读不到就空串，界面据此隐藏，不猜。"""
+    return {
+        "client_version": _read_app_version() or "",
+        "frozen": app_paths.is_frozen(),
+        "repo": _client_repo(),
+    }
+
+
+@app.get("/api/client/update-check")
+def client_update_check(force: bool = False):
+    """查远端最新客户端版本。
+
+    **永不 500**：升级检查失败不该让界面红一片。失败时 `ok=false` +
+    `error` 说原因，界面显示「暂时查不到」而不是「已是最新」——
+    这两者混淆会让玩家以为更新过了。
+    """
+    cur = _read_app_version() or ""
+    info = client_upd.check(_client_repo())
+    newer = bool(info.get("ok")) and client_upd.is_newer(
+        info.get("remote"), cur)
+    # minVersion：低于它必须整包换（本轮客户端还没有增量自身的概念，
+    # 但字段先回给前端，将来加"热更新补丁"时不用改接口）
+    out = dict(info)
+    out.update({
+        "current": cur,
+        "newer": newer,
+        "canAutoDownload": bool(newer and out.get("url")
+                                and out.get("sha256")),
+    })
+    return out
+
+
+@app.post("/api/client/update-download")
+def client_update_download():
+    """下载新客户端 exe 到 `<数据目录>/update/`，写 pending 供下次启动替换。
+
+    同步 def（见本节顶部说明）。同一时刻只允许一个下载，重复调用直接返回
+    当前进度而不是再开一个线程（否则两个线程写同一个 .part 文件）。
+    """
+    with _CLIENT_UPDATE_LOCK:
+        if CLIENT_UPDATE.get("phase") == "downloading":
+            return {"ok": True, "already": True, **CLIENT_UPDATE}
+        info = client_upd.check(_client_repo())
+        if not info.get("ok"):
+            return {"ok": False, "error": info.get("error") or "查不到远端版本"}
+        url, sha = info.get("url") or "", info.get("sha256") or ""
+        if not url or not sha:
+            return {"ok": False, "error": "远端没有提供下载地址或校验值"}
+        cur = _read_app_version() or ""
+        if not client_upd.is_newer(info.get("remote"), cur):
+            return {"ok": False, "error": "当前已是最新版本（%s）" % (cur or "未知")}
+        _CLIENT_UPDATE_CANCEL.clear()
+        CLIENT_UPDATE.update({"phase": "downloading", "done": 0, "total": 0,
+                              "error": "", "version": info.get("remote") or "",
+                              "path": "", "startedUtc": _utc_now_str()})
+    dest = os.path.join(DATA_DIR, client_upd.UPDATE_DIR)
+
+    def _progress(done, total):
+        with _CLIENT_UPDATE_LOCK:
+            CLIENT_UPDATE["done"] = done
+            CLIENT_UPDATE["total"] = total
+
+    try:
+        got = client_upd.download(url, sha, dest, on_progress=_progress,
+                                  cancel=_CLIENT_UPDATE_CANCEL.is_set)
+        client_upd.write_pending(DATA_DIR, {
+            "version": info.get("remote"), "path": got["path"],
+            "sha256": got["sha256"], "bytes": got["bytes"],
+            "notes": info.get("notes") or "",
+        })
+        with _CLIENT_UPDATE_LOCK:
+            CLIENT_UPDATE.update({"phase": "done", "path": got["path"],
+                                  "done": got["bytes"], "total": got["bytes"]})
+        return {"ok": True, **CLIENT_UPDATE,
+                "needRestart": True,
+                "howTo": "关闭启动器再打开，新版本会自动就位"}
+    except Exception as e:                             # noqa: BLE001
+        cancelled = "已取消" in str(e)
+        with _CLIENT_UPDATE_LOCK:
+            CLIENT_UPDATE.update({"phase": "cancelled" if cancelled else "error",
+                                  "error": str(e)})
+        return {"ok": False, "error": str(e), "cancelled": cancelled}
+
+
+@app.get("/api/client/update-progress")
+def client_update_progress():
+    with _CLIENT_UPDATE_LOCK:
+        return {"ok": True, **CLIENT_UPDATE,
+                "pending": bool(client_upd.read_pending(DATA_DIR))}
+
+
+@app.post("/api/client/update-cancel")
+def client_update_cancel():
+    _CLIENT_UPDATE_CANCEL.set()
+    with _CLIENT_UPDATE_LOCK:
+        if CLIENT_UPDATE.get("phase") == "downloading":
+            CLIENT_UPDATE["phase"] = "cancelling"
+    return {"ok": True}
+
+
+def _utc_now_str():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 @app.get("/api/meta")

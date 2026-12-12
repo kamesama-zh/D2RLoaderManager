@@ -181,6 +181,29 @@ html[data-skin="glass"] .pd-top { background: rgba(13,17,30,.22); }
   font-style: normal; font-family: var(--font); font-weight: 500;
   color: var(--text2); font-size: 11px;
 }
+/* 2026-12-13：有新版时「客户端」那一段变成可点按钮。
+   用强调色边+字，但**不加填充底** —— 顶栏已经有一个蓝色主按钮
+   （启动游戏），再给一个实心蓝块会抢走主操作的视觉重量。 */
+.pd-vb-up {
+  cursor: pointer; color: var(--accent);
+  border-color: var(--accent-line); background: var(--accent-soft);
+}
+.pd-vb-up i { color: var(--accent); opacity: .85; }
+.pd-vb-up:hover { border-color: var(--accent); }
+.pd-vb-up .pd-vb-arrow { font-size: 11px; font-weight: 700; margin-left: 2px; }
+
+/* 升级卡片（插在「启动」页顶部） */
+.pd-update-card { border-color: var(--accent-line); }
+.pd-update-prog { margin-top: 10px; }
+.pd-update-prog .bar {
+  height: 6px; border-radius: 999px; background: var(--bg2);
+  overflow: hidden; border: 1px solid var(--line);
+}
+.pd-update-prog .bar i {
+  display: block; height: 100%; width: 0; background: var(--accent);
+  transition: width .25s ease;
+}
+.pd-update-prog .txt { margin-top: 5px; font-size: 11.5px; color: var(--text2); }
 .pd-hint-line { font-size: 12px; color: var(--text2); }
 
 /* 皮肤切换（四个小圆点） */

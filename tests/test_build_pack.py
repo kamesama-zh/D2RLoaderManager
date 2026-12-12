@@ -229,5 +229,79 @@ class BuildPackTest(unittest.TestCase):
         self.assertFalse(os.path.isdir(self.fx.out))
 
 
+class SincePackTest(unittest.TestCase):
+    """`--since`：相对**上一版我们的清单**的增量包。
+
+    与 `--only changed` 的两处关键差别，都要钉住：
+
+    1. `changed` 只认 `delta.changed`（相对官方原版被改过的文件），**新增文件一律不进**。
+       而我们自己新加的东西（例如补进 mod 的过滤器）恰恰全是新增 —— 用 `changed` 打，
+       过滤器永远发不出去。
+    2. `since` 要写 `basePatchVersion`、描述文件写 `pack-inc.json`（不覆盖整包的
+       `pack.json`），否则一次发布里整包与增量包会互相覆盖，客户端拿到错的清单。
+    """
+
+    def setUp(self):
+        self.fx = _Fixture(_sample(3))
+        self.prev_path = os.path.join(self.fx.dir, "manifest-prev.json")
+        prev = json.loads(json.dumps(self.fx.manifest))
+        prev["patchVersion"] = "0.9.0"
+        keep = [f for f in prev["files"] if f["path"].endswith("file00.txt")][0]
+        drop = [f for f in prev["files"] if f["path"].endswith("file01.txt")][0]
+        # file00 在上一版里内容不同 → 属于 changed
+        keep["sha256"] = _sha256(b"totally different")
+        # file01 上一版没有 → 属于 added（这正是过滤器那类文件的处境）
+        prev["files"] = [f for f in prev["files"] if f is not drop]
+        with open(self.prev_path, "w", encoding="utf-8") as f:
+            json.dump(prev, f, ensure_ascii=False)
+
+    def tearDown(self):
+        self.fx.cleanup()
+
+    def test_since_picks_added_and_changed_but_not_unchanged(self):
+        doc = bp.build(self.fx.game, self.fx.manifest_path, self.fx.out,
+                       since=self.prev_path)
+        self.assertEqual(doc["only"], "since")
+        picked = {os.path.basename(p) for p in doc["entryList"]}
+        self.assertIn("file00.txt", picked)      # 内容变了
+        self.assertIn("file01.txt", picked)      # 上一版没有
+        # file02 / D2RLoader.exe 上一版就在且没变 → 不该进增量包
+        self.assertNotIn("file02.txt", picked)
+        self.assertNotIn("D2RLoader.exe", picked)
+        self.assertEqual(doc["totalEntries"], 2)
+
+    def test_since_records_base_version_for_client_preflight(self):
+        doc = bp.build(self.fx.game, self.fx.manifest_path, self.fx.out,
+                       since=self.prev_path)
+        self.assertEqual(doc["basePatchVersion"], "0.9.0")
+        self.assertEqual(doc["baseManifest"]["file"], "manifest-prev.json")
+        self.assertEqual(doc["baseManifest"]["entries"], len(self.fx.manifest["files"]) - 1)
+        with zipfile.ZipFile(os.path.join(self.fx.out, doc["parts"][0]["file"])) as zf:
+            marker = json.loads(zf.read(bp.PACK_MARKER).decode("utf-8"))
+        # 分包内嵌的那份也要带基线：玩家把 zip 单独拖进启动器时靠它判断能不能用
+        self.assertEqual(marker["basePatchVersion"], "0.9.0")
+
+    def test_since_writes_pack_inc_descriptor_not_pack_json(self):
+        bp.build(self.fx.game, self.fx.manifest_path, self.fx.out, since=self.prev_path)
+        self.assertTrue(os.path.isfile(os.path.join(self.fx.out, bp.INC_MARKER)))
+        # 整包的描述文件不能被增量包覆盖掉（一次发布里两者并存）
+        self.assertFalse(os.path.isfile(os.path.join(self.fx.out, bp.PACK_MARKER)))
+
+    def test_since_verify_accepts_subset(self):
+        doc = bp.build(self.fx.game, self.fx.manifest_path, self.fx.out,
+                       since=self.prev_path)
+        res = bp.verify(doc, self.fx.manifest_path, self.fx.out, deep=True)
+        self.assertTrue(res["ok"], res["problems"])
+        self.assertEqual(res["checkedEntries"], 2)
+
+    def test_since_with_identical_manifest_refuses(self):
+        same = json.loads(json.dumps(self.fx.manifest))
+        with open(self.prev_path, "w", encoding="utf-8") as f:
+            json.dump(same, f, ensure_ascii=False)
+        with self.assertRaises(bp.PackError):
+            bp.build(self.fx.game, self.fx.manifest_path, self.fx.out,
+                     since=self.prev_path)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

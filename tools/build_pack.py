@@ -5,6 +5,20 @@
     .venv\\Scripts\\python.exe tools\\build_pack.py --game-dir "H:\\gamess\\Diablo3.3"
     .venv\\Scripts\\python.exe tools\\build_pack.py --game-dir ... --dry-run
     .venv\\Scripts\\python.exe tools\\build_pack.py --verify release\\pack.json
+    .venv\\Scripts\\python.exe tools\\build_pack.py --game-dir ... \\
+        --since release\\baseline\\manifest-1.0.0.json      # 相对上一版的增量包
+
+三种打包形态：
+
+| only      | 基线                     | 用途 |
+|-----------|--------------------------|------|
+| `all`     | 无                       | 首次安装的整包（595 MB） |
+| `changed` | **官方原版**清单          | 修上游 mod 时补「被改过的官方文件」 |
+| `since`   | **上一版我们的清单**      | 玩家 1.0.0 → 1.0.1 的小版本增量（本轮新增） |
+
+★ `changed` 与 `since` 不是一回事：前者比的是「官方游戏原版」，它天然**不含新增文件**
+（`delta.added`，例如我们补进去的过滤器），所以过滤器那种「我们新加的东西」永远进不了
+`changed` 包；`since` 比的是「我们上一次发布」，新增与内容变化都算，才是真正的版本间增量。
 
 做四件事，顺序固定：
 1. 读 `release/manifest.json`，按 `files` 逐条定位磁盘文件（**清单是唯一真相**，
@@ -45,8 +59,11 @@ DEFAULT_OUT_DIR = os.path.join(ROOT, "release")
 #: `purpose` 取值。D2 决策：启动器先读 pack.json 的 purpose，读不到才看包内特征文件
 PURPOSES = ("modpack", "esr-body", "plugins", "filters")
 
-#: 内嵌标记文件名（不在清单里，解压时跳过）
+#: 内嵌标记文件名（不在清单里，解压时跳过）。zip 内**永远**叫这个名
 PACK_MARKER = "pack.json"
+
+#: 增量包（--since）根目录描述文件用另一个名字，避免与整包描述互相覆盖
+INC_MARKER = "pack-inc.json"
 
 #: 固定时间戳：zip 的最小可表示时间是 1980-01-01
 _ZIP_DATE = (1980, 1, 1, 0, 0, 0)
@@ -184,8 +201,16 @@ class _PartWriter(object):
 
 def build(game_dir, manifest_path, out_dir, *, purpose="modpack", name=None,
           only="all", part_mib=DEFAULT_PART_MIB, level=DEFAULT_LEVEL,
-          dry_run=False, on_progress=None):
-    """按清单打包，返回 `pack.json` 文档（dry_run 时为预演文档，未落盘）。"""
+          dry_run=False, on_progress=None, since=None, descriptor_name=None):
+    """按清单打包，返回 `pack.json` 文档（dry_run 时为预演文档，未落盘）。
+
+    `since` 传上一版清单路径时进入「版本间增量」模式：只打
+    「上一版没有」或「上一版 sha256 不同」的条目，并把基线版本写进 pack.json。
+
+    `descriptor_name` 只改**根目录那份描述文件的文件名**（zip 内嵌条目仍叫
+    `pack.json`，客户端靠它认用途）。默认：增量包写 `pack-inc.json`，
+    其它写 `pack.json` —— 一次发布里整包与增量包并存时，两份描述不能互相覆盖。
+    """
     if purpose not in PURPOSES:
         raise PackError("未知 purpose：%s（可选：%s）" % (purpose, " / ".join(PURPOSES)))
     game_dir = os.path.abspath(game_dir)
@@ -200,7 +225,14 @@ def build(game_dir, manifest_path, out_dir, *, purpose="modpack", name=None,
         raise PackError("清单不是合法 JSON：%s（%s）" % (manifest_path, e))
 
     entries, excluded = _select_entries(doc)
-    if only == "changed":
+    base = {}
+    if since:
+        entries, base = _since_entries(entries, since)
+        only = "since"
+        if not entries:
+            raise PackError("相对基线 %s 没有任何差异，不需要打增量包"
+                            % os.path.basename(since))
+    elif only == "changed":
         entries = [e for e in entries if _is_changed(doc, e)]
         if not entries:
             raise PackError("清单里没有与基线不同的条目，无增量可打")
@@ -210,7 +242,8 @@ def build(game_dir, manifest_path, out_dir, *, purpose="modpack", name=None,
     mod = doc.get("mod") or {}
     mod_name = mod.get("name") or ""
     version = doc.get("patchVersion") or "0.0.0"
-    pack_name = name or (purpose if only == "all" else purpose + "-patch")
+    pack_name = name or (purpose if only == "all"
+                         else purpose + ("-inc" if only == "since" else "-patch"))
     limit = int(part_mib) * _MIB
 
     # 每个分包内嵌的自描述条目。**只写「我是谁、第几部分」**，不写总部分数：
@@ -240,6 +273,18 @@ def build(game_dir, manifest_path, out_dir, *, purpose="modpack", name=None,
                  "其余条目路径即清单 path（相对游戏根）；分包总数见同目录 pack.json"
                  % PACK_MARKER,
     }
+    # 增量包带上基线版本（完整包没有基线，保持原样不带）
+    part_marker.update(base)
+
+    def _with_entries(preview):
+        """子集包（changed / since）记下「本包含哪些条目」，verify 才能只核这些。
+
+        完整包不记 —— 8,000 条路径会把 pack.json 从 1 KB 撑到 700 KB，
+        而完整包的期望集合本来就等于清单全集，不需要重复一遍。
+        """
+        if only != "all":
+            preview["entryList"] = [e["path"] for e in entries]
+        return preview
 
     if dry_run:
         # 只做分组预演（按未压缩体积估），不碰磁盘写入
@@ -253,7 +298,7 @@ def build(game_dir, manifest_path, out_dir, *, purpose="modpack", name=None,
         preview["totalBytes"] = sum(e["size"] for e in entries)
         preview["dryRun"] = True
         preview["excluded"] = excluded
-        return preview
+        return _with_entries(preview)
 
     os.makedirs(out_dir, exist_ok=True)
     parts_meta = []
@@ -302,9 +347,50 @@ def build(game_dir, manifest_path, out_dir, *, purpose="modpack", name=None,
     pack_doc["totalPackedBytes"] = sum(m["bytes"] for m in parts_meta)
     pack_doc["excluded"] = excluded
     pack_doc["buildSeconds"] = round(elapsed, 1)
-    dest = os.path.join(out_dir, PACK_MARKER)
+    _with_entries(pack_doc)
+    if descriptor_name is None and only == "since":
+        descriptor_name = INC_MARKER
+    dest = os.path.join(out_dir, descriptor_name or PACK_MARKER)
     _atomic_write(dest, _json_bytes(pack_doc))
     return pack_doc
+
+
+def _since_entries(entries, since_path):
+    """相对「上一版清单」求增量：新增 + 内容变化。返回 `(entries, base)`。
+
+    与 `_is_changed` 的区别见模块头。这里**不复用 `delta`**：`delta` 是相对官方
+    原版算的，而增量发布要的是「相对我们上一次发出去的东西」，两者的集合差得很远
+    （实测 1.0.0 → 本轮：官方基线 757 条，相对上一版只有 24 条过滤器 + 少量改动）。
+
+    `base` 会写进 pack.json，客户端据此判断「我这一版能不能用这个增量包」——
+    `basePatchVersion` 对不上就直接改下全量包，不用等下完 595 MB 才发现基线不对。
+    """
+    with open(since_path, "rb") as f:
+        prev_raw = f.read()
+    try:
+        prev = json.loads(prev_raw.decode("utf-8"))
+    except ValueError as e:
+        raise PackError("基线清单不是合法 JSON：%s（%s）" % (since_path, e))
+    prev_map = {}
+    for f in (prev.get("files") or []):
+        if isinstance(f, dict) and f.get("path"):
+            prev_map[rm.norm_key(f["path"])] = f
+
+    picked = []
+    for e in entries:
+        old = prev_map.get(rm.norm_key(e["path"]))
+        if old is None or str(old.get("sha256") or "").lower() != e["sha256"].lower():
+            picked.append(e)
+
+    base = {
+        "basePatchVersion": prev.get("patchVersion") or "",
+        "baseManifest": {
+            "file": os.path.basename(since_path),
+            "entries": len(prev_map),
+            "sha256": hashlib.sha256(prev_raw).hexdigest(),
+        },
+    }
+    return picked, base
 
 
 def _is_changed(doc, entry):
@@ -373,6 +459,12 @@ def verify(pack_doc, manifest_path, out_dir, *, deep=True, on_progress=None):
         problems.append("pack.json 记录的清单 sha256 与当前清单不一致（清单已更新但未重打包）")
 
     expected = {e["path"]: e for e in entries}
+    # 子集包（changed / since）只核它自己声明的那批条目：
+    # 否则「清单里有 7,000 条没进任何分包」会把每个增量包都判成失败。
+    listed = pack_doc.get("entryList")
+    if isinstance(listed, list) and listed:
+        want = {rm.norm_key(p) for p in listed}
+        expected = {k: v for k, v in expected.items() if rm.norm_key(k) in want}
     seen = {}
     checked = 0
     for part in pack_doc.get("parts") or []:
@@ -438,7 +530,9 @@ def main(argv=None):
                     help="包用途（D2 用途识别的第一优先依据）")
     ap.add_argument("--name", default=None, help="包名前缀；默认按 purpose 取")
     ap.add_argument("--only", default="all", choices=("all", "changed"),
-                    help="all=完整包（D1 首次发布的形态）/ changed=只打改动")
+                    help="all=完整包（D1 首次发布的形态）/ changed=只打与官方基线不同的部分")
+    ap.add_argument("--since", default=None, metavar="PREV_MANIFEST",
+                    help="上一版清单；给了就按「相对上一版」打增量包（only 自动为 since）")
     ap.add_argument("--part-mib", type=int, default=DEFAULT_PART_MIB,
                     help="单包上限（MiB，按已压缩体积算）；GitHub 上限 2 GiB")
     ap.add_argument("--level", type=int, default=DEFAULT_LEVEL, help="zlib 压缩级别 0-9")
@@ -478,13 +572,16 @@ def main(argv=None):
     pack_doc = build(args.game_dir, args.manifest, args.out,
                      purpose=args.purpose, name=args.name, only=args.only,
                      part_mib=args.part_mib, level=args.level,
-                     dry_run=args.dry_run,
+                     dry_run=args.dry_run, since=args.since,
                      on_progress=None if args.dry_run else _tick)
     if not args.dry_run:
         sys.stdout.write("\r" + " " * 60 + "\r")
 
     print("清单      : %s（%d 条）" % (args.manifest, pack_doc["manifest"]["entries"]))
     print("用途/形态 : %s / %s" % (pack_doc["purpose"], pack_doc["only"]))
+    if pack_doc.get("basePatchVersion"):
+        print("增量基线  : v%s（%s）" % (pack_doc["basePatchVersion"],
+                                         pack_doc.get("baseManifest", {}).get("entries")))
     print("条目      : %d 条，未压缩 %.1f MB" % (pack_doc["totalEntries"],
                                                 pack_doc["totalBytes"] / _MIB))
     for p in pack_doc["parts"]:

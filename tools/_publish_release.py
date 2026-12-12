@@ -212,11 +212,39 @@ def _assets(pack, rel):
 
     `pack.json` 排第一 —— 它小、玩家必需，先传它，万一 595 MB 传挂了，
     至少「包在哪、每个分片该是多少字节」这份说明书已经在上面。
+
+    ★ 2026-12-13：`client.json` 与启动器 exe 也要挂上来 —— 这是
+    「客户端自身升级」的通道（见 `configview/client_update.py`）。
+    顺序放在整包分片**之前**：它们小（23 MB vs 596 MB），先传完，
+    这样即使大包传挂，玩家的客户端升级通道也已经是通的。
     """
     out = []
     pj = os.path.join(rel, "pack.json")
     if os.path.isfile(pj):
         out.append(("pack.json", pj, sha256_of(pj).lower()))
+    # 增量包（--since 产出）有自己的描述文件与分片：一起挂上来，
+    # 客户端按 basePatchVersion 决定下整包还是增量包（见 tools/build_pack.py）。
+    ij = os.path.join(rel, "pack-inc.json")
+    if os.path.isfile(ij):
+        out.append(("pack-inc.json", ij, sha256_of(ij).lower()))
+        try:
+            with io.open(ij, "r", encoding="utf-8") as f:
+                inc = json.load(f)
+        except Exception:                   # noqa: BLE001  增量描述坏了不影响整包发布
+            inc = {}
+        for p in (inc.get("parts") or []):
+            nm = os.path.basename(str(p.get("file") or "").replace("/", os.sep))
+            ap = os.path.join(rel, str(p.get("file") or "").replace("/", os.sep))
+            if nm and os.path.isfile(ap):
+                out.append((nm, ap, str(p.get("sha256") or "").lower()))
+    # 客户端升级：说明文件 + exe 本体。两个都**可选** —— 老的发布流程
+    # 不带它们也照常能发（只是玩家收不到客户端升级）。
+    cj = os.path.join(rel, "client.json")
+    if os.path.isfile(cj):
+        out.append(("client.json", cj, sha256_of(cj).lower()))
+    cexe = os.path.join(rel, "D2RLoaderManager.exe")
+    if os.path.isfile(cexe):
+        out.append(("D2RLoaderManager.exe", cexe, sha256_of(cexe).lower()))
     for p in (pack.get("parts") or []):
         nm = os.path.basename(str(p.get("file") or "").replace("/", os.sep))
         ap = os.path.join(rel, str(p.get("file") or "").replace("/", os.sep))

@@ -211,8 +211,11 @@ def _member_kind(name, prefix):
     return None, None
 
 
-def extract_repo(zip_path, dest_dir):
+def extract_repo(zip_path, dest_dir, subdir=""):
     """把 zip 解到 `dest_dir`，**只解三类内容**。返回 `(filters, assets)`。
+
+    `subdir` 非空时只在仓库的该子目录里找（2026-12-13：mod 与过滤器同仓，
+    根目录是 mod 内容，过滤器在 `LootFilters/` 下）。
 
     解完立刻用 `lootfilters.parse_filter_json` 逐个校验 —— 坏 JSON 直接抛
     `RepoError`（调用方据此保留上一版，符合 T9 验收②）。
@@ -226,6 +229,13 @@ def extract_repo(zip_path, dest_dir):
             raise RepoError("仓库压缩包是空的")
         # 顶层目录名 = 所有成员的公共首段（codeload 一定是 `<repo>-<sha>/`）
         prefix = names[0].split("/")[0] + "/"
+        if subdir:
+            # 先确认这个子目录真存在，否则给出「路径写错了」而不是
+            # 「仓库里没有过滤器」——后者会让人去翻过滤器 json。
+            want = (prefix + subdir.strip("/") + "/").replace("//", "/")
+            if not any(n.replace("\\", "/").startswith(want) for n in names):
+                raise RepoError("仓库里没有子目录 %s —— 检查 sources.json 的 path" % subdir)
+            prefix = want
         for info in z.infolist():
             if info.is_dir():
                 continue
@@ -314,7 +324,8 @@ def sync_repository(item, user_dir, *, data_dir=None, on_progress=None,
     try:
         fetch(owner, repo, sha, tmp_zip, timeout=timeout,
               on_progress=on_progress)
-        filters, assets = extract_repo(tmp_zip, tmp_dir)
+        filters, assets = extract_repo(tmp_zip, tmp_dir,
+                                       subdir=str(item.get("path") or ""))
 
         # 来源标记：写进临时目录，跟内容一起整体替换过去
         # ⚠ `url` 只用于**展示**（`.esr-repo.json` 给人看来源），不参与任何请求。
@@ -323,6 +334,7 @@ def sync_repository(item, user_dir, *, data_dir=None, on_progress=None,
         state = {
             "url": item.get("url") or _source_url(owner, repo),
             "owner": owner, "repository": repo, "folder": folder,
+            "path": str(item.get("path") or ""),
             "branch": branch_used,
             "commit": sha,
             "fetchedUtc": _utc_now(),

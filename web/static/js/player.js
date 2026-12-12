@@ -373,14 +373,149 @@
                    : (m.path ? "未标注" : "未找到")]);
       }
       if (!bits.length) { host.innerHTML = ""; return; }
-      host.innerHTML = bits.map(function (b) {
+      // 2026-12-13：第四段「客户端」——启动器自身版本。
+      // 放在最后而不是最前：玩家最常确认的是「游戏/mod 对不对」，
+      // 客户端版本是排查时才关心的一段。
+      // 有新版时这一段变成可点的按钮（带 ↑ 与强调色），点它打开升级卡片；
+      // 没新版就是普通文本，不制造噪音。
+      var cv = e.client_version || "";
+      var html = bits.map(function (b) {
         return '<span class="pd-vb"><i>' + esc(b[0]) + '</i>' + esc(b[1]) + '</span>';
       }).join("");
+      if (cv) {
+        var up = this._updateInfo && this._updateInfo.newer;
+        html += up
+          ? '<button class="pd-vb pd-vb-up" id="pd-ver-up" ' +
+            'title="客户端有新版本：' + esc(this._updateInfo.remote || "") +
+            '（当前 ' + esc(cv) + '）点这里升级">' +
+            '<i>客户端</i>' + esc(cv) +
+            '<span class="pd-vb-arrow">↑ ' + esc(this._updateInfo.remote || "") + '</span></button>'
+          : '<span class="pd-vb"><i>客户端</i>' + esc(cv) + '</span>';
+      }
+      host.innerHTML = html;
+      var upBtn = document.getElementById("pd-ver-up");
+      if (upBtn) {
+        var self = this;
+        upBtn.addEventListener("click", function () { self.showUpdateCard(); });
+      }
       var titles = [];
       if (e.game_dir) titles.push("游戏目录：" + e.game_dir);
       if (m.path) titles.push("版本来源：" + m.path);
+      if (cv) titles.push("客户端版本：" + cv +
+        (this._updateRepo ? "（来源：" + this._updateRepo + "）" : ""));
       host.title = titles.join("\n") || "游戏与模组的版本";
     },
+    // ==================== 客户端自身升级（2026-12-13）====================
+    /** 查有没有新版客户端。**静默失败**：查不到就什么都不发生（不打扰玩家）。 */
+    checkClientUpdate: async function (force) {
+      try {
+        var r = await Api.get("/api/client/update-check" + (force ? "?force=true" : ""));
+        this._updateInfo = r;
+        this._updateRepo = r.repo || "";
+        this.renderVers();
+        if (r.newer && !this._updateNotified) {
+          this._updateNotified = true;
+          this.toast("客户端有新版本 " + (r.remote || "") + "，点顶栏版本号可升级",
+                     "warn", 9000);
+        }
+      } catch (e) {
+        // 离线 / 仓库没发版 —— 都不该弹错。玩家不关心升级服务通不通。
+        this._updateInfo = null;
+      }
+    },
+
+    /** 升级卡片：插在「启动」页顶部（玩家模式没有 modal，也不该为一个提示造一个）。 */
+    showUpdateCard: function () {
+      var info = this._updateInfo || {};
+      this.goPage("home");
+      var host = document.getElementById("pd-home");
+      if (!host) return;
+      var cur = info.current || (this._envInfo && this._envInfo.client_version) || "未知";
+      var remote = info.remote || "";
+      var can = !!info.canAutoDownload;
+      var notes = (info.notes || "").split("\n").filter(Boolean)
+        .map(function (l) { return "<div class='pd-hint-line'>· " + esc(l) + "</div>"; })
+        .join("");
+      var old = document.getElementById("pd-update-card");
+      if (old) old.parentNode.removeChild(old);
+      var box = document.createElement("div");
+      box.id = "pd-update-card";
+      box.className = "pd-card pd-update-card";
+      box.innerHTML =
+        '<div class="pd-card-head"><div class="pd-card-title">客户端有新版本</div>' +
+        '<div class="pd-card-desc">当前 ' + esc(cur) + ' → 最新 ' + esc(remote) + '</div></div>' +
+        '<div class="pd-card-body">' +
+        (notes || '<div class="pd-hint-line">（这版没有写更新说明）</div>') +
+        (can ? '' :
+          '<div class="pd-hint-line" style="color:#E8C36B">这版没有提供自动下载（缺下载地址或校验值）。' +
+          '请到发布页手动下载。</div>') +
+        '<div id="pd-update-prog" class="pd-update-prog" hidden>' +
+        '<div class="bar"><i></i></div><div class="txt"></div></div>' +
+        '<div class="pd-inline" style="margin-top:10px">' +
+        (can ? '<button class="pd-btn primary" id="pd-upd-go">下载并升级</button>' : '') +
+        '<button class="pd-btn ghost" id="pd-upd-later">以后再说</button>' +
+        '<button class="pd-btn ghost" id="pd-upd-recheck">重新检查</button>' +
+        '</div></div>';
+      host.insertBefore(box, host.firstChild);
+      box.scrollIntoView({ behavior: "smooth", block: "start" });
+      var self = this;
+      var go = document.getElementById("pd-upd-go");
+      if (go) go.addEventListener("click", function () { self.startClientUpdate(); });
+      document.getElementById("pd-upd-later").addEventListener("click", function () {
+        box.parentNode.removeChild(box);
+      });
+      document.getElementById("pd-upd-recheck").addEventListener("click", async function () {
+        self.toast("正在检查…", "", 3000);
+        await self.checkClientUpdate(true);
+        self.showUpdateCard();
+      });
+    },
+
+    /** 下载新 exe（长任务，后端同步跑，前端轮询进度）。 */
+    startClientUpdate: async function () {
+      var go = document.getElementById("pd-upd-go");
+      var prog = document.getElementById("pd-update-prog");
+      if (go) { go.disabled = true; go.textContent = "正在下载…"; }
+      if (prog) prog.hidden = false;
+      var self = this;
+      var timer = setInterval(async function () {
+        try {
+          var p = await Api.get("/api/client/update-progress");
+          if (!prog) return;
+          var pct = p.total ? Math.round(p.done * 100 / p.total) : 0;
+          prog.querySelector("i").style.width = (p.total ? pct : 8) + "%";
+          prog.querySelector(".txt").textContent =
+            p.total ? (pct + "% · " + self.fmtMB(p.done) + " / " + self.fmtMB(p.total))
+                    : ("已下载 " + self.fmtMB(p.done));
+        } catch (e) { /* 轮询失败不算错 */ }
+      }, 700);
+      try {
+        var r = await Api.post("/api/client/update-download", {});
+        clearInterval(timer);
+        if (!r.ok) {
+          this.toast("升级失败：" + (r.error || "未知原因"), "err", 9000);
+          if (go) { go.disabled = false; go.textContent = "重试下载"; }
+          if (prog) prog.hidden = true;
+          return;
+        }
+        if (prog) prog.querySelector("i").style.width = "100%";
+        if (prog) prog.querySelector(".txt").textContent = "下载完成，校验通过";
+        this.toast("新版本已就绪：关闭启动器再打开就会自动换成新版", "ok", 12000);
+        if (go) { go.disabled = true; go.textContent = "已下载（重启生效）"; }
+      } catch (e) {
+        clearInterval(timer);
+        this.toast("升级失败：" + errText(e), "err", 9000);
+        if (go) { go.disabled = false; go.textContent = "重试下载"; }
+      }
+    },
+
+    fmtMB: function (n) {
+      var b = Number(n) || 0;
+      if (b >= 1024 * 1024) return (b / 1024 / 1024).toFixed(1) + " MB";
+      if (b >= 1024) return Math.round(b / 1024) + " KB";
+      return b + " B";
+    },
+
     renderTopbar: function () {
       var chip = document.getElementById("pd-status");
       var txt = document.getElementById("pd-status-txt");
@@ -6769,6 +6904,11 @@
       this.loadHome();
       this.loadFolders();
       this.poll();
+      // ★ 2026-12-13：客户端版本自检。延迟 2.5 秒、不 await ——
+      //   启动首屏的响应速度比「早点知道有新版」重要得多；离线时它
+      //   只是静默失败，不会在界面上留下任何错误痕迹。
+      var _self = this;
+      setTimeout(function () { _self.checkClientUpdate(false); }, 2500);
       // 支持 #mods / #plugins / #config / #filters 直达（书签 & 无头 DOM 验证用）
       var hp = (location.hash || "").replace("#", "");
       if (hp && hp !== "home" &&

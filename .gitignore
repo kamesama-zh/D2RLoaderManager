@@ -85,6 +85,21 @@ node_modules/
 # 595 MB zip cannot live in git (100 MB/file limit); only the descriptor is tracked.
 release/*.zip
 
+# ---- 2026-12-13: 客户端升级产物同理 ----
+# exe 是本机构建的二进制（23 MB），
+# 它属于**发布资产**（GitHub Release），不属于仓库内容；
+# client.json 每发一版就要重写（含 sha256 与资产直链），入库只会制造无意义的 diff。
+# 两者都由 `tools/build_client_json.py` 在发版前生成。
+release/*.exe
+release/client.json
+
+# ---- 2026-12-13: 增量基线清单（2 MB / 版）----
+# `release/baseline/manifest-<版本>.json` 是打增量包的比较基准。
+# 它属于「发布台账」：每发一版多一份，长期累积会把仓库撑爆，而它只在
+# 打下一版增量包那一刻有用（build_pack --since）。所以留在本机 release/ 下，
+# 与 zip、exe 一样不入库。
+release/baseline/
+
 # ---- 2026-12-11: 对齐计划的保留记忆是运行期状态，不入库 ----
 # state/remoteignore.json 记录「这个文件我选择保留」，与具体机器绑定
 state/

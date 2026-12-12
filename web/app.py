@@ -232,6 +232,23 @@ def main():
     except Exception:                       # noqa: BLE001  清理失败绝不影响启动
         pass
 
+    # ★ 2026-12-13：客户端自升级「应用」这一步。
+    #   必须在**最早时机**做 —— 此刻当前进程刚起、还没被大量句柄占住，
+    #   把上次下载好的新 exe 换到原位成功率最高。放在建窗口之后做，
+    #   失败的形态会变成「界面已经起来了但版本没变」，很难解释。
+    #   失败一律只记日志不阻断启动：旧 exe 始终保留到替换成功之后才删。
+    try:
+        from configview import client_update as _cu
+        _res = _cu.apply_pending(
+            app_paths.data_dir(),
+            sys.executable if app_paths.is_frozen() else "",
+            log=lambda m: print("[update] " + m))
+        if _res.get("applied"):
+            print("[update] 客户端已升级到 %s（旧版备份：%s）"
+                  % (_res.get("version"), _res.get("backup")))
+    except Exception as _e:                 # noqa: BLE001
+        print("[update] 应用更新失败（不影响启动）：%s" % _e)
+
     settings = load_settings()
     flags = _argv_flags()
     if flags["disable_gpu"]:

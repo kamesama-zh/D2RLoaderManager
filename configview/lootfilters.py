@@ -808,7 +808,7 @@ def load_sources(path):
             problems.append('%s: "%s" is not https://github.com/<owner>/<repository>' % (where, url))
             continue
         item = {"url": url, "owner": m.group(1), "repository": repo,
-                "folder": repo, "branch": ""}
+                "folder": repo, "branch": "", "path": ""}
         bad = False
         for k, v in extra.items():
             if k == "url":
@@ -827,6 +827,23 @@ def load_sources(path):
                     bad = True
                     continue
                 item["folder"] = sv
+            elif k == "path":
+                # ★ 2026-12-13：仓库里的**子目录**。ESR 原版只认仓库根，
+                #   但我们把 mod 与过滤器放在同一个仓库里（根目录是 mod 内容），
+                #   没有这个字段就只能再开一个仓库。约定：
+                #   `path` 指向「顶层是过滤器 json、下面有 icons/ sounds/」的那个目录。
+                sv = _text(v)
+                if sv is None:
+                    problems.append('%s: "path" must be a text' % where)
+                    bad = True
+                    continue
+                sv = sv.replace("\\", "/").strip().strip("/")
+                if ".." in sv.split("/") or sv.startswith("/"):
+                    problems.append('%s: "path" must be a plain sub-directory '
+                                    '(no .., no leading /)' % where)
+                    bad = True
+                    continue
+                item["path"] = sv
             else:
                 problems.append('%s: unknown key "%s" ignored' % (where, k))
         if bad:
