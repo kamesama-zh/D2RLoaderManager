@@ -59,6 +59,10 @@ class HubError(RuntimeError):
     """Hub 客户端所有错误的基类。"""
 
 
+#: `_request` 里不该被二次映射的错误类型（已是 HubError 家族，直接放行）
+hub_error_types = (HubError,)
+
+
 class HubOfflineError(HubError):
     """连不上 / 超时 / DNS 失败 —— 上层显示「无法连接 Hub」，而不是崩。"""
 
@@ -149,8 +153,19 @@ class HubClient(object):
             "User-Agent": USER_AGENT,
             "Accept": "application/json",
         })
-        with self._open(req, timeout or self.timeout) as resp:
-            return resp.read()
+        # ★ 2026-12-13（UI 评审时抓到）：`_open` 只包了**建连**阶段；
+        #   `resp.read()` 读正文时的超时 / 断流是裸 TimeoutError / OSError，
+        #   不会被映射成 HubError → 上层 `except HubError` 接不住，
+        #   落到 `except Exception` 的兜底分支。插件库页因此整页 500，
+        #   而不是按设计降级成「在线侧不可用，本地照常」。
+        try:
+            with self._open(req, timeout or self.timeout) as resp:
+                return resp.read()
+        except hub_error_types:
+            raise
+        except (TimeoutError, socket.timeout, OSError, urllib.error.URLError) as e:
+            raise HubOfflineError("Hub 响应中断（读取正文时）：%s"
+                                  % (getattr(e, "reason", e) or e))
 
     def _json(self, path, params=None, timeout=None):
         raw = self._request(path, params, timeout)

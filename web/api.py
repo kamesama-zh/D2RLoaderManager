@@ -66,6 +66,14 @@ from configview import pack_purpose  # noqa: E402  T3 包级用途分类器
 from configview import hub_batch  # noqa: E402  T10 批量勾选闭包/冲突预检
 from configview import manifest_signature  # noqa: E402  T11 清单签名验签
 from configview import filter_repos  # noqa: E402  T9 过滤器仓库同步
+
+# ★ `type` / `str` 被若干端点用作**参数名**（query 过滤），遮蔽内置。
+#   在这些函数里写 `type(e).__name__` 会变成调字符串 → TypeError。
+#   统一用这两个别名写「取异常类名 / 类型名」的代码。
+#   （2026-12-13 实测：library_unified 的 Hub 超时降级分支炸了，
+#   插件库页整页 500 —— /api/library/unified 报
+#   “TypeError: 'str' object is not callable”，就是它。）
+from builtins import type as _builtin_type  # noqa: E402
 from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
 from configview import lootfilters  # noqa: E402
@@ -8611,6 +8619,11 @@ def library_unified(q: str = "", type: str = "", tag: str = "",
                           with_hub: bool = True, scope: Optional[str] = None):
     """插件库的统一列表：本地条目 + 在线 Hub 条目（混排）。
 
+    ⚠ 本函数参数名 `type` 遮蔽了内置 `type()` —— 下面所有「取异常类名」
+      都必须用 `_builtin_type(e)`（模块顶部从 builtins 取的别名）。
+      2026-12-13 实测踩雷：Hub 超时降级分支 `% (type(e).__name__, e)`
+      直接 TypeError，插件库页整页 500。
+
     **分页语义（2026-10-15 调整）**：`page` / `page_size` 只作用于**在线侧**；
     本地侧始终全量返回（有界）。理由见函数体里的长注释 —— 对合并表整体分页会把
     没有更新时间的本地条目整体截到最后几页，导致本地行的状态标签消失。
@@ -8645,7 +8658,7 @@ def library_unified(q: str = "", type: str = "", tag: str = "",
             # 降级而不是报错：离线/超时不该让本地库打不开
             hub_error = str(e)
         except Exception as e:                     # noqa: BLE001
-            hub_error = "%s: %s" % (type(e).__name__, e)
+            hub_error = "%s: %s" % (_builtin_type(e).__name__, e)
 
     merged = library_view.merge_items(entries, hub_items)
 
