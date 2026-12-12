@@ -551,6 +551,82 @@ check("[C5] ★迁移后路径指向新数据目录",
       _m["from"][0]["path"])
 paths.write_pointer(None)
 
+# ---- 8b. T16-b：mods-deploy.json 与 state/reports/*.json 也要重绑定 ----
+#
+# 2026-12-12 实测：迁完后 `mods-deploy.json` 的 `backup` 仍指旧路径，
+# 点「还原上一次部署」找不到备份 → **静默 restored=0**（界面照样说成功）。
+# 而 `_REBIND_FILES` 当时只列了 modwall.json。
+#
+# 同时验证安全边界：同一个文件里 `target` 指向**游戏目录**（不在数据目录内），
+# 必须一个字都不动 —— 游戏没搬家。
+DEP_OLD = os.path.join(TMP, "dep_old")
+DEP_NEW = os.path.join(TMP, "dep_new")
+os.makedirs(os.path.join(DEP_OLD, "backups", "mods-deploy", "20260101-000000"),
+            exist_ok=True)
+os.makedirs(os.path.join(DEP_NEW, "backups", "mods-deploy", "20260101-000000"),
+            exist_ok=True)
+os.makedirs(os.path.join(DEP_NEW, "state", "reports"), exist_ok=True)
+os.makedirs(os.path.join(DEP_NEW, "state", "quarantine", "tx1"), exist_ok=True)
+os.makedirs(os.path.join(DEP_NEW, "state", "staging", "tx1"), exist_ok=True)
+
+_dep_doc = {
+    "at": "2026-01-01 00:00:00",
+    "output": "管理器合并mod",
+    "target": os.path.join(GAME_DIR, "Mods", "管理器合并mod"),  # 游戏目录 → 不许动
+    "backup": os.path.join(DEP_OLD, "backups", "mods-deploy", "20260101-000000"),
+}
+with io.open(os.path.join(DEP_NEW, "mods-deploy.json"), "w",
+             encoding="utf-8") as f:
+    json.dump(_dep_doc, f, ensure_ascii=False, indent=1)
+
+_rep_doc = {
+    "txid": "tx1",
+    "staging": os.path.join(DEP_OLD, "state", "staging", "tx1"),
+    "quarantine": os.path.join(DEP_NEW, "state", "quarantine", "tx1"),
+    "actions": [{"path": "a.txt",
+                 "quarantine": os.path.join(DEP_NEW, "state", "quarantine",
+                                            "tx1", "a.txt")}],
+}
+with io.open(os.path.join(DEP_NEW, "state", "reports", "tx1.json"), "w",
+             encoding="utf-8") as f:
+    json.dump(_rep_doc, f, ensure_ascii=False, indent=1)
+# 第二份报告：只指旧路径（新位置不存在 → 必须保持不变并计入 skipped）
+with io.open(os.path.join(DEP_NEW, "state", "reports", "tx2.json"), "w",
+             encoding="utf-8") as f:
+    json.dump({"txid": "tx2",
+               "staging": os.path.join(DEP_OLD, "state", "staging", "gone")},
+              f, ensure_ascii=False, indent=1)
+
+_rb3 = dm.rebind_paths(DEP_NEW, DEP_OLD, DEP_NEW, dry_run=True)
+check("[C5] dryRun 也能发现 mods-deploy.json 的旧路径（1 处）",
+      _rb3.get("mods-deploy.json", {}).get("changed") == 1,
+      str(_rb3.get("mods-deploy.json")))
+_rb3b = dm.rebind_paths(DEP_NEW, DEP_OLD, DEP_NEW)
+with io.open(os.path.join(DEP_NEW, "mods-deploy.json"), encoding="utf-8") as f:
+    _dep_after = json.load(f)
+check("[C5] ★mods-deploy.json 的 backup 已指向新位置",
+      _dep_after["backup"] == os.path.join(DEP_NEW, "backups", "mods-deploy",
+                                           "20260101-000000"),
+      _dep_after["backup"])
+check("[C5] ★mods-deploy.json 的 target（游戏目录）一个字都没动",
+      _dep_after["target"] == os.path.join(GAME_DIR, "Mods", "管理器合并mod"),
+      _dep_after["target"])
+
+check("[C5] glob 覆盖到了历史报告（tx1 改 1 处、tx2 跳过 1 处）",
+      _rb3b.get("state/reports/tx1.json", {}).get("changed") == 1
+      and _rb3b.get("state/reports/tx2.json", {}).get("skipped") == 1,
+      str({k: v for k, v in _rb3b.items() if "reports" in k}))
+with io.open(os.path.join(DEP_NEW, "state", "reports", "tx2.json"),
+             encoding="utf-8") as f:
+    _tx2 = json.load(f)
+check("[C5] ★新位置不存在的报告路径保持不变（不改成同样无效的路径）",
+      _tx2["staging"] == os.path.join(DEP_OLD, "state", "staging", "gone"),
+      _tx2["staging"])
+check("[C5] 重绑定幂等（第二遍零改动）",
+      all(v.get("changed") == 0
+          for v in dm.rebind_paths(DEP_NEW, DEP_OLD, DEP_NEW).values()),
+      str(dm.rebind_paths(DEP_NEW, DEP_OLD, DEP_NEW)))
+
 # =============== 汇总 ===============
 print("=" * 60)
 ok = sum(1 for _, c, _ in _results if c)

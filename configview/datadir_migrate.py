@@ -395,6 +395,18 @@ def migrate_data_dir(src_dir, dst_dir, move=False, dry_run=False):
 #: 一个字都不许动 —— 游戏没搬家。
 _REBIND_FILES = {
     "modwall.json": "从 mod 的绝对路径引用（from[].path）",
+    # ★ 2026-12-12（T16-b）：第二处漏掉的状态文件。
+    #   `mods-deploy.json` 的 `backup` 指向「数据目录/backups/mods-deploy/<戳>」——
+    #   迁移后仍指旧位置，点「还原上一次部署」找不到备份 → **静默 restored=0**
+    #   （界面照样说成功）。实测：1.4 GB 备份就在新位置，字段却指着不存在的旧路径。
+    #   同一个文件里的 `target` 指向**游戏目录**（Mods/管理器合并mod），
+    #   不在旧数据目录下，`_is_under` 会挡掉 —— 这正是安全边界该起的作用。
+    "mods-deploy.json": "合并产物的备份目录（backup）",
+    # ★ 2026-12-12（T16-b 同批）：对齐报告里的 `staging` / `quarantine` /
+    #   `actions[].quarantine` 全是绝对路径，而且**直接展示给玩家**
+    #   （「原件在：<路径>」）。迁移后这些绝对路径指向旧位置，玩家照着一找
+    #   就是空的。用 glob 覆盖全部历史报告。
+    "state/reports/*.json": "对齐报告的隔离区/暂存区绝对路径",
 }
 
 
@@ -441,10 +453,23 @@ def rebind_paths(data_dir, old_dir, new_dir, *, dry_run=False):
                 else:
                     _walk(v, hits)
 
-    for name in _REBIND_FILES:
-        p = os.path.join(data_dir, name)
-        if not os.path.isfile(p):
-            continue
+    # 展开 `_REBIND_FILES` 的键：普通文件名直接用；带 `*` 的按 glob 展开
+    # （`state/reports/*.json` —— 历史报告可能有几十份，逐个枚举不现实）。
+    targets = []          # [(结果键名, 绝对路径)]
+    for pattern, _why in _REBIND_FILES.items():
+        key = pattern.replace("\\", "/")
+        if "*" in pattern:
+            import glob as _glob
+            for p in sorted(_glob.glob(os.path.join(data_dir, *key.split("/")))):
+                if os.path.isfile(p):
+                    targets.append((key.rsplit("/", 1)[0] + "/" +
+                                    os.path.basename(p), p))
+        else:
+            p = os.path.join(data_dir, key.replace("/", os.sep))
+            if os.path.isfile(p):
+                targets.append((key, p))
+
+    for name, p in targets:
         try:
             with open(p, "r", encoding="utf-8") as f:
                 doc = _json.load(f)
