@@ -65,6 +65,7 @@ from configview import jsonconf  # noqa: E402
 from configview import pack_purpose  # noqa: E402  T3 包级用途分类器
 from configview import hub_batch  # noqa: E402  T10 批量勾选闭包/冲突预检
 from configview import manifest_signature  # noqa: E402  T11 清单签名验签
+from configview import filter_repos  # noqa: E402  T9 过滤器仓库同步
 from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
 from configview import lootfilters  # noqa: E402
@@ -5173,6 +5174,48 @@ async def player_lootfilters_import(req: LootFilterImportReq):
     ctx["filters"] = lootfilters.scan(
         ctx["game_dir"], ctx["mod"], ctx["user_dir"])
     return _lf_view(ctx, sel)
+
+
+class LootFilterSyncReq(BaseModel):
+    """T9 同步过滤器仓库。`force=True` 时即使 commit 没变也重下。"""
+    mod: str = ""
+    force: bool = False
+
+
+@app.post("/api/player/lootfilters/sync-repos")
+def player_lootfilters_sync(req: LootFilterSyncReq):
+    """按 `sources.json` 去 GitHub 拉 LIVE 过滤器仓库（T9）。
+
+    **只走 api.github.com + codeload.github.com** —— 本机 `github.com` 实测
+    000 超时（与 T6 下载层同一结论）。这条约束由 `filter_repos._urlopen`
+    的 host 断言兜底，不靠人记。
+
+    行为要点：
+    - **坏 JSON 不覆盖好的那份**：整次更新放弃、保留上一版（验收②）
+    - 单个仓库失败不影响其余；失败的那个本地目录**不删**
+    - `sources.json` 读不出来时**不清理任何目录**（防误删，实测踩过）
+    - 同步只是往玩家的 LootFilters 目录放文件、不写游戏目录 —— 因此
+      **不需要运行守卫**（游戏跑着也能更新，下次开游戏生效）
+    """
+    ctx = _lf_scan(req.mod)
+    user_dir = ctx.get("user_dir") or ""
+    if not user_dir:
+        raise HTTPException(400, "找不到玩家过滤器目录（游戏目录 / savepath 没配好）")
+    src_path = os.path.join(ctx["shipped_dir"], lootfilters.SOURCES_FILE) \
+        if ctx.get("shipped_dir") else ""
+    if not src_path or not os.path.isfile(src_path):
+        raise HTTPException(400, "随 mod 发布的 sources.json 不存在（%s）—— "
+                                 "这个整合包没有配置 LIVE 过滤器仓库"
+                            % (src_path or "?"))
+    try:
+        got = filter_repos.sync_all(src_path, user_dir, force=req.force)
+    except filter_repos.RepoError as e:
+        raise HTTPException(502, "同步失败：%s" % e)
+    # 同步完重新扫一遍，直接把最新列表回给前端
+    ctx["filters"] = lootfilters.scan(ctx["game_dir"], ctx["mod"], user_dir)
+    view = _lf_view(ctx, ctx["selection"])
+    view["sync"] = got
+    return view
 
 
 @app.post("/api/player/lootfilters/copy")

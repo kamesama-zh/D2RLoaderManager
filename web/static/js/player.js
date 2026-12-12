@@ -3872,8 +3872,65 @@
 
       host.innerHTML = '<div class="pd-lf-wrap">' + top +
         '<div class="pd-lf-list">' + items.join("") + '</div>' + emptyHint +
-        this.lfOpsHtml(d) + this.lfBarHtml(d) + warn +
+        this.lfReposHtml(d) + this.lfOpsHtml(d) + this.lfBarHtml(d) + warn +
         '</div>';
+    },
+
+    /** T9：远程仓库（LIVE）区 —— 让玩家看见「过滤器从哪来」并能手动更新。
+     *
+     *  之前 `sources.json` 里的仓库对玩家完全不可见：列表里只有带 LIVE 徽章
+     *  的条目，玩家不知道自己订了谁的仓库、也不知道能不能更新。
+     */
+    lfReposHtml: function (d) {
+      var repos = d.repos || [];
+      var nLive = (d.filters || []).filter(function (f) {
+        return f.kind === "repo";
+      }).length;
+      if (!repos.length && !nLive) return "";
+      var rows = repos.map(function (r) {
+        var name = r.folder || r.repository || "?";
+        var where = "https://" + "github.com/" + (r.owner || "?") + "/" +
+          (r.repository || "?");
+        var br = r.branch ? (" · 分支 " + r.branch) : "";
+        return '<div class="pd-lf-repo"><span class="pd-lf-repo-nm">' +
+          esc(name) + '</span><span class="pd-lf-repo-url" title="' +
+          esc(where) + '">' + esc(where) + br + '</span></div>';
+      }).join("");
+      var empty = repos.length ? "" :
+        '<div class="pd-hint-line">这个整合包没有配置远程仓库。</div>';
+      return '<div class="pd-lf-repos"><div class="pd-lf-repos-hd">' +
+        '<span>远程仓库<small>每次开启动器会检查更新；仓库里坏掉的 ' +
+        'filter 会被跳过，你继续用上一份好的</small></span>' +
+        '<button class="pd-btn sm ghost" id="pd-lf-sync" onclick="PD.syncLootRepos()">' +
+        '检查更新</button></div>' + rows + empty + '</div>';
+    },
+
+    /** T9：手动同步远程仓库。 */
+    syncLootRepos: async function () {
+      var btn = document.getElementById("pd-lf-sync");
+      if (btn) { btn.disabled = true; btn.textContent = "正在检查…"; }
+      try {
+        var d = await Api.post("/api/player/lootfilters/sync-repos",
+                               {mod: this._lfMod || "", force: false});
+        this._lf = d;
+        this.renderFilters(d);
+        var s = (d && d.sync) || {};
+        var upd = (s.repos || []).filter(function (x) {
+          return x.action === "updated";
+        });
+        var probs = s.problems || [];
+        if (probs.length) {
+          this.toast("同步完成，但有问题：" + (probs[0].error || probs[0]),
+                     "warn", 9000);
+        } else if (upd.length) {
+          this.toast("已更新 " + upd.length + " 个远程仓库", "ok", 5000);
+        } else {
+          this.toast("远程仓库都是最新的", "ok", 4000);
+        }
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = "检查更新"; }
+        this.toast("同步失败：" + errText(e), "err", 9000);
+      }
     },
 
     /** 伪条目「不用过滤器」（ESR 的 "No filter"）。 */
