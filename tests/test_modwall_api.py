@@ -202,6 +202,36 @@ try:
     r = client.post("/api/modwall/main", json={"path": os.path.join(game, "Mods", main)})
     check("同一主 mod 重复设置没问题（幂等）", r.status_code == 200, r.text[:120])
 
+    # ---------- 6b. 分档移除（2026-12-13 P0-4）----------
+    # 原来两道锁会把玩家卡死：目录已删的记录，点「部署」无事可做，
+    # 回来照样被「还在启用中」拦住 —— 死路（截图里「训练场」就是这样）。
+    # 现在：目录不存在 → 直接可移；目录在但账本零引用 → 也可移；真有引用才拦。
+    ghost = os.path.join(game, "Mods", "Ghost")
+    _w(os.path.join(ghost, "data", "global", "x.txt"), "g")
+    r = client.post("/api/modwall/from", json={"path": ghost})
+    check("登记一个临时从 mod", r.status_code == 200, r.text[:160])
+    r = client.post("/api/modwall/state", json={"enabled": {"Ghost": True}})
+    check("把它勾成启用", r.status_code == 200, r.text[:160])
+
+    shutil.rmtree(ghost, ignore_errors=True)          # 目录被删/移走
+    r = client.post("/api/modwall/from/remove", json={"name": "Ghost"})
+    j = r.json() if r.status_code == 200 else {}
+    check("目录已不存在 + 勾着启用 → 允许移除（不再要求先部署）",
+          r.status_code == 200, r.text[:200])
+    check("并如实说明是「目录不存在」这一档",
+          j.get("removedTier") == "missing", str(j.get("removedTier")))
+
+    never = os.path.join(game, "Mods", "Never")
+    _w(os.path.join(never, "data", "global", "y.txt"), "n")
+    client.post("/api/modwall/from", json={"path": never})
+    client.post("/api/modwall/state", json={"enabled": {"Never": True}})
+    r = client.post("/api/modwall/from/remove", json={"name": "Never"})
+    j = r.json() if r.status_code == 200 else {}
+    check("目录在、账本零引用（勾了没部署）→ 允许移除", r.status_code == 200,
+          r.text[:200])
+    check("这一档标为 never-deployed", j.get("removedTier") == "never-deployed",
+          str(j.get("removedTier")))
+
     # ---------- 7. 全部还原 ----------
     r = client.post("/api/modwall/restore")
     check("restore 200 且 ok", r.status_code == 200 and r.json().get("ok") is True,

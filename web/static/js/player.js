@@ -3146,8 +3146,13 @@
     removeFrom: async function (name) {
       if (!window.confirm("从列表里移除「" + name + "」？\n（只是取消登记，不会删任何文件）")) return;
       try {
-        await Api.post("/api/modwall/from/remove", {name: name});
-        this.toast("已移除：" + name, "ok");
+        var r = await Api.post("/api/modwall/from/remove", {name: name});
+        // 2026-12-13：后端分档返回，这里如实说清是哪一档（玩家要知道
+        // "目录本来就没了" 与 "勾了没部署" 不是一回事）
+        var tier = (r && r.removedTier) || "";
+        var note = tier === "missing" ? "（目录已不存在，登记已清除）"
+          : (tier === "never-deployed" ? "（勾了但没部署过）" : "");
+        this.toast("已移除：" + name + note, "ok");
         this.loadMods();
       } catch (e) { this.toast("移除失败：" + errText(e), "err"); }
     },

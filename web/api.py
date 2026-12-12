@@ -4730,16 +4730,48 @@ async def modwall_remove_from(req: ModwallNameReq):
     rec = next((x for x in (st.get("from") or []) if x.get("name") == req.name), None)
     if rec is None:
         raise HTTPException(404, "没有这个从 mod：%s" % req.name)
-    if rec.get("enabled"):
-        raise HTTPException(400, "它还在启用中：请先取消勾选并「部署修改」，再移除")
-    # 账本按主 mod 分开存，所以要查**所有**主 mod 的账本（别的主 mod 上也可能是它）
+
+    # ★ 2026-12-13（P0-4）：分档判断，先解开「记录清不掉」的死结。
+    #
+    # 原来的两道锁是「enabled 为真就拒」+「账本里任何 chain 提到它就拒」，
+    # 实测会把玩家卡死：
+    #   · 目录已经被删/移走时，「去部署」对它没有任何可做的事 ——
+    #     点完部署回来照样被拦，是纯死路（截图里「训练场」就是这样）；
+    #   · 而「全部还原」会把这台主 mod 的**所有**部署一起撤掉，
+    #     代价远大于「删一条没用的登记」。
+    #
+    # 现在按「它到底还在不在起作用」分三档：
+    #   ① 目录不存在        → 直接允许（它再也产不出文件），并清掉悬挂引用
+    #   ② 目录在、但账本零引用 → 允许（勾了没部署过，等于空登记）
+    #   ③ 账本里真有引用     → 仍然拦，但把「几个文件、首个是哪个」说清楚
+    info = {}
+    try:
+        info = modwall.enrich(rec) or {}
+    except Exception:                       # noqa: BLE001
+        info = {}
+    exists = bool(info.get("exists"))
+
+    users = []
     for ent in (st.get(modwall.MAINS_KEY) or {}).values():
-        for v in ((ent or {}).get("files") or {}).values():
+        for rel, v in ((ent or {}).get("files") or {}).items():
             if req.name in ((v or {}).get("chain") or []):
-                raise HTTPException(400, "它还有已部署的文件：请先「全部还原」再移除")
+                users.append(rel)
+
+    if users:
+        first = sorted(users, key=lambda x: x.casefold())[0]
+        raise HTTPException(
+            400,
+            "它正在被 %d 个文件使用（例如 %s）—— 直接移除登记会让这些文件停在"
+            "「来源已删」的状态。请先在下方点「全部还原」再移除。"
+            % (len(users), first))
+
+    tier = "missing" if not exists else ("never-deployed" if rec.get("enabled")
+                                         else "plain")
     modwall.remove_from(st, req.name)
     modwall.save_state(DATA_DIR, st)
-    return _modwall_view()
+    out = _modwall_view()
+    out["removedTier"] = tier          # 界面据此说人话（目录已不存在 / 未部署过 / 普通）
+    return out
 
 
 @app.post("/api/modwall/state")
