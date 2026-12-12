@@ -1071,6 +1071,65 @@ def prune_empty_backups(game_dir, main_name=None, data_dir=None):
     return removed
 
 
+def _prune_empty_deploy_dirs(game_dir, main_name, remaining_files, data_dir=None):
+    """T16-d：还原删文件后，向上回溯清掉因此变空的目录。
+
+    **安全前提（规格原文，必须满足）**：只删「账本里没有任何同前缀记录」
+    的目录。口径：`remaining_files` 的**值**决定这个 rel 在还原后的命运 ——
+    - 有 `base`：文件会从备份搬回原位，它的父目录链**受保护**（keep）；
+    - 无 `base`：文件已删除，它的父链**不受自己保护**（否则"它自己的父
+      目录永远在保护名单里"，回溯第一步就 break —— 第一版正是这么错的，
+      prune 恒返回 0，探针抓到）。只有**其它** rel 的父链能保护到它。
+
+    只向上尝试 `os.rmdir`（只删真正空的），且**绝不越过 data 根** ——
+    就算 data 根本身空了也不删（主 mod 结构）。
+    """
+    if not (remaining_files or {}) or not game_dir:
+        return 0
+    main_dir = main_mod_dir(game_dir, main_name)
+    dr, _shape = data_root_of(main_dir) if os.path.isdir(main_dir) else ("", "")
+    # keep：只保护「还原后仍有文件存在」的目录链（有 base 的 rel）
+    keep = set()
+    for rel, cur in (remaining_files or {}).items():
+        if not (cur or {}).get("base"):
+            continue                    # 被删除的文件不保护自己的父链
+        dest = dest_path(game_dir, main_name, rel)
+        if not dest:
+            continue
+        d = os.path.dirname(dest)
+        while d and (not dr or d.startswith(dr)):
+            keep.add(os.path.normcase(d))
+            nd = os.path.dirname(d)
+            if nd == d:
+                break
+            d = nd
+    removed = 0
+    seen = set()
+    for rel, cur in (remaining_files or {}).items():
+        if (cur or {}).get("base"):
+            continue                    # 有 base 的文件会回来，无目录可清
+        dest = dest_path(game_dir, main_name, rel)
+        if not dest:
+            continue
+        d = os.path.dirname(dest)
+        # 向上回溯：非空自动失败忽略；越过 data 根就停
+        while d and d not in seen:
+            seen.add(d)
+            if dr and not d.startswith(dr):
+                break                     # 越过 data 根 → 停（主 mod 结构不碰）
+            try:
+                if not os.path.isdir(d) or os.listdir(d):
+                    break                 # 不是空目录（或不存在）→ 停
+                if os.path.normcase(d) in keep:
+                    break                 # 其它"会回来"的文件在用这个目录
+                os.rmdir(d)
+                removed += 1
+            except OSError:
+                break
+            d = os.path.dirname(d)
+    return removed
+
+
 def restore_all(data_dir, game_dir, main_name=None):
     """全部还原到基线：所有被覆盖的原文件搬回、所有新增的删掉，账本清空。
 
@@ -1112,6 +1171,17 @@ def restore_all(data_dir, game_dir, main_name=None):
                     out["deleted"] += 1
         except OSError as e:
             out["failed"].append({"rel": rel, "why": str(e)})
+
+    # ★ T16-d（2026-12-13）：「新增文件」删掉后，它所在的目录可能整个变空 ——
+    #   从 mod 的 `data/xxx/yyy/` 结构整棵搬进来时，还原只删文件不清目录，
+    #   主 mod 树里就留下一串空壳（`data/xxx/yyy/` 里一个文件都没有，
+    #   玩家在文件管理器里看到的是"这个 mod 怎么有一堆空目录"）。
+    #   `prune_empty_backups` 只扫**备份根**，够不着这里。
+    #   清理前提（规格原文）：**账本里没有任何同前缀记录** —— 否则会误删
+    #   主 mod 本来就有、只是当前为空的目录（比如插件约定的占位目录）。
+    out["pruned_empty_dirs"] = _prune_empty_deploy_dirs(
+        game_dir, main, ent["files"] or {}, data_dir)
+
     ent["files"] = {}
     ent["last_deploy"] = ""
     _mains(st)[main] = ent
