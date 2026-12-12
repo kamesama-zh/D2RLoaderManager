@@ -964,6 +964,13 @@ class Executor(object):
             "gameDir": self.game_dir,
             "manifest": self.plan.get("manifest") or {},
             "planGeneratedUtc": self.plan.get("generatedUtc") or "",
+            # ★ T14：强制恢复在报告里必须能一眼认出来（它写的东西比普通
+            #   对齐多得多 —— 运行时产物、玩家配置都回清单值）。恢复的报告
+            #   还带逐条清单：resetRuntime / resetConfigs（plan 层生成）。
+            "mode": self.plan.get("mode") or "",
+            "isRestore": bool(self.plan.get("isRestore")),
+            "resetRuntime": self.plan.get("resetRuntime") or [],
+            "resetConfigs": self.plan.get("resetConfigs") or [],
             "result": "running",
             "counts": {"write": 0, "rename": 0, "quarantine": 0,
                        "delete": 0, "config": 0,

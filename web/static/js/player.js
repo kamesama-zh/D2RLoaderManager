@@ -5777,18 +5777,26 @@
     _alPollTimer: 0,
     _alToken: "",
 
-    loadAlign: async function (force) {
+    loadAlign: async function (force, mode) {
       var host = document.getElementById("pd-align-body");
       if (!host) return;
       if (!this._alSel) this._alSel = {};
       if (!this._alOpen) this._alOpen = {write: false, cand: true, warn: false, hist: false};
       // 骨架屏要**说清在等什么**：冷缓存时后端要逐文件校验 8,033 个文件（约 6 秒），
       // 只给三根跳动的小条，玩家会以为页面死了（2026-12-12 玩家实测反馈）。
+      // T14 restore：还要扫运行时产物（.meta），比普通 hash 慢一点，文案分开说。
       host.innerHTML = '<div class="pd-skel"><i></i><i></i><i></i></div>' +
-        '<div class="pd-skel-hint">正在把游戏目录和清单对一遍（首次约 6 秒，之后走缓存）…</div>';
+        '<div class="pd-skel-hint">' +
+        (mode === "restore"
+          ? "正在核对全部文件（含运行时缓存元数据）…"
+          : "正在把游戏目录和清单对一遍（首次约 6 秒，之后走缓存）…") +
+        '</div>';
       var plan = null, err = "";
       try {
-        plan = await Api.get("/api/remote/plan" + q({refresh: force ? 1 : 0}));
+        plan = await Api.get("/api/remote/plan" + q({
+          refresh: force ? 1 : 0,
+          mode: mode || "",
+        }));
       } catch (e) {
         err = errText(e);
       }
@@ -5881,6 +5889,13 @@
         btn = '<button class="pd-btn primary" id="pd-al-go"' +
           (running ? " disabled" : (packOk ? "" : " disabled")) + '>' +
           '开始对齐</button>';
+      }
+      // T14 强制恢复：低调入口，只在对齐完成态（clean）显示 —— 恢复是
+      // 对齐的反向操作，常态用不到；「有东西要对齐」时先把对齐做完。
+      if (plan.clean && !running) {
+        btn += '<button class="pd-btn sm ghost" id="pd-al-restore"' +
+          ' title="把全部受管文件重置为发布时的版本（含你改过的配置与运行时缓存元数据）">' +
+          '强制恢复…</button>';
       }
       btn += '<button class="pd-btn sm ghost" id="pd-al-recheck"' +
         (running ? " disabled" : "") + '>重新检查</button>';
@@ -6170,21 +6185,54 @@
     },
 
     /** 执行：后端跑事务，这里轮询进度。失败把中文原因原样显示。 */
-    alExecute: async function () {
+    alExecute: async function (restore) {
       var self = this;
       var plan = this._alPlan;
       if (!plan) return;
+      restore = !!restore;
+      // T14 强制恢复必须基于 restore 口径的计划（isRestore=true）——
+      // 拿普通对齐计划去执行恢复，运行时产物/玩家配置都轮不到重置。
+      if (restore && !plan.isRestore) {
+        this.toast("恢复计划还没生成，先点「强制恢复…」重新检查", "warn");
+        return;
+      }
       var sel = Object.keys(this._alSel || {});
       // 默认勾选的那一组也要带上（`defaultSelected` 由后端给，前端不硬编码组名）
       (plan.deleteCandidates || []).forEach(function (c) {
         if (c.defaultSelected && sel.indexOf(c.path) < 0) sel.push(c.path);
       });
       var c = plan.counts || {};
-      var msg = "将对齐 " + ((c.write || 0) + (c.disabled || 0)) + " 项";
-      if (sel.length) msg += "，并移走 " + sel.length + " 项多余文件";
-      msg += "。\n\n被覆盖或移走的文件都会留在数据目录的 state/quarantine/ 下，可以找回。" +
-        "\n对齐过程中请不要关闭本程序。\n\n继续？";
-      if (!window.confirm(msg)) return;
+      var msg;
+      if (restore) {
+        msg = "【强制恢复】将把 " + (c.write || 0) + " 个文件重写为发布时的版本";
+        if (c.runtimeReset) msg += "（含 " + c.runtimeReset + " 个运行时缓存元数据）";
+        if (c.configsReset) msg += "，并校准 " + c.configsReset + " 个设置项";
+        msg += "。\n\n⚠ 你或插件改过的文件都会被替换 —— 包括你自己改过的配置。" +
+          "\n被替换的原件会留在数据目录的 state/quarantine/ 下，可以找回。" +
+          "\n对齐过程中请不要关闭本程序。";
+      } else {
+        msg = "将对齐 " + ((c.write || 0) + (c.disabled || 0)) + " 项";
+        if (sel.length) msg += "，并移走 " + sel.length + " 项多余文件";
+        msg += "。\n\n被覆盖或移走的文件都会留在数据目录的 state/quarantine/ 下，可以找回。" +
+          "\n对齐过程中请不要关闭本程序。\n\n继续？";
+      }
+      if (restore) {
+        // T14 二级确认第一层：说清后果。第二层在下面输入「恢复」。
+        if (!window.confirm(msg + "\n\n确定要继续吗？")) return;
+        var ans = window.prompt(
+          "这是【强制恢复】——会把游戏目录里的受管文件全部重置为发布时的版本。\n\n" +
+          "· 你改过的配置会回到默认值\n" +
+          "· 插件下载的缓存元数据（.meta）会回清单值\n" +
+          "· 被替换的原件留在隔离区，可以找回\n\n" +
+          "如果确定，请输入「恢复」两个字：");
+        if (ans === null) return;
+        if (ans.replace(/\s/g, "") !== "恢复") {
+          this.toast("没有输入「恢复」，已取消", "warn");
+          return;
+        }
+      } else if (!window.confirm(msg)) {
+        return;
+      }
 
       var token = "al-" + Date.now().toString(36) + "-" +
         Math.random().toString(36).slice(2, 8);
@@ -6209,13 +6257,19 @@
       try {
         var r = await Api.post("/api/remote/execute", {
           planSha256: (plan.manifest || {}).sha256 || "",
-          delete: sel, token: token,
+          delete: sel, token: token, restore: restore,
         });
         this.alStopPoll();
         this._alSel = {};
         var cc = r.counts || {};
-        this.toast("对齐完成：写 " + (cc.write || 0) + " · 删 " + (cc.delete || 0) +
-                   " · 配置 " + (cc.config || 0), "ok", 6000);
+        if (restore) {
+          this.toast("恢复完成：重写 " + (cc.write || 0) + " 个文件（含运行时缓存 " +
+                     (plan.counts.runtimeReset || 0) + "、配置 " +
+                     (plan.counts.configsReset || 0) + "）", "ok", 8000);
+        } else {
+          this.toast("对齐完成：写 " + (cc.write || 0) + " · 删 " + (cc.delete || 0) +
+                     " · 配置 " + (cc.config || 0), "ok", 6000);
+        }
         await this.loadAlign(true);
         this.alLoadHistForce();
       } catch (e) {
@@ -6521,6 +6575,29 @@
         var t = ev.target;
         if (!t || !t.closest) return;
         if (t.closest("#pd-al-go")) { ev.preventDefault(); self.alExecute(); return; }
+        // T14 强制恢复：先按 restore 口径重新出计划（现算不走缓存，约 6 秒），
+        // 再走两级确认。失败时给 toast，不留假状态。
+        if (t.closest("#pd-al-restore")) {
+          ev.preventDefault();
+          var b = t.closest("#pd-al-restore");
+          b.disabled = true;
+          b.textContent = "正在核对全部文件…";
+          self.loadAlign(true, "restore").then(function () {
+            var pl = self._alPlan;
+            if (!pl || !pl.isRestore) {
+              self.toast("恢复计划生成失败，什么都没改", "err");
+              return;
+            }
+            var c = pl.counts || {};
+            // 恢复计划算完把界面刷新出来后再真正执行 —— 玩家能看到
+            // 「要重置什么」的明细，确认框里的数字与界面一致。
+            self.alExecute(true);
+          }).catch(function (e) {
+            self.toast("恢复计划生成失败：" + errText(e), "err");
+            self.loadAlign(true);
+          });
+          return;
+        }
         if (t.closest("#pd-al-recheck")) { ev.preventDefault(); self.loadAlign(true); return; }
       });
       this.alSelNum();

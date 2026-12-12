@@ -120,18 +120,23 @@ def manifest_fingerprint(path):
 # 磁盘扫描（含残留）
 # --------------------------------------------------------------------------
 def scan_disk(game_dir, roots, *, with_hash=True, on_progress=None,
-              max_residue=MAX_RESIDUE_CANDIDATES):
+              max_residue=MAX_RESIDUE_CANDIDATES, include_runtime=False):
     """扫受管子树，返回 `{managed, residue, errors, scanned, residueTruncated}`。
 
     `managed` 直接复用 `remote_manifest.scan_roots` —— **不另写一套扫法**：
     清单生成与对齐计划如果各有一套「哪些算受管文件」的判据，迟早会分叉，
     表现为「清单里有 8,079 条，计划报 8,100 个文件」，玩家无从判断谁对。
 
+    `include_runtime=True`（T14 强制恢复专用）：运行时产物（`*.meta`）也扫进来，
+    否则 restore 计划会把 840 个原样 `.meta` 判成「缺失」全量重写 ——
+    磁盘扫描根本看不到它们，计划层的「内容一致则跳过」永远不命中。
+
     残留（备份/副本/日志）单独再走一遍：`scan_roots` 刻意不收它们，
     但它们正是「疑似多余」候选的主要来源，不能看不见。
     """
     managed = rm.scan_roots(game_dir, roots, with_hash=with_hash,
-                            on_progress=on_progress)
+                            on_progress=on_progress,
+                            include_runtime=include_runtime)
     residue, truncated = _scan_residue(game_dir, roots, max_residue)
     return {
         "managed": managed["files"],
@@ -389,9 +394,21 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
 
     `disk` 是 `scan_disk()` 的返回值（或同构字典），`ignore` 是
     `load_ignore()` 的返回值（None 表示没有保留记忆）。
+
+    ## `mode` 取值
+
+    - `"hash"`（默认）/ `"size"`：普通对齐（T5）。存在即保留（configPolicy）、
+      运行时产物（日志 / `*.meta`）不碰。
+    - `"restore"`（T14 强制恢复）：**反向操作** —— 无视「存在即保留」、无视
+      运行时产物口径，把全部受管文件按清单逐字节重写（相当于「重装但不重新
+      下载」）。`.meta` **要**写回清单值（这正是"恢复原状"的语义）。
+      执行层完全复用 T7 的 staging→校验→落盘→回滚链路 —— 强制恢复比普通
+      对齐**更**需要可回滚。
     """
     if not isinstance(doc, dict):
         raise PlanError("清单顶层不是对象")
+    if mode not in ("hash", "size", "restore"):
+        raise PlanError("mode 只能是 hash / size / restore，收到 %r" % mode)
     fv = doc.get("formatVersion")
     if fv != rm.MANIFEST_FORMAT:
         raise PlanError(
@@ -454,6 +471,9 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     bytes_to_write = 0
     edits_preserved = []        # 被保留的玩家改动（配置类）
     managed_count = 0           # 受管比对范围（清单条目 − 运行时产物）
+    reset_runtime = []          # T14 restore：被重置的运行时产物（报告里单列）
+    reset_configs = []          # T14 restore：被重置的玩家配置（报告里单列）
+    is_restore = (mode == "restore")
 
     for key, f in files.items():
         # ★ 运行时产物（日志 / Unity `*.meta` HTTP 缓存元数据）不参与比对。
@@ -464,11 +484,47 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
         #   → 重写全部；或者判「内容不符」→ 每次对齐都打架。
         #   注意**不计入 up_to_date**：这 46 条本来就不是「已就位」，是「不归对齐管」。
         if rm.is_runtime_output(f["path"]):
+            # 日志即使在 restore 下也不恢复：那不是"被改坏的原件"，
+            # 是每次运行必然产生的输出，恢复它没有意义还白算几千个 hash
+            if not is_restore or rm.is_runtime_log(f["path"]):
+                continue
+            # T14 restore：恢复原状 = 运行时产物也回清单值。**只比内容**，
+            # 一致的跳过（不值得为 840 个原样 `.meta` 全量重写）；
+            # 不一致的记成 write，报告里单列「运行时产物已重置」。
+            managed_count += 1
+            d = disk_files.get(key)
+            if d is not None and (not with_hash or not f["sha256"]
+                                  or d.get("sha256") == f["sha256"]):
+                up_to_date += 1
+                continue
+            action = _action("write", f["path"], reason=(
+                "运行时产物被游戏/插件改过，重置为发布时的值" if d is not None
+                else "缺失（恢复原状）"), size=f["size"], sha256=f["sha256"],
+                have=(None if d is None else
+                      {"size": d["size"], "sha256": d.get("sha256")}),
+                bucket=SEG_BASELINE)
+            baseline.append(action)
+            pending_write[key] = action
+            bytes_to_write += f["size"]
+            reset_runtime.append(f["path"])
             continue
         managed_count += 1
         d = disk_files.get(key)
         reason = None
-        if key in preserve_keys and d is not None:
+        if is_restore and key in preserve_keys:
+            # T14 restore：玩家配置也要回清单默认值。内容一致 → 跳过
+            # 但仍要在报告里记一笔「已重置为发布值」——规格里明确要求
+            # 这类文件即使一致也要能查到（内容一致的静默跳过不算数）。
+            if d is None:
+                reason = "缺失（恢复原状）"
+            elif (with_hash and f["sha256"] and d["sha256"]
+                  and d["sha256"] != f["sha256"]):
+                reason = "内容不符（你改过，恢复为发布时的版本）"
+            else:
+                up_to_date += 1
+                reset_configs.append(f["path"])
+                continue
+        elif key in preserve_keys and d is not None:
             # 玩家自己的配置：内容与清单不同正是常态，不是「需要对齐」
             up_to_date += 1
             if (with_hash and f["sha256"] and d["sha256"]
@@ -477,9 +533,10 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
             continue
         if d is None:
             reason = "缺失"
-        elif d["size"] != f["size"]:
+        elif reason is None and d["size"] != f["size"]:
             reason = "大小不符（磁盘 %d，应为 %d）" % (d["size"], f["size"])
-        elif with_hash and f["sha256"] and d["sha256"] and d["sha256"] != f["sha256"]:
+        elif reason is None and with_hash and f["sha256"] and d["sha256"] \
+                and d["sha256"] != f["sha256"]:
             reason = "内容不符（大小相同，内容被改过）"
         if reason is None:
             up_to_date += 1
@@ -601,6 +658,19 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
     # 被「存在即保留」放过的玩家改动：界面要能说清「这些我没动」，
     # 否则玩家改完配置再对齐，看到「配置 116 项全部已就位」会以为是覆盖了旧值
     config["preservedEdits"] = sorted(edits_preserved, key=str.casefold)
+    if is_restore:
+        # T14：restore 下配置段不再降级 —— 「恢复原状」要把玩家改过的
+        # ensure 键也校准回发布值。ifMissing 与 files 100% 重叠、已由
+        # 上面的文件循环按「内容一致跳过 / 不符重写」处理完（reset_configs
+        # 里记的是"原本就一致"的），这里把 ensure 的 op 改写成语义正确的值。
+        for item in config.get("ensure") or []:
+            item["restore"] = True
+            if item.get("op") == "ok":
+                item["reason"] = "与发布值一致（已重置校验，无需改动）"
+            else:
+                item["reason"] = "你改过这个设置，恢复为发布时的值"
+        if reset_configs:
+            config["resetToDefault"] = sorted(reset_configs, key=str.casefold)
 
     # ---- 警告 ----
     errors = list(disk.get("errors") or [])
@@ -696,12 +766,22 @@ def build_plan(doc, disk, *, manifest_sha, game_dir, ignore=None, mode="hash",
             "ignoredByMemory": dropped,
             "candidateBytes": sum(c.get("bytes") or 0 for c in kept),
             "scanned": int(disk.get("scanned") or 0),
+            # T14 restore 专报：让玩家在报告里能查到「哪些被重置了」——
+            # 内容一致的静默跳过不算数（规格明确要求）
+            "runtimeReset": len(reset_runtime),
+            "configsReset": len(reset_configs),
         },
         "config": config,
         "deleteCandidates": kept,
         "deleteGroups": groups,
         "warnings": warnings,
         "clean": clean,
+        # T14：restore 计划给前端三样东西——
+        # isRestore（界面换文案/换确认流程）、resetRuntime / resetConfigs
+        # （逐条路径，报告页直接可查）。
+        "isRestore": is_restore,
+        "resetRuntime": sorted(reset_runtime, key=str.casefold),
+        "resetConfigs": sorted(reset_configs, key=str.casefold),
     }
 
 

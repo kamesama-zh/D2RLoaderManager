@@ -652,6 +652,127 @@ class ScanIntegrationTest(unittest.TestCase):
         self.assertEqual(groups[rp.GROUP_RESIDUE], 2, "副本文件 + 日志目录各一条")
 
 
+# --------------------------------------------------------------------------
+# T14 强制恢复（mode="restore"）
+# --------------------------------------------------------------------------
+class RestoreModeTest(unittest.TestCase):
+    """「重装但不重新下载」：无视存在即保留与运行时产物口径，全部回清单值。
+
+    规格（需求清单 T14）钉四条：
+    ① 玩家配置（configPolicy.ifMissing）被改过 → 重写；没改过 → 跳过
+       但**仍要记进 resetConfigs**（内容一致的静默跳过不算数）；
+    ② 运行时产物（*.meta）被改过 → 重写并记进 resetRuntime；原样 → 跳过；
+    ③ 普通受管文件与普通对齐同口径（缺失/不符 → 写）；
+    ④ mode 参数校验：非法值拒绝。
+    """
+
+    def test_restore_rewrites_edited_config(self):
+        # 玩家改过的配置：普通对齐保留（editsPreserved），restore 重写
+        doc = _manifest([_f("mods/%s/x.toml" % MOD, sha=SHA_A)],
+                        if_missing=["mods/%s/x.toml" % MOD])
+        edited = _disk("mods/%s/x.toml" % MOD, sha=SHA_B)
+        normal = _plan(doc, edited, mode="hash")
+        self.assertEqual(normal["counts"]["write"], 0)
+        self.assertEqual(normal["counts"]["editsPreserved"], 1)
+        rs = _plan(doc, edited, mode="restore")
+        self.assertEqual(rs["counts"]["write"], 1, str(rs["counts"]))
+        self.assertEqual(rs["segments"][rp.SEG_BASELINE][0]["path"],
+                         "mods/%s/x.toml" % MOD)
+        self.assertIn("恢复", rs["segments"][rp.SEG_BASELINE][0]["reason"])
+        self.assertTrue(rs["isRestore"])
+
+    def test_restore_skips_untouched_config_but_records_it(self):
+        # 没改过的配置：restore 也零动作，但 resetConfigs 要记下这条
+        doc = _manifest([_f("mods/%s/x.toml" % MOD, sha=SHA_A)],
+                        if_missing=["mods/%s/x.toml" % MOD])
+        same = _disk("mods/%s/x.toml" % MOD, sha=SHA_A)
+        rs = _plan(doc, same, mode="restore")
+        self.assertEqual(rs["counts"]["write"], 0)
+        self.assertEqual(rs["counts"]["configsReset"], 1, str(rs["counts"]))
+        self.assertEqual(rs["resetConfigs"], ["mods/%s/x.toml" % MOD])
+        # 普通对齐里这条是"已就位"，不算 preservedEdits（没被改过）
+        normal = _plan(doc, same, mode="hash")
+        self.assertEqual(normal["counts"]["editsPreserved"], 0)
+
+    def test_restore_resets_edited_meta(self):
+        # 被改过的 .meta：普通对齐完全不碰（runtime_output），restore 重写
+        meta = MOD_ROOT + "/d2rloader/plugins/esr-wiki-overlay/x.png.meta"
+        doc = _manifest([_f(meta, sha=SHA_A), _f(PLUG + "/a.dll", sha=SHA_A)])
+        edited_meta = _disk(meta, sha=SHA_C)
+        edited_meta.update(_disk(PLUG + "/a.dll", sha=SHA_A))
+        normal = _plan(doc, edited_meta, mode="hash")
+        self.assertEqual(normal["counts"]["write"], 0,
+                         "普通对齐对 .meta 必须零动作")
+        self.assertEqual(normal["counts"]["runtimeOutputs"], 1)
+        rs = _plan(doc, edited_meta, mode="restore")
+        self.assertEqual(rs["counts"]["write"], 1, str(rs["counts"]))
+        self.assertEqual(rs["counts"]["runtimeReset"], 1)
+        self.assertEqual(rs["resetRuntime"], [meta])
+        paths = [a["path"] for a in rs["segments"][rp.SEG_BASELINE]]
+        self.assertEqual(paths, [meta])
+
+    def test_restore_skips_untouched_meta(self):
+        # 原样的 .meta：restore 也不能全量重写（840 个原样不该陪着重下）
+        meta = MOD_ROOT + "/d2rloader/plugins/esr-wiki-overlay/x.png.meta"
+        doc = _manifest([_f(meta, sha=SHA_A)])
+        same = _disk(meta, sha=SHA_A)
+        rs = _plan(doc, same, mode="restore")
+        self.assertEqual(rs["counts"]["write"], 0, str(rs["counts"]))
+        self.assertEqual(rs["counts"]["runtimeReset"], 0)
+
+    def test_restore_never_touches_logs(self):
+        # 日志即使在 restore 下也不该进计划（那是每次运行的输出，恢复无意义）
+        log = MOD_ROOT + "/d2rloader/logs/run.log"
+        doc = _manifest([_f(log, sha=SHA_A)])
+        changed = _disk(log, sha=SHA_B)
+        rs = _plan(doc, changed, mode="restore")
+        self.assertEqual(rs["counts"]["write"], 0, str(rs["counts"]))
+
+    def test_restore_regular_files_same_as_align(self):
+        # 普通受管文件：restore 与 hash 模式动作一致（缺失/不符都写）
+        doc = _manifest([_f(PLUG + "/a.dll", sha=SHA_A),
+                         _f(PLUG + "/b.json", sha=SHA_B)])
+        disk = {}
+        disk.update(_disk(PLUG + "/a.dll", sha=SHA_C))     # 内容被改
+        rs = _plan(doc, disk, mode="restore")
+        self.assertEqual(rs["counts"]["write"], 2, "缺失的 b.json 也要补")
+        paths = {a["path"] for a in rs["segments"][rp.SEG_BASELINE]}
+        self.assertEqual(paths, {PLUG + "/a.dll", PLUG + "/b.json"})
+
+    def test_restore_mode_validated(self):
+        doc = _manifest([_f(PLUG + "/a.dll")])
+        with self.assertRaises(rp.PlanError):
+            _plan(doc, {}, mode="nonsense")
+
+    def test_restore_scan_disk_includes_runtime(self):
+        # ★ scan_roots(include_runtime=True)：.meta 必须能被扫到，否则
+        #   restore 计划把它们全判「缺失」→ 840 个原样 .meta 被全量重写
+        #   （2026-12-12 实现时踩到：默认扫描把 .meta 整个排除）。
+        base = tempfile.mkdtemp(prefix="restore-scan-")
+        try:
+            img_rel = (MOD_ROOT + "/d2rloader/plugins/esr-wiki-overlay/images/a.png")
+            meta_rel = img_rel + ".meta"
+            log_rel = MOD_ROOT + "/d2rloader/logs/run.log"
+            img = os.path.join(base, *img_rel.split("/"))
+            meta = img + ".meta"
+            log = os.path.join(base, *log_rel.split("/"))
+            for p, data in ((img, b"img"), (meta, b"meta-changed"), (log, b"log")):
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "wb") as f:
+                    f.write(data)
+            normal = rp.scan_disk(base, rm.managed_roots(MOD), with_hash=True)
+            self.assertNotIn(rm.norm_key(meta_rel), normal["managed"],
+                             "普通扫描不含 .meta")
+            rs = rp.scan_disk(base, rm.managed_roots(MOD), with_hash=True,
+                              include_runtime=True)
+            self.assertIn(rm.norm_key(meta_rel), rs["managed"],
+                          "restore 扫描必须含 .meta")
+            self.assertNotIn(rm.norm_key(log_rel), rs["managed"],
+                             "日志即使在 restore 下也不收")
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=2).run(suite)

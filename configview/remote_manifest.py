@@ -346,12 +346,19 @@ def _rel_of(game_dir, abs_path):
     return rel.replace(os.sep, "/")
 
 
-def scan_roots(game_dir, roots, with_hash=True, on_progress=None):
+def scan_roots(game_dir, roots, with_hash=True, on_progress=None,
+               include_runtime=False):
     """按白名单扫磁盘，返回 `{key: {path,size,sha256}}`。
 
     - 残留文件（`*.bak`、`- 副本`）**不入清单**，交给对齐计划当「疑似多余」；
     - 读不到的文件（被占用 / 权限）跳过并在结果的 `errors` 里记录，
       不静默当作不存在（那会让清单少一条，对齐时被判「缺失」反复重下）。
+
+    `include_runtime=True`（T14 强制恢复专用）：把运行时产物（日志 / `*.meta`）
+    也扫进来。普通对齐**不许**开 —— 运行时产物必然被重写，收进来就是永远
+    打架；但恢复原状恰恰要管它们（改坏的 `.meta` 要回清单值）。日志目录
+    （`logs/`）**即使开了也整枝跳过**：那不是"被改坏的原件"，是每次运行
+    必然产生的输出，恢复它没有任何意义还白算几千个 hash。
     """
     game_dir = os.path.abspath(game_dir)
     if not os.path.isdir(game_dir):
@@ -360,6 +367,15 @@ def scan_roots(game_dir, roots, with_hash=True, on_progress=None):
     out = {}
     errors = []
     scanned = 0
+
+    def _want(rel):
+        if is_residue(rel):
+            return False                  # 备份/副本任何模式都不要
+        if is_runtime_output(rel):
+            # 开了 include_runtime 也只收非日志的运行时产物（即 `*.meta`）；
+            # 日志（logs/）恢复它没有意义
+            return include_runtime and not is_runtime_log(rel)
+        return True
 
     def _add(abs_path, rel_hint):
         nonlocal scanned
@@ -391,21 +407,23 @@ def scan_roots(game_dir, roots, with_hash=True, on_progress=None):
         rel_root = validate_rel(rel_root)
         ap_root = os.path.join(game_dir, rel_root.replace("/", os.sep))
         if os.path.isfile(ap_root):
-            if not is_residue(rel_root):
+            if _want(rel_root):
                 _add(ap_root, rel_root)
             continue
         if not os.path.isdir(ap_root):
             errors.append((rel_root, "扫描根不存在"))
             continue
         for dirpath, dirnames, filenames in os.walk(ap_root):
-            # 残留/日志目录整枝跳过（`xxx - 副本/` 里通常是完整拷贝，
-            # `logs/` 里是越写越大的运行日志，逐个文件算 hash 纯浪费）
+            # 残留目录整枝跳过；日志目录在 include_runtime 下也整枝跳过
+            # （那不是"被改坏的原件"，是每次运行必然产生的输出）
             dirnames[:] = sorted(
-                d for d in dirnames if not is_excluded(
-                    _rel_of(game_dir, os.path.join(dirpath, d)) + "/"))
+                d for d in dirnames
+                if not is_residue(_rel_of(game_dir, os.path.join(dirpath, d)) + "/")
+                and not (is_runtime_log(
+                    _rel_of(game_dir, os.path.join(dirpath, d)) + "/")))
             for fn in sorted(filenames):
                 rel_file = _rel_of(game_dir, os.path.join(dirpath, fn))
-                if is_excluded(rel_file):
+                if not _want(rel_file):
                     continue
                 _add(os.path.join(dirpath, fn), rel_file)
 

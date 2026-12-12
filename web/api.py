@@ -975,10 +975,15 @@ class RemoteExecReq(BaseModel):
 
     `token`：进度查询用的标识（与 hub 下载同款）。前端生成，轮询
     `/api/remote/execute/progress?token=`。
+
+    `restore`（T14 强制恢复）：True 时按 restore 口径重算计划（无视存在即
+    保留、运行时产物也回清单值）。执行层与普通对齐共用同一套
+    staging→校验→落盘→回滚；**前端必须先过二级确认**才允许带这个标志。
     """
     planSha256: str = ""
     delete: list = []
     token: str = ""
+    restore: bool = False
 
 
 class RemoteCancelReq(BaseModel):
@@ -8939,11 +8944,15 @@ def remote_plan_get(mode: str = "auto", refresh: int = 0):
       6 秒的空白 → 不到 1 秒出结果，精度差一分钟内补齐。
     - `hash`：逐文件比对 sha256（6.4 秒）。玩家点「重新检查」用这个。
     - `size`：只比大小。显式请求时直接用（不触发后台刷新）。
+    - `restore`（T14 强制恢复）：**反向操作** —— 无视「存在即保留」与运行时
+      产物口径，把全部受管文件按清单逐字节重写。**必须 hash 模式**（执行要
+      逐文件确认），不进缓存（恢复是对齐的反向操作，缓存里混着两种口径的
+      计划只会让「执行时重新算计划」出乱子），不触发后台刷新。
 
     `refresh=1`：跳过缓存。
     """
     mode = str(mode).lower()
-    if mode not in ("auto", "hash", "size"):
+    if mode not in ("auto", "hash", "size", "restore"):
         mode = "auto"
     game = _remote_game_dir()
     manifest_path = _remote_manifest_path()
@@ -8952,6 +8961,14 @@ def remote_plan_get(mode: str = "auto", refresh: int = 0):
         doc, sha = remote_plan_mod.manifest_fingerprint(manifest_path)
     except remote_plan_mod.PlanError as e:
         raise HTTPException(400, str(e))
+
+    if mode == "restore":
+        # 强制恢复：现场现算，每次都精确 hash。不走缓存 —— 计划里的
+        # isRestore / resetRuntime / resetConfigs 是恢复专有口径，
+        # 与普通对齐缓存互不能混用。
+        plan = _build_plan_now(game, manifest_path, doc, sha, "restore",
+                               include_runtime=True)
+        return plan
 
     key = (game.casefold(), "hash", sha)          # 缓存按最终精度（hash）存
     now = time.time()
@@ -8994,7 +9011,8 @@ def remote_plan_get(mode: str = "auto", refresh: int = 0):
     return plan
 
 
-def _build_plan_now(game, manifest_path, doc, sha, mode):
+def _build_plan_now(game, manifest_path, doc, sha, mode,
+                    include_runtime=False):
     """扫盘 + 建计划 + 填端点级字段 + 写缓存。plan 端点与后台刷新共用。"""
     mod_name = (doc.get("mod") or {}).get("name") or ""
     if not mod_name:
@@ -9003,7 +9021,8 @@ def _build_plan_now(game, manifest_path, doc, sha, mode):
     try:
         disk = remote_plan_mod.scan_disk(
             game, remote_manifest_mod.managed_roots(mod_name),
-            with_hash=(mode == "hash"))
+            with_hash=(mode in ("hash", "restore")),
+            include_runtime=include_runtime)
         plan = remote_plan_mod.build_plan(
             doc, disk, manifest_sha=sha, game_dir=game,
             # ★ 必须传「文件路径」而不是数据目录：load_ignore 收的是
@@ -9242,14 +9261,19 @@ def _remote_execute_body(req):
     mod_name = (doc.get("mod") or {}).get("name") or ""
     if not mod_name:
         raise HTTPException(400, "清单里没有 mod.name，无法确定受管子树")
+    # T14：restore 请求 → restore 口径 + 把运行时产物扫进来（否则 840 个
+    # .meta 会被判「缺失」全量重写）。执行层（staging/隔离区/回滚/报告）完全复用。
+    restore_mode = bool(req.restore)
     try:
         disk = remote_plan_mod.scan_disk(
-            game, remote_manifest_mod.managed_roots(mod_name), with_hash=True)
+            game, remote_manifest_mod.managed_roots(mod_name), with_hash=True,
+            include_runtime=restore_mode)
         plan = remote_plan_mod.build_plan(
             doc, disk, manifest_sha=sha, game_dir=game,
             ignore=remote_plan_mod.load_ignore(
                 remote_plan_mod.ignore_path(DATA_DIR)),
-            mode="hash", manifest_file=manifest_path)
+            mode="restore" if restore_mode else "hash",
+            manifest_file=manifest_path)
     except remote_manifest_mod.ManifestPathError as e:
         raise HTTPException(400, "清单里的路径不合法：%s" % e)
     except remote_plan_mod.PlanError as e:
