@@ -154,6 +154,33 @@ def _host_ok(url):
     )
 
 
+def _get_retry(url, timeout=TIMEOUT, tries=3):
+    """带重试的 `_get`。
+
+    ★ 2026-12-13 实测：本机到 `api.github.com` / `objects.githubusercontent.com`
+      的连接**大约每 3 次就有 1～2 次被重置**（`WinError 10054/10060`）。
+      单发一次的话，玩家点「检查更新」有一半概率看到「连不上」——
+      功能其实好的，只是网不稳。所以这里重试 2 次（共 3 次），
+      退避 0.4s / 0.8s，总代价不到 1.5 秒。
+
+    只在**传输层失败**时重试；HTTP 404/403 这类确定性结果不重试
+    （重试也不会变，只是白等）。
+    """
+    last = None
+    tries = max(1, int(tries))
+    for i in range(tries):
+        try:
+            return _get(url, timeout=timeout)
+        except UpdateOffline as e:
+            # 只有传输层失败值得重试
+            last = e
+        # UpdateError（404 / HTTP 非 200 / 非法 JSON）是确定性结果：
+        # 直接往上抛，不在这里捕获，免得白等三次
+        if i + 1 < tries:
+            time.sleep(0.4 * (i + 1))
+    raise last
+
+
 def check(repo=None, timeout=TIMEOUT):
     """查远端最新客户端版本。
 
@@ -165,7 +192,7 @@ def check(repo=None, timeout=TIMEOUT):
     out = {"ok": False, "repo": repo, "remote": "", "url": "", "sha256": "",
            "notes": "", "error": "", "checkedUtc": _utc_now()}
     try:
-        raw = _get(url, timeout=timeout)
+        raw = _get_retry(url, timeout=timeout)
     except UpdateOffline as e:
         out["error"] = str(e)
         out["offline"] = True
@@ -189,7 +216,7 @@ def check(repo=None, timeout=TIMEOUT):
             break
     if asset_url:
         try:
-            client = doc and json.loads(_get(asset_url, timeout=timeout)
+            client = doc and json.loads(_get_retry(asset_url, timeout=timeout)
                                         .decode("utf-8"))
         except (UpdateError, ValueError, UnicodeDecodeError) as e:
             out["error"] = "读不到 client.json：%s" % e

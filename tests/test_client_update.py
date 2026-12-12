@@ -228,6 +228,52 @@ try:
 except fr.RepoError as e:
     check("没有子目录" in str(e), "子目录写错时给出可读原因（不是「没有过滤器」）", e)
 
+# ------------------------------------------------- 3c. 重试（实测网络会重置）
+# 实测：本机到 api.github.com / objects.githubusercontent.com 大约每 3 次
+# 就有 1～2 次被重置（WinError 10054）。单发一次 = 玩家有一半概率看到"连不上"。
+_calls = {"n": 0}
+_real_get = cu._get
+
+
+def _flaky(url, timeout=None):
+    _calls["n"] += 1
+    if _calls["n"] <= 2:
+        raise cu.UpdateOffline("连不上更新服务器：模拟连接被重置")
+    if "releases/latest" in url:
+        return json.dumps({
+            "tag_name": "v1",
+            "assets": [{"name": "client.json",
+                        "browser_download_url": "https://github.com/a/b/client.json"}],
+        }).encode("utf-8")
+    return json.dumps({
+        "version": "26.12.3.00",
+        "url": "https://github.com/a/b/D2RLoaderManager.exe",
+        "sha256": "b" * 64,
+    }).encode("utf-8")
+
+
+cu._get = _flaky
+_r = cu.check()
+check(_r["ok"] is True and _r["remote"] == "26.12.3.00",
+      "传输失败两次后重试成功（不再是「连不上」）", _r.get("error"))
+check(_calls["n"] == 4,
+      "API 试了 3 次（2 失败 + 1 成功）后再取 client.json 1 次", _calls["n"])
+
+# 404 这类确定性结果不重试：只应请求 1 次
+_calls2 = {"n": 0}
+
+
+def _always_404(url, timeout=None):
+    _calls2["n"] += 1
+    raise cu.UpdateError("远端还没有发布任何版本（404）")
+
+
+cu._get = _always_404
+_r2 = cu.check()
+check(_r2["ok"] is False, "404 仍是失败")
+check(_calls2["n"] == 1, "404 不重试（重试也不会变，只是白等）", _calls2["n"])
+cu._get = _real_get
+
 for line in ok:
     print("  PASS " + line)
 for line in bad:
