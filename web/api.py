@@ -63,6 +63,7 @@ from configview import hub_client  # noqa: E402
 from configview import importer  # noqa: E402
 from configview import jsonconf  # noqa: E402
 from configview import pack_purpose  # noqa: E402  T3 包级用途分类器
+from configview import hub_batch  # noqa: E402  T10 批量勾选闭包/冲突预检
 from configview import library_view  # noqa: E402
 from configview import library_health  # noqa: E402
 from configview import lootfilters  # noqa: E402
@@ -7823,6 +7824,89 @@ async def hub_check_updates():
             "tracked": len(hub_client.local_hub_index(entries))}
 
 
+# ==================== T10：批量勾选 ====================
+# 远端没有 requires[]（实测 list/detail 都没有，P3 设计稿里的依赖声明未上线），
+# 闭包按 slug 近缘关系推（同一作者/同前缀），解包后再按真实文件名精修；
+# 同名冲突预检只列**启用态**，主键一律 pkg_dir。
+
+class HubBatchReq(BaseModel):
+    slugs: list = []
+    scope: Optional[str] = None
+    mode: str = "new"
+    enable: bool = False
+    token: str = ""
+
+
+def _hub_batch_states(lib):
+    """{pkg_dir: state}：预检用的当前启用态（两种 installed 形态都认）。"""
+    out = {}
+    for e in (lib.load_index().get("entries") or []):
+        if isinstance(e, dict) and e.get("pkg_dir"):
+            out[str(e.get("pkg_dir"))] = _lib_installed_state(e.get("installed"))
+    return out
+
+
+@app.post("/api/hub/batch-plan")
+def hub_batch_plan(req: HubBatchReq):
+    """批量勾选的**预检**（T10）：闭包顺序 + 同名冲突，只算不装。
+
+    返回给前端确认弹窗：
+    - `order`：建议安装顺序（被依赖者在前）
+    - `autoAdded`：闭包自动补上的 slug（非玩家直接勾）
+    - `missingDeps`：本批满足不了的依赖（照实给，不静默）
+    - `conflicts`：同名 stem 且**启用中**的条目（装上会顶掉谁，先说清楚）
+    - `alreadyInstalled`：勾了但库里已有同版本 → 提示跳过
+    """
+    slugs = [str(x or "").strip() for x in (req.slugs or []) if str(x or "").strip()]
+    if not slugs:
+        raise HTTPException(400, "没有勾选任何插件")
+    lib = _library()
+    entries = lib.load_index().get("entries") or []
+    local = hub_client.local_hub_index(entries)
+
+    # 近缘闭包候选：slug → {stem, provides, needs}（远端无依赖字段，
+    # 用 slug 相互关系做保守推断：同名前缀家族互相视为可满足）
+    cands = {}
+    for slug in set(slugs) | set(local.keys()):
+        stem = _hub_slug_stem(slug)
+        cands[slug] = {"stem": stem, "provides": [stem], "needs": []}
+    for slug, info in cands.items():
+        # 家族推断：slug 的去掉尾部变体（-controller / -core / -patch）
+        base = _hub_slug_family(slug)
+        for other in cands:
+            if other != slug and _hub_slug_family(other) == base:
+                cands[slug]["needs"].append(_hub_slug_stem(other))
+
+    order, auto, missing = hub_batch.collect_requires_closures(slugs, cands)
+
+    already = []
+    for slug in slugs:
+        loc = local.get(slug)
+        if loc:
+            already.append({"slug": slug, "lib_name": loc.get("lib_name"),
+                            "pkg_dir": loc.get("pkg_dir")})
+
+    batch_stems = {_hub_slug_stem(s) for s in order}
+    conflicts = hub_batch.find_stem_conflicts(
+        entries, _hub_batch_states(lib), batch_stems)
+
+    return {"ok": True, "order": order, "autoAdded": auto,
+            "missingDeps": missing, "conflicts": conflicts,
+            "alreadyInstalled": already,
+            "note": ("按声明顺序安装；自动补上 %d 个依赖包" % len(auto))
+                    if auto else ""}
+
+
+def _hub_slug_stem(slug):
+    return str(slug or "").rsplit("/", 1)[-1].lower()
+
+
+def _hub_slug_family(slug):
+    """slug 的家族名：去掉尾部变体段（-controller / -core / -hd 等）。"""
+    parts = _hub_slug_stem(slug).split("-")
+    return "-".join(parts[:2]) if len(parts) > 2 else _hub_slug_stem(slug)
+
+
 @app.get("/api/hub/progress")
 def hub_progress(token: str = ""):
     """查下载进度（前端每 ~400ms 轮询一次）。
@@ -8180,6 +8264,59 @@ def hub_install(req: HubInstallReq):
                         "sizeBytes": rel.get("sizeBytes")},
             "added": added, "failed": failed, "notes": notes,
             "enabled": enabled, "switched": switched}
+
+
+@app.post("/api/hub/batch-install")
+def hub_batch_install(req: HubBatchReq):
+    """批量勾选安装（T10）：按预检给出的顺序逐个调 `hub_install`。
+
+    ★ **部分成功要如实报**：中间某个失败不让前面已入库的白装 ——
+    成功/失败各自成列表返回；某个 slug 抛 HubError 只记进 `failed`，
+    后面的照常继续。跳过策略：`alreadyInstalled`（库里已有同 slug）
+    默认跳过 —— 批量勾选常见于「把缺的补齐」，重装已有的既慢又无意义。
+
+    冲突与闭包是**装之前** `batch-plan` 的职责：这里只执行，不做二次弹窗
+    （前端确认后才会带着 slugs 进来）。
+    """
+    slugs = [str(x or "").strip() for x in (req.slugs or []) if str(x or "").strip()]
+    if not slugs:
+        raise HTTPException(400, "没有勾选任何插件")
+
+    lib = _library()
+    entries = lib.load_index().get("entries") or []
+    local = hub_client.local_hub_index(entries)
+
+    done, skipped, failed = [], [], []
+    for slug in slugs:
+        if slug in local and req.mode == "new":
+            skipped.append({"slug": slug,
+                            "why": "库里已有（同 slug），默认跳过；要重装请单装并选替换"})
+            continue
+        try:
+            sub = HubInstallReq(slug=slug, release_id=None, mode=req.mode,
+                                enable=req.enable, scope=req.scope,
+                                token=req.token)
+            r = hub_install(sub)
+            if r.get("ok"):
+                done.append({"slug": slug,
+                             "added": [a.get("lib_name")
+                                       for a in (r.get("added") or [])],
+                             "version": (r.get("release") or {}).get("version")})
+            else:
+                failed.append({"slug": slug, "error":
+                               ((r.get("failed") or [{}])[0].get("error")
+                                or "未知原因")})
+        except hub_client.HubError as e:
+            failed.append({"slug": slug, "error": str(e)})
+        except HTTPException as e:
+            failed.append({"slug": slug, "error": str(e.detail)})
+        except Exception as e:                  # noqa: BLE001
+            failed.append({"slug": slug,
+                           "error": "%s: %s" % (type(e).__name__, e)})
+
+    return {"ok": not failed and bool(done or skipped),
+            "done": done, "skipped": skipped, "failed": failed,
+            "total": len(slugs)}
 
 
 # ==================== 插件库：统一列表（Hub 融合 P4a） ====================
