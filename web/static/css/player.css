@@ -1440,3 +1440,22 @@ body.pd-dragging::after {
   font-family: var(--mono); color: var(--text2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
+
+/* stash 历史版本卡（2026-12-12）*/
+.pd-bak summary { cursor: pointer; font-size: 12.5px; color: var(--text); }
+.pd-bak summary::marker { color: var(--text2); }
+.pd-bak-rows { margin-top: 8px; }
+.pd-bak-row {
+  display: flex; gap: 10px; align-items: center;
+  padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px;
+}
+.pd-bak-row:first-child { border-top: 0; }
+.pd-bak-row .when {
+  color: var(--text); font-variant-numeric: tabular-nums;
+  flex: none; min-width: 128px;
+}
+.pd-bak-row .what {
+  color: var(--text2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; min-width: 0; flex: 1 1 auto;
+}
+.pd-bak-row .pd-btn { flex: none; }

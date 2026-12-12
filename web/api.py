@@ -2572,7 +2572,189 @@ def _stash_write(path, new_text):
         except OSError:
             pass
         raise HTTPException(500, "写入失败：%s" % e)
+    _stash_backup_prune()
     return bdir
+
+
+# ==================== stash-* 备份：清理 + 恢复（2026-12-12） ====================
+#
+# `_stash_write` 每次保存都会在 backups/ 下留一个 `stash-<时间戳>/` 目录
+# （里面是**改之前**的旧文件）。三周攒了 127 个 / 1.4 MB，且**没有任何清理
+# 逻辑**，会无限涨。
+#
+# 查证还发现一个更根本的问题：备份**只有写没有读** —— 启动器里没有恢复
+# 入口，改坏配置只能手工去文件管理器翻目录。备份写了三周，一次都没被用上。
+# 所以这一步做了两件事：① 按玩家拍板的策略清理（保最近 20 份）；
+# ② 补上「历史版本」端点，让备份真正可用。
+
+#: 保留多少个 stash-* 备份目录（玩家 2026-12-12 拍板：20）
+STASH_BACKUP_KEEP = 20
+
+
+def _stash_backup_dirs():
+    """按时间排序的 stash-* 备份目录（**新 → 旧**）。"""
+    base = os.path.join(DATA_DIR, "backups")
+    out = []
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return out
+    for n in names:
+        if n.startswith("stash-") and os.path.isdir(os.path.join(base, n)):
+            out.append(os.path.join(base, n))
+    # 目录名就是时间戳（stash-YYYYmmdd-HHMMSS[-N]），按名字倒序 = 新的在前
+    out.sort(key=lambda p: os.path.basename(p), reverse=True)
+    return out
+
+
+def _stash_backup_prune(keep=STASH_BACKUP_KEEP):
+    """清掉超出保留数的旧备份。返回删除的目录数。
+
+    只删 `stash-*` 且**只删目录里全是配置文件备份**的（防误删）：
+    目录里若出现任何非备份形态的内容（比如玩家自己放的东西），这一轮跳过、
+    下次再处理 —— 宁可慢一点清理，也不误删玩家的文件。
+    """
+    dirs = _stash_backup_dirs()
+    removed = 0
+    for d in dirs[keep:]:
+        # 防误删：目录里的内容必须都是"备份形态"（配置文件，无子目录）
+        try:
+            entries = os.listdir(d)
+        except OSError:
+            continue
+        if not entries:
+            shutil.rmtree(d, ignore_errors=True)
+            removed += 1
+            continue
+        bad = False
+        for e in entries:
+            if os.path.isdir(os.path.join(d, e)):
+                bad = True
+                break
+            if not e.lower().endswith((".toml", ".json")):
+                bad = True
+                break
+        if bad:
+            continue
+        shutil.rmtree(d, ignore_errors=True)
+        removed += 1
+    return removed
+
+
+def _stash_backup_list():
+    """历史版本列表（给前端选）。返回 [{dir, at, files:[{name,size,sha256}]}]。"""
+    out = []
+    for d in _stash_backup_dirs()[:STASH_BACKUP_KEEP]:
+        try:
+            entries = sorted(os.listdir(d))
+        except OSError:
+            continue
+        files = []
+        for e in entries:
+            p = os.path.join(d, e)
+            if not os.path.isfile(p):
+                continue
+            try:
+                sha = fsutil.sha256_file(p)
+                sz = os.path.getsize(p)
+            except OSError:
+                continue
+            files.append({"name": e, "size": sz, "sha256": sha})
+        if not files:
+            continue
+        # stash-20261122-205855(-2) → "2026-11-22 20:58:55"
+        stamp = os.path.basename(d)[len("stash-"):]
+        pretty = stamp.split("-")
+        at = ("%s-%s-%s %s:%s:%s" % (pretty[0][:4], pretty[0][4:6],
+                                     pretty[0][6:8], pretty[1][:2],
+                                     pretty[1][2:4], pretty[1][4:6])) \
+            if len(pretty) >= 2 else stamp
+        out.append({"dir": os.path.basename(d), "at": at, "files": files})
+    return out
+
+
+def _stash_backup_restore(backup_dir, name=None):
+    """把备份里的文件恢复回原位。
+
+    `name` 给定只恢复那一个；None = 恢复该备份目录里的全部文件。
+    返回 {restored: [...], skipped: [...]}。
+
+    安全线：
+    - 只恢复 `_cfg_write_allowed` 认可的路径（备份的文件名不能伪造白名单）
+    - 恢复前**当前文件也先备份**（恢复本身也是一次"修改"，同样要有后悔药）
+    - 目标不存在时不擅自创建路径（备份目录名不包含原始路径 —— 这是这个
+      备份形态的已知限制：恢复要求"现在文件还在原地"，好在触发备份的
+      写入口本来就要求文件存在）
+    """
+    base = os.path.join(DATA_DIR, "backups", os.path.basename(backup_dir))
+    if not os.path.isdir(base):
+        raise HTTPException(404, "备份不存在：%s" % os.path.basename(backup_dir))
+    entries = [e for e in sorted(os.listdir(base))
+               if os.path.isfile(os.path.join(base, e))]
+    if name:
+        if name not in entries:
+            # ★ 不是 404：文件名对不上是**可预期的失败**（列表是几秒前拿的，
+            #   其间备份可能被清理）—— 返回 skipped 让前端toast一句即可，
+            #   不必当成异常路径。
+            return {"restored": [],
+                    "skipped": [{"name": name,
+                                 "why": "备份里没有这个文件（可能已被清理）"}]}
+        entries = [name]
+    restored, skipped = [], []
+    for e in entries:
+        src = os.path.join(base, e)
+        # 找原位：按文件名在允许写的配置目录里找
+        target = _stash_find_target(e)
+        if not target:
+            skipped.append({"name": e, "why": "找不到它的原位（可能已删除）"})
+            continue
+        if not _cfg_write_allowed(target):
+            skipped.append({"name": e, "why": "目标路径不允许写"})
+            continue
+        if _game_on():
+            raise HTTPException(409, "游戏正在运行，先关掉游戏再恢复")
+        try:
+            with open(src, "r", encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as ex:
+            skipped.append({"name": e, "why": "备份读不出来：%s" % ex})
+            continue
+        try:
+            _stash_write(target, text)      # ★ 恢复前把当前版也备份一份
+        except HTTPException as ex:
+            skipped.append({"name": e, "why": str(ex.detail)})
+            continue
+        restored.append(e)
+    return {"restored": restored, "skipped": skipped}
+
+
+def _stash_find_target(name):
+    """按文件名在允许写的配置目录里找原位。
+
+    目录形态与 `_scope_config_dir` 一致：`<game>/d2rloader/config/`
+    （全局）+ 各 mod 的 `<game>/Mods/<mod>/d2rloader/config/`。
+    第一版拼成了 `<game>/_loader_data/config` —— 那是我猜的形态，
+    与真实作用范围目录对不上，恢复永远报「找不到原位」。
+    """
+    game = state.game_root() or ""
+    bases = []
+    if game:
+        bases.append(os.path.join(game, scope_mod.SCOPE_DIRNAME, "config"))
+        mods_dir = os.path.join(game, "Mods")
+        if os.path.isdir(mods_dir):
+            try:
+                for m in sorted(os.listdir(mods_dir)):
+                    mp = os.path.join(mods_dir, m, scope_mod.SCOPE_DIRNAME,
+                                      "config")
+                    if os.path.isdir(mp):
+                        bases.append(mp)
+            except OSError:
+                pass
+    for b in bases:
+        p = os.path.join(b, name)
+        if os.path.isfile(p):
+            return p
+    return None
 
 
 class StashCategoryReq(BaseModel):
@@ -2792,6 +2974,38 @@ def player_stash_rule(req: StashRuleReq):
         return {"ok": True, "changed": False, "index": index}
     bdir = _stash_write(path, new_text)
     return {"ok": True, "changed": True, "backup": bdir, "index": index}
+
+
+@app.get("/api/player/stash-backups")
+def player_stash_backups():
+    """stash 配置的**历史版本**列表（T-清理 的消费端）。
+
+    每次在仓库页保存配置，改之前的旧文件就存进 `backups/stash-<时间戳>/`。
+    这个端点把它变成**可选的历史**：列出最近 20 份，前端给「恢复」按钮。
+    """
+    return {"ok": True, "keep": STASH_BACKUP_KEEP,
+            "backups": _stash_backup_list()}
+
+
+class StashRestoreReq(BaseModel):
+    backup: str = ""           # stash-20261122-205855
+    name: str = ""             # 只恢复这一个文件；空 = 恢复全部
+
+
+@app.post("/api/player/stash-backups/restore")
+def player_stash_backup_restore(req: StashRestoreReq):
+    """把某个历史版本恢复回原位。
+
+    安全线：恢复前当前文件**也会先备份**（恢复也是一次修改，同样要能撤销）；
+    只恢复白名单认可的路径；游戏运行中拒绝。
+    """
+    if not (req.backup or "").strip():
+        raise HTTPException(400, "缺少 backup（stash-时间戳 目录名）")
+    try:
+        got = _stash_backup_restore(req.backup, (req.name or "").strip() or None)
+    except HTTPException:
+        raise
+    return {"ok": True, **got}
 
 
 class ExportPackReq(BaseModel):

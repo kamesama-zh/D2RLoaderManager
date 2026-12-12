@@ -4319,7 +4319,8 @@
         '<div class="txt"><b>放进常用配置</b>' +
         '<span>勾上后左侧「常用配置」里会出现这条，以后一步就能打开</span></div>' +
         '</div></div></div></div>' +
-        '<div id="pd-cfg-view"></div>';
+        '<div id="pd-cfg-view"></div>' +
+        this.lfBackupCardHtml();
       var self = this;
       var startIdx = 0;
       if (inject && inject.path) {
@@ -4343,6 +4344,73 @@
       // 体检卡（只读）：放在配置页最上面 —— 冲突要出现在"你正要改的地方"旁边。
       // 不 await：它慢一点也不该挡住配置内容。
       this.loadStashHealth();
+      // 历史版本卡（懒加载：进仓库页才读一次，之后缓存）
+      this.loadStashBackups();
+    },
+
+    // ---------- stash 配置的历史版本（2026-12-12）----------
+    /** 历史版本卡：每次保存配置，改之前的旧文件就存进 backups/stash-<时间戳>/。
+     *
+     *  查证发现备份**只有写没有读** —— 三周攒了 127 个，启动器里却没有恢复
+     *  入口，改坏配置只能手工去文件管理器翻。这里把它变成可选的历史：
+     *  列出最近 20 份（后端自动清理更老的），点一条即可恢复回原位。
+     *  恢复本身也会先把当前版备份一份 —— 恢复错了同样能撤。
+     */
+    lfBackupCardHtml: function () {
+      return '<div class="pd-card" id="pd-stash-backups">' +
+        '<div class="pd-card-head"><div class="pd-card-title">历史版本</div>' +
+        '<div class="pd-card-desc">每次保存配置时改之前的旧文件都在这里' +
+        '（保留最近 20 份）。改坏了就回到上一个时间点。</div></div>' +
+        '<div class="pd-card-body"><div id="pd-stash-bak-list">' +
+        '<div class="hint">点开时读取…</div></div></div></div>';
+    },
+
+    loadStashBackups: async function () {
+      var box = document.getElementById("pd-stash-bak-list");
+      if (!box || box.dataset.loaded) return;
+      box.dataset.loaded = "1";
+      try {
+        var r = await Api.get("/api/player/stash-backups");
+        var bs = r.backups || [];
+        if (!bs.length) {
+          box.innerHTML = '<div class="hint">还没有历史版本 —— ' +
+            '保存一次配置后这里就会出现。</div>';
+          return;
+        }
+        box.innerHTML = '<details class="pd-bak"><summary>最近 ' +
+          bs.length + ' 份（点开）</summary><div class="pd-bak-rows">' +
+          bs.map(function (b) {
+            var fs = (b.files || []).map(function (f) {
+              return f.name + '（' + Math.max(1, Math.round(f.size / 1024)) +
+                ' KB）';
+            }).join("、");
+            return '<div class="pd-bak-row"><span class="when">' +
+              esc(b.at) + '</span><span class="what" title="' + esc(fs) + '">' +
+              esc(fs) + '</span>' +
+              '<button class="pd-btn sm ghost" onclick="PD.restoreStashBackup(\'' +
+              esc(b.dir) + '\')">恢复</button></div>';
+          }).join("") + '</div></details>';
+      } catch (e) {
+        box.innerHTML = '<div class="hint">读不到历史版本：' +
+          esc(errText(e)) + '</div>';
+      }
+    },
+
+    restoreStashBackup: async function (dir) {
+      if (!await confirmDialog("恢复历史版本",
+        "把 " + dir + " 里备份的配置恢复回原位？<br><br>" +
+        "恢复前的当前版本也会先备份一份 —— 恢复错了同样能撤。")) return;
+      try {
+        var r = await Api.post("/api/player/stash-backups/restore",
+                               {backup: dir});
+        var ok = (r.restored || []).length, skip = (r.skipped || []).length;
+        this.toast("已恢复 " + ok + " 个文件" +
+          (skip ? ("（" + skip + " 个跳过：" + (r.skipped[0] || {}).why + "）") : "") +
+          "。改坏了再点一次历史版本就能撤。", ok ? "ok" : "warn", 8000);
+        await this.loadStash();
+      } catch (e) {
+        this.toast("恢复失败：" + errText(e), "error");
+      }
     },
 
     // ---------- 仓库分页与存货：只读体检（2026-11-21）----------
