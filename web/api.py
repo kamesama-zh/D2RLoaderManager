@@ -8589,7 +8589,7 @@ def _launch_env():
     game = state.game_root()
     exe = os.path.join(game, "D2RLoader.exe") if game else ""
     procs = gameproc.list_game_processes()
-    return {
+    out = {
         "configured": bool(game),
         "game_dir": game or "",
         "exe_path": exe,
@@ -8604,6 +8604,25 @@ def _launch_env():
         "detect_error": gameproc.last_error() or "",
         "launch_arguments": _read_launch_arguments(game),
     }
+    # T4：loader 三要素判定 + default_mod 交叉验证（2026-12-12）。
+    # 游戏目录未配置/不存在时 loader_readiness 返回全 False，不会崩。
+    try:
+        out["loader"] = env_probe.loader_readiness(game)
+    except Exception:                      # noqa: BLE001 探测失败不拖累启动页
+        out["loader"] = None
+    # T4：数据目录在游戏树内 → 首屏给迁移引导（兄弟目录建议）。
+    # 只**建议**不自动搬：搬 2.9 GB 是大事，必须玩家自己确认（T14 同款原则）。
+    try:
+        inside = datadir_migrate.inside_game_tree(DATA_DIR, game)
+        out["data_dir_inside_tree"] = bool(inside and game)
+        out["data_dir_suggest"] = (
+            datadir_migrate.suggest_migration_target(DATA_DIR, game)
+            if inside and game else "")
+        out["data_dir"] = DATA_DIR
+    except Exception:                      # noqa: BLE001
+        out["data_dir_inside_tree"] = False
+        out["data_dir_suggest"] = ""
+    return out
 
 
 @app.get("/api/launch")

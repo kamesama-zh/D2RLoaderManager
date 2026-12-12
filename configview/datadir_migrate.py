@@ -113,10 +113,49 @@ def _write_probe(dst):
         return str(e)
 
 
-def check_target(src_dir, dst_dir):
-    """迁移前的可行性检查。返回 `(ok, [问题列表])`。
+def inside_game_tree(data_dir, game_dir):
+    """数据目录是否在游戏目录树内（T4 引导迁移的判据）。
 
-    单独暴露出来是为了能**只查不动** —— 设置页点「检查」就该只检查。
+    迁移建议的依据：数据目录放游戏树内有两个实测过的坏处 ——
+    ① 8,079 个受管文件和 2.9 GB 数据混进游戏目录，对齐/清理扫描范围互相纠缠；
+    ② T7 执行链的「游戏树内清单外」残留判定会把整个数据目录当成候选。
+
+    用 `os.path.commonpath` 判（和 api.py 白名单同款写法）：跨盘符
+    commonpath 会抛 `ValueError`，统一按「不在树内」处理。
+    """
+    if not data_dir or not game_dir:
+        return False
+    try:
+        return os.path.commonpath([
+            os.path.normcase(os.path.abspath(data_dir)),
+            os.path.normcase(os.path.abspath(game_dir)),
+        ]) == os.path.normcase(os.path.abspath(game_dir))
+    except (ValueError, OSError):
+        return False                      # 跨盘符等：视为不在树内
+
+
+def suggest_migration_target(data_dir, game_dir):
+    """数据目录在树内时，给一个**同级兄弟目录**建议（T4 验收要求的引导目标）。
+
+    规则（2026-12-12 真实迁移验证过：`D2RLoader管理器` → `H:\\D2RLoader管理器`）：
+    取游戏目录的**父目录**下与数据目录**同名**的路径。已在用（= 当前）或
+    已存在且非空就不建议（返回 "" 让界面自己想别的名字，不编造）。
+    """
+    if not data_dir or not game_dir:
+        return ""
+    parent = os.path.dirname(os.path.abspath(game_dir).rstrip("\\/"))
+    if not parent or parent == os.path.abspath(game_dir).rstrip("\\/"):
+        return ""                          # 游戏目录在盘根：没有兄弟位置
+    cand = os.path.join(parent, os.path.basename(os.path.abspath(data_dir)))
+    if not os.path.exists(cand):
+        return cand
+    if os.path.isdir(cand) and not os.listdir(cand):
+        return cand                        # 空目录可以直接用
+    return ""
+
+
+def check_target(src_dir, dst_dir):
+    """迁移前的可行性检查。返回 `(ok, [问题列表])`。    单独暴露出来是为了能**只查不动** —— 设置页点「检查」就该只检查。
     """
     problems = []
     src = os.path.abspath(src_dir)

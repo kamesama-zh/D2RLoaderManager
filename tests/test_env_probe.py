@@ -162,6 +162,101 @@ try:
 
     s2 = env_probe.env_summary("", None)
     check("未配置时 configured=False 且不抛", s2["configured"] is False)
+
+    # ---------- 8. T4：loader 三要素判定 ----------
+    # 真实 modinfo 的 version 字段这里直接造（不依赖真机）
+    def make_toml(gdir, dm):
+        _w(os.path.join(gdir, "d2rloader", "config", "d2rloader.toml"),
+           '# Example: default_mod = "My Mod"\n'
+           'default_mod = "%s"\n' % dm)
+
+    g8 = make_game(os.path.join(tmp, "game8"), mods=("AlphaMod",))
+    make_toml(g8, "AlphaMod")
+    r8 = env_probe.loader_readiness(g8)
+    check("三要素齐全 ready=True", r8["ready"] is True, str(r8["elements"]))
+    check("elements 逐项 bool 全 True",
+          all(r8["elements"].values()), str(r8["elements"]))
+    check("default_mod 读到且不受注释行干扰（# Example 行先于真赋值）",
+          r8["default_mod"] == "AlphaMod", str(r8["default_mod"]))
+    check("default_mod 指向的 Mods 目录在 → present=True",
+          r8["default_mod_present"] is True)
+    check("loader_toml 给的是绝对路径",
+          os.path.isfile(r8["loader_toml"] or os.sep), r8["loader_toml"])
+
+    # 缺 toml：两个 exe 在但三要素不齐
+    g8b = make_game(os.path.join(tmp, "game8b"), mods=("AlphaMod",))
+    r8b = env_probe.loader_readiness(g8b)
+    check("缺 toml → ready=False", r8b["ready"] is False)
+    check("缺 toml → elements.loader_toml=False",
+          r8b["elements"]["loader_toml"] is False)
+    check("toml 缺时 default_mod=None（不猜）", r8b["default_mod"] is None)
+
+    # 注释陷阱：只有被注释掉的 default_mod → None
+    g8c = make_game(os.path.join(tmp, "game8c"), mods=("AlphaMod",))
+    _w(os.path.join(g8c, "d2rloader", "config", "d2rloader.toml"),
+       '# default_mod = "GhostMod"\n')
+    r8c = env_probe.loader_readiness(g8c)
+    check("只有注释行 → default_mod=None（不能读到 GhostMod）",
+          r8c["default_mod"] is None, str(r8c["default_mod"]))
+
+    # default_mod 指向不存在的 mod：present=False（要单独报，不算三要素失败）
+    make_toml(g8c, "GhostMod")
+    r8c2 = env_probe.loader_readiness(g8c)
+    check("default_mod 指向不存在的 mod → present=False 但 ready 仍 True",
+          r8c2["ready"] is True and r8c2["default_mod_present"] is False)
+
+    # 多版本：Mods/ 下同名前缀兄弟目录（本机真实布局：
+    # Eastern_Sun_Resurrected / …3.3.02 / …3.3.03 / …V7.2 四个并存）
+    g8d = make_game(os.path.join(tmp, "game8d"), mods=("AlphaMod",))
+    for extra in ("AlphaMod3.3.02", "AlphaMod3.3.03", "AlphaModV7.2"):
+        _w(os.path.join(g8d, "Mods", extra, "%s.mpq" % extra, "modinfo.json"),
+           '{"name": "%s", "version": "%s"}' % (extra, extra[-5:]))
+    make_toml(g8d, "AlphaMod")
+    r8d = env_probe.loader_readiness(g8d)
+    vs = r8d["mods_versions"]
+    check("多版本：精确名排第一且 exact=True",
+          vs and vs[0]["name"] == "AlphaMod" and vs[0]["exact"] is True,
+          str([v["name"] for v in vs]))
+    check("多版本：3 个前缀兄弟全被列出",
+          len(vs) == 4 and sum(1 for v in vs if not v["exact"]) == 3,
+          str(len(vs)))
+    check("多版本：兄弟目录的 version 也能读",
+          all(v["version_found"] for v in vs if not v["exact"]),
+          str([(v["name"], v["version"]) for v in vs if not v["exact"]]))
+    check("default_mod 没写时 versions 为空（不扫 Mods）",
+          r8["mods_versions"] != [] and
+          env_probe.loader_readiness(g8b)["mods_versions"] == [])
+
+    # ---------- 9. T4：数据目录树内判定（datadir_migrate） ----------
+    from configview import datadir_migrate as dm_m
+    game9 = os.path.join(tmp, "game9")
+    os.makedirs(os.path.join(game9, "inner"), exist_ok=True)
+    check("树内（直接子目录）→ True",
+          dm_m.inside_game_tree(os.path.join(game9, "inner"), game9) is True)
+    check("更深层子目录 → True",
+          dm_m.inside_game_tree(os.path.join(game9, "inner", "deep"), game9) is True)
+    check("树外兄弟目录 → False",
+          dm_m.inside_game_tree(os.path.join(tmp, "outside"), game9) is False)
+    check("跨盘符 → False（commonpath 抛 ValueError）",
+          dm_m.inside_game_tree("C:" + os.sep + "x", game9) is False)
+    check("空参数 → False",
+          dm_m.inside_game_tree("", game9) is False)
+
+    # 建议目标：游戏目录父目录下的同名兄弟
+    cand = dm_m.suggest_migration_target(
+        os.path.join(game9, "inner"), game9)
+    check("建议目标 = 父目录/同名",
+          os.path.normcase(cand) == os.path.normcase(
+              os.path.join(tmp, "inner")), cand)
+    # 建议位置已存在且非空 → 不建议（返回空，不编造）
+    os.makedirs(os.path.join(tmp, "inner", "occupied"), exist_ok=True)
+    cand2 = dm_m.suggest_migration_target(
+        os.path.join(game9, "inner"), game9)
+    check("建议位置已非空 → 返回空", cand2 == "", cand2)
+    # 游戏目录在盘根 → 无兄弟位置
+    check("游戏目录在盘根 → 返回空",
+          dm_m.suggest_migration_target(
+              os.path.join(game9, "inner"), "C:" + os.sep) == "")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

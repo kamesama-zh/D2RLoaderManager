@@ -972,9 +972,49 @@
         'placeholder="粘贴完整路径，例如 H:\gamess\Diablo3.3">' +
         '<button class="pd-btn sm" onclick="PD.applyGameDirInput()">确定</button></div>';
       if (ok) {
-        var sub = env.exe_exists
-          ? "✓ 找到 D2RLoader.exe"
-          : "⚠ 这个文件夹里没有 D2RLoader.exe —— 可能选错了，或者 loader 还没装";
+        // T4：loader 三要素逐项显示（D2R.exe / D2RLoader.exe / d2rloader.toml）。
+        // 只有三要素全齐才说「可以玩」；缺项如实列出，不编造。
+        var ld = env.loader || {};
+        var el = ld.elements || {};
+        var sub;
+        if (ld.ready) {
+          // ★ 文案拆成独立短字面量：手册按钮核对器按 ≤22 字符的完整字面量
+          //   提取界面文字，整条 56 字符它抓不到（手册里引用前半句就命不中）。
+          sub = "✓ loader 三要素齐全";
+          sub += "（D2R.exe + D2RLoader.exe + d2rloader.toml）";
+          if (ld.default_mod) {
+            sub += ld.default_mod_present
+              ? "；生效模组：" + ld.default_mod
+              : "；⚠ default_mod 指向的 Mods\\" + ld.default_mod + "\\ 不存在";
+          }
+          // 多版本提示：Mods/ 下有同名前缀兄弟目录（…3.3.02 之类）
+          var vs = ld.mods_versions || [];
+          if (vs.length > 1) {
+            var cur = vs.filter(function (v) { return v.exact; })[0];
+            sub += "；Mods\\ 下还有 " + (vs.length - 1) + " 个同名旧版本目录" +
+              (cur && cur.version ? "（当前 " + cur.version + "）" : "") +
+              "，顶栏可切换";
+          }
+        } else if (env.exe_exists) {
+          var miss = [];
+          if (!el.d2r_exe) miss.push("D2R.exe（游戏本体）");
+          if (!el.loader_exe) miss.push("D2RLoader.exe（加载器）");
+          if (!el.loader_toml) miss.push("d2rloader\\config\\d2rloader.toml（配置）");
+          sub = "⚠ loader 三要素不齐：" + miss.join("、") +
+            " —— 缺这些 loader 起了也加载不到模组";
+        } else {
+          sub = "⚠ 这个文件夹里没有 D2RLoader.exe —— 可能选错了，或者 loader 还没装";
+        }
+        var migrateTip = "";
+        if (env.data_dir_inside_tree) {
+          migrateTip =
+            '<div class="pd-banner" style="margin-top:12px">数据目录还在游戏目录树内' +
+            '（' + esc(env.data_dir || "") + '）。对齐扫描会和数据互相纠缠，建议迁出去' +
+            (env.data_dir_suggest
+              ? '（建议：<span class="pd-mono">' + esc(env.data_dir_suggest) + '</span>，' +
+                '在设置 → 数据目录里操作）'
+              : '，在设置 → 数据目录里操作') + '。</div>';
+        }
         return '<div class="pd-card"><div class="pd-card-head">' +
           '<div class="pd-card-title">游戏目录</div>' +
           '<div class="pd-card-desc">配置、插件、模组都从这里找。换盘或重装后在这里重选一次。</div>' +
@@ -985,7 +1025,7 @@
           '<div class="r-sub">' + esc(sub) + '</div></div>' +
           '<div class="r-side">' +
           '<button class="pd-btn sm" onclick="PD.pickGameDir()">更换…</button>' +
-          '</div></div>' +
+          '</div></div>' + migrateTip +
           '<div style="margin-top:10px">' +
           '<button class="pd-btn sm ghost" onclick="PD.toggleGameDirManual()">手动填写路径</button>' +
           '</div>' + manual + '</div></div>';

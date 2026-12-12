@@ -84,6 +84,106 @@ def has_game_exe(path):
     return any(os.path.isfile(os.path.join(path, f)) for f in GAME_EXES)
 
 
+# ---------------------------------------------------------------------------
+# T4：loader 三要素判定（2026-12-12）
+# ---------------------------------------------------------------------------
+#: loader **真正加载 mod** 的三个条件。缺任何一个，loader 起了也加载不到 mod：
+#:   1. `D2R.exe`        —— 游戏本体（loader 只是它的启动器外壳）
+#:   2. `D2RLoader.exe`  —— 加载器（注入 d2r_loader.dll、按 default_mod 拼参数）
+#:   3. `d2rloader/config/d2rloader.toml` —— 指挥 loader 的配置（default_mod 在这）
+#: 判据来自 D2RLoader 项目的真实加载链路；`Mods/` 目录**不**在三要素里 ——
+#: 它决定「有没有 mod 可加载」，但 toml 指向的 `Mods/<default_mod>/` 缺失时
+#: 要单独报出来（这正是 `default_mod` 交叉验证要干的事，混进三要素会掩盖细节）。
+LOADER_TOML_REL = os.path.join("d2rloader", "config", "d2rloader.toml")
+
+
+def _read_default_mod_toml(toml_path):
+    """从 d2rloader.toml 读 `default_mod = "..."`（宽松解析，注释行跳过）。
+
+    ⚠ 必须只认**未注释**的赋值行：本机 toml 里同时存在
+    `# Example: default_mod = "My Mod"` 和真赋值行，把注释算进去
+    会读到 "My Mod" 这个不存在的 mod。
+    """
+    if not toml_path or not os.path.isfile(toml_path):
+        return None
+    try:
+        with open(toml_path, "r", encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                s = ln.strip()
+                if s.startswith("#") or "=" not in s:
+                    continue
+                k, _, v = s.partition("=")
+                if k.strip() == "default_mod":
+                    return v.strip().strip('"').strip("'") or None
+    except OSError:
+        return None
+    return None
+
+
+def loader_readiness(game_dir):
+    """T4：loader 三要素逐项核查 + `default_mod` 交叉验证。
+
+    返回（dict，各键都如实报告，**不猜**）：
+
+    - `d2r_exe` / `loader_exe` / `loader_toml`：三个绝对路径，缺的为 ""
+    - `elements`: 三要素各自 bool（供界面逐项打勾）
+    - `ready`: 三要素全在才算 True —— 「这个游戏目录能用 loader 玩 mod」
+    - `default_mod`: toml 里写的值（读不到 None）
+    - `default_mod_present`: toml 指向的 `Mods/<值>/` 目录是否存在
+      （toml 没写 default_mod → None，不算缺失 —— 玩家可以不启用任何 mod）
+    - `mods_versions`: `Mods/` 下与 default_mod **同名前缀**的目录列表
+      （本机实测 `Eastern_Sun_Resurrected` / `…3.3.02` / `…3.3.03` / `…V7.2`
+      四个并存 —— 玩家手动解压过多个版本；判定「当前用哪个」只能靠
+      精确名匹配，前缀兄弟目录列出来供玩家辨认）
+    """
+    g = game_dir or ""
+    d2r = os.path.join(g, "D2R.exe") if g else ""
+    ldr = os.path.join(g, "D2RLoader.exe") if g else ""
+    toml = os.path.join(g, *LOADER_TOML_REL.split("\\")) if g else ""
+    e_d2r = bool(d2r) and os.path.isfile(d2r)
+    e_ldr = bool(ldr) and os.path.isfile(ldr)
+    e_toml = bool(toml) and os.path.isfile(toml)
+
+    dm = _read_default_mod_toml(toml) if e_toml else None
+    mods_dir = os.path.join(g, "Mods") if g else ""
+    dm_present = None
+    if dm:
+        dm_present = os.path.isdir(os.path.join(mods_dir, dm))
+
+    versions = []
+    if dm and os.path.isdir(mods_dir):
+        low = dm.casefold()
+        try:
+            for n in sorted(os.listdir(mods_dir)):
+                if not os.path.isdir(os.path.join(mods_dir, n)):
+                    continue
+                # 同名（精确）排第一；前缀兄弟（…3.3.02 之类）随后供辨认
+                if n.casefold() == low or n.casefold().startswith(low):
+                    try:
+                        v = mod_version(g, n)
+                    except Exception:            # noqa: BLE001 单个读失败不拖累其余
+                        v = {"name": n, "found": False, "version": "",
+                             "source": "", "path": ""}
+                    versions.append({"name": n, "exact": n.casefold() == low,
+                                     "version": (v or {}).get("version") or "",
+                                     "version_found": bool((v or {}).get("found"))})
+        except OSError:
+            pass
+        # 精确名排最前，前缀兄弟按名字序
+        versions.sort(key=lambda x: (not x["exact"], x["name"].casefold()))
+
+    return {
+        "d2r_exe": d2r if e_d2r else "",
+        "loader_exe": ldr if e_ldr else "",
+        "loader_toml": toml if e_toml else "",
+        "elements": {"d2r_exe": e_d2r, "loader_exe": e_ldr, "loader_toml": e_toml},
+        "ready": bool(e_d2r and e_ldr and e_toml),
+        "default_mod": dm,
+        "default_mod_present": dm_present,
+        "mods_versions": versions,
+    }
+
+
 def is_game_dir(path):
     """(有游戏 exe) 且 (有 Mods 或 d2rloader) —— 两个条件都要。"""
     if not path or not os.path.isdir(path):
