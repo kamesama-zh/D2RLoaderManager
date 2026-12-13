@@ -385,18 +385,54 @@ def _scan_folder(folder, shipped=False, repo_folder=""):
     return out
 
 
+def _file_sha(path):
+    """文件内容 sha256；读不了返回空串（调用方据此跳过去重，不当作相等）。"""
+    import hashlib
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+    except OSError:
+        return ""
+    return h.hexdigest()
+
+
 def scan(game_dir, mod_name, user_dir=""):
     """三源合并 → 过滤器列表（照抄 ESR 的 `Scan` 顺序）。
 
     顺序：**随 mod 发布 → LIVE 仓库 → 玩家自建**。
+
+    ★ 2026-12-13 去重：随包发布的那份与 LIVE 仓库里的同名同内容文件
+      会各出现一行（截图实测：两条一模一样的「Sully 东日…」，一条 ESR、
+      一条 LIVE）。这不是两个过滤器，而是同一份内容的两个来源。
+      规则：**内容完全相同（sha256 相等）时，把「随包」那行藏掉，保留 LIVE**
+      —— LIVE 会跟着仓库更新，是更"活"的那一份；玩家离线/没同步过时
+      LIVE 不存在，随包那份照常出现，不会变成空列表。
+      只做 shipped↔repo 之间：玩家自己复制的（kind=user）不动，
+      那是他自己的过滤器，藏掉会让人以为丢了东西。
     """
     if not user_dir:
         user_dir = user_folder(game_dir, mod_name)
-    out = []
-    out.extend(_scan_folder(shipped_folder(game_dir, mod_name), shipped=True))
-    out.extend(_scan_repos(user_dir))
-    out.extend(_scan_folder(user_dir, shipped=False))
-    return out
+    shipped = _scan_folder(shipped_folder(game_dir, mod_name), shipped=True)
+    repos = _scan_repos(user_dir)
+    users = _scan_folder(user_dir, shipped=False)
+
+    repo_shas = set()
+    for info in repos:
+        digest = _file_sha(info.get("full_path") or "")
+        if digest:
+            repo_shas.add(digest)
+    if repo_shas:
+        kept = []
+        for info in shipped:
+            digest = _file_sha(info.get("full_path") or "")
+            if digest and digest in repo_shas:
+                continue        # 与 LIVE 同内容：让 LIVE 那行代表它
+            kept.append(info)
+        shipped = kept
+
+    return shipped + repos + users
 
 
 def _scan_repos(user_dir):

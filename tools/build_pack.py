@@ -227,9 +227,21 @@ def build(game_dir, manifest_path, out_dir, *, purpose="modpack", name=None,
     entries, excluded = _select_entries(doc)
     base = {}
     if since:
-        entries, base = _since_entries(entries, since)
+        entries, base = _since_entries(entries, since, doc)
         only = "since"
         if not entries:
+            n_del = len(base.get("deleted") or []) + len(base.get("vanished") or [])
+            if n_del:
+                # ★ 2026-12-13（D1）：只有删除、没有文件差异的发布。
+                #   增量包的载体是分片 zip，空包在玩家侧无法区分「没东西」与
+                #   「包坏了」，所以暂不支持纯删除版。这里把话说清，而不是报一句
+                #   「没有差异」让人以为删除被忽略了。
+                raise PackError(
+                    "相对基线 %s 没有文件差异，但有 %d 项删除（deleted %d / vanished %d）。"
+                    "当前增量包至少要含 1 个文件；请把这些删除随同本版的其它改动一起发，"
+                    "或改发整包。"
+                    % (os.path.basename(since), n_del,
+                       len(base.get("deleted") or []), len(base.get("vanished") or [])))
             raise PackError("相对基线 %s 没有任何差异，不需要打增量包"
                             % os.path.basename(since))
     elif only == "changed":
@@ -355,7 +367,7 @@ def build(game_dir, manifest_path, out_dir, *, purpose="modpack", name=None,
     return pack_doc
 
 
-def _since_entries(entries, since_path):
+def _since_entries(entries, since_path, doc=None):
     """相对「上一版清单」求增量：新增 + 内容变化。返回 `(entries, base)`。
 
     与 `_is_changed` 的区别见模块头。这里**不复用 `delta`**：`delta` 是相对官方
@@ -390,6 +402,25 @@ def _since_entries(entries, since_path):
             "sha256": hashlib.sha256(prev_raw).hexdigest(),
         },
     }
+
+    # ★ 2026-12-13（D1）：「这一版删掉了什么」也要随增量包走。
+    #   以前 --since 只算「新增 + 内容变化」，删除的文件完全不见 ——
+    #   下架一个插件、清掉废弃资源这类**也是版本迭代的结果**，却发不出去。
+    #   这里把两种来源合并：
+    #     ① 新清单的 `deleted[]`（发布方声明删除，玩家侧据此生成候选）
+    #     ② 基线里有、新清单里没有的路径（真的从包里消失了）
+    #   ⚠ 只在描述文件里"登记"，**不自动删玩家的文件** —— 移除仍要玩家在
+    #     对齐页勾选才执行，且默认只移进隔离区（可找回）。
+    prev_paths = {rm.norm_key(f["path"]) for f in (prev.get("files") or [])}
+    now_paths = {rm.norm_key(e["path"]) for e in entries}
+    gone = sorted(prev_map[k]["path"] for k in (prev_paths - now_paths))
+    declared = []
+    for item in ((doc or {}).get("deleted") or []):
+        pth = (item or {}).get("path")
+        if pth:
+            declared.append({"path": pth, "reason": (item or {}).get("reason") or ""})
+    base["deleted"] = declared
+    base["vanished"] = gone
     return picked, base
 
 

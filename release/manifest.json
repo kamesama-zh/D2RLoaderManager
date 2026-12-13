@@ -1,8 +1,8 @@
 {
  "formatVersion": 2,
  "esrVersion": "3.3.04",
- "patchVersion": "3.3.04.1",
- "createdUtc": "2026-12-12T22:56:09Z",
+ "patchVersion": "3.3.04.2",
+ "createdUtc": "2026-12-13T06:38:18Z",
  "generatedBy": "tools/build_manifest.py",
  "mod": {
   "name": "Eastern_Sun_Resurrected",
@@ -175,8 +175,8 @@
   },
   {
    "path": "d2rloader/config/ruffneckk-mapsense.toml",
-   "size": 3718,
-   "sha256": "41820175c717d4b34b23554c1bdf84a5b873ddd7fb1de52a0ded64e8cc3ac841"
+   "size": 3825,
+   "sha256": "d4d0a7b9d836f0ac5a6dc30cf965690d2bf028e782889c4139da1bdfd31160b3"
   },
   {
    "path": "d2rloader/config/ruffneckk-mass-identify.toml",

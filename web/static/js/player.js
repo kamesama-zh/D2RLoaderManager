@@ -6339,6 +6339,12 @@
       // T14 强制恢复：低调入口，只在对齐完成态（clean）显示 —— 恢复是
       // 对齐的反向操作，常态用不到；「有东西要对齐」时先把对齐做完。
       if (plan.clean && !running) {
+        // ★ 2026-12-13（截图反馈：勾了「彻底删」却无处执行）：
+        //   clean 状态下原本只有「强制恢复…」和「重新检查」，勾选的候选
+        //   没有执行入口 —— 那句“勾了也只是移走”变成了空话。
+        //   这里给一个主按钮，勾选数 > 0 时才显示（由 alSelNum 控制）。
+        btn += '<button class="pd-btn primary" id="pd-al-clean" hidden>' +
+          '清理所选</button>';
         btn += '<button class="pd-btn sm ghost" id="pd-al-restore"' +
           ' title="把全部受管文件重置为发布时的版本（含你改过的配置与运行时缓存元数据）">' +
           '强制恢复…</button>';
@@ -6603,6 +6609,13 @@
         ? ("已勾 " + n + " 项 / " + this._alBytes(bytes) +
            (np ? ("（其中 " + np + " 项彻底删）") : ""))
         : "都不勾";
+      // clean 状态下的「清理所选」按钮：只在实际勾了东西时出现
+      var go = document.getElementById("pd-al-clean");
+      if (go) {
+        go.hidden = !n;
+        go.textContent = n ? ("清理所选（" + n + " 项）") : "清理所选";
+        go.disabled = !!(this.env && (this.env.loader_running || this.env.game_running));
+      }
     },
 
     alLoadHist: function () {
@@ -6677,11 +6690,12 @@
     },
 
     /** 执行：后端跑事务，这里轮询进度。失败把中文原因原样显示。 */
-    alExecute: async function (restore) {
+    alExecute: async function (restore, cleanOnly) {
       var self = this;
       var plan = this._alPlan;
       if (!plan) return;
       restore = !!restore;
+      cleanOnly = !!cleanOnly;
       // T14 强制恢复必须基于 restore 口径的计划（isRestore=true）——
       // 拿普通对齐计划去执行恢复，运行时产物/玩家配置都轮不到重置。
       if (restore && !plan.isRestore) {
@@ -6689,10 +6703,12 @@
         return;
       }
       var sel = Object.keys(this._alSel || {});
-      // 默认勾选的那一组也要带上（`defaultSelected` 由后端给，前端不硬编码组名）
-      (plan.deleteCandidates || []).forEach(function (c) {
-        if (c.defaultSelected && sel.indexOf(c.path) < 0) sel.push(c.path);
-      });
+      if (!cleanOnly) {
+        // 默认勾选的那一组也要带上（`defaultSelected` 由后端给，前端不硬编码组名）
+        (plan.deleteCandidates || []).forEach(function (c) {
+          if (c.defaultSelected && sel.indexOf(c.path) < 0) sel.push(c.path);
+        });
+      }
       var c = plan.counts || {};
       var msg;
       if (restore) {
@@ -6702,6 +6718,11 @@
         msg += "。\n\n⚠ 你或插件改过的文件都会被替换 —— 包括你自己改过的配置。" +
           "\n被替换的原件会留在数据目录的 state/quarantine/ 下，可以找回。" +
           "\n对齐过程中请不要关闭本程序。";
+      } else if (cleanOnly) {
+        // 只清候选：不写任何游戏文件，也不需要安装包
+        msg = "将移走 " + sel.length + " 项你勾选的多余文件（不改游戏内容）";
+        msg += "。\n\n默认只移到隔离区，可以找回；"
+          + "标了「彻度删」的才会真正删掉。";
       } else {
         msg = "将对齐 " + ((c.write || 0) + (c.disabled || 0)) + " 项";
         if (sel.length) msg += "，并移走 " + sel.length + " 项多余文件";
@@ -6711,6 +6732,11 @@
         var purgeSel = (this._alPlan.deleteCandidates || [])
           .filter(function (x) { return this._alPurge && this._alPurge[this._k(x.path)]; },
                   this);
+        // cleanOnly 也要把「彻度删」的后果说清
+        if (cleanOnly && purgeSel.length) {
+          msg += "\n\n⚠ 其中 " + purgeSel.length + " 项标了「彻度删」："
+            + "连隔离区里的那份也会删掉，事后无法找回。";
+        }
         if (purgeSel.length) {
           var pbytes = purgeSel.reduce(function (s, x) { return s + (x.bytes || 0); }, 0);
           // ⚠ 这是 window.confirm 的纯文本，不是 HTML —— 不能写 markdown 星号
@@ -7091,6 +7117,10 @@
         var t = ev.target;
         if (!t || !t.closest) return;
         if (t.closest("#pd-al-go")) { ev.preventDefault(); self.alExecute(); return; }
+        // ★ 2026-12-13：clean 状态下的「清理所选」（只处理候选，不写文件）
+        if (t.closest("#pd-al-clean")) {
+          ev.preventDefault(); self.alExecute(false, true); return;
+        }
         // T14 强制恢复：先按 restore 口径重新出计划（现算不走缓存，约 6 秒），
         // 再走两级确认。失败时给 toast，不留假状态。
         if (t.closest("#pd-al-restore")) {

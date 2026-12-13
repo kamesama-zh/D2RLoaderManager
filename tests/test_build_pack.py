@@ -287,6 +287,38 @@ class SincePackTest(unittest.TestCase):
         # 整包的描述文件不能被增量包覆盖掉（一次发布里两者并存）
         self.assertFalse(os.path.isfile(os.path.join(self.fx.out, bp.PACK_MARKER)))
 
+    def test_since_carries_deleted_and_vanished(self):
+        """D1（2026-12-13）：该版删掉了什么，必须随增量包一起走。
+
+        以前 --since 只算「新增 + 内容变化」，删除类变更（下架插件、清废弃资源）
+        完全不见 —— 这类变更也是版本迭代的结果，却发不出去。
+        这里只登记（deleted / vanished），**不自动删玩家的文件**。
+        """
+        # 在 setUp 已造好的「file00 变了、file01 新增」基线上，再加一个「上一版有、
+        # 这一版没了」的文件，并在当前清单里声明一条删除。
+        prev = json.load(open(self.prev_path, encoding="utf-8"))
+        prev["files"].append({"path": "d2rloader/plugins/gone/gone.mpq",
+                              "size": 1, "sha256": "0" * 64})
+        with open(self.prev_path, "w", encoding="utf-8") as f:
+            json.dump(prev, f, ensure_ascii=False)
+
+        man = json.load(open(self.fx.manifest_path, encoding="utf-8"))
+        man["deleted"] = [{"path": "d2rloader/config/old.toml",
+                           "reason": "插件下架"}]
+        with open(self.fx.manifest_path, "w", encoding="utf-8") as f:
+            json.dump(man, f, ensure_ascii=False)
+
+        doc = bp.build(self.fx.game, self.fx.manifest_path, self.fx.out,
+                       since=self.prev_path)
+        self.assertEqual([x["path"] for x in doc.get("deleted") or []],
+                         ["d2rloader/config/old.toml"])
+        self.assertIn("d2rloader/plugins/gone/gone.mpq",
+                      doc.get("vanished") or [])
+        # 清单里声明了删除，也不能因此把它当文件打进包（磁盘上已经没有它）
+        picked = {os.path.basename(x) for x in doc["entryList"]}
+        self.assertNotIn("gone.mpq", picked)
+        self.assertNotIn("old.toml", picked)
+
     def test_since_verify_accepts_subset(self):
         doc = bp.build(self.fx.game, self.fx.manifest_path, self.fx.out,
                        since=self.prev_path)

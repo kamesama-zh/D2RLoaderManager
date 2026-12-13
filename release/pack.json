@@ -4,30 +4,46 @@
  "name": "modpack",
  "modName": "Eastern_Sun_Resurrected",
  "esrVersion": "3.3.04",
- "patchVersion": "3.3.04.1",
+ "patchVersion": "3.3.04.2",
  "only": "all",
- "createdUtc": "2026-12-12T22:56:09Z",
+ "createdUtc": "2026-12-13T06:38:18Z",
  "manifest": {
   "file": "manifest.json",
   "bytes": 2094085,
-  "sha256": "226ddeb74c56190767704d9353684af95604858192f04a2d906480eb38ef01e5",
+  "sha256": "e30a9539ebc1deaf15afbea7dff8886ad852ce226e46cf66bbb633ccc7ac50a5",
   "entries": 8091
  },
  "notes": "包内 pack.json 是本压缩包的自描述条目，不在清单里，解压时必须跳过；其余条目路径即清单 path（相对游戏根）；分包总数见同目录 pack.json",
  "parts": [
   {
-   "file": "pack-modpack-3.3.04.1.zip",
-   "bytes": 624606722,
-   "sha256": "05c9adb8dd74f6da53e37b475b6563a28644bd0c92ec00e7fa88afb420d8b3b3",
-   "entries": 8091,
-   "uncompressedBytes": 2022114454,
+   "file": "pack-modpack-3.3.04.2.zip",
+   "bytes": 210181276,
+   "sha256": "db185e2dd16942e21628af3fac9a9377203f27f7c9a6a1605e289631932e3ebd",
+   "entries": 3160,
+   "uncompressedBytes": 458575417,
    "index": 1
+  },
+  {
+   "file": "pack-modpack-3.3.04.2-p2.zip",
+   "bytes": 210142976,
+   "sha256": "f28b4aa4dc7bc136db804a7046bd4f0fc98a4f18da2298e0c337e2a5c595a8ed",
+   "entries": 1439,
+   "uncompressedBytes": 696224162,
+   "index": 2
+  },
+  {
+   "file": "pack-modpack-3.3.04.2-p3.zip",
+   "bytes": 204283757,
+   "sha256": "61bda568bfd47c56aacc60998cd1544d3499bc9bfe50b6d49a9e42b4f22eb36f",
+   "entries": 3492,
+   "uncompressedBytes": 867314982,
+   "index": 3
   }
  ],
- "partCount": 1,
+ "partCount": 3,
  "totalEntries": 8091,
- "totalBytes": 2022114454,
- "totalPackedBytes": 624606722,
+ "totalBytes": 2022114561,
+ "totalPackedBytes": 624608009,
  "excluded": [],
- "buildSeconds": 30.1
+ "buildSeconds": 32.6
 }

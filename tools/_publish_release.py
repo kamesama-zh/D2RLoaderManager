@@ -48,6 +48,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -152,22 +153,53 @@ def existing_assets(tok, rid):
     return {a.get("name"): a for a in doc}
 
 
-def upload(tok, rid, path):
+#: 已被证伪的方案：GitHub REST **不支持**「先建空资产再 Content-Range 分块」——
+#: 空 body 的 POST 直接 422（2026-12-13 实测，换新 release 也一样）。
+#: 现在靠「单次 POST + 整件重试 + 包切小（--part-mib）」保稳。
+
+
+def delete_asset(tok, rid, asset_id):
+    """删掉一个资产（清掉上次上传失败留下的 starter）。"""
+    code, _ = _req("%s/repos/%s/%s/releases/assets/%s" % (API, OWNER, REPO, asset_id),
+                   tok, method="DELETE")
+    return code in (200, 204)
+
+
+def upload(tok, rid, path, tries=3):
+    """上传一个资产；整件重试（失败先删残留再来）。
+
+    ★ 2026-12-13 结论：**GitHub REST 不支持「先建空资产再 Content-Range 分块」** ——
+      实测空 body 的 POST 直接 422 Validation Failed（换新 release 也一样）。
+      官方只有「一次 POST 带全部字节」。
+    所以靠两件事保稳：
+      1. 整件重试（每次先删掉残留的 starter）；
+      2. 包本身**切小**（`build_pack --part-mib`）—— 单块 200 MB 左右比 600 MB
+         一次跑完的成功率高得多，且玩家侧 206 续传也按块算。
+    """
     name = os.path.basename(path)
     size = os.path.getsize(path)
     print("[3/5] 传 asset %s（%.1f MB）…" % (name, size / 1048576.0))
-    url = "%s/repos/%s/%s/releases/%s/assets?name=%s" % (
-        UPLOAD, OWNER, REPO, rid, urllib.parse.quote(name))
-    with open(path, "rb") as f:
-        h = {"Content-Type": "application/octet-stream",
-             "Content-Length": str(size)}
-        # 595 MB 单次 POST；给足超时（大文件按 10 分钟量级估）
-        code, doc = _req(url, tok, method="POST", data=f, headers=h, timeout=1800)
-    if code not in (200, 201):
-        print("      [FAIL] 上传失败 HTTP %s：%s" % (code, str(doc)[:400]))
-        return None
-    print("      已上传：id=%s state=%s" % (doc.get("id"), doc.get("state")))
-    return doc
+    for attempt in range(1, max(1, tries) + 1):
+        old = existing_assets(tok, rid).get(name)
+        if old:
+            delete_asset(tok, rid, old.get("id"))
+            time.sleep(2)      # GitHub 删后名字释放有延迟
+        url = "%s/repos/%s/%s/releases/%s/assets?name=%s" % (
+            UPLOAD, OWNER, REPO, rid, urllib.parse.quote(name))
+        with open(path, "rb") as f:
+            h = {"Content-Type": "application/octet-stream",
+                 "Content-Length": str(size)}
+            code, doc = _req(url, tok, method="POST", data=f, headers=h,
+                             timeout=3600)
+        if code in (200, 201) and (doc or {}).get("state") == "uploaded":
+            print("      已上传：id=%s state=%s" % (doc.get("id"), doc.get("state")))
+            return doc
+        print("      [第 %d/%d 次] 失败 HTTP %s：%s"
+              % (attempt, tries, code, str(doc)[:200]))
+        if attempt < tries:
+            time.sleep(5)
+    print("      [FAIL] 上传失败（已重试 %d 次）" % tries)
+    return None
 
 
 def check_asset(tok, rid, name, local_size, local_sha):
@@ -390,8 +422,15 @@ def main(argv):
     have = existing_assets(tok, rid)
     for ap, nm, size, sha in wanted:
         if nm in have:
-            print("[3/5] %s 已在（%s bytes），跳过上传" % (nm, have[nm].get("size")))
-            continue
+            # ★ 2026-12-13：只有 state=uploaded 才算"已在"。
+            #   上一次分块上传把字节传完了、但 GitHub 那边停在 starter，
+            #   只看大小会误判成"已上传"并跳过 —— 然后校验阶段才发现 state 不对。
+            st = (have[nm].get("state") or "").lower()
+            if st == "uploaded" and have[nm].get("size") == size:
+                print("[3/5] %s 已在（%s bytes, uploaded），跳过上传"
+                      % (nm, have[nm].get("size")))
+                continue
+            print("[3/5] %s 存在但未完成（state=%s），重传" % (nm, st or "?"))
         if not upload(tok, rid, ap):
             return 1
 
