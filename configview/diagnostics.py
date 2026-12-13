@@ -165,13 +165,28 @@ def redact_context(game_dir=None, data_dir=None, save_dir=None):
     后面的整路径规则就匹配不上了（实测踩过）。
     """
     rules = []
-    for label, val in (("游戏目录", game_dir), ("数据目录", data_dir),
-                       ("存档目录", save_dir)):
+    targets = [("游戏目录", game_dir), ("数据目录", data_dir), ("存档目录", save_dir)]
+    # ★ 旧安装目录：日志里会留下历史路径（实测 goldpet-toggle.log 里有
+    #   `H:\gamess\D2r3.29777\…`，而当前游戏目录是 `H:\gamess\Diablo3.3`）。
+    #   同一层安装目录属于同一个用户的目录结构，一起盖掉；只取父目录，
+    #   再往上一层（盘符根）就太宽了，会把正常信息也糊掉。
+    if game_dir:
+        parent = os.path.dirname(_norm(game_dir))
+        if parent and len(parent) > 3 and parent.count(os.sep) >= 1 \
+                and not parent.endswith(":"):
+            targets.append(("游戏目录", parent))
+    for label, val in targets:
         if val and len(_norm(val)) > 3:
             v = _norm(val)
-            rules.append((re.compile(re.escape(v), re.I), "<%s>" % label))
-            rules.append((re.compile(re.escape(v.replace("\\", "\\\\")), re.I),
-                          "<%s>" % label))
+            # 同一个目录在日志里有三种写法，都必须盖住（第一版只写了前两种，
+            # 于是 `ultrawide.log` / `goldpet-toggle.log` 里的正斜杠路径
+            # 原样进了诊断包 —— 验收逐条目搜出来的真实漏网）：
+            #   ① 反斜杠    H:\gamess\Diablo3.3
+            #   ② 双反斜杠  H:\\gamess\\Diablo3.3   （被二次转义打出来的）
+            #   ③ 正斜杠    H:/gamess/Diablo3.3     （Unity / 插件常用）
+            variants = {v, v.replace("\\", "\\\\"), v.replace("\\", "/")}
+            for vv in sorted(variants, key=len, reverse=True):
+                rules.append((re.compile(re.escape(vv), re.I), "<%s>" % label))
     user = _user_name()
     if user and len(user) >= 2:
         rules.append((re.compile(r"([\\/]Users[\\/])" + re.escape(user), re.I),

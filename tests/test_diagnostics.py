@@ -51,9 +51,13 @@ def _w(path, text):
 SECRET_LOG = (
     "2026-12-13 05:00:00 INFO open C:\\Users\\张三\\Documents\\d2r\\a.txt\n"
     "2026-12-13 05:00:01 INFO game dir = " + GAME + "\\Mods\\TestMod\n"
+    # ★ 正斜杠形态：Unity / 插件大量这么打，第一版脱敏漏了它（验收时抓到的真实漏网）
+    "2026-12-13 05:00:01 INFO fwd " + GAME.replace("\\", "/") + "/Mods/TestMod\n"
     "2026-12-13 05:00:02 INFO token=abcd1234efgh\n"
     '2026-12-13 05:00:03 CONFIG {"baidu_secret": "sk-real-secret-value"}\n'
     "2026-12-13 05:00:04 INFO \\\\SERVER\\share\\d2r\\b.txt\n"
+    # 旧安装目录（同层兄弟）：实测日志里确有 H:\gamess\D2r3.29777 这种历史路径
+    "2026-12-13 05:00:05 INFO old " + os.path.dirname(GAME) + "\\OldInstall\\x.txt\n"
 )
 
 
@@ -104,7 +108,10 @@ blob = "\n".join(texts.values())
 
 check("张三" not in blob, "包内搜不到真实用户名「张三」")
 check("C:\\Users\\张三" not in blob, "包内搜不到带用户名的绝对路径")
-check(GAME not in blob, "包内搜不到游戏目录绝对路径")
+check(GAME not in blob, "包内搜不到游戏目录绝对路径（反斜杠形态）")
+check(GAME.replace("\\", "/") not in blob,
+      "包内搜不到游戏目录绝对路径（正斜杠形态）")
+check(os.path.dirname(GAME) not in blob, "包内搜不到旧安装目录所在的上一层")
 check("\\Users\\<user>" in blob or "<user>" in blob, "用户名被替换成 <user>")
 check("<游戏目录>" in blob, "游戏路径被替换成 <游戏目录>")
 check("abcd1234efgh" not in blob, "token 的值不进包")
